@@ -1,0 +1,333 @@
+"""Basic mode: a scale made of plain Home Assistant entities.
+
+``BasicScale`` is a provider object of the scale contract (``provider_api``,
+duck-typed like any provider), so the station treats both modes the same way.
+It follows the weight sensor (every state write, also an unchanged value) and
+the optional flow sensor, timer binary sensor and tare button.
+
+What the entities cannot give, and what the adapter does about it:
+
+- **Weight** comes in the sensor's unit (g, oz, lb, kg, mg ...) and is
+  converted to grams with Home Assistant's ``MassConverter``. ``unavailable``,
+  ``unknown``, a non-numeric value or a unit that is not a mass is never a
+  weight: ``on_sample(None, ...)`` (contract: frame without usable weight, the
+  consumer goes back to full pump power and never takes it as a value).
+  ``unavailable`` also reports the connection as lost (``on_connection``).
+- **Flow** is used from the flow sensor only when its unit is mass per second
+  (g/s, kg/s, oz/s ...). A volume flow (mL/s) or any other unit is ignored,
+  also while the sensor has no usable value, and the flow is derived from the
+  weight with the auto-stop's own ``FlowEstimator`` (Theil-Sen slope).
+- **Timer**: entities carry no timer count, but the brew tracker starts a brew
+  from a count. With a timer entity the adapter therefore keeps its own count
+  of whole seconds on the host's monotonic clock: it counts while the
+  entity is ``on``, holds the value while it is ``off`` and never resets (like
+  a scale whose timer is continued, which the tracker already handles: a new
+  shot is told from the last one by the cup being lifted or a new dose). The
+  count is declared (``timer_count``) because it is real for the tracker, but
+  it has no backlog or stall information: it is the host clock. Without a
+  timer entity there is no count and no timer state: the tracker then cannot
+  start a brew (it needs a timer).
+- **Commands**: there is no generic way to stop a timer, so
+  ``async_stop_timer`` raises (the auto-stop then keeps the normal capture
+  tail and the brew ends when the timer is stopped by hand). The tare button
+  is pressed with ``press``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import logging
+import math
+import time
+from typing import Any
+
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+)
+from homeassistant.core import Event, HomeAssistant, State, callback, split_entity_id
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_state_report_event,
+)
+from homeassistant.util.unit_conversion import MassConverter
+
+from .const import (
+    CONF_FLOW_ENTITY,
+    CONF_TARE_ENTITY,
+    CONF_TIMER_ENTITY,
+    CONF_WEIGHT_ENTITY,
+    DOMAIN,
+)
+from .provider_api import CONTRACT_VERSION, Capabilities, ProviderEventHub
+from .stop_model import FlowEstimator
+
+_LOGGER = logging.getLogger(__name__)
+
+UNIT_ATTRIBUTE = "unit_of_measurement"
+
+
+def mass_to_grams(value: float, unit: str | None) -> float | None:
+    """``value`` in the mass ``unit`` as grams; None when the unit is no mass
+    (or missing) or the result is not a finite number."""
+    if not unit:
+        return None
+    if unit == "g":
+        return value
+    if unit not in MassConverter.VALID_UNITS:
+        return None
+    try:
+        grams = MassConverter.convert(value, unit, "g")
+    except (HomeAssistantError, ValueError, ArithmeticError):
+        return None
+    return grams if math.isfinite(grams) else None
+
+
+def mass_flow_to_g_s(value: float, unit: str | None) -> float | None:
+    """A flow in mass per second (g/s, kg/s, oz/s ...) as g/s; None for any
+    other unit (mL/s, L/min, no unit ...)."""
+    if not unit:
+        return None
+    mass, separator, per = unit.partition("/")
+    if not separator or per.strip() != "s":
+        return None
+    return mass_to_grams(value, mass.strip())
+
+
+def _number(text: str) -> float | None:
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _timer_running(state: State | None) -> bool | None:
+    """True/False for ``on``/``off``; None for anything else."""
+    if state is None:
+        return None
+    if state.state == STATE_ON:
+        return True
+    if state.state == STATE_OFF:
+        return False
+    return None
+
+
+class BasicScale:
+    """The scale of a station in basic mode (a contract provider over entities)."""
+
+    contract_version = CONTRACT_VERSION
+
+    def __init__(self, hass: HomeAssistant, options: dict[str, Any]) -> None:
+        """Nothing listens until ``async_start``."""
+        self._hass = hass
+        self.weight_entity: str | None = options.get(CONF_WEIGHT_ENTITY) or None
+        self.flow_entity: str | None = options.get(CONF_FLOW_ENTITY) or None
+        self.tare_entity: str | None = options.get(CONF_TARE_ENTITY) or None
+        self.timer_entity: str | None = options.get(CONF_TIMER_ENTITY) or None
+        self.hub = ProviderEventHub()
+        self._flow = FlowEstimator()
+        self._unsubs: list[Callable[[], None]] = []
+        self._connected: bool | None = None
+        # Timer count: whole seconds counted so far while the entity was on
+        # (``_count_base``), plus the running stretch (since ``_t_on``).
+        self._count_base = 0
+        self._t_on: float | None = None
+        self._timer_reported: bool | None = None
+
+    # ------------------------------------------------------------- contract
+
+    @property
+    def capabilities(self) -> Capabilities:
+        """Read live: the flow sensor's unit may only be known after start."""
+        has_timer = self.timer_entity is not None
+        return Capabilities(
+            timer_count=has_timer,
+            timer_state=has_timer,
+            tare=self.tare_entity is not None,
+            flow=self.flow_sensor_usable,
+            auto_stop_timing=None,
+        )
+
+    def add_listener(self, listener: Any) -> Callable[[], None]:
+        """Subscribe a consumer; returns an idempotent unsubscribe."""
+        return self.hub.add_listener(listener)
+
+    async def async_stop_timer(self) -> None:
+        """No generic stop command exists for a timer entity."""
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="basic_mode_no_timer_stop"
+        )
+
+    async def async_request_timer_state(self) -> None:
+        """Answer from the timer entity's current state (no scale to ask)."""
+        if self.timer_entity is None:
+            return
+        running = _timer_running(self._hass.states.get(self.timer_entity))
+        if running is not None:
+            self.hub.emit_timer_state(running, False)
+
+    async def async_tare(self) -> None:
+        """Press the tare button entity."""
+        if self.tare_entity is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="basic_mode_no_tare"
+            )
+        await self._hass.services.async_call(
+            split_entity_id(self.tare_entity)[0],
+            "press",
+            {"entity_id": self.tare_entity},
+            blocking=True,
+        )
+
+    # ------------------------------------------------------------ lifecycle
+
+    @callback
+    def async_start(self) -> None:
+        """Follow the entities and report what they say right now."""
+        if self.weight_entity is not None:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self._hass, [self.weight_entity], self._weight_changed
+                )
+            )
+            # state_reported: the state was written again with the same value
+            # (HA 2026.5.4 and 2026.11.3, helpers/event.py): a frame too.
+            self._unsubs.append(
+                async_track_state_report_event(
+                    self._hass, [self.weight_entity], self._weight_reported
+                )
+            )
+        if self.timer_entity is not None:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self._hass, [self.timer_entity], self._timer_changed
+                )
+            )
+        # Startup: only what is known is reported. No weight sample (there is
+        # no frame yet; the next write is the first one), the timer state
+        # only when it is valid.
+        if self.weight_entity is not None:
+            self._track_connection(self._hass.states.get(self.weight_entity))
+        if self.timer_entity is not None:
+            self._timer(self._hass.states.get(self.timer_entity))
+
+    @callback
+    def async_stop(self) -> None:
+        """Drop every subscription and listener (unload)."""
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs = []
+        self.hub.clear()
+
+    # ------------------------------------------------------------ diagnostics
+
+    @property
+    def flow_sensor_usable(self) -> bool:
+        """The flow entity reports a mass per second (by its unit)."""
+        if self.flow_entity is None:
+            return False
+        state = self._hass.states.get(self.flow_entity)
+        if state is None:
+            return False
+        return mass_flow_to_g_s(0.0, state.attributes.get(UNIT_ATTRIBUTE)) is not None
+
+    def diagnostics(self) -> dict[str, Any]:
+        """What the adapter does with the entities right now."""
+        return {
+            "flow_source": "sensor" if self.flow_sensor_usable else "derived",
+            "timer_count_source": "host_clock" if self.timer_entity else None,
+            "timer_count": self._count(time.monotonic()),
+        }
+
+    # ---------------------------------------------------------------- weight
+
+    @callback
+    def _weight_changed(self, event: Event[Any]) -> None:
+        self._weight(event.data["new_state"])
+
+    @callback
+    def _weight_reported(self, event: Event[Any]) -> None:
+        self._weight(event.data["new_state"])
+
+    @callback
+    def _track_connection(self, state: State | None) -> None:
+        """``unavailable`` = scale gone; a number = scale there; anything else
+        (``unknown``, text) says nothing about the connection."""
+        if state is None or state.state == STATE_UNAVAILABLE:
+            connected: bool | None = False
+        elif _number(state.state) is not None:
+            connected = True
+        else:
+            connected = None
+        if connected is not None and connected != self._connected:
+            self._connected = connected
+            self.hub.emit_connection(connected)
+
+    @callback
+    def _weight(self, state: State | None) -> None:
+        """One state write of the weight sensor = one frame."""
+        mono, wall = time.monotonic(), time.time()
+        self._track_connection(state)
+        grams = self._grams(state)
+        if grams is None:
+            # No usable weight: never a value (contract: None).
+            self.hub.emit_sample(None, None, self._count(mono), mono, wall)
+            return
+        flow = self._sensor_flow()
+        if flow is None:
+            flow = self._flow.feed(mono, grams)
+        self.hub.emit_sample(grams, flow, self._count(mono), mono, wall)
+
+    @staticmethod
+    def _grams(state: State | None) -> float | None:
+        if state is None:
+            return None
+        value = _number(state.state)
+        if value is None:
+            return None
+        return mass_to_grams(value, state.attributes.get(UNIT_ATTRIBUTE))
+
+    def _sensor_flow(self) -> float | None:
+        """The flow sensor's value in g/s; None: derive the flow instead."""
+        if self.flow_entity is None:
+            return None
+        state = self._hass.states.get(self.flow_entity)
+        if state is None:
+            return None
+        value = _number(state.state)
+        if value is None:
+            return None
+        return mass_flow_to_g_s(value, state.attributes.get(UNIT_ATTRIBUTE))
+
+    # ----------------------------------------------------------------- timer
+
+    @callback
+    def _timer_changed(self, event: Event[Any]) -> None:
+        self._timer(event.data["new_state"])
+
+    def _count(self, mono: float) -> int | None:
+        if self.timer_entity is None:
+            return None
+        if self._t_on is None:
+            return self._count_base
+        return self._count_base + int(mono - self._t_on)
+
+    @callback
+    def _timer(self, state: State | None) -> None:
+        """The timer entity changed. ``on`` counts, ``off`` holds; the entity
+        being unavailable/unknown holds the count and says nothing else. A
+        change of the valid value is reported (never a reset: an entity does
+        not say whether the timer is back at 0)."""
+        running = _timer_running(state)
+        mono = time.monotonic()
+        if running is True and self._t_on is None:
+            self._t_on = mono
+        elif running is not True and self._t_on is not None:
+            self._count_base += int(mono - self._t_on)
+            self._t_on = None
+        if running is not None and running != self._timer_reported:
+            self._timer_reported = running
+            self.hub.emit_timer_state(running, False)

@@ -23,7 +23,8 @@ Messages (sent as events of ``coffee_assistant/subscribe_live``):
   (brew about to start: the card shows an empty live chart). Sent on
   subscribe right after ``live_start`` / ``live_idle``, and whenever the
   switch changes. When a brew ends, ``ready: false`` comes just before its
-  ``live_end``.
+  ``live_end``. ``basic_mode`` (bool): the station's scale is made of plain
+  entities (no scale timer): the auto-stop is less precise, the card says so.
 
 Current values: ``weight``, ``flow``, ``timer`` (scale), ``elapsed`` (s since
 start; frozen at the stop once the timer stopped), ``phase`` (``brewing`` /

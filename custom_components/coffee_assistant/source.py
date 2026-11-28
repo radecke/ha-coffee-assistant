@@ -1,10 +1,11 @@
 """Resolve and follow the scale source of a station.
 
-Skeleton for T3/T4: this module only finds out *which* scale a station uses and
-whether it is usable. Provider mode checks the registered provider
-(``provider_api.check_provider``), attaches a listener and follows the
-provider's registered/unregistered signals. Basic mode only validates that the
-configured entities exist (the entity adapter is built in T4).
+Finds out *which* scale a station uses and attaches the station to it.
+Provider mode checks the registered provider (``provider_api.check_provider``),
+attaches a listener and follows the provider's registered/unregistered
+signals. Basic mode builds the entity adapter (``basic.BasicScale``), which is
+a provider object itself, so ``provider`` / ``capabilities`` / the listener
+events work the same in both modes.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .basic import BasicScale
 from .const import (
     CONF_PROVIDER_DEVICE,
     CONF_SCALE_MODE,
@@ -89,11 +91,13 @@ class ScaleSource:
         """``listener``: the object that gets the scale events (the station);
         default a minimal connection listener."""
         self._hass = hass
+        self._options = dict(options)
         self.mode: str | None = options.get(CONF_SCALE_MODE)
         self.device_id: str | None = options.get(CONF_PROVIDER_DEVICE)
         self.weight_entity: str | None = options.get(CONF_WEIGHT_ENTITY)
         self.provider: Any = None
-        self.capabilities: Capabilities | None = None
+        self._capabilities: Capabilities | None = None
+        self._basic: BasicScale | None = None
         self.listener = listener if listener is not None else _ConnectionListener()
         self._own_listener = listener is None
         self.state = (
@@ -102,9 +106,21 @@ class ScaleSource:
         self._unsub_listener: Callable[[], None] | None = None
         self._unsubs: list[Callable[[], None]] = []
 
+    @property
+    def capabilities(self) -> Capabilities | None:
+        """What the attached scale can do (basic mode: read live from the
+        adapter, the flow sensor's unit may only be known after start)."""
+        if self._basic is not None:
+            return self._basic.capabilities
+        return self._capabilities
+
     @callback
     def async_start(self) -> None:
-        """Provider mode: attach now if registered, and follow the signals."""
+        """Provider mode: attach now if registered, and follow the signals.
+        Basic mode: start the entity adapter."""
+        if self.mode == SCALE_MODE_BASIC:
+            self._start_basic()
+            return
         if self.mode != SCALE_MODE_PROVIDER or not self.device_id:
             return
         self._unsubs = [
@@ -128,6 +144,22 @@ class ScaleSource:
             unsub()
         self._unsubs = []
         self._detach()
+        if self._basic is not None:
+            self._basic.async_stop()
+            self._basic = None
+
+    def _start_basic(self) -> None:
+        """Attach the station to the entity adapter (no signals: it is ours)."""
+        if self._basic is not None:
+            return
+        scale = BasicScale(self._hass, self._options)
+        self._basic = scale
+        self.provider = scale
+        if self._own_listener:
+            self.listener = _ConnectionListener()
+        self._unsub_listener = scale.add_listener(self.listener)
+        self.state = SourceState.READY
+        scale.async_start()
 
     @callback
     def _registered(self, _device_id: str | None = None) -> None:
@@ -164,12 +196,12 @@ class ScaleSource:
             self.state = SourceState.WAITING
             return
         try:
-            self.capabilities = check_provider(provider)
+            self._capabilities = check_provider(provider)
         except ProviderError as err:
             _LOGGER.warning(
                 "Scale provider of device %s cannot be used: %s", self.device_id, err
             )
-            self.capabilities = None
+            self._capabilities = None
             self.state = SourceState.INCOMPATIBLE
             return
         self.provider = provider
@@ -186,7 +218,7 @@ class ScaleSource:
                 _LOGGER.exception("Removing the scale listener failed")
             self._unsub_listener = None
         self.provider = None
-        self.capabilities = None
+        self._capabilities = None
         if self.mode == SCALE_MODE_PROVIDER:
             self.state = SourceState.WAITING
 

@@ -122,6 +122,12 @@ class Station:
         return self._unloading
 
     @property
+    def basic_mode(self) -> bool:
+        """The scale is made of plain entities (no provider): no scale timer,
+        so the auto-stop is less precise (the card says so)."""
+        return self.source.is_basic
+
+    @property
     def scale_auto_stop_timing(self) -> bool | None:
         """The scale's own auto-stop-timing setting: the provider capability
         of that name, read live from the provider (it can change while the
@@ -179,8 +185,9 @@ class Station:
         # Without the capability there is no scale clock: no count, so the
         # tracker's backlog and stall correction is cleanly off.
         timer = timer_count if caps is not None and caps.timer_count else None
-        # A scale without flow: none known yet (a derived flow is the entity
-        # adapter's job, T4); 0 g/s adds no lead to the auto-stop.
+        # A provider without flow sends none: 0 g/s (adds no lead to the
+        # auto-stop). The basic mode's adapter always sends one (the flow
+        # sensor in g/s, else derived from the weight).
         flow = 0.0 if flow_g_s is None else flow_g_s
         now = self._now()
         self._guarded(
@@ -580,7 +587,9 @@ class Station:
         self._ready_target = (
             self.autostop.target_for_dose(self._ready_dose) if ready else None
         )
-        self._send_live(ready_message(ready, self._ready_dose, self._ready_target))
+        self._send_live(
+            self._ready_message(ready, self._ready_dose, self._ready_target)
+        )
         for listener in list(self._ready_listeners):
             listener()
 
@@ -592,9 +601,16 @@ class Station:
     def ready_snapshot(self) -> dict:
         """``live_ready`` for a new subscriber."""
         dose = self.ready_dose() if self.brew_ready else None
-        return ready_message(
+        return self._ready_message(
             self.brew_ready, dose, self.autostop.target_for_dose(dose)
         )
+
+    def _ready_message(
+        self, ready: bool, dose: float | None, target: dict | None
+    ) -> dict:
+        """``live_ready`` plus ``basic_mode`` (the card's hint that the
+        auto-stop is less precise without a scale timer)."""
+        return {**ready_message(ready, dose, target), "basic_mode": self.basic_mode}
 
     @callback
     def _refresh_ready_dose(self) -> None:
@@ -607,7 +623,7 @@ class Station:
         if dose != self._ready_dose or target != self._ready_target:
             self._ready_dose = dose
             self._ready_target = target
-            self._send_live(ready_message(True, dose, target))
+            self._send_live(self._ready_message(True, dose, target))
 
     @callback
     def _async_ready_timeout(self, _now: datetime) -> None:

@@ -169,6 +169,12 @@
     },
     "clear_value_unsupported": {
       "message": "{entity_id} hat keinen Wert zum Leeren: nur „Mahlgrad“ und „Dosis“ einer Coffee Assistant-Waage lassen sich leeren."
+    },
+    "basic_mode_no_timer_stop": {
+      "message": "Die Waage besteht aus Entitäten: Home Assistant kennt keinen Befehl, ihren Timer zu stoppen. Stoppe den Timer an der Waage."
+    },
+    "basic_mode_no_tare": {
+      "message": "Für die Waage ist keine Tara-Taste (Entität) eingerichtet."
     }
   },
   "options": {
@@ -1139,5 +1145,8 @@
       "name": "Wert leeren",
       "description": "Lässt die Zahl „Mahlgrad“ oder „Dosis“ ohne Wert (Zustand unbekannt, in der Kachel „—“). Andere Zahlen der Integration werden über Bereich, Gerät oder Label übersprungen und namentlich abgewiesen."
     }
+  },
+  "common": {
+    "basic_mode_auto_stop_hint": "Basis-Modus (Waage aus Entitäten): Der Auto-Stopp ist weniger genau, weil es keinen Waagen-Timer gibt."
   }
 }
