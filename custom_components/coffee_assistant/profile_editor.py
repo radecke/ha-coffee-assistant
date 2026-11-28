@@ -348,7 +348,7 @@ def _get_result(autostop: AutoStop, profile: Profile, language: str) -> dict[str
         # For this profile (1.0.0b3: its own stop exits count), not the
         # active one.
         "auto_stop_target": autostop.enabled_for(profile),
-        # 1.0.0b3: a stop switch is configured: the last phase's weight and
+        # 1.0.0b3: a machine switch is configured: the last phase's weight and
         # ratio exits end the shot (the editor notes it at them).
         "stop_switch": autostop.switch_entity is not None,
         "limits": LIMITS,

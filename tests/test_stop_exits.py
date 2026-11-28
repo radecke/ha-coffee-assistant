@@ -105,7 +105,7 @@ def _drive(run: ProfileRun, weights: list[tuple[float, float]]) -> None:
 def test_profile_run_keeps_the_last_phase_to_the_cut() -> None:
     profile = parse_profile(_with_last_targets([{"type": "ratio", "value": 2.0}]))
     course = [(t / 10, max(0.0, (t / 10 - 2) * 2.0)) for t in range(0, 400)]
-    # With a stop switch: the ratio exit (36 g at 18 g dose) is the cut's,
+    # With a machine switch: the ratio exit (36 g at 18 g dose) is the cut's,
     # the last phase stays at its power past it.
     run = ProfileRun(profile, dose=18.0, stop_exits_end_shot=True)
     _drive(run, course)

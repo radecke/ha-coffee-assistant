@@ -58,12 +58,12 @@ DEFAULT_OPTIONS: Final[dict[str, float]] = {
 }
 
 EVENT_BREW_COMPLETED: Final = f"{DOMAIN}_brew_completed"
-# Repair issue: the configured stop switch is missing or unavailable.
+# Repair issue: the configured machine switch is missing or unavailable.
 ISSUE_STOP_SWITCH: Final = "stop_switch_unavailable"
-# The stop switch did not report ``off`` in time at this many auto-stop cuts
+# The machine switch did not report ``off`` in time at this many auto-stop cuts
 # in a row: their latency is unknown, so nothing is learned (repair issue).
 ISSUE_SWITCH_LATENCY: Final = "stop_switch_latency_unknown"
-# The auto-stop could not turn the stop switch off within its retry window.
+# The auto-stop could not turn the machine switch off within its retry window.
 ISSUE_CUT_FAILED: Final = "auto_stop_cut_failed"
 SWITCH_LATENCY_ISSUE_STREAK: Final = 3
 # Repair issues (0.7.0): the active pump profile has a 0 % phase (a bloom)

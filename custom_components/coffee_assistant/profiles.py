@@ -54,7 +54,7 @@ needs the dose; without one there is no target (1.0.0b9: no fixed target
 yield any more; the auto-stop reports ``no_target``). While a stop
 switch is configured (``ProfileRun(stop_exits_end_shot=True)``) these
 exits do not end the last phase: the phase keeps its power until the
-auto-stop cuts (or its duration ends it). Without a stop switch nothing
+auto-stop cuts (or its duration ends it). Without a machine switch nothing
 stops the shot, and they end the phase as before (then 100 %). ``lte``
 exits and flow exits of the last phase end only the phase, as any exit.
 Up to 1.0.0b2 a weight/ratio exit of the last phase only ended the phase:
@@ -1850,7 +1850,7 @@ class ProfileRun:
     ) -> None:
         self.profile = profile
         # 1.0.0b3 (module doc): the last phase's stop exits are the
-        # auto-stop's target (a stop switch is configured), not a phase end.
+        # auto-stop's target (a machine switch is configured), not a phase end.
         self._stop_exits = stop_exits(profile) if stop_exits_end_shot else ()
         self.grid = grid if grid is not None else PowerGrid(0.0, 100.0, 1.0)
         self.pump_min = min(POWER_MAX, max(0.0, pump_min))

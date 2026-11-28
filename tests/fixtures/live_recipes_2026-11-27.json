@@ -1,5 +1,5 @@
 {
-  "_source": "Live HA host 2026-11-27, read-only: config entry options, difluid_scale.beans store, stop store settings/throttle settings/profiles of DiFluid 0.8.0b3. Bean ids replaced, stop switch entity renamed, no device address.",
+  "_source": "Live HA host 2026-11-27, read-only: config entry options, difluid_scale.beans store, stop store settings/throttle settings/profiles of DiFluid 0.8.0b3. Bean ids replaced, machine switch entity renamed, no device address.",
   "options": {
     "beans": [
       {

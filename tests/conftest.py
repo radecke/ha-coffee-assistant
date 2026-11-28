@@ -68,7 +68,7 @@ class Clock:
 
 
 class SwitchClock:
-    """Replaces ``time`` in the auto-stop (stop switch latency measurement).
+    """Replaces ``time`` in the auto-stop (machine switch latency measurement).
 
     A fake plug advances ``t`` by its latency before it reports ``off``.
     """

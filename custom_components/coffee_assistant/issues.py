@@ -1,4 +1,4 @@
-"""Repair issues: the configured stop switch is missing or unavailable;
+"""Repair issues: the configured machine switch is missing or unavailable;
 or it did not report ``off`` in time at several auto-stop cuts in a row.
 
 (Not ``repairs.py``: that name is the platform for fixable issues.)

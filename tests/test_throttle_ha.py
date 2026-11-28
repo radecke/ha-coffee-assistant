@@ -43,7 +43,7 @@ from scale_sim import CMD_TIMER_STOP, DeviceState  # noqa: E402
 from custom_components.coffee_assistant.throttle import pump_grid  # noqa: E402
 from custom_components.coffee_assistant.throttle_model import ThrottleModel  # noqa: E402
 
-PLUG = "switch.coffee_machine"  # the pump relay (stop switch)
+PLUG = "switch.coffee_machine"  # the pump relay (machine switch)
 PUMP = "number.pump_power"
 MODE = "select.microbalance_pump_throttle"
 PREDICTED = "sensor.microbalance_predicted_shot_time"
@@ -993,7 +993,7 @@ async def test_diagnostics_carry_shot_timing(
 async def test_scale_only_brew_has_no_profile(
     hass: HomeAssistant, entry, tclock
 ) -> None:
-    """0.7.0b6 (user decision): without a stop switch and without a pump
+    """0.7.0b6 (user decision): without a machine switch and without a pump
     power entity no pump profile is stored or sent - not even Standard."""
     from test_integration import _setup
 

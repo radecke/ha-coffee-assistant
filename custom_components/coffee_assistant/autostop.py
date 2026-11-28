@@ -2,7 +2,7 @@
 
 While a brew runs (scale timer counting, tracker state ``brewing``) every
 weight sample is checked: once ``weight + predicted overshoot`` reaches the
-target, the configured stop switch is turned off (fire and forget, the
+target, the configured machine switch is turned off (fire and forget, the
 sample handler does not wait). The scale timer keeps running (the paused
 scale sends no weight) until the weight is calm plus ``tail_seconds`` for
 late drops, at most TIMER_STOP_MAX after the cut; lifting the cup stops it
@@ -29,7 +29,7 @@ scale data (same brew resumed, or a new tracker brew after the old one was
 parked by that gap, see BELOW_CARRY_SECONDS); such a late cut is never
 learned.
 
-The stop switch latency (turn_off call -> the switch reports ``off``) is
+The machine switch latency (turn_off call -> the switch reports ``off``) is
 measured per cut (see ``_SwitchProbe``) and taken out of learning: the
 sample is corrected to the nominal switch latency (``adjusted_overshoot``),
 and a cut whose latency is unknown is not learned. The ``cut`` event fires
@@ -60,7 +60,7 @@ start, the same switch that gates the pump profiles (``brew_prepared``);
 a flush or rinse gets no dose from it. This holds for the target ratio, a
 profile's ratio exit and the live view.
 
-No target (1.0.0b9): with a stop switch, a brew for which no target can be
+No target (1.0.0b9): with a machine switch, a brew for which no target can be
 found (ratio without a dose, ratio 0 without a gram exit) fires the event
 ``no_target`` once per brew and shows ``target_source`` ``none``. A brew
 whose weight is above target + OVERSHOOT_MAX without having been below it
@@ -195,7 +195,7 @@ REASON_NOT_SETTLED = "not_settled"
 REASON_DISCARDED = "brew_discarded"
 REASON_TRUNCATED = "brew_truncated"
 REASON_CUP_LIFTED = "cup_lifted"
-# The stop switch did not report ``off`` within SWITCH_LATENCY_TIMEOUT (or
+# The machine switch did not report ``off`` within SWITCH_LATENCY_TIMEOUT (or
 # was not ``on`` at the cut, or the call failed): the overshoot cannot be
 # separated from the switch's delay.
 REASON_NO_SWITCH_LATENCY = "switch_latency_unknown"
@@ -212,7 +212,7 @@ EVENT_SWITCH_FAILED = "switch_failed"
 # The cut could not be made within CUT_RETRY_WINDOW (retries given up).
 EVENT_CUT_FAILED = "cut_failed"
 EVENT_LEARNED = "learned"
-# 1.0.0b9 (decision 0057): a brew with a stop switch but no target (once
+# 1.0.0b9 (decision 0057): a brew with a machine switch but no target (once
 # per brew), and a cut skipped because the weight was far above the target
 # without ever being below it (cup not tared; once per brew).
 EVENT_NO_TARGET = "no_target"
@@ -264,7 +264,7 @@ REASON_HANDOVER_EXPIRED = "handover_expired"
 # A brew that saw the prediction below the target and was not cut hands
 # that over to a new brew only if it was parked by a gap in the scale data
 # (BLE drop or silence; it was closed as truncated or is still parked), the
-# stop switch stayed ``on`` throughout (no off report, so no new relay
+# machine switch stayed ``on`` throughout (no off report, so no new relay
 # start, never unavailable/unknown in between), the new brew's first weight
 # continues the old one (not less than TAIL_DROP_GRAMS below it, not more
 # than JUMP_GRAMS + CARRY_FLOW_FACTOR x the last flow (at least
@@ -280,7 +280,7 @@ CARRY_FLOW_MIN = 1.0  # g/s
 # Stop deviations of throttled brews kept for their mean (sensor attribute).
 THROTTLED_DEVIATIONS_MAX = 15
 
-# ``target_source`` with a stop switch but no target (1.0.0b9).
+# ``target_source`` with a machine switch but no target (1.0.0b9).
 TARGET_NONE = "none"
 
 # Settings keys in the store.
@@ -301,7 +301,7 @@ type AutoStopEventListener = Callable[[str, dict[str, Any]], None]
 
 
 class _SwitchProbe:
-    """Measures one cut's stop switch latency: from just before the
+    """Measures one cut's machine switch latency: from just before the
     turn_off call is issued until the switch's state becomes ``off``.
 
     The state listener is set up before the call (a fast report, even one
@@ -489,7 +489,7 @@ class StopStore(Store[dict[str, Any]]):
     1.1 -> 1.2 (0.5.0): ``settings`` added. The migration leaves it out;
     ``AutoStop.async_load`` fills it once from the number entities' restore
     state (it needs the entity registry, not available here).
-    0.5.1: optional ``switch_latency`` (measured stop switch latencies);
+    0.5.1: optional ``switch_latency`` (measured machine switch latencies);
     missing in older data = none measured yet, so no version step.
     0.5.1: optional ``journal`` (``LearningJournal.to_dict``: ``base``
     model and the accepted samples, for deleting a brew from the learning);
@@ -650,7 +650,7 @@ class AutoStop:
         self._listeners: list[CALLBACK_TYPE] = []
         self._event_listeners: list[AutoStopEventListener] = []
         self._unsub_switch: CALLBACK_TYPE | None = None
-        # Stop switch latencies of the last cuts (nominal = their median)
+        # Machine switch latencies of the last cuts (nominal = their median)
         # and the latest cut's measurement (None: unknown, see _SwitchProbe).
         self.latencies = SwitchLatencies()
         self.last_switch_latency: float | None = None
@@ -690,7 +690,7 @@ class AutoStop:
 
     @property
     def switch_entity(self) -> str | None:
-        """The configured stop switch (options flow), None = feature off."""
+        """The configured machine switch (options flow), None = feature off."""
         return self.station.config_entry.options.get(CONF_STOP_SWITCH) or None
 
     @property
@@ -1262,7 +1262,7 @@ class AutoStop:
 
     @callback
     def async_options_updated(self) -> None:
-        """Options changed: follow bean edits, re-check the stop switch.
+        """Options changed: follow bean edits, re-check the machine switch.
 
         The target ratio only follows the active bean when that bean's ratio
         changed; any other options save keeps a ratio set by hand.
@@ -1291,11 +1291,11 @@ class AutoStop:
                     self.ratio = ratio
                 self._bean_ratio_applied = round(ratio, 2)
 
-    # ------------------------------------------------------ stop switch
+    # ------------------------------------------------------ machine switch
 
     @callback
     def async_watch_switch(self) -> None:
-        """Check the stop switch now and follow its state.
+        """Check the machine switch now and follow its state.
 
         Here (setup, reload, options change) only a switch that does not
         exist is reported; an unavailable one is reported by the cut that
@@ -1457,11 +1457,11 @@ class AutoStop:
 
     @property
     def nominal_switch_latency(self) -> float:
-        """Nominal stop switch latency (s) of the configured switch."""
+        """Nominal machine switch latency (s) of the configured switch."""
         return self.latencies.nominal(self.switch_entity)
 
     def switch_latency_for(self, start: float | None) -> float | None:
-        """Measured stop switch latency of the cut in the brew that started
+        """Measured machine switch latency of the cut in the brew that started
         at ``start`` (None: no cut there, not measured (yet), or unknown)."""
         cut = self._cut
         if cut is not None and start is not None and cut.start == start:
@@ -1524,8 +1524,8 @@ class AutoStop:
         """The target a brew with ``dose`` gets (card, stored brew).
 
         ``{"target": g, "target_source": "profile"|"ratio"}``; None while
-        the auto-stop is off (no stop switch) and for a profile stopped by
-        hand (1.0.0b4). With a stop switch but no target to be found (a
+        the auto-stop is off (no machine switch) and for a profile stopped by
+        hand (1.0.0b4). With a machine switch but no target to be found (a
         ratio without a dose, ratio 0 without a gram exit; 1.0.0b9):
         ``{"target": None, "target_source": "none"}``, so the card and the
         stored brew show "no target". ``start``: for the brew that started
@@ -1729,7 +1729,7 @@ class AutoStop:
 
     @callback
     def _report_no_target(self, start: float) -> None:
-        """A brew with a stop switch but no target: event once per brew
+        """A brew with a machine switch but no target: event once per brew
         (the machine runs until stopped by hand)."""
         if self._no_target_start == start:
             return
@@ -1792,7 +1792,7 @@ class AutoStop:
             return False
         _LOGGER.info(
             "%s: auto-stop: a new brew while the last one was below its "
-            "target and not cut, the stop switch still on: same shot",
+            "target and not cut, the machine switch still on: same shot",
             self.station.address,
         )
         return True
@@ -1885,7 +1885,7 @@ class AutoStop:
     async def _async_switch_off(
         self, switch: str | None, cut: Cut, attempt: int = 1
     ) -> None:
-        """Turn the stop switch off for ``cut``. ``attempt`` > 1: a retry
+        """Turn the machine switch off for ``cut``. ``attempt`` > 1: a retry
         of a failed cut (no latency measurement then: the first attempt
         already ended it, and a late cut is never learned)."""
         if switch is None:
@@ -1972,7 +1972,7 @@ class AutoStop:
             call_ok = True
             if not ok and attempt == 1:
                 _LOGGER.warning(
-                    "Auto-stop: stop switch %s is missing or unavailable", switch
+                    "Auto-stop: machine switch %s is missing or unavailable", switch
                 )
         finally:
             if self._first_attempt is not None and self._first_attempt[0] is cut:
@@ -2074,7 +2074,7 @@ class AutoStop:
             self._unsub_retry()
             self._unsub_retry = None
         if retry.switch != self.switch_entity:
-            self._end_retry()  # the stop switch was replaced meanwhile
+            self._end_retry()  # the machine switch was replaced meanwhile
             self.throttle.release_restore("options")
             return
         retry.inflight = True
@@ -2180,12 +2180,12 @@ class AutoStop:
         cut.nominal_latency = self.latencies.nominal(switch)
         if latency is not None:
             _LOGGER.debug(
-                "%s: stop switch %s reported off after %.3f s (nominal %.3f s)",
+                "%s: machine switch %s reported off after %.3f s (nominal %.3f s)",
                 self.station.address, switch, latency, cut.nominal_latency,
             )
         else:
             _LOGGER.debug(
-                "%s: stop switch %s latency unknown (off or unavailable at "
+                "%s: machine switch %s latency unknown (off or unavailable at "
                 "the cut, call failed or no off report within %.0f s)",
                 self.station.address, switch, SWITCH_LATENCY_TIMEOUT,
             )
@@ -2283,7 +2283,7 @@ class AutoStop:
             self.station.config_entry.async_create_background_task(
                 self.hass,
                 self._async_switch_off(switch, cut),
-                "coffee_assistant hand stop switch",
+                "coffee_assistant hand machine switch",
             )
         try:
             self.throttle.on_cut(start)
@@ -2532,7 +2532,7 @@ class AutoStop:
             "bean": cut.bean,
             # The pump throttle slowed this brew down (0.6.0).
             "throttled": cut.throttled,
-            # Measured stop switch latency (None: unknown or, concluded
+            # Measured machine switch latency (None: unknown or, concluded
             # within the measurement, not yet known), the nominal one the
             # sample was corrected to, and the corrected overshoot.
             "switch_latency": cut.switch_latency,

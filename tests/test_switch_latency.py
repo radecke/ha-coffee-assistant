@@ -1,6 +1,6 @@
-"""Stop switch latency (0.5.1): measured per cut, taken out of learning.
+"""Machine switch latency (0.5.1): measured per cut, taken out of learning.
 
-The stop switch is a non-optimistic smart plug like the real one
+The machine switch is a non-optimistic smart plug like the real one
 (``switch.kuche_steckdose``, Zigbee2MQTT, live attributes
 ``{"friendly_name": "Kaffeemaschine"}``, briefly ``unknown`` after an HA
 restart): its state becomes ``off`` only when the plug reports. Measured
@@ -54,7 +54,7 @@ from custom_components.coffee_assistant.stop_model import (  # noqa: E402
 )
 
 LATENCY_SENSOR = "sensor.microbalance_last_switch_latency"
-# Live attributes of the real stop switch (2026-11-23).
+# Live attributes of the real machine switch (2026-11-23).
 LIVE_PLUG_ATTRS = {"friendly_name": "Kaffeemaschine"}
 DOMAIN = "coffee_assistant"
 

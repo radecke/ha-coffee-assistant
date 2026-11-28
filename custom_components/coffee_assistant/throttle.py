@@ -1,6 +1,6 @@
 """Pump throttle, Home Assistant side (0.6.0; maths in ``throttle_model``).
 
-Shot time: the pump relay is the auto-stop's stop switch. Its ``off -> on``
+Shot time: the pump relay is the auto-stop's machine switch. Its ``off -> on``
 state change marks shot time 0. The time is taken with ``time.monotonic()``
 when the state-changed event is received: the listener runs as a callback
 in the same event loop turn in which the state was written, so receiving
@@ -16,7 +16,7 @@ RELAY_BEFORE before and RELAY_AFTER after the brew start; then for every
 brew, in every mode (also ``off``), the brew stores ``relay_offset``
 (relay on -> profile t = 0), ``first_drop_shot`` (relay on -> first drop),
 ``shot_time`` (relay on -> end of the brew time) and
-``since_last_relay_off`` (seconds since the stop switch last went
+``since_last_relay_off`` (seconds since the machine switch last went
 ``off`` before this relay start; remembered across restarts in the store,
 None until one was seen). It only sees the relay: flushes started with the
 machine's own button and steam are invisible to it.
@@ -288,7 +288,7 @@ class _Brew:
         self.profile_label: str | None = None
         # Pump profile selected when the brew started (0.7.0b6): stored and
         # sent live with the brew, also without a relay start or with the
-        # throttle off, so the card names it - with a stop switch or a pump
+        # throttle off, so the card names it - with a machine switch or a pump
         # power entity configured only (None otherwise).
         self.start_profile: str | None = None
         self.throttle_allowed = True
@@ -377,7 +377,7 @@ class ThrottleControl:
         self._unsub_station: CALLBACK_TYPE | None = None
         self._unsub_pumps: CALLBACK_TYPE | None = None
         self._tracked_pumps: frozenset[str] = frozenset()
-        # (stop switch, pump entity) last set up by ``async_watch``: only a
+        # (machine switch, pump entity) last set up by ``async_watch``: only a
         # change of one of them ends a running profile shot (an options save
         # for beans, ratios or profiles does not; audit B4).
         self._watched: tuple[str | None, str | None] | None = None
@@ -568,10 +568,10 @@ class ThrottleControl:
 
     @callback
     def async_watch(self, switch: str | None) -> None:
-        """Follow the stop switch (the pump relay).
+        """Follow the machine switch (the pump relay).
 
         Called at setup and on every options save: a running profile shot
-        ends (pump back to full power) only when the stop switch or the
+        ends (pump back to full power) only when the machine switch or the
         pump entity changed, not for bean, ratio or profile edits."""
         previous = self._watched
         self.async_stop_watching()
@@ -726,7 +726,7 @@ class ThrottleControl:
             brew.mode = self.mode
             brew.target_time = self.effective_target_time()
             brew.pump = self.pump_entity
-            # Only where pump profiles matter at all: a stop switch or a
+            # Only where pump profiles matter at all: a machine switch or a
             # pump power entity (a scale-only setup shows no profile).
             if self.autostop.switch_entity or self.pump_entity:
                 brew.start_profile = self.profiles.active.label

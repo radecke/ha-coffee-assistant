@@ -349,7 +349,7 @@ async def test_target_order_weighed_set_none(
     autostop = station.autostop
     events: list[tuple[str, dict]] = []
     autostop.async_add_event_listener(lambda k, d: events.append((k, d)))
-    # Nothing set: no target (a stop switch is configured).
+    # Nothing set: no target (a machine switch is configured).
     assert autostop.target_for_dose(None) == {"target": None, "target_source": "none"}
     await _number(hass, _dose(hass), 18)
     # Not prepared: the set dose does not count.

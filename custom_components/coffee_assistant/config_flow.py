@@ -2,7 +2,7 @@
 
 A station is configured in steps: ``user`` (name + scale mode), then
 ``provider`` (a scale integration that registered a provider) or ``basic``
-(plain entities), then ``extras`` (stop switch, pump power). The options flow
+(plain entities), then ``extras`` (machine switch, pump power). The options flow
 carries the options of DiFluid Microbalance 1.0.0b9 over 1:1 (same keys,
 defaults, validation) and can change the scale source.
 
@@ -574,7 +574,7 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_extras(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Optional stop switch and pump power, then create the station."""
+        """Optional machine switch and pump power, then create the station."""
         if user_input is not None:
             return await self._finish(user_input)
         return self.async_show_form(
@@ -599,7 +599,7 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class CoffeeAssistantOptionsFlow(OptionsFlow):
-    """Menu: scale source, brew detection and stop switch, grind, beans."""
+    """Menu: scale source, brew detection and machine switch, grind, beans."""
 
     def __init__(self) -> None:
         """Initialize."""
@@ -768,7 +768,7 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
     async def async_step_detection(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Brew detection thresholds and the stop switch."""
+        """Brew detection thresholds and the machine switch."""
         errors: dict[str, str] = {}
         if user_input is not None:
             if user_input[CONF_DOSE_MIN] >= user_input[CONF_DOSE_MAX]:

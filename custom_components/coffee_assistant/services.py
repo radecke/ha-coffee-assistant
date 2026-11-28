@@ -102,7 +102,7 @@ LEARN_STOP_SCHEMA = vol.Schema(
         vol.Required(ATTR_BREW_ID): cv.string,
         vol.Required(ATTR_CUT_OFFSET): vol.All(vol.Coerce(float), vol.Range(min=0)),
         vol.Optional(ATTR_TARGET): vol.All(vol.Coerce(float), vol.Range(min=0)),
-        # Stop switch latency of that cut (s), e.g. from the recorder for a
+        # Machine switch latency of that cut (s), e.g. from the recorder for a
         # brew stored before it was measured; given wins over the stored.
         vol.Optional(ATTR_SWITCH_LATENCY): vol.All(
             vol.Coerce(float), vol.Range(min=0, max=SWITCH_LATENCY_TIMEOUT)

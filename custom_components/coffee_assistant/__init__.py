@@ -109,7 +109,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> bo
     entry.async_on_unload(source.async_stop)
     source.async_start()
 
-    # Stop switch check (repair issue: only a switch that does not exist)
+    # Machine switch check (repair issue: only a switch that does not exist)
     # once all integrations are up.
     @callback
     def _check_switch(_hass: HomeAssistant) -> None:
@@ -160,7 +160,7 @@ async def _async_import(
 async def _async_options_updated(hass: HomeAssistant, entry: CoffeeConfigEntry) -> None:
     """A changed scale source reloads the station (the listener is attached
     to another scale); everything else applies live: brew thresholds, bean
-    profiles, stop switch (re-checked)."""
+    profiles, machine switch (re-checked)."""
     station = entry.runtime_data
     if station.options_need_reload(entry.options):
         await hass.config_entries.async_reload(entry.entry_id)

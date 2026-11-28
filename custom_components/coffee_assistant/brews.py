@@ -68,7 +68,7 @@ class BrewStore(Store[dict[str, Any]]):
     1.1 -> 1.2 (0.5.0): brews get ``bean`` (None for older brews). Metrics
     are computed on load from the profile (see ``BrewHistory.async_load``),
     so they need no migration step.
-    0.5.1: brews get ``switch_latency`` (measured stop switch latency of an
+    0.5.1: brews get ``switch_latency`` (measured machine switch latency of an
     auto-stop cut, s; null without a cut or without a value) and, for a cut
     whose measurement ended without a value, ``switch_latency_unknown:
     true``. Brews from before 0.5.1 lack both keys (= never measured) and
@@ -306,7 +306,7 @@ class BrewHistory:
         ``target_source``, None while the auto-stop is off); ``cut_at`` the
         seconds to the auto-stop cut: the brew time ends there (pump off),
         not at the timer stop after the drips. ``switch_latency`` the
-        measured stop switch latency of that cut (None: no cut, unknown, or
+        measured machine switch latency of that cut (None: no cut, unknown, or
         not measured yet: ``async_set_switch_latency`` adds it later);
         ``switch_latency_unknown`` True when that cut's measurement ended
         without a value (stored as ``switch_latency_unknown: true``).
@@ -365,7 +365,7 @@ class BrewHistory:
 
     @callback
     def async_set_switch_latency(self, start: float, latency: float | None) -> None:
-        """Add the stop switch latency to the stored brew that started at
+        """Add the machine switch latency to the stored brew that started at
         ``start`` (tracker clock, epoch s) once its measurement ended after
         the brew was stored (None: ended without a value, marked
         ``switch_latency_unknown``). Unchanged if no such brew or known."""

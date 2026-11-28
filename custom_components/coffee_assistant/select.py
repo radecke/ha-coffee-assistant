@@ -104,7 +104,7 @@ class StationPumpProfileSelect(StationThrottleEntity, SelectEntity):
     start."""
 
     async def async_added_to_hass(self) -> None:
-        """Also follow the auto-stop (``auto_stop_target``: stop switch,
+        """Also follow the auto-stop (``auto_stop_target``: machine switch,
         target ratio or yield)."""
         await super().async_added_to_hass()
         self.async_on_remove(

@@ -266,7 +266,7 @@ def run_profile(
     without one, its commands applied after the pump's dead time and lag
     like the throttle's. ``scale=False``: no scale data (time exits only;
     the auto-stop cannot cut, the shot runs ``max_time``).
-    ``stop_exits_end_shot`` (1.0.0b3): a stop switch is configured, the
+    ``stop_exits_end_shot`` (1.0.0b3): a machine switch is configured, the
     last phase's stop exits do not end it (the integration passes it).
     ``shot.target`` None or <= 0 (1.0.0b4: a profile stopped by hand, or
     the auto-stop off): no cut, the shot runs ``max_time``."""

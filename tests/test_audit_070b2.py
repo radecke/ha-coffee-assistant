@@ -112,7 +112,7 @@ async def test_b1_new_brew_while_the_shot_runs_on_is_cut(
 ) -> None:
     """The scale comes back after the park grace with its timer reset (a
     new tracker brew): the last brew was below its cut point, never cut,
-    and the stop switch is still on -> the new brew is cut at once. With
+    and the machine switch is still on -> the new brew is cut at once. With
     the switch off meanwhile (machine stopped by hand) nothing carries."""
     calls = await _setup_autostop(hass, entry, PLUG, 36.0)
     station = entry.runtime_data
@@ -226,7 +226,7 @@ async def test_b1_untared_mug_after_a_gap_brew_is_not_cut(
 async def test_b1_no_carry_after_the_switch_was_unavailable(
     hass: HomeAssistant, entry, clock
 ) -> None:
-    """Fix round 2: the stop switch passed through unavailable -> on
+    """Fix round 2: the machine switch passed through unavailable -> on
     during the gap (not known to be the same relay start): no carry-over."""
     calls = await _setup_autostop(hass, entry, PLUG, 36.0, report="never")
     station = entry.runtime_data
@@ -326,7 +326,7 @@ async def test_b2_failed_cut_is_retried_and_pump_held(
 async def test_b2_unavailable_switch_retried_when_back(
     hass: HomeAssistant, entry, clock
 ) -> None:
-    """The stop switch is unavailable at the cut: retried as soon as it
+    """The machine switch is unavailable at the cut: retried as soon as it
     shows ``on`` again (without waiting for the interval); bounded."""
     # An unavailable plug never reports off for the skipped call.
     calls = await _setup_autostop(hass, entry, PLUG, 36.0, report="never")

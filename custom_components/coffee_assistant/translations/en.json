@@ -41,11 +41,11 @@
         "title": "Machine control",
         "description": "Both are optional and can be changed later in the options.",
         "data": {
-          "stop_switch": "Stop switch",
+          "stop_switch": "Machine switch",
           "pump_power": "Pump power"
         },
         "data_description": {
-          "stop_switch": "A switch that ends the shot when turned off, usually the smart plug of the espresso machine. Leave empty to disable the auto-stop.",
+          "stop_switch": "A switch that powers the espresso machine or its pump, usually the machine's smart plug. The auto-stop turns it off at the target (the machine or pump stops; the brew itself ends once the drips are captured), and the 'Brew' switch turns it on to start a brew. Leave empty to disable the auto-stop.",
           "pump_power": "Optional, experimental. A number entity that sets the pump power (0-100 % of its range). Leave empty if your machine has no such control."
         }
       },
@@ -215,10 +215,10 @@
     "step": {
       "init": {
         "title": "Options",
-        "description": "Brew detection and the auto-stop switch, the grind setting range, or the bean profiles. A bean profile stores a target ratio per bean: choose the bean with the entity 'Bean' and the target ratio follows; changing 'Target ratio' while a bean is active updates its profile.",
+        "description": "Brew detection and the machine switch, the grind setting range, or the bean profiles. A bean profile stores a target ratio per bean: choose the bean with the entity 'Bean' and the target ratio follows; changing 'Target ratio' while a bean is active updates its profile.",
         "menu_options": {
           "scale": "Scale source",
-          "detection": "Brew detection and stop switch",
+          "detection": "Brew detection and machine switch",
           "grind": "Grind setting range",
           "add_bean": "Add bean profile",
           "edit_bean": "Edit bean profile",
@@ -227,7 +227,7 @@
       },
       "detection": {
         "title": "Brew detection",
-        "description": "A brew is the time the scale's timer runs, plus a short capture tail for the drips. The dose is detected automatically from weighing the beans before the brew. All values below have sensible defaults; change them only if brews are missed, split, or saved with a wrong dose. Optional: a stop switch for the adaptive auto-stop. Bean profiles are in their own menu entries.",
+        "description": "A brew is the time the scale's timer runs, plus a short capture tail for the drips. The dose is detected automatically from weighing the beans before the brew. All values below have sensible defaults; change them only if brews are missed, split, or saved with a wrong dose. Optional: a machine switch for the adaptive auto-stop. Bean profiles are in their own menu entries.",
         "data": {
           "tail_seconds": "Extra weighing after the weight is calm",
           "min_duration": "Minimum brew duration",
@@ -237,7 +237,7 @@
           "stability_tolerance": "Dose stability tolerance (±)",
           "stability_seconds": "Dose stable for at least",
           "dose_lookback_minutes": "Dose lookback before brew start",
-          "stop_switch": "Stop switch",
+          "stop_switch": "Machine switch",
           "pump_power": "Pump power"
         },
         "data_description": {
@@ -249,8 +249,8 @@
           "stability_tolerance": "How much the weight may wobble and still count as stable when detecting the dose.",
           "stability_seconds": "How long the weight has to stay stable to count as the dose.",
           "dose_lookback_minutes": "Only weight plateaus this recent before the brew can become its dose; older ones are ignored.",
-          "stop_switch": "Optional. A switch that ends the shot when turned off, usually the smart plug of the espresso machine. During a brew the integration turns it off early enough that the cup ends on the target once the drips have settled, and learns the machine's delay and drip from every shot. The target is the entity 'Target ratio' × the dose, or a 'weight ≥' / 'ratio ≥' exit in the last phase of the pump profile. A brew without a target is not stopped and reported by the 'Auto-stop' event ('No target'). Leave empty to disable the auto-stop.",
-          "pump_power": "Optional, experimental. A number entity that sets the pump power (e.g. a phase or pulse-skip dimmer in the pump circuit). Its range (min to max) is used as 0-100 %. With it and the stop switch, the pump throttle can slow down a shot that would end too early (entity 'Pump throttle': off, observe, throttle). The pump must fall back to full power on its own when Home Assistant is unreachable. Leave empty if your machine has no such control: the throttle then only observes."
+          "stop_switch": "Optional. The switch that powers the espresso machine or its pump, usually the machine's smart plug (it switches the machine off; the brew ends only after the drip tail is captured). The 'Brew' switch also turns it on to start a brew. During a brew the integration turns it off early enough that the cup ends on the target once the drips have settled, and learns the machine's delay and drip from every shot. The target is the entity 'Target ratio' × the dose, or a 'weight ≥' / 'ratio ≥' exit in the last phase of the pump profile. A brew without a target is not stopped and reported by the 'Auto-stop' event ('No target'). Leave empty to disable the auto-stop.",
+          "pump_power": "Optional, experimental. A number entity that sets the pump power (e.g. a phase or pulse-skip dimmer in the pump circuit). Its range (min to max) is used as 0-100 %. With it and the machine switch, the pump throttle can slow down a shot that would end too early (entity 'Pump throttle': off, observe, throttle). The pump must fall back to full power on its own when Home Assistant is unreachable. Leave empty if your machine has no such control: the throttle then only observes."
         }
       },
       "grind": {
@@ -471,7 +471,7 @@
               "brew_discarded": "Brew discarded",
               "brew_truncated": "Brew truncated",
               "cup_lifted": "Cup lifted before the drips settled",
-              "switch_latency_unknown": "Stop switch latency unknown",
+              "switch_latency_unknown": "Machine switch latency unknown",
               "delayed_data": "Delayed scale data"
             }
           },
@@ -525,7 +525,7 @@
             "name": "Pump power entity set"
           },
           "stop_switch_configured": {
-            "name": "Stop switch set"
+            "name": "Machine switch set"
           },
           "target_shot_time": {
             "name": "Target shot time"
@@ -534,7 +534,7 @@
             "name": "Last brew not throttled because",
             "state": {
               "no_target": "No auto-stop target",
-              "no_relay_start": "Not started with the stop switch",
+              "no_relay_start": "Not started with the machine switch",
               "no_first_drop": "Cup not tared",
               "pump_unavailable": "Pump power entity unavailable",
               "no_pump": "No pump power entity configured",
@@ -640,7 +640,7 @@
               "brew_discarded": "Brew discarded",
               "brew_truncated": "Brew truncated",
               "cup_lifted": "Cup lifted before the drips settled",
-              "switch_latency_unknown": "Stop switch latency unknown",
+              "switch_latency_unknown": "Machine switch latency unknown",
               "delayed_data": "Delayed scale data",
               "cut_failed": "Cut failed (gave up)",
               "no_target": "No target",
@@ -941,12 +941,12 @@
   },
   "issues": {
     "stop_switch_unavailable": {
-      "title": "Stop switch of {name} could not be used",
-      "description": "The auto-stop of {name} uses the switch `{entity_id}`, but it does not exist, or it was missing or unavailable when the auto-stop tried to switch the machine off, so brews are not stopped at the target. A switch that only becomes unavailable while the machine is off (e.g. a relay powered from the same socket) is not reported. Make the switch available again or choose another one (or none) under Settings > Devices & services > Coffee Assistant > Configure > Brew detection and stop switch. This message disappears by itself once the switch is back."
+      "title": "Machine switch of {name} could not be used",
+      "description": "The auto-stop of {name} uses the switch `{entity_id}`, but it does not exist, or it was missing or unavailable when the auto-stop tried to switch the machine off, so brews are not stopped at the target. A switch that only becomes unavailable while the machine is off (e.g. a relay powered from the same socket) is not reported. Make the switch available again or choose another one (or none) under Settings > Devices & services > Coffee Assistant > Configure > Brew detection and machine switch. This message disappears by itself once the switch is back."
     },
     "stop_switch_latency_unknown": {
-      "title": "Stop switch of {name} does not report off in time",
-      "description": "The auto-stop of {name} turns off `{entity_id}`, but at the last {count} auto-stops in a row the switch did not report `off` within 5 seconds (or the call failed). Without that report the switch's delay cannot be separated from the drip, so these shots were not learned and the auto-stop no longer adapts. Check the switch's connection (e.g. Zigbee signal, MQTT reporting) or choose another switch under Settings > Devices & services > Coffee Assistant > Configure > Brew detection and stop switch. This message disappears by itself at the next auto-stop with a measured latency."
+      "title": "Machine switch of {name} does not report off in time",
+      "description": "The auto-stop of {name} turns off `{entity_id}`, but at the last {count} auto-stops in a row the switch did not report `off` within 5 seconds (or the call failed). Without that report the switch's delay cannot be separated from the drip, so these shots were not learned and the auto-stop no longer adapts. Check the switch's connection (e.g. Zigbee signal, MQTT reporting) or choose another switch under Settings > Devices & services > Coffee Assistant > Configure > Brew detection and machine switch. This message disappears by itself at the next auto-stop with a measured latency."
     },
     "profile_bloom_scale_auto_stop": {
       "title": "Pump profile {profile} of {name}: turn off the scale's auto stop timing",
@@ -1014,7 +1014,7 @@
         },
         "cut_offset": {
           "name": "Cut time",
-          "description": "Seconds from the brew start at which the stop switch was turned off."
+          "description": "Seconds from the brew start at which the machine switch was turned off."
         },
         "target": {
           "name": "Target",
@@ -1022,7 +1022,7 @@
         },
         "switch_latency": {
           "name": "Switch latency",
-          "description": "Optional: seconds from the turn_off call to the stop switch reporting off for that cut (e.g. from the recorder). Overrides the latency stored with the brew. With a latency the sample is corrected to the nominal switch latency like a live cut. A brew whose measurement ended without a value is not learned unless this is given; brews from before 0.5.1 (never measured) are learned uncorrected."
+          "description": "Optional: seconds from the turn_off call to the machine switch reporting off for that cut (e.g. from the recorder). Overrides the latency stored with the brew. With a latency the sample is corrected to the nominal switch latency like a live cut. A brew whose measurement ended without a value is not learned unless this is given; brews from before 0.5.1 (never measured) are learned uncorrected."
         }
       }
     },

@@ -635,7 +635,7 @@ async def test_options_flow(hass: HomeAssistant, entry, clock) -> None:
 
 # ------------------------------------------------------------ auto-stop
 
-# The stop switch: a smart plug (attributes like a live one, neutral name).
+# The machine switch: a smart plug (attributes like a live one, neutral name).
 PLUG = "switch.coffee_machine"
 PLUG_ATTRS = {"friendly_name": "Coffee machine"}
 # 1.0.0b9: the target yield number is gone; targets in these tests are

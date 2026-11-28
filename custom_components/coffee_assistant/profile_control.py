@@ -8,7 +8,7 @@ prepared and run at full power (reason ``not_prepared``). The switch is
 read only at the relay start: turning it off mid-shot (it turns itself off
 at the brew's end) never ends the run. It runs from the relay start to the
 shot's end: relay off (or unavailable/unknown), auto-stop cut, unload, a
-change of the stop switch or pump entity in the options, or a change of
+change of the machine switch or pump entity in the options, or a change of
 the throttle mode mid-shot (bean, ratio or profile edits do not end it). It
 does not need the scale: durations and transitions run on a clock tick
 (BREW_TICK_INTERVAL, 0.25 s: the resolution of a ramp, not a delay) and on
@@ -225,7 +225,7 @@ class ProfileControl:
             grid=run.grid,
             model=self.throttle.model,
             dose=self._dose(),
-            # 1.0.0b3: with a stop switch the last phase's weight/ratio
+            # 1.0.0b3: with a machine switch the last phase's weight/ratio
             # exits are the auto-stop's target, not a phase end.
             stop_exits_end_shot=getattr(
                 getattr(self.throttle, "autostop", None), "switch_entity", None
@@ -528,7 +528,7 @@ class ProfileControl:
             # usable pump entity); the profile preview greys the Standard
             # power out otherwise.
             "pump_controllable": self.throttle.pump_controllable,
-            # 0.7.0b4: the auto-stop ends the shot at a target (stop switch
+            # 0.7.0b4: the auto-stop ends the shot at a target (machine switch
             # and a target ratio or yield, or the profile's stop exits):
             # the preview's end chip.
             "auto_stop_target": self.throttle.autostop.enabled,

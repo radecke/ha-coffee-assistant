@@ -201,7 +201,7 @@ async def test_pump_controllable_follows_mode_options_and_pump_state(
 async def test_auto_stop_target_attribute(
     hass: HomeAssistant, entry, tclock
 ) -> None:
-    """``auto_stop_target``: a stop switch and a target ratio (1.0.0b9: no
+    """``auto_stop_target``: a machine switch and a target ratio (1.0.0b9: no
     target yield any more)."""
     await _setup_profiles(hass, entry, mode="observe")
     autostop = entry.runtime_data.autostop

@@ -3,7 +3,7 @@
 
 Driven like ``test_audit_070b2`` (frames at 10 Hz on a controlled clock,
 fake plug and pump). Start sequences (``unknown`` -> value) and more than
-one configuration (no stop switch, no pump, a second scale) are covered
+one configuration (no machine switch, no pump, a second scale) are covered
 where the change depends on them.
 
 A1  a failed ``turn_off`` of any kind (TimeoutError, a client error) or a
@@ -17,8 +17,8 @@ A4  a reload during the cut retries hands them over: the pump is not set
     at once when the window has passed).
 B1  the target yield is gone: store 1.5 -> 1.6 (also from 0.7.0's 1.4),
     idempotent; its entity leaves the registry (every setup).
-B2  ``no_target`` once per brew with a stop switch but no target (not for
-    a profile stopped by hand, not without a stop switch); ``cut_skipped``
+B2  ``no_target`` once per brew with a machine switch but no target (not for
+    a profile stopped by hand, not without a machine switch); ``cut_skipped``
     once when the weight is far above the target without having been
     below it.
 B3  the ratio with a recipe chosen: live, recipe modified, the bean memory
@@ -410,7 +410,7 @@ async def test_a4_a_second_scale_is_not_affected(
     hass: HomeAssistant, hass_storage: dict[str, Any], entry, tclock
 ) -> None:
     """Two scales: the handover belongs to the entry that cut; the other
-    (scale only, no stop switch) never retries anything."""
+    (scale only, no machine switch) never retries anything."""
     other = MockConfigEntry(
         domain=DOMAIN, data={"address": "11:22:33:44:55:66"},
         title="Microbalance 2", unique_id="11:22:33:44:55:66",
@@ -505,7 +505,7 @@ async def test_b2_no_target_once_not_for_manual_or_without_switch(
     hass: HomeAssistant, entry, clock
 ) -> None:
     """Ratio 0 and a built-in profile: the auto-stop has no target
-    (``enabled`` False) but a stop switch is set: ``no_target`` once per
+    (``enabled`` False) but a machine switch is set: ``no_target`` once per
     brew, the next brew again once."""
     calls = await _setup_autostop(hass, entry, PLUG, 36.0)
     station = entry.runtime_data
@@ -533,7 +533,7 @@ async def test_b2_no_target_once_not_for_manual_or_without_switch(
 async def test_b2_scale_only_has_no_event(
     hass: HomeAssistant, entry, clock
 ) -> None:
-    """Without a stop switch the auto-stop is off: no event at all."""
+    """Without a machine switch the auto-stop is off: no event at all."""
     await _setup_autostop(hass, entry, None, 36.0)
     station = entry.runtime_data
     events = _autostop_events(station)

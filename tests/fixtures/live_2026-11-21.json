@@ -1,5 +1,5 @@
 {
- "_source": "Read-only copies from the live Home Assistant host, 2026-11-21 (difluid_scale 0.4.0): brews (with profiles), stop learning store, restored target numbers. Brew ids replaced by placeholders; entry id, BLE address, names and the stop switch left out.",
+ "_source": "Read-only copies from the live Home Assistant host, 2026-11-21 (difluid_scale 0.4.0): brews (with profiles), stop learning store, restored target numbers. Brew ids replaced by placeholders; entry id, BLE address, names and the machine switch left out.",
  "brews_store": {
   "version": 1,
   "minor_version": 1,

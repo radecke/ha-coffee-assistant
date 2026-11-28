@@ -5,7 +5,7 @@ shot time is slowed down during the brew by lowering the pump power (a
 ``number`` entity 0-100 %, e.g. an ESPHome PSM dimmer), so that it ends at
 the target shot time.
 
-Shot time is the time since the pump relay (the auto-stop's stop switch)
+Shot time is the time since the pump relay (the auto-stop's machine switch)
 was switched on; the HA side measures it and passes it in with every frame
 (``shot_time``). Frame times ``t`` are seconds since the brew start (the
 scale timer start, profile t = 0) on the caller's clock.

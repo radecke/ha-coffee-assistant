@@ -1,13 +1,13 @@
 """Adaptive stop-at-target model (pure maths, no HA imports).
 
-The weight still rises after the stop switch is turned off: the signal
+The weight still rises after the machine switch is turned off: the signal
 needs time to travel (scale -> BLE -> HA -> switch -> pump stop) and the
 puck drips afterwards. The overshoot is modelled as
 
     overshoot = c + tau * flow_at_cut
 
 - ``tau`` (s): effective latency, including any constant lag of the flow
-  estimate and the *nominal* stop switch latency (the measured deviation of
+  estimate and the *nominal* machine switch latency (the measured deviation of
   each cut's switch latency from it is taken out of the learning sample,
   see ``adjusted_overshoot``);
 - ``c`` (g): drip after the pump stopped.
@@ -107,7 +107,7 @@ SETTLE_TIMEOUT = 30.0  # s
 # is stopped at the latest this long after the cut.
 TIMER_STOP_MAX = 20.0  # s after the cut
 
-# Stop switch latency: turn_off call -> the switch reports ``off``. Measured
+# Machine switch latency: turn_off call -> the switch reports ``off``. Measured
 # for a Zigbee2MQTT plug (2026-11-23, 109 switch-offs): median 68 ms, p95
 # 306 ms, rare outliers of 0.3-3.1 s that cannot be predicted. ``tau``
 # keeps meaning the total effective latency including a *nominal* switch
@@ -597,7 +597,7 @@ def _median(values: list[float]) -> float:
 
 
 class SwitchLatencies:
-    """Measured stop switch latencies (s) of the last cuts, newest last.
+    """Measured machine switch latencies (s) of the last cuts, newest last.
 
     Bound to the switch entity they were measured on: another switch
     starts empty (its latency is a property of that device).

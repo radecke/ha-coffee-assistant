@@ -41,11 +41,11 @@
         "title": "Maschinensteuerung",
         "description": "Beides ist optional und lässt sich später in den Optionen ändern.",
         "data": {
-          "stop_switch": "Stopp-Schalter",
+          "stop_switch": "Maschinen-Schalter",
           "pump_power": "Pumpenleistung"
         },
         "data_description": {
-          "stop_switch": "Ein Schalter, der den Bezug beim Ausschalten beendet, meist die Steckdose der Espressomaschine. Leer lassen, um den Auto-Stopp abzuschalten.",
+          "stop_switch": "Ein Schalter, der die Espressomaschine oder ihre Pumpe mit Strom versorgt, meist die Steckdose der Maschine. Der Auto-Stopp schaltet ihn am Ziel aus (Maschine bzw. Pumpe stoppt; der Bezug selbst endet, sobald das Nachtropfen erfasst ist), und der Schalter „Bezug“ schaltet ihn ein, um einen Bezug zu starten. Leer lassen, um den Auto-Stopp abzuschalten.",
           "pump_power": "Optional, experimentell. Eine Number-Entität, die die Pumpenleistung setzt (0–100 % ihres Bereichs). Leer lassen, wenn die Maschine so etwas nicht hat."
         }
       },
@@ -215,10 +215,10 @@
     "step": {
       "init": {
         "title": "Optionen",
-        "description": "Bezugserkennung und Stopp-Schalter des Auto-Stopps, der Bereich des Mahlgrads, oder die Bohnenprofile. Ein Bohnenprofil merkt sich das Zielverhältnis je Bohne: Wähle die Bohne über die Entität „Bohne“, und das Zielverhältnis folgt; änderst du „Zielverhältnis“, während eine Bohne aktiv ist, wird ihr Profil angepasst.",
+        "description": "Bezugserkennung und Maschinen-Schalter des Auto-Stopps, der Bereich des Mahlgrads, oder die Bohnenprofile. Ein Bohnenprofil merkt sich das Zielverhältnis je Bohne: Wähle die Bohne über die Entität „Bohne“, und das Zielverhältnis folgt; änderst du „Zielverhältnis“, während eine Bohne aktiv ist, wird ihr Profil angepasst.",
         "menu_options": {
           "scale": "Waagenquelle",
-          "detection": "Bezugserkennung und Stopp-Schalter",
+          "detection": "Bezugserkennung und Maschinen-Schalter",
           "grind": "Bereich des Mahlgrads",
           "add_bean": "Bohnenprofil anlegen",
           "edit_bean": "Bohnenprofil bearbeiten",
@@ -227,7 +227,7 @@
       },
       "detection": {
         "title": "Bezugserkennung",
-        "description": "Ein Bezug ist die Zeit, in der der Timer der Waage läuft, plus ein kurzer Nachlauf für die Tropfen. Die Dosis erkennt die Integration automatisch, wenn die Bohnen vor dem Bezug gewogen werden. Alle Werte haben sinnvolle Voreinstellungen; ändere sie nur, wenn Bezüge fehlen, geteilt oder mit falscher Dosis gespeichert werden. Optional: ein Stopp-Schalter für den lernenden Auto-Stopp. Bohnenprofile haben eigene Menüpunkte.",
+        "description": "Ein Bezug ist die Zeit, in der der Timer der Waage läuft, plus ein kurzer Nachlauf für die Tropfen. Die Dosis erkennt die Integration automatisch, wenn die Bohnen vor dem Bezug gewogen werden. Alle Werte haben sinnvolle Voreinstellungen; ändere sie nur, wenn Bezüge fehlen, geteilt oder mit falscher Dosis gespeichert werden. Optional: ein Maschinen-Schalter für den lernenden Auto-Stopp. Bohnenprofile haben eigene Menüpunkte.",
         "data": {
           "tail_seconds": "Nachwiegen, wenn das Gewicht ruhig ist",
           "min_duration": "Mindestdauer eines Bezugs",
@@ -237,7 +237,7 @@
           "stability_tolerance": "Toleranz für stabile Dosis (±)",
           "stability_seconds": "Dosis mindestens stabil für",
           "dose_lookback_minutes": "Dosis höchstens so lange vor dem Bezug",
-          "stop_switch": "Stopp-Schalter",
+          "stop_switch": "Maschinen-Schalter",
           "pump_power": "Pumpenleistung"
         },
         "data_description": {
@@ -249,8 +249,8 @@
           "stability_tolerance": "Wie stark das Gewicht schwanken darf und trotzdem als stabil für die Dosis gilt.",
           "stability_seconds": "Wie lange das Gewicht stabil bleiben muss, damit es als Dosis gilt.",
           "dose_lookback_minutes": "Nur Gewichtsplateaus, die höchstens so lange vor dem Bezug lagen, können seine Dosis werden; ältere werden ignoriert.",
-          "stop_switch": "Optional. Ein Schalter, der den Bezug beim Ausschalten beendet, meist die Steckdose der Espressomaschine. Während eines Bezugs schaltet die Integration ihn so früh aus, dass die Tasse nach dem Nachtropfen beim Ziel landet, und lernt Verzögerung und Nachtropfen der Maschine aus jedem Bezug. Das Ziel ist die Entität „Zielverhältnis“ × Dosis oder ein Ausstieg „Gewicht ≥“ / „Verhältnis ≥“ in der letzten Phase des Brühprofils. Ein Bezug ohne Ziel wird nicht abgeschaltet und über das Ereignis „Auto-Stopp“ gemeldet („Kein Ziel“). Leer lassen, um den Auto-Stopp abzuschalten.",
-          "pump_power": "Optional, experimentell. Eine Number-Entität, die die Pumpenleistung setzt (z. B. ein Phasen- oder Pulspaket-Dimmer im Pumpenzweig). Ihr Bereich (min bis max) gilt als 0–100 %. Mit ihr und dem Stopp-Schalter kann die Pumpendrosselung einen Bezug bremsen, der zu früh fertig würde (Entität „Pumpendrosselung“: Aus, Beobachten, Drosseln). Die Pumpe muss ohne Home Assistant selbst auf volle Leistung zurückfallen. Leer lassen, wenn die Maschine so etwas nicht hat: die Drosselung beobachtet dann nur."
+          "stop_switch": "Optional. Der Schalter, der die Espressomaschine oder ihre Pumpe mit Strom versorgt, meist die Steckdose der Maschine (er schaltet die Maschine aus; der Bezug endet erst, wenn das Nachtropfen erfasst ist). Der Schalter „Bezug“ schaltet ihn außerdem ein, um einen Bezug zu starten. Während eines Bezugs schaltet die Integration ihn so früh aus, dass die Tasse nach dem Nachtropfen beim Ziel landet, und lernt Verzögerung und Nachtropfen der Maschine aus jedem Bezug. Das Ziel ist die Entität „Zielverhältnis“ × Dosis oder ein Ausstieg „Gewicht ≥“ / „Verhältnis ≥“ in der letzten Phase des Brühprofils. Ein Bezug ohne Ziel wird nicht abgeschaltet und über das Ereignis „Auto-Stopp“ gemeldet („Kein Ziel“). Leer lassen, um den Auto-Stopp abzuschalten.",
+          "pump_power": "Optional, experimentell. Eine Number-Entität, die die Pumpenleistung setzt (z. B. ein Phasen- oder Pulspaket-Dimmer im Pumpenzweig). Ihr Bereich (min bis max) gilt als 0–100 %. Mit ihr und dem Maschinen-Schalter kann die Pumpendrosselung einen Bezug bremsen, der zu früh fertig würde (Entität „Pumpendrosselung“: Aus, Beobachten, Drosseln). Die Pumpe muss ohne Home Assistant selbst auf volle Leistung zurückfallen. Leer lassen, wenn die Maschine so etwas nicht hat: die Drosselung beobachtet dann nur."
         }
       },
       "grind": {
@@ -471,7 +471,7 @@
               "brew_discarded": "Bezug verworfen",
               "brew_truncated": "Bezug abgebrochen",
               "cup_lifted": "Tasse vor dem Nachtropfen abgenommen",
-              "switch_latency_unknown": "Schaltlatenz des Stopp-Schalters unbekannt",
+              "switch_latency_unknown": "Schaltlatenz des Maschinen-Schalters unbekannt",
               "delayed_data": "Verspätete Waagendaten"
             }
           },
@@ -525,7 +525,7 @@
             "name": "Pumpenleistung eingerichtet"
           },
           "stop_switch_configured": {
-            "name": "Stopp-Schalter eingerichtet"
+            "name": "Maschinen-Schalter eingerichtet"
           },
           "target_shot_time": {
             "name": "Ziel-Bezugszeit"
@@ -534,7 +534,7 @@
             "name": "Letzter Bezug nicht gedrosselt, weil",
             "state": {
               "no_target": "Kein Auto-Stopp-Ziel",
-              "no_relay_start": "Nicht über den Stopp-Schalter gestartet",
+              "no_relay_start": "Nicht über den Maschinen-Schalter gestartet",
               "no_first_drop": "Tasse nicht tariert",
               "pump_unavailable": "Pumpenleistung nicht verfügbar",
               "no_pump": "Keine Pumpenleistung eingerichtet",
@@ -640,7 +640,7 @@
               "brew_discarded": "Bezug verworfen",
               "brew_truncated": "Bezug abgebrochen",
               "cup_lifted": "Tasse vor dem Nachtropfen abgenommen",
-              "switch_latency_unknown": "Schaltlatenz des Stopp-Schalters unbekannt",
+              "switch_latency_unknown": "Schaltlatenz des Maschinen-Schalters unbekannt",
               "delayed_data": "Verspätete Waagendaten",
               "cut_failed": "Ausschalten fehlgeschlagen (aufgegeben)",
               "no_target": "Kein Ziel",
@@ -941,12 +941,12 @@
   },
   "issues": {
     "stop_switch_unavailable": {
-      "title": "Stopp-Schalter von {name} war nicht nutzbar",
-      "description": "Der Auto-Stopp von {name} nutzt den Schalter `{entity_id}`, aber den gibt es nicht, oder er fehlte oder war nicht verfügbar, als der Auto-Stopp die Maschine ausschalten wollte, deshalb werden Bezüge nicht beim Ziel gestoppt. Ein Schalter, der nur bei ausgeschalteter Maschine nicht verfügbar ist (z. B. ein Relais an derselben Steckdose), wird nicht gemeldet. Mach den Schalter wieder verfügbar oder wähle einen anderen (oder keinen) unter Einstellungen > Geräte & Dienste > Coffee Assistant > Konfigurieren > Bezugserkennung und Stopp-Schalter. Diese Meldung verschwindet von selbst, sobald der Schalter wieder da ist."
+      "title": "Maschinen-Schalter von {name} war nicht nutzbar",
+      "description": "Der Auto-Stopp von {name} nutzt den Schalter `{entity_id}`, aber den gibt es nicht, oder er fehlte oder war nicht verfügbar, als der Auto-Stopp die Maschine ausschalten wollte, deshalb werden Bezüge nicht beim Ziel gestoppt. Ein Schalter, der nur bei ausgeschalteter Maschine nicht verfügbar ist (z. B. ein Relais an derselben Steckdose), wird nicht gemeldet. Mach den Schalter wieder verfügbar oder wähle einen anderen (oder keinen) unter Einstellungen > Geräte & Dienste > Coffee Assistant > Konfigurieren > Bezugserkennung und Maschinen-Schalter. Diese Meldung verschwindet von selbst, sobald der Schalter wieder da ist."
     },
     "stop_switch_latency_unknown": {
-      "title": "Stopp-Schalter von {name} meldet „aus“ nicht rechtzeitig",
-      "description": "Der Auto-Stopp von {name} schaltet `{entity_id}` aus, aber bei den letzten {count} Auto-Stopps in Folge hat der Schalter nicht innerhalb von 5 Sekunden „aus“ gemeldet (oder der Aufruf schlug fehl). Ohne diese Meldung lässt sich die Verzögerung des Schalters nicht vom Nachtropfen trennen, deshalb wurden diese Bezüge nicht gelernt und der Auto-Stopp passt sich nicht mehr an. Prüfe die Verbindung des Schalters (z. B. Zigbee-Empfang, MQTT-Meldungen) oder wähle einen anderen Schalter unter Einstellungen > Geräte & Dienste > Coffee Assistant > Konfigurieren > Bezugserkennung und Stopp-Schalter. Diese Meldung verschwindet von selbst beim nächsten Auto-Stopp mit gemessener Latenz."
+      "title": "Maschinen-Schalter von {name} meldet „aus“ nicht rechtzeitig",
+      "description": "Der Auto-Stopp von {name} schaltet `{entity_id}` aus, aber bei den letzten {count} Auto-Stopps in Folge hat der Schalter nicht innerhalb von 5 Sekunden „aus“ gemeldet (oder der Aufruf schlug fehl). Ohne diese Meldung lässt sich die Verzögerung des Schalters nicht vom Nachtropfen trennen, deshalb wurden diese Bezüge nicht gelernt und der Auto-Stopp passt sich nicht mehr an. Prüfe die Verbindung des Schalters (z. B. Zigbee-Empfang, MQTT-Meldungen) oder wähle einen anderen Schalter unter Einstellungen > Geräte & Dienste > Coffee Assistant > Konfigurieren > Bezugserkennung und Maschinen-Schalter. Diese Meldung verschwindet von selbst beim nächsten Auto-Stopp mit gemessener Latenz."
     },
     "profile_bloom_scale_auto_stop": {
       "title": "Brühprofil {profile} von {name}: Auto-Timerstopp der Waage ausschalten",
@@ -1014,7 +1014,7 @@
         },
         "cut_offset": {
           "name": "Abschaltzeitpunkt",
-          "description": "Sekunden ab Bezugsbeginn, zu denen der Stopp-Schalter ausgeschaltet wurde."
+          "description": "Sekunden ab Bezugsbeginn, zu denen der Maschinen-Schalter ausgeschaltet wurde."
         },
         "target": {
           "name": "Zielgewicht",
@@ -1022,7 +1022,7 @@
         },
         "switch_latency": {
           "name": "Schaltlatenz",
-          "description": "Optional: Sekunden vom turn_off-Aufruf bis der Stopp-Schalter bei diesem Abschalten „aus“ meldete (z. B. aus dem Recorder). Hat Vorrang vor der mit dem Bezug gespeicherten Latenz. Mit Latenz wird der Lernwert wie live auf die nominale Schaltlatenz korrigiert. Ein Bezug, dessen Messung ohne Wert endete, wird ohne diese Angabe nicht gelernt; Bezüge vor 0.5.1 (nie gemessen) werden unkorrigiert gelernt."
+          "description": "Optional: Sekunden vom turn_off-Aufruf bis der Maschinen-Schalter bei diesem Abschalten „aus“ meldete (z. B. aus dem Recorder). Hat Vorrang vor der mit dem Bezug gespeicherten Latenz. Mit Latenz wird der Lernwert wie live auf die nominale Schaltlatenz korrigiert. Ein Bezug, dessen Messung ohne Wert endete, wird ohne diese Angabe nicht gelernt; Bezüge vor 0.5.1 (nie gemessen) werden unkorrigiert gelernt."
         }
       }
     },
