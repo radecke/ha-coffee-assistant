@@ -1,0 +1,169 @@
+# Upgrading from DiFluid Microbalance
+
+## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
+
+DiFluid Microbalance 1.0.0 is a pure scale integration (weight, flow, timer, battery, tare and timer buttons, scale settings, key presses). Everything around the brew moved to **Coffee Assistant**: brew detection and history, the auto-stop, pump profiles and throttle, beans, recipes, the brew card and the profile editor. Your data comes along: Coffee Assistant imports it from DiFluid.
+
+Coming from an older version (0.5.1 and before): update to the versions above in one step; the import converts the old layouts of beans, profiles and the learning store the same way the older DiFluid versions did on their first start.
+
+### What changes for you
+
+- The brew entities, services, the event, the card and the websocket commands now belong to Coffee Assistant and have **new names** (tables below). Dashboards, automations and scripts that use them have to be changed.
+- The entities live on a new device, the **coffee station**, not on the scale's device.
+- Entities of the scale itself (weight, flow rate, timer, battery, device state, connected, tare, timer buttons, auto timer start/stop, weight unit, key press) stay as they are.
+- New: a **Brew** switch per station that starts and ends a brew from Home Assistant (see [Brew switch](brews.md#brew-switch)).
+- Not carried over: customisations of the old brew entities (their names, icons, areas, labels and disabled state). They are removed from the entity registry when DiFluid updates; set them again on the new ones.
+
+### Steps
+
+1. **Back up.** Make a Home Assistant backup (or at least copy `.storage/core.config_entries` and `.storage/difluid_scale.*`). See [Going back](#going-back).
+2. **Update DiFluid Microbalance to 1.0.0** (HACS, then restart). On the first start it removes the brew entities from the entity registry and raises a repair issue *Brew features of &lt;scale&gt; moved to Coffee Assistant*. Your stored brews, learning, beans, recipes and options are **not** touched yet.
+3. **Install Coffee Assistant** (HACS, see the [README](../README.md#installation)) and restart.
+4. **Add the station:** Settings → Devices & services → Add integration → Coffee Assistant → **Import data from DiFluid** (German: *Daten aus DiFluid übernehmen*), choose your scale and give the station a name. The import reads everything first; if a file cannot be read, nothing is created. It takes over:
+   - the stored brews (with their flow profiles),
+   - the learned stop model with its journal, the pump throttle learning, the measured switch latencies,
+   - beans, recipes and your own pump profiles,
+   - all brew options: brew detection, dose range, grind range, bean definitions, the machine switch and the pump power entity.
+5. **Name the station like your old scale** (for example *Microbalance*): then the new entity IDs are the old ones, and dashboards and automations keep working for most entities. Check the tables below for the exceptions.
+6. **Update dashboards, automations and scripts** with the tables below: brew card, tile features, services, the event, entity IDs of the entities that changed.
+7. **Done:** after the import DiFluid deletes its old stores and the old brew options and the repair issue disappears by itself.
+
+An import never overwrites anything: it always creates a **new** station. If another station already holds data or uses the same scale, the flow asks for confirmation first. A DiFluid scale can be imported once.
+
+### Entities
+
+`<old device>` is the name of your DiFluid scale's device (for example `microbalance`), `<station>` the name you gave the station. Names, keys and units are unchanged; only the part before the name changes. The **key** is what the brew card and the integration use internally.
+
+| Platform | Key | Name | Old entity ID | New entity ID |
+|---|---|---|---|---|
+| sensor | `last_dose` | Last dose | `sensor.<old device>_last_dose` | `sensor.<station>_last_dose` |
+| sensor | `last_yield` | Last yield | `sensor.<old device>_last_yield` | `sensor.<station>_last_yield` |
+| sensor | `brew_ratio` | Brew ratio | `sensor.<old device>_brew_ratio` | `sensor.<station>_brew_ratio` |
+| sensor | `brew_duration` | Brew duration | `sensor.<old device>_brew_duration` | `sensor.<station>_brew_duration` |
+| sensor | `brew_count` | Brew count | `sensor.<old device>_brew_count` | `sensor.<station>_brew_count` |
+| sensor | `coffee_total` | Coffee ground total | `sensor.<old device>_coffee_ground_total` | `sensor.<station>_coffee_ground_total` |
+| sensor | `stop_latency` | Learned stop latency | `sensor.<old device>_learned_stop_latency` (*) | `sensor.<station>_learned_stop_latency` |
+| sensor | `stop_switch_latency` | Last switch latency | `sensor.<old device>_last_switch_latency` | `sensor.<station>_last_switch_latency` |
+| sensor | `stop_drip` | Stop drip | `sensor.<old device>_stop_drip` | `sensor.<station>_stop_drip` |
+| sensor | `stop_samples` | Stop learning samples | `sensor.<old device>_stop_learning_samples` | `sensor.<station>_stop_learning_samples` |
+| sensor | `stop_deviation` | Stop deviation | `sensor.<old device>_stop_deviation` | `sensor.<station>_stop_deviation` |
+| sensor | `predicted_shot_time` | Predicted shot time | `sensor.<old device>_predicted_shot_time` | `sensor.<station>_predicted_shot_time` |
+| sensor | `last_pump_power` | Last pump power | `sensor.<old device>_last_pump_power` | `sensor.<station>_last_pump_power` |
+| sensor | `throttle_power_exponent` | Pump power exponent | `sensor.<old device>_pump_power_exponent` | `sensor.<station>_pump_power_exponent` |
+| sensor | `throttle_samples` | Pump throttle learning samples | `sensor.<old device>_pump_throttle_learning_samples` | `sensor.<station>_pump_throttle_learning_samples` |
+| number | `dose_correction` | Dose correction | `number.<old device>_dose_correction` | `number.<station>_dose_correction` |
+| number | `target_ratio` | Target ratio | `number.<old device>_target_ratio` | `number.<station>_target_ratio` |
+| number | `target_shot_time` | Target shot time | `number.<old device>_target_shot_time` | `number.<station>_target_shot_time` |
+| number | `throttle_floor` | Pump minimum | `number.<old device>_pump_minimum` (*) | `number.<station>_pump_minimum` |
+| number | `standard_pump_power` | Standard pump power | `number.<old device>_standard_pump_power` | `number.<station>_standard_pump_power` |
+| number | `allonge_flow` | Allongé flow target | `number.<old device>_allonge_flow_target` | `number.<station>_allonge_flow_target` |
+| number | `full_flow` | Flow at 100 % | `number.<old device>_flow_at_100` | `number.<station>_flow_at_100` |
+| number | `grind_setting` | Grind setting | `number.<old device>_grind_setting` | `number.<station>_grind_setting` |
+| number | `fallback_dose` | Dose | `number.<old device>_dose` | `number.<station>_dose` |
+| select | `bean` | Bean | `select.<old device>_bean` | `select.<station>_bean` |
+| select | `throttle_mode` | Pump throttle | `select.<old device>_pump_throttle` | `select.<station>_pump_throttle` |
+| select | `pump_profile` | Pump profile | `select.<old device>_pump_profile` | `select.<station>_pump_profile` |
+| select | `recipe` | Recipe | `select.<old device>_recipe` | `select.<station>_recipe` |
+| switch | `brew_ready` | Prepare brew | `switch.<old device>_prepare_brew` | `switch.<station>_prepare_brew` |
+| switch | `throttle_learning` | Pump throttle learning | `switch.<old device>_pump_throttle_learning` | `switch.<station>_pump_throttle_learning` |
+| switch | `brew` | Brew | – (new) | `switch.<station>_brew` |
+| button | `reset_stop_learning` | Reset stop learning | `button.<old device>_reset_stop_learning` | `button.<station>_reset_stop_learning` |
+| button | `reset_throttle_learning` | Reset pump throttle learning | `button.<old device>_reset_pump_throttle_learning` | `button.<station>_reset_pump_throttle_learning` |
+| event | `auto_stop` | Auto-stop | `event.<old device>_auto_stop` | `event.<station>_auto_stop` |
+| event | `throttle` | Pump throttle | `event.<old device>_pump_throttle` | `event.<station>_pump_throttle` |
+
+(*) An installation that was updated from a version in which the entity had another name may still have its old entity ID: the *Pump minimum* number was called *Pump throttle floor* (`…_pump_throttle_floor`) and the *Learned stop latency* sensor *Stop latency* (`…_stop_latency`). The new entities are named after their current name.
+
+Entity IDs follow the station's name. If the station's name differs from the old device name, search your automations, scripts and dashboards for the old prefix. Home Assistant keeps history per entity ID, so reusing the IDs keeps your graphs (not verified for every statistic).
+
+The entity unique IDs are new (they follow the station), which is why the old entities cannot be kept.
+
+### Event
+
+| Old | New |
+|---|---|
+| `difluid_scale_brew_completed` | `coffee_assistant_brew_completed` |
+
+The data fields are the same (`entry_id`, `device_id`, `brew_id`, `start`, `dose`, `dose_source`, `yield`, `ratio`, `duration`, `bean`, `recipe`, `recipe_modified`, `grind`, `grind_step`, `target`, `target_source`, `metrics`, `relay_offset`, `first_drop_shot`, `shot_time`, `since_last_relay_off`, `throttle`, `updated`); `entry_id` and `device_id` now name the station. Automations that filter on the scale's `device_id` have to use the station's.
+
+The event entities *Auto-stop* and *Pump throttle* are in the entity table above; their event types are unchanged.
+
+### Services
+
+The fields are unchanged; only the domain changes. `entry_id`, `device_id` and `config_entry_id` now name the station.
+
+| Old | New |
+|---|---|
+| `difluid_scale.delete_brew` | `coffee_assistant.delete_brew` |
+| `difluid_scale.learn_stop_from_brew` | `coffee_assistant.learn_stop_from_brew` |
+| `difluid_scale.add_bean` | `coffee_assistant.add_bean` |
+| `difluid_scale.delete_bean` | `coffee_assistant.delete_bean` |
+| `difluid_scale.import_profile` | `coffee_assistant.import_profile` |
+| `difluid_scale.delete_profile` | `coffee_assistant.delete_profile` |
+| `difluid_scale.export_profile` | `coffee_assistant.export_profile` |
+| `difluid_scale.save_recipe` | `coffee_assistant.save_recipe` |
+| `difluid_scale.rename_recipe` | `coffee_assistant.rename_recipe` |
+| `difluid_scale.delete_recipe` | `coffee_assistant.delete_recipe` |
+| `difluid_scale.clear_value` | `coffee_assistant.clear_value` |
+
+### Websocket commands
+
+For your own frontends: the prefix changes, the commands and their data stay.
+
+| Old | New |
+|---|---|
+| `difluid_scale/brews` | `coffee_assistant/brews` |
+| `difluid_scale/brew` | `coffee_assistant/brew` |
+| `difluid_scale/subscribe_brews` | `coffee_assistant/subscribe_brews` |
+| `difluid_scale/subscribe_live` | `coffee_assistant/subscribe_live` |
+| `difluid_scale/profile` | `coffee_assistant/profile` |
+| `difluid_scale/recipes` | `coffee_assistant/recipes` |
+| `difluid_scale/profile/list` | `coffee_assistant/profile/list` |
+| `difluid_scale/profile/get` | `coffee_assistant/profile/get` |
+| `difluid_scale/profile/validate` | `coffee_assistant/profile/validate` |
+| `difluid_scale/profile/preview` | `coffee_assistant/profile/preview` |
+| `difluid_scale/profile/save` | `coffee_assistant/profile/save` |
+| `difluid_scale/profile/duplicate` | `coffee_assistant/profile/duplicate` |
+| `difluid_scale/profile/delete` | `coffee_assistant/profile/delete` |
+
+The live message `live_ready` has one additional field, `basic_mode`.
+
+### Card
+
+| Old | New |
+|---|---|
+| Resource `/difluid_scale/difluid-brew-card.js?v=<version>` | `/coffee_assistant/coffee-assistant-card.js?v=<version>` |
+| `type: custom:difluid-brew-card` | `type: custom:coffee-assistant-brew-card` |
+| `type: custom:difluid-profile-editor` | `type: custom:coffee-assistant-profile-editor` |
+| tile feature `custom:difluid-profile-preview` | `custom:coffee-assistant-profile-preview` |
+| tile feature `custom:difluid-bean-select` | `custom:coffee-assistant-bean-select` |
+| tile feature `custom:difluid-recipe-select` | `custom:coffee-assistant-recipe-select` |
+| tile feature `custom:difluid-grind-select` | `custom:coffee-assistant-grind-select` |
+| theme variable `--difluid-pump-color` | `--coffee-assistant-pump-color` |
+
+Card options (`title`, `chart_height`, `expand_when_active`, `flow_smoothing`, `entity`, `profile`) are unchanged. `device_id` (and `entry_id`) must name the **station**, not the scale; the cards find their entities through it. Coffee Assistant registers its resource by itself (storage mode); DiFluid 1.0.0 removes its old resource. In YAML mode change the `url` by hand and remove the old one:
+
+```yaml
+lovelace:
+  resources:
+    - url: /coffee_assistant/coffee-assistant-card.js?v=1.0.0
+      type: module
+```
+
+### Options
+
+The option keys are unchanged and carried over as they are: `tail_seconds`, `min_duration`, `min_yield`, `dose_min`, `dose_max`, `stability_tolerance`, `stability_seconds`, `dose_lookback_minutes`, `stop_switch` (the **machine switch**; the key keeps its old name), `pump_power`, `beans`, `grind_min`, `grind_max`, `grind_step`. They are now the options of the station (Settings → Devices & services → Coffee Assistant → Configure). The menu entry for brew detection and the switch is *Brew detection and machine switch*.
+
+### Repair issues
+
+Repair issues of the brew features get new IDs under Coffee Assistant (the machine switch is missing or unavailable or does not report off in time; the auto-stop could not switch the machine off; pump profile with a pause and the scale's auto stop timing; pump minimum not measured). The repair issue of DiFluid (*Brew features of &lt;scale&gt; moved to Coffee Assistant*; German: *Brühfunktionen von … sind zu Coffee Assistant umgezogen*) goes away after the import.
+
+### Going back
+
+Backups are the safe way back. What happens without one:
+
+- **DiFluid 1.0.0 stores its config entry as version 1.6.** DiFluid 0.7.0 and 1.0.0b9 only convert entries with an *older* minor version, so they accept an entry that is already at 1.6 and load it without changing it. (A DiFluid version with a newer major version is refused by this one; that does not apply here.)
+- **Going back before the import:** nothing was deleted. DiFluid 1.0.0 leaves the old stores and options as they are until the import is complete. The older version loads them and creates its brew entities again.
+- **Going back after the import:** DiFluid 1.0.0 deleted its old stores and the brew options once the import was complete. The older version then starts **without** brews, learning, beans and recipes. The data now lives in Coffee Assistant's own files and is not readable by DiFluid 0.7.0 / 1.0.0b9. Restore the backup from step 1 to get the old state back.
+- **Removing a station** in Coffee Assistant deletes its brews, learning, beans and recipes. Removing the DiFluid scale deletes its old files and its import marker.
+- The import itself can be repeated only while DiFluid still has its data: after the import the DiFluid scale is marked as imported and is not offered again.
