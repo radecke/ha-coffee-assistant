@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceEntryType
@@ -17,6 +17,7 @@ from .brews import BrewHistory, brew_config_from_options
 from .const import (
     BEANS_STORAGE_KEY,
     BEANS_STORAGE_VERSION,
+    CONF_IMPORT_FROM,
     CONF_WEIGHT_ENTITY,
     DOMAIN,
     MANUFACTURER,
@@ -26,6 +27,7 @@ from .const import (
     STOP_STORAGE_KEY,
     STOP_STORAGE_VERSION,
 )
+from .importer import ImportFailed, async_reload_difluid, async_run_import
 from .issues import (
     async_clear_cut_failed_issue,
     async_clear_profile_issues,
@@ -63,6 +65,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> bool:
     """Set up a station."""
+    if (import_from := entry.data.get(CONF_IMPORT_FROM)) is not None:
+        # First setup of an imported station: the stores before anything
+        # reads them; a no-op once the marker is written (importer.py).
+        await _async_import(hass, entry, import_from)
     station = Station(hass, entry)
     source = station.source
     if source.is_basic:
@@ -125,6 +131,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> bo
 
     entry.async_on_unload(_clear_issue_if_disabled)
     return True
+
+
+async def _async_import(
+    hass: HomeAssistant, entry: CoffeeConfigEntry, difluid_entry_id: str
+) -> None:
+    """Take over the DiFluid data (once). All or nothing: on a failure the
+    setup fails and nothing of the import stays behind."""
+    try:
+        done = await async_run_import(hass, entry, difluid_entry_id)
+    except ImportFailed as err:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="import_failed",
+            translation_placeholders={"error": str(err)},
+        ) from err
+    except OSError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="import_failed",
+            translation_placeholders={"error": str(err)},
+        ) from err
+    if done:
+        # DiFluid sees the marker at its next setup and cleans up.
+        hass.async_create_task(async_reload_difluid(hass, difluid_entry_id))
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: CoffeeConfigEntry) -> None:

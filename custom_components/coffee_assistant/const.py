@@ -134,3 +134,17 @@ SCALE_SOURCE_KEYS: Final = (
 
 MANUFACTURER: Final = "Coffee Assistant"
 MODEL: Final = "Coffee station"
+
+# Import of DiFluid Microbalance data (``importer.py``). DiFluid's side is a
+# plain string contract: no import of its code. ``CONF_IMPORT_FROM`` (config
+# entry *data*, set once by the flow) names the DiFluid entry whose data the
+# station takes over on its first setup.
+CONF_IMPORT_FROM: Final = "import_from"
+DIFLUID_DOMAIN: Final = "difluid_scale"
+# Stores of DiFluid <= 1.0.0b9 (key templates ``.format(difluid_entry_id)``).
+DIFLUID_STORE_KEY: Final = f"{DIFLUID_DOMAIN}.{{}}.{{}}"  # .format(kind, entry_id)
+# Marker DiFluid reads: written after a complete import, last (decision D2).
+DIFLUID_IMPORT_MARKER_KEY: Final = (
+    f"{DIFLUID_DOMAIN}.coffee_assistant_import.{{}}"  # .format(entry_id)
+)
+DIFLUID_IMPORT_MARKER_VERSION: Final = 1
