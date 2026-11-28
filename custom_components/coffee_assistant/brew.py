@@ -1590,6 +1590,9 @@ class BrewTracker:
             "points": [list(p) for _, p in sorted(self._buckets.items())],
             "reopened": self._reopened,
             "resumable": self._resumable,
+            # Started by the Brew switch: it does not follow a scale timer,
+            # so after a reload it must not be mistaken for a timer brew.
+            "manual": self._manual,
         }
 
     def restore_active(self, data: dict) -> bool:
@@ -1642,6 +1645,10 @@ class BrewTracker:
         self._dose_plateau = plateau
         self._reopened = bool(data.get("reopened"))
         self._resumable = bool(data.get("resumable", True))
+        # A brew the Brew switch started comes back as such (older data
+        # without the key: a timer brew): it goes on when samples return and
+        # the auto-stop or the Brew switch ends it.
+        self._manual = bool(data.get("manual"))
         for point in points:
             self._put(point)
             self._last_weight = point[1]

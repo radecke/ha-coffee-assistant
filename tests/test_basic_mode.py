@@ -617,13 +617,18 @@ async def test_acaia_like_brew_is_detected_cut_at_the_target_and_stored(
     assert cut_t is not None, "the auto-stop never cut"
     assert len(calls) == 1 and calls[0].data == {"entity_id": PLUG}
 
-    # The brew runs on until the timer is stopped (the auto-stop could not
-    # stop it: no command), then the capture tail ends it.
-    assert station.brew_tracker.state == "brewing"
-    assert station.brews.brew_count == 0
+    # A basic mode brew has no command to stop the timer entity, so the
+    # auto-stop ends it like a switch brew (ADR 0059, fix round 1 A7): after
+    # the cut, the settled weight and the tail the brew is stored although the
+    # timer entity is still on. The timer counting on is no new brew.
+    await bench.hold(8, weight)
+    await hass.async_block_till_done()
+    assert station.brew_tracker.state == "idle"
+    assert station.brews.brew_count == 1
     await put(hass, TIMER, "off")
     await bench.hold(5, weight)
     await hass.async_block_till_done()
+    assert station.brews.brew_count == 1
 
     assert station.brew_tracker.state == "idle"
     assert station.brews.brew_count == 1

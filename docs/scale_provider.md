@@ -88,6 +88,16 @@ A listener is any object; each method is optional (missing ones are skipped).
 - `on_connection(connected)` — bool; the scale (dis)connected. Sent on every
   change.
 
+### Connection state at attach (optional `connected`)
+
+`on_connection` is only sent on a *change*, so a consumer that attaches while
+the scale is already connected would never learn it. A provider therefore
+exposes an optional read-only attribute `connected` (bool): the consumer reads
+it right after `add_listener()` and treats it as the first `on_connection`. A
+provider without it (or one that returns something that is not a bool) stays
+"unknown" until its first `on_connection`. Additive, so the contract stays at
+minor 1.0 (still unreleased).
+
 ## Commands
 
 All coroutines run on the event loop. They may raise on failure; the consumer

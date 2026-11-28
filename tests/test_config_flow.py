@@ -195,7 +195,9 @@ async def test_basic_flow_weight_sensor_needs_weight_class(hass: HomeAssistant) 
     )
     assert result["errors"] == {CONF_WEIGHT_ENTITY: "weight_not_weight"}
 
-    hass.states.async_set(WEIGHT, "0.0", {"device_class": "weight"})
+    hass.states.async_set(
+        WEIGHT, "0.0", {"device_class": "weight", "unit_of_measurement": "g"}
+    )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_WEIGHT_ENTITY: WEIGHT}
     )
@@ -232,3 +234,53 @@ async def test_two_stations_get_different_unique_ids(hass: HomeAssistant) -> Non
         assert result["type"] is FlowResultType.CREATE_ENTRY
         ids.append(result["result"].unique_id)
     assert ids[0] != ids[1]
+
+
+@pytest.mark.parametrize("unit", [None, "mL", "%", "banana"])
+async def test_basic_flow_weight_unit_must_be_a_mass(hass: HomeAssistant, unit) -> None:
+    """A weight sensor whose unit is no mass would make every value "no
+    weight" at run time: refused in the flow (A11)."""
+    attrs = {"device_class": "weight"}
+    if unit:
+        attrs["unit_of_measurement"] = unit
+    hass.states.async_set(WEIGHT, "0.0", attrs)
+    result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"name": "Kitchen", CONF_SCALE_MODE: "basic"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_WEIGHT_ENTITY: WEIGHT}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_WEIGHT_ENTITY: "weight_not_mass_unit"}
+
+
+@pytest.mark.parametrize("unit", ["g", "oz", "kg", "lb", "mg"])
+async def test_basic_flow_weight_unit_masses_pass(hass: HomeAssistant, unit) -> None:
+    hass.states.async_set(
+        WEIGHT, "0.0", {"device_class": "weight", "unit_of_measurement": unit}
+    )
+    result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"name": "Kitchen", CONF_SCALE_MODE: "basic"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_WEIGHT_ENTITY: WEIGHT}
+    )
+    assert result["step_id"] == "extras"
+
+
+async def test_basic_flow_weight_unit_unknown_yet_is_not_an_error(
+    hass: HomeAssistant,
+) -> None:
+    """A sensor that is unavailable at the moment (no unit to read, none in
+    the registry) may still be starting: not an error."""
+    hass.states.async_set(WEIGHT, "unavailable", {"device_class": "weight"})
+    result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"name": "Kitchen", CONF_SCALE_MODE: "basic"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_WEIGHT_ENTITY: WEIGHT}
+    )
+    assert result["step_id"] == "extras"

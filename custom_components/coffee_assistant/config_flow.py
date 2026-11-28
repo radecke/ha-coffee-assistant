@@ -29,9 +29,16 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.const import CONF_NAME, UnitOfMass, UnitOfTime
+from homeassistant.const import (
+    CONF_NAME,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfMass,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
@@ -46,6 +53,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
 )
 from homeassistant.util.ulid import ulid_now
+from homeassistant.util.unit_conversion import MassConverter
 
 from .beans import (
     BEAN_ID,
@@ -100,6 +108,7 @@ from .importer import (
     async_build_plan,
     async_candidates,
     async_marker,
+    async_outdated_candidates,
     async_station_has_data,
     difluid_device_id,
 )
@@ -209,12 +218,30 @@ def basic_errors(hass: HomeAssistant, user_input: dict[str, Any]) -> dict[str, s
             errors[key] = "wrong_domain"
         elif not entity_exists(hass, entity_id):
             errors[key] = "entity_not_found"
-        elif (
-            key == CONF_WEIGHT_ENTITY
-            and entity_device_class(hass, entity_id) != SensorDeviceClass.WEIGHT
-        ):
-            errors[key] = "weight_not_weight"
+        elif key == CONF_WEIGHT_ENTITY:
+            if entity_device_class(hass, entity_id) != SensorDeviceClass.WEIGHT:
+                errors[key] = "weight_not_weight"
+            elif _weight_unit_is_no_mass(hass, entity_id):
+                errors[key] = "weight_not_mass_unit"
     return errors
+
+
+def _weight_unit_is_no_mass(hass: HomeAssistant, entity_id: str) -> bool:
+    """The weight sensor's unit is known and is not a mass Home Assistant can
+    convert to grams (``MassConverter``): the adapter would take every value
+    as "no weight". Not known yet (no state with a value, no unit in the
+    registry): no error, the sensor may still be starting."""
+    state = hass.states.get(entity_id)
+    if state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        unit = state.attributes.get("unit_of_measurement")
+    else:
+        entry = er.async_get(hass).async_get(entity_id)
+        unit = None if entry is None else (
+            entry.unit_of_measurement or entry.original_unit_of_measurement
+        )
+        if unit is None:
+            return False
+    return unit not in MassConverter.VALID_UNITS
 
 
 def with_scale(options: dict[str, Any], scale: dict[str, Any]) -> dict[str, Any]:
@@ -354,6 +381,7 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
         self._source: ConfigEntry | None = None
         self._import_options: dict[str, Any] = {}
         self._menu_done = False
+        self._outdated: list[ConfigEntry] = []
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -366,7 +394,25 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
             }
             if self._candidates:
                 return await self.async_step_menu()
+            self._outdated = await async_outdated_candidates(self.hass)
+            if self._outdated:
+                return await self.async_step_difluid_update()
         return await self._async_step_station(user_input)
+
+    async def async_step_difluid_update(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """DiFluid data exists, but that DiFluid is too old to hand it over:
+        no import is offered; say so, then go on with a new station."""
+        if user_input is not None:
+            return await self._async_step_station(None)
+        return self.async_show_form(
+            step_id="difluid_update",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "scales": ", ".join(e.title for e in self._outdated)
+            },
+        )
 
     async def async_step_menu(
         self, user_input: dict[str, Any] | None = None

@@ -160,6 +160,7 @@ class ScaleSource:
         self._unsub_listener = scale.add_listener(self.listener)
         self.state = SourceState.READY
         scale.async_start()
+        self._notify_ready()
 
     @callback
     def _registered(self, _device_id: str | None = None) -> None:
@@ -204,11 +205,63 @@ class ScaleSource:
             self._capabilities = None
             self.state = SourceState.INCOMPATIBLE
             return
-        self.provider = provider
+        except Exception:  # noqa: BLE001 - a foreign provider may raise anything
+            _LOGGER.exception(
+                "Scale provider of device %s raised while it was checked; not used",
+                self.device_id,
+            )
+            self._capabilities = None
+            self.state = SourceState.INCOMPATIBLE
+            return
         if self._own_listener:
             self.listener = _ConnectionListener()
-        self._unsub_listener = provider.add_listener(self.listener)
+        try:
+            self._unsub_listener = provider.add_listener(self.listener)
+        except Exception:  # noqa: BLE001 - a foreign provider may raise anything
+            _LOGGER.exception(
+                "Scale provider of device %s raised while the station attached; "
+                "not used",
+                self.device_id,
+            )
+            self._unsub_listener = None
+            self._capabilities = None
+            self.state = SourceState.INCOMPATIBLE
+            return
+        self.provider = provider
         self.state = SourceState.READY
+        self._report_connection(provider)
+        self._notify_ready()
+
+    def _notify_ready(self) -> None:
+        """The scale (provider or entities) is attached: the listener may
+        refresh what depends on its capabilities (the tare button)."""
+        callback_ = getattr(self.listener, "on_source_ready", None)
+        if callback_ is None:
+            return
+        try:
+            callback_()
+        except Exception:  # noqa: BLE001 - a listener must not break the attach
+            _LOGGER.exception("Station failed to handle the attached scale")
+
+    def _report_connection(self, provider: Any) -> None:
+        """Tell the listener the connection the provider already has: a
+        provider only sends ``on_connection`` on a change, and one that
+        connected before the station attached would otherwise stay unknown
+        (contract 1.0, optional member ``connected``)."""
+        try:
+            connected = getattr(provider, "connected", None)
+        except Exception:  # noqa: BLE001 - a foreign provider may raise anything
+            _LOGGER.debug("Reading connected of the scale provider failed", exc_info=True)
+            return
+        if not isinstance(connected, bool):
+            return
+        callback_ = getattr(self.listener, "on_connection", None)
+        if callback_ is None:
+            return
+        try:
+            callback_(connected)
+        except Exception:  # noqa: BLE001 - a listener must not break the attach
+            _LOGGER.exception("Station failed to handle the scale's connection")
 
     def _detach(self) -> None:
         if self._unsub_listener is not None:
@@ -221,6 +274,11 @@ class ScaleSource:
         self._capabilities = None
         if self.mode == SCALE_MODE_PROVIDER:
             self.state = SourceState.WAITING
+
+    @property
+    def basic_weight_available(self) -> bool:
+        """Basic mode: the weight sensor shows a usable value right now."""
+        return self._basic is not None and self._basic.weight_available
 
     @property
     def is_basic(self) -> bool:

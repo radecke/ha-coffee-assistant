@@ -1,4 +1,4 @@
-"""Buttons of the coffee station: forget the learned models."""
+"""Buttons of the coffee station: tare the scale, forget the learned models."""
 
 from __future__ import annotations
 
@@ -7,10 +7,15 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .entity import StationStopEntity, StationThrottleEntity
+from .entity import StationEntity, StationStopEntity, StationThrottleEntity
 from .station import CoffeeConfigEntry
 
 PARALLEL_UPDATES = 1
+
+TARE = ButtonEntityDescription(
+    key="tare",
+    translation_key="tare",
+)
 
 RESET_STOP_LEARNING = ButtonEntityDescription(
     key="reset_stop_learning",
@@ -34,10 +39,33 @@ async def async_setup_entry(
     station = entry.runtime_data
     async_add_entities(
         [
+            StationTareButton(station, TARE),
             StationResetStopButton(station, RESET_STOP_LEARNING),
             StationResetThrottleButton(station, RESET_THROTTLE_LEARNING),
         ]
     )
+
+
+class StationTareButton(StationEntity, ButtonEntity):
+    """Tares the station's scale (provider command, or the tare button entity
+    of the basic mode). Available only while the scale has the capability
+    ``tare``; pressing it with a scale that cannot raises an error."""
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the scale (connection, attached or lost)."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.station.async_add_listener(self.async_write_ha_state)
+        )
+
+    @property
+    def available(self) -> bool:
+        """The scale can be tared."""
+        return self.station.can_tare
+
+    async def async_press(self) -> None:
+        """Tare."""
+        await self.station.async_tare()
 
 
 class StationResetStopButton(StationStopEntity, ButtonEntity):

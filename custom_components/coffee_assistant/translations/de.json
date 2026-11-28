@@ -57,6 +57,10 @@
           "import_difluid": "Daten aus DiFluid übernehmen"
         }
       },
+      "difluid_update": {
+        "title": "DiFluid muss aktualisiert werden",
+        "description": "DiFluid Microbalance ({scales}) hält noch Bezugsdaten, die übernommen werden könnten, stellt seine Waage aber in dieser Version noch nicht für Coffee Assistant bereit. Zuerst DiFluid Microbalance aktualisieren (auf 1.0.0b10 oder neuer) und Home Assistant neu starten; dann wird der Import angeboten. Weitermachen richtet eine neue Kaffeestation ohne diese Daten ein."
+      },
       "import_difluid": {
         "title": "Daten aus DiFluid übernehmen",
         "description": "Wähle die DiFluid-Waage, deren Daten diese Station übernimmt. In DiFluid wird nichts gelöscht, bevor die Übernahme vollständig ist.",
@@ -81,6 +85,7 @@
       "incompatible_provider": "Diese Waagen-Integration nutzt eine Schnittstellenversion, die diese Version von Coffee Assistant nicht verwenden kann.",
       "entity_not_found": "Diese Entität gibt es nicht.",
       "weight_not_weight": "Der Gewichtssensor braucht die Geräteklasse Gewicht.",
+      "weight_not_mass_unit": "Die Einheit des Gewichtssensors ist keine Masse, die Coffee Assistant in Gramm umrechnen kann (g, kg, mg, oz, lb).",
       "wrong_domain": "Wähle eine Entität des passenden Typs."
     },
     "abort": {
@@ -207,6 +212,9 @@
     "machine_switch_on_failed": {
       "message": "Der Maschinen-Schalter ließ sich nicht einschalten, daher wurde der Bezug nicht gestartet. Siehe Reparaturmeldung und Log."
     },
+    "brew_start_scale_not_connected": "Die Waage ist nicht verbunden, daher wurde der Bezug nicht gestartet und die Maschine nicht eingeschaltet. Waage einschalten und erneut versuchen.",
+    "brew_start_no_weight": "Die Waage liefert kein Gewicht, daher wurde der Bezug nicht gestartet und die Maschine nicht eingeschaltet. Prüfen, ob die Waage wach ist und ein Gewicht meldet, dann erneut versuchen.",
+    "tare_not_supported": "Die Waage lässt sich von hier aus nicht tarieren (kein Tara-Befehl verfügbar).",
     "basic_mode_no_tare": {
       "message": "Für die Waage ist keine Tara-Taste (Entität) eingerichtet."
     }
@@ -363,6 +371,7 @@
       "incompatible_provider": "Diese Waagen-Integration nutzt eine Schnittstellenversion, die diese Version von Coffee Assistant nicht verwenden kann.",
       "entity_not_found": "Diese Entität gibt es nicht.",
       "weight_not_weight": "Der Gewichtssensor braucht die Geräteklasse Gewicht.",
+      "weight_not_mass_unit": "Die Einheit des Gewichtssensors ist keine Masse, die Coffee Assistant in Gramm umrechnen kann (g, kg, mg, oz, lb).",
       "wrong_domain": "Wähle eine Entität des passenden Typs."
     },
     "abort": {
@@ -618,6 +627,9 @@
       }
     },
     "button": {
+      "tare": {
+        "name": "Tara"
+      },
       "reset_stop_learning": {
         "name": "Stopp-Lernen zurücksetzen"
       },

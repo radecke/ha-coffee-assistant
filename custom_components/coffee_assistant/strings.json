@@ -57,6 +57,10 @@
           "import_difluid": "Import data from DiFluid"
         }
       },
+      "difluid_update": {
+        "title": "DiFluid needs an update",
+        "description": "DiFluid Microbalance ({scales}) still holds brew data that could be taken over, but this version of DiFluid does not provide its scale to Coffee Assistant yet. Update DiFluid Microbalance first (to 1.0.0b10 or newer) and restart Home Assistant; the import is offered then. Continuing sets up a new station without that data."
+      },
       "import_difluid": {
         "title": "Import data from DiFluid",
         "description": "Choose the DiFluid scale whose data this station takes over. Nothing is deleted from DiFluid until the import is complete.",
@@ -81,6 +85,7 @@
       "incompatible_provider": "This scale integration uses an interface version that this version of Coffee Assistant cannot use.",
       "entity_not_found": "This entity does not exist.",
       "weight_not_weight": "The weight sensor needs the device class weight.",
+      "weight_not_mass_unit": "The weight sensor's unit is not a mass Coffee Assistant can convert to grams (g, kg, mg, oz, lb).",
       "wrong_domain": "Choose an entity of the matching type."
     },
     "abort": {
@@ -207,6 +212,9 @@
     "machine_switch_on_failed": {
       "message": "The machine switch could not be turned on, so the brew was not started. See the repair issue and the log."
     },
+    "brew_start_scale_not_connected": "The scale is not connected, so the brew was not started and the machine was not switched on. Switch the scale on and try again.",
+    "brew_start_no_weight": "The scale does not deliver a weight, so the brew was not started and the machine was not switched on. Check that the scale is awake and reports a weight, then try again.",
+    "tare_not_supported": "The scale cannot be tared from here (no tare command available).",
     "basic_mode_no_tare": {
       "message": "The scale has no tare button entity configured."
     }
@@ -363,6 +371,7 @@
       "incompatible_provider": "This scale integration uses an interface version that this version of Coffee Assistant cannot use.",
       "entity_not_found": "This entity does not exist.",
       "weight_not_weight": "The weight sensor needs the device class weight.",
+      "weight_not_mass_unit": "The weight sensor's unit is not a mass Coffee Assistant can convert to grams (g, kg, mg, oz, lb).",
       "wrong_domain": "Choose an entity of the matching type."
     },
     "abort": {
@@ -618,6 +627,9 @@
       }
     },
     "button": {
+      "tare": {
+        "name": "Tare"
+      },
       "reset_stop_learning": {
         "name": "Reset stop learning"
       },

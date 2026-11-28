@@ -151,3 +151,11 @@ DIFLUID_IMPORT_MARKER_KEY: Final = (
     f"{DIFLUID_DOMAIN}.coffee_assistant_import.{{}}"  # .format(entry_id)
 )
 DIFLUID_IMPORT_MARKER_VERSION: Final = 1
+# Entry minor version of DiFluid 1.0.0b10 (the first with the scale provider;
+# its entry migration to 1.6 converts nothing, D-T5a).
+DIFLUID_PROVIDER_MINOR_VERSION: Final = 6
+# The station's own record that its import is complete (written after DiFluid's
+# marker): a station that has it never looks at DiFluid again, so removing the
+# DiFluid entry (which deletes the marker) cannot break its setup.
+IMPORT_DONE_KEY: Final = "coffee_assistant.import_done.{}"  # .format(station entry_id)
+IMPORT_DONE_VERSION: Final = 1

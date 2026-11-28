@@ -382,7 +382,11 @@ async def test_import_without_stores_takes_the_options(
     source = make_difluid(hass, hass_storage, {**DETECTION, "stop_switch": PLUG})
     imported = await run_import(hass)
     assert scale_free(dict(imported.options)) == {**DETECTION, "stop_switch": PLUG}
-    assert not [k for k in hass_storage if k.startswith("coffee_assistant.")]
+    # No data store (the import-done record is the station's own bookkeeping).
+    assert not [
+        k for k in hass_storage
+        if k.startswith("coffee_assistant.") and ".import_done." not in k
+    ]
     assert f"difluid_scale.coffee_assistant_import.{source.entry_id}" in hass_storage
 
 
@@ -627,7 +631,7 @@ async def test_entry_1_3_migrates_and_old_format_still_read(
     old format (written by an older version after a downgrade) is still
     read."""
     hass.states.async_set(PLUG, "on", PLUG_ATTRS)
-    make_difluid(hass, hass_storage, _plain_options(beans=OLD["beans"]), minor=3)
+    make_difluid(hass, hass_storage, _plain_options(beans=OLD["beans"]))
     entry = await run_import(hass)
     assert [_bean(entry, b)["ratios"] for b in ("b1", "b2")] == [
         {"standard": 2.7}, {"allonge": 2.2},
@@ -651,7 +655,6 @@ async def test_migration_1_4_to_1_5_without_store_file(
     hass.states.async_set(PLUG, "on", PLUG_ATTRS)
     source = make_difluid(
         hass, hass_storage, {"tail_seconds": 3, "stop_switch": PLUG, "beans": LIVE_070["beans"]},
-        minor=4,
     )
     assert f"difluid_scale.beans.{source.entry_id}" not in hass_storage
     before = beans_from_options(LIVE_070)
@@ -685,7 +688,7 @@ async def test_migration_repeated_after_a_crash(
                              "profile": "blooming", "base": 2.2}}
     make_difluid(
         hass, hass_storage, {"tail_seconds": 3, "stop_switch": PLUG, "beans": LIVE_070["beans"]},
-        {"beans": (1, {"beans": states})}, minor=4,
+        {"beans": (1, {"beans": states})},
     )
     entry = await run_import(hass)
     assert entry.options["beans"] == DEFINITIONS
@@ -706,7 +709,7 @@ async def test_entry_1_2_bean_profiles_migrate(
         {"id": "b2", "name": "Kenia", "ratio": 2.2, "profile": "Zielzeit"},
     ]
     make_difluid(
-        hass, hass_storage, _plain_options(pump_power=PUMP, beans=beans), minor=2
+        hass, hass_storage, _plain_options(pump_power=PUMP, beans=beans)
     )
     entry = await run_import(hass)
     beans = entry.runtime_data.autostop.beans
@@ -727,9 +730,106 @@ async def test_tare_window_option_migrated_away(
     detection form no longer has it, and a save does not bring it back."""
     hass.states.async_set(PLUG, "off", PLUG_ATTRS)
     old = _plain_options(pump_power=PUMP, tare_window=40)
-    make_difluid(hass, hass_storage, old, minor=1)
+    make_difluid(hass, hass_storage, old)
     entry = await run_import(hass)
     assert "tare_window" not in entry.options
     assert scale_free(dict(entry.options)) == {k: v for k, v in old.items() if k != "tare_window"}
     form = await _options_step(hass, entry, "detection")
     assert "tare_window" not in {str(k) for k in form["data_schema"].schema}
+
+
+# --------------------------------------- fix round 1 A2: DiFluid gone afterwards
+
+
+async def test_station_runs_on_after_the_difluid_entry_was_removed(
+    hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
+) -> None:
+    """The user removes the DiFluid entry after the import (it deletes its
+    marker): the next setup of the station must not need the source."""
+    data = DATASETS["b9-live-recipes"]
+    source = make_difluid(hass, hass_storage, data["options"], data["stores"])
+    imported = await run_import(hass)
+    assert imported.state is ConfigEntryState.LOADED
+    marker_key = f"difluid_scale.coffee_assistant_import.{source.entry_id}"
+    assert marker_key in hass_storage
+    key = STORAGE_KEY.format(imported.entry_id)
+    brews = copy.deepcopy(hass_storage[key]["data"])
+    # DiFluid's async_remove_entry deletes its marker with the other files.
+    await hass.config_entries.async_remove(source.entry_id)
+    hass_storage.pop(marker_key, None)
+    assert await hass.config_entries.async_reload(imported.entry_id)
+    await hass.async_block_till_done()
+    assert imported.state is ConfigEntryState.LOADED
+    assert hass_storage[key]["data"] == brews  # not touched again
+    assert marker_key not in hass_storage  # and DiFluid's marker not rewritten
+
+
+async def test_import_marker_without_done_record_is_completed(
+    hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
+) -> None:
+    """Stopped between DiFluid's marker and the station's own record: the
+    next setup writes the record and does not import again."""
+    data = DATASETS["b9-live-recipes"]
+    source = make_difluid(hass, hass_storage, data["options"], data["stores"])
+    imported = await run_import(hass)
+    done_key = f"coffee_assistant.import_done.{imported.entry_id}"
+    assert hass_storage[done_key]["data"]["done"] is True
+    del hass_storage[done_key]
+    assert await hass.config_entries.async_reload(imported.entry_id)
+    await hass.async_block_till_done()
+    assert imported.state is ConfigEntryState.LOADED
+    assert hass_storage[done_key]["data"]["from"] == source.entry_id
+    assert reloads == [source.entry_id]  # DiFluid was reloaded once only
+
+
+async def test_removing_the_station_removes_its_done_record(
+    hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
+) -> None:
+    data = DATASETS["b9-live-recipes"]
+    make_difluid(hass, hass_storage, data["options"], data["stores"])
+    imported = await run_import(hass)
+    done_key = f"coffee_assistant.import_done.{imported.entry_id}"
+    assert done_key in hass_storage
+    await hass.config_entries.async_remove(imported.entry_id)
+    await hass.async_block_till_done()
+    assert done_key not in hass_storage
+
+
+# ----------------------------- fix round 1 A6: only a DiFluid that provides the scale
+
+
+async def test_a6_old_difluid_is_not_offered_and_the_flow_says_so(
+    hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
+) -> None:
+    """DiFluid 1.0.0b9 (entry minor 5, no provider): its data cannot be
+    taken over yet. No import menu; a hint to update DiFluid first; then a
+    normal new station."""
+    data = DATASETS["b9-live-recipes"]
+    make_difluid(hass, hass_storage, data["options"], data["stores"], minor=5)
+    result = await start_flow(hass)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "difluid_update"
+    assert result["description_placeholders"] == {"scales": "Kitchen scale"}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "user"
+
+
+async def test_a6_difluid_with_a_registered_provider_is_offered(
+    hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
+) -> None:
+    from custom_components.coffee_assistant.importer import difluid_device_id
+
+    data = DATASETS["b9-live-recipes"]
+    source = make_difluid(hass, hass_storage, data["options"], data["stores"], minor=5)
+    register_provider(hass, difluid_device_id(hass, source), FakeProvider())
+    result = await start_flow(hass)
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["station", "import_difluid"]
+
+
+async def test_a6_migrated_difluid_entry_is_offered(
+    hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
+) -> None:
+    data = DATASETS["b9-live-recipes"]
+    make_difluid(hass, hass_storage, data["options"], data["stores"], minor=6)
+    result = await start_flow(hass)
+    assert result["type"] is FlowResultType.MENU

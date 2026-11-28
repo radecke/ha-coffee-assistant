@@ -631,6 +631,12 @@ class AutoStop:
         self._retry: _Retry | None = None
         # (cut, switch) while the cut's first turn_off call runs.
         self._first_attempt: tuple[Cut, str] | None = None
+        # Start of the brew whose machine switch is settled: told to go off (a
+        # cut, a hand stop, the recovery after a failed turn_on) or never
+        # switched on (missing/unavailable at the start):
+        # a brew started by the Brew switch that ends without one has the
+        # machine switch turned off as a backstop (``machine_off_backstop``).
+        self._off_issued_for: float | None = None
         # A retry still running at unload (reload, HA stop), stored for the
         # next instance, and one loaded from the store to resume at setup.
         self._retry_handover: dict[str, Any] | None = None
@@ -1823,6 +1829,7 @@ class AutoStop:
                 self.station.address, weight, target,
             )
         self._cut_start = start
+        self._off_issued_for = start
         self._below_last = None
         self._last_cut_target = (
             start, round(target, 1), source, self._arrival if self._arrival is not None else t
@@ -2202,17 +2209,38 @@ class AutoStop:
         """Turn the machine switch on (Brew switch on). True when it was
         switched or none is configured; False on any failure.
 
-        Safety path, one attempt, no retry (a retry loop could switch a
-        machine on again and again): every exception except a cancellation
-        is a failed attempt, the call has a timeout (it is not cancelled, it
-        runs on), and the repair issue for a missing or unavailable switch
-        is raised like at a cut.
+        Safety path, one attempt, no retry of the *on* (a retry loop could
+        switch a machine on again and again): every exception except a
+        cancellation is a failed attempt, the call has a timeout (it is not
+        cancelled, it runs on), and the repair issue for a missing or
+        unavailable switch is raised like at a cut.
+
+        A call that failed or timed out may still have switched the machine
+        on (it runs on, a slow relay): then the machine switch is told to go
+        **off** like at a cut (same call, timed retries, repair issue), and
+        once more when the late ``turn_on`` finishes while no brew runs. A
+        switch that was missing or unavailable (no call was made) is not
+        switched off. Starting a brew ends a cut retry of an earlier brew
+        (it would switch the machine off again), like a new cut does.
         """
         switch = self.switch_entity
         if switch is None:
             return True
+        if self._retry is not None:
+            self._cancel_retry("machine switch on")
+            self.throttle.release_restore("machine_switch_on")
+            async_clear_cut_failed_issue(self.hass, self.station.config_entry.entry_id)
         ok = stop_switch_ok(self.hass, switch)
+        tracker = self.station.brew_tracker
+        sample = tracker.last_sample
+        recovery = (
+            tracker.start if tracker.start is not None else 0.0,
+            sample[0] if sample else 0.0,
+            sample[1] if sample else 0.0,
+            sample[2] if sample else 0.0,
+        )
         if ok:
+            abandoned = False
             call = self.hass.async_create_task(
                 self.hass.services.async_call(
                     SWITCH_DOMAIN,
@@ -2222,9 +2250,24 @@ class AutoStop:
                 ),
                 "coffee_assistant machine switch on",
             )
-            call.add_done_callback(
-                lambda task: _log_late_result(task, switch, 1)
-            )
+
+            def _late(task: asyncio.Task) -> None:
+                _log_late_result(task, switch, 1)
+                if (
+                    abandoned
+                    and not task.cancelled()
+                    and task.exception() is None
+                    and not self.station.unloading
+                    and not self.station.brew_tracker.running
+                ):
+                    _LOGGER.warning(
+                        "%s: the machine switch %s was turned on after the start "
+                        "of the brew had failed: turning it off again",
+                        self.station.address, switch,
+                    )
+                    self._hand_switch_off(switch, *recovery)
+
+            call.add_done_callback(_late)
             try:
                 if not call.done():
                     done, _pending = await asyncio.wait(
@@ -2241,20 +2284,76 @@ class AutoStop:
                 if isinstance(err, TimeoutError) and not call.done():
                     err = f"no answer within {CUT_CALL_TIMEOUT:.0f} s"
                 _LOGGER.warning(
-                    "%s: could not turn on the machine switch %s: %s",
+                    "%s: could not turn on the machine switch %s: %s; turning it "
+                    "off again",
                     self.station.address, switch, err,
                 )
                 ok = False
+                abandoned = True
+                if not self.station.unloading:
+                    self._hand_switch_off(switch, *recovery)
         else:
             _LOGGER.warning(
                 "%s: the machine switch %s is missing or unavailable",
                 self.station.address, switch,
             )
+            # No call was made, so nothing can be on: nothing to switch off
+            # (not by the failed start, nor by the backstop).
+            self._off_issued_for = recovery[0]
         if not self.station.unloading:
             async_update_stop_switch_issue(
                 self.hass, self.station.config_entry, None if ok else switch
             )
         return ok
+
+    @callback
+    def _hand_switch_off(
+        self,
+        switch: str,
+        start: float,
+        t: float,
+        weight: float,
+        flow: float,
+        bean: str | None = None,
+    ) -> None:
+        """Tell the machine switch to go off without a target (a Cut of the
+        source ``hand``: nothing is learned from it) in the same way as at a
+        cut: the call with its timeout, timed retries, the repair issue, the
+        events, and the pump restore held until the relay is off."""
+        self._off_issued_for = start
+        cut = Cut(
+            start=start, t=t, weight=weight, flow=flow, target=0.0,
+            predicted=0.0, source=SOURCE_HAND, bean=bean,
+            clean=False, late=True,
+            nominal_latency=self.latencies.nominal(switch),
+            throttled=self.throttle.applied_for(start),
+        )
+        self._cancel_retry(None)
+        self.throttle.hold_restore()
+        self.station.config_entry.async_create_background_task(
+            self.hass,
+            self._async_switch_off(switch, cut),
+            "coffee_assistant hand machine switch",
+        )
+
+    @callback
+    def machine_off_backstop(self, start: float) -> None:
+        """A brew the Brew switch started ended without the machine switch
+        having been told to go off (the park grace period, a lost scale: no
+        cut, no hand stop): turn it off now, or the machine would run on with
+        nothing watching it. Nothing to do when it was told already, or none
+        is configured."""
+        switch = self.switch_entity
+        if switch is None or self._off_issued_for == start or self.station.unloading:
+            return
+        sample = self.station.brew_tracker.last_sample
+        t, weight, flow = (sample[0], sample[1], sample[2]) if sample else (start, 0.0, 0.0)
+        _LOGGER.warning(
+            "%s: the brew started with the Brew switch ended without a cut: "
+            "turning the machine switch %s off",
+            self.station.address, switch,
+        )
+        self._hand_switch_off(switch, start, t, weight, flow, self.brew_bean(start))
 
     @callback
     def hand_stop(self) -> None:
@@ -2271,20 +2370,7 @@ class AutoStop:
         t, weight, flow = (sample[0], sample[1], sample[2]) if sample else (start, 0.0, 0.0)
         switch = self.switch_entity
         if switch is not None:
-            cut = Cut(
-                start=start, t=t, weight=weight, flow=flow, target=0.0,
-                predicted=0.0, source=SOURCE_HAND, bean=self.brew_bean(start),
-                clean=False, late=True,
-                nominal_latency=self.latencies.nominal(switch),
-                throttled=self.throttle.applied_for(start),
-            )
-            self._cancel_retry(None)
-            self.throttle.hold_restore()
-            self.station.config_entry.async_create_background_task(
-                self.hass,
-                self._async_switch_off(switch, cut),
-                "coffee_assistant hand machine switch",
-            )
+            self._hand_switch_off(switch, start, t, weight, flow, self.brew_bean(start))
         try:
             self.throttle.on_cut(start)
         except Exception:
@@ -2311,14 +2397,24 @@ class AutoStop:
         reply in time) the brew tracker's view (timer counting) decides.
 
         A brew started by the Brew switch does not follow the scale timer:
-        here it ends, whatever the timer does (or cannot do: basic mode).
+        here it ends, whatever the timer does. So does a basic mode brew
+        started by the timer entity (ADR 0059: it ends by the auto-stop; there
+        is no command to stop an entity's timer): it ends like a switch brew,
+        and the timer counting on is not taken for a new start.
         """
         tracker = self.station.brew_tracker
         ended = False
-        if tracker.manual and tracker.state == BREWING:
-            # The drips are in (calm + tail): end it at this moment.
+        was_manual = tracker.manual
+        if tracker.state == BREWING and (was_manual or self.station.basic_mode):
+            # The drips are in (calm + tail): end it at this moment. A basic
+            # mode brew has no command to stop its timer entity, so it ends
+            # here too (a hand stop: the timer counting on is not a start
+            # until it stalls or stops) instead of staying open while the
+            # timer runs.
             self.station.end_brew(tail=False)
             ended = True
+            if not was_manual:
+                return  # nothing to stop: the basic mode adapter cannot
         try:
             timing = await self.station.async_request_timer_running()
             if timing is None:

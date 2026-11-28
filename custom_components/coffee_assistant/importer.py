@@ -26,6 +26,12 @@ Flow of an import
    untouched until the marker exists. Afterwards the DiFluid entry is reloaded
    so it cleans up. A setup that finds the marker of its own entry does
    nothing, so a reload or a restart never repeats it.
+4. Last of all the station's own "import done" record (``IMPORT_DONE_KEY``).
+   A station that has it never looks at DiFluid again: the setup runs without
+   the source, so removing the DiFluid entry afterwards (which deletes the
+   marker) or a DiFluid that is not there does not stop the station. Until it
+   exists an import that cannot find its source (DiFluid removed before the
+   first setup) fails the setup: there is data to take over that is gone.
 
 Never overwrites: a station keeps its own data, the import only ever fills a
 new station; the flow asks for a confirmation when stations with data exist.
@@ -53,6 +59,7 @@ from .beans import (
     parse_bean_states,
 )
 from .brews import BrewStore
+from .provider_api import DATA_PROVIDERS
 from .const import (
     BEANS_STORAGE_KEY,
     BEANS_STORAGE_VERSION,
@@ -72,8 +79,11 @@ from .const import (
     CONF_TAIL_SECONDS,
     DIFLUID_DOMAIN,
     DIFLUID_IMPORT_MARKER_KEY,
+    DIFLUID_PROVIDER_MINOR_VERSION,
     DIFLUID_IMPORT_MARKER_VERSION,
     DIFLUID_STORE_KEY,
+    IMPORT_DONE_KEY,
+    IMPORT_DONE_VERSION,
     RECIPES_STORAGE_KEY,
     RECIPES_STORAGE_VERSION,
     STOP_STORAGE_KEY,
@@ -205,13 +215,28 @@ async def async_has_data(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return False
 
 
-async def async_candidates(hass: HomeAssistant) -> list[ConfigEntry]:
-    """DiFluid entries that can be imported: data, a device, no marker."""
+def difluid_provides_scale(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """The DiFluid entry has the scale-provider interface (DiFluid 1.0.0b10 or
+    newer): its provider is registered for the device, or the entry was
+    migrated by such a version (minor version 6 or higher). Only then the
+    station can use the scale and take the data over; an older DiFluid
+    (1.0.0b9 and before) still keeps the data and the brew features itself."""
+    device_id = difluid_device_id(hass, entry)
+    if device_id is not None and device_id in hass.data.get(DATA_PROVIDERS, {}):
+        return True
+    return entry.minor_version >= DIFLUID_PROVIDER_MINOR_VERSION
+
+
+async def _async_importable(
+    hass: HomeAssistant, *, provider: bool
+) -> list[ConfigEntry]:
     found: list[ConfigEntry] = []
     for entry in hass.config_entries.async_entries(DIFLUID_DOMAIN):
         if difluid_device_id(hass, entry) is None:
             continue
         try:
+            if difluid_provides_scale(hass, entry) is not provider:
+                continue
             if await async_marker(hass, entry.entry_id) is not None:
                 continue
             if await async_has_data(hass, entry):
@@ -219,6 +244,18 @@ async def async_candidates(hass: HomeAssistant) -> list[ConfigEntry]:
         except Exception:  # noqa: BLE001 - an unreadable entry is not offered
             _LOGGER.debug("DiFluid entry %s not offered", entry.entry_id, exc_info=True)
     return found
+
+
+async def async_candidates(hass: HomeAssistant) -> list[ConfigEntry]:
+    """DiFluid entries that can be imported: data, a device, no marker, and a
+    DiFluid that provides the scale (``difluid_provides_scale``)."""
+    return await _async_importable(hass, provider=True)
+
+
+async def async_outdated_candidates(hass: HomeAssistant) -> list[ConfigEntry]:
+    """DiFluid entries with data to import whose DiFluid is too old to
+    provide the scale: not offered, the flow says to update DiFluid first."""
+    return await _async_importable(hass, provider=False)
 
 
 async def async_station_has_data(hass: HomeAssistant, station: ConfigEntry) -> bool:
@@ -297,6 +334,35 @@ def _target_store(hass: HomeAssistant, kind: str, station_id: str) -> Store[Any]
     return Store(hass, version, key)
 
 
+def _done_store(hass: HomeAssistant, station_id: str) -> Store[Any]:
+    return Store(hass, IMPORT_DONE_VERSION, IMPORT_DONE_KEY.format(station_id))
+
+
+async def async_import_done(hass: HomeAssistant, station: ConfigEntry) -> bool:
+    """The station's import is complete (its own record exists)."""
+    data = await _RawStore(
+        hass, IMPORT_DONE_VERSION, IMPORT_DONE_KEY.format(station.entry_id)
+    ).async_load()
+    return isinstance(data, Mapping) and data.get("done") is True
+
+
+async def async_remove_import_done(hass: HomeAssistant, station_id: str) -> None:
+    """Delete the record (the station entry is removed)."""
+    await _done_store(hass, station_id).async_remove()
+
+
+async def _mark_done(
+    hass: HomeAssistant, station: ConfigEntry, difluid_entry_id: str
+) -> None:
+    await _done_store(hass, station.entry_id).async_save(
+        {
+            "done": True,
+            "from": difluid_entry_id,
+            "done_at": dt_util.utcnow().isoformat(),
+        }
+    )
+
+
 async def async_run_import(
     hass: HomeAssistant, station: ConfigEntry, difluid_entry_id: str
 ) -> bool:
@@ -304,11 +370,16 @@ async def async_run_import(
     True when it was done now, False when it was done before.
 
     Raises ``ImportFailed`` (data) or ``OSError`` (disk) after removing what
-    was written; the marker is written last."""
+    was written; the marker is written last, the station's own record after
+    it."""
+    if await async_import_done(hass, station):
+        return False  # complete: nothing to look up, DiFluid may be gone
     marker = await async_marker(hass, difluid_entry_id)
     if marker is not None:
         if marker.get("station_entry_id") == station.entry_id:
-            return False  # done before: a reload or a restart
+            # Marker written, the record not (stopped in between): finish it.
+            await _mark_done(hass, station, difluid_entry_id)
+            return False
         raise ImportFailed(
             f"DiFluid entry {difluid_entry_id} was imported by station "
             f"{marker.get('station_entry_id')}"
@@ -347,6 +418,7 @@ async def async_run_import(
             except Exception:  # noqa: BLE001
                 _LOGGER.warning("Could not remove %s again", store.key, exc_info=True)
         raise
+    await _mark_done(hass, station, difluid_entry_id)
     _LOGGER.info(
         "Imported the data of DiFluid entry %s into station %s",
         difluid_entry_id,

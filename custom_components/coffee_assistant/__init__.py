@@ -28,7 +28,12 @@ from .const import (
     STOP_STORAGE_VERSION,
 )
 from .frontend import async_register_card
-from .importer import ImportFailed, async_reload_difluid, async_run_import
+from .importer import (
+    ImportFailed,
+    async_reload_difluid,
+    async_remove_import_done,
+    async_run_import,
+)
 from .issues import (
     async_clear_cut_failed_issue,
     async_clear_profile_issues,
@@ -195,3 +200,4 @@ async def async_remove_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> N
     await Store(
         hass, RECIPES_STORAGE_VERSION, RECIPES_STORAGE_KEY.format(entry.entry_id)
     ).async_remove()
+    await async_remove_import_done(hass, entry.entry_id)

@@ -74,6 +74,9 @@ class ScaleProvider(Protocol):
 
     contract_version: str
     capabilities: Capabilities
+    # Optional: ``connected: bool``, the scale's connection right now. The
+    # consumer reads it after ``add_listener`` (``on_connection`` is only sent
+    # on a change).
 
     def add_listener(self, listener: Any) -> Callable[[], None]:
         """Subscribe; returns an idempotent unsubscribe callable."""

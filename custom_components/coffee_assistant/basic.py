@@ -19,14 +19,19 @@ What the entities cannot give, and what the adapter does about it:
   weight with the auto-stop's own ``FlowEstimator`` (Theil-Sen slope).
 - **Timer**: entities carry no timer count, but the brew tracker starts a brew
   from a count. With a timer entity the adapter therefore keeps its own count
-  of whole seconds on the host's monotonic clock: it counts while the
-  entity is ``on``, holds the value while it is ``off`` and never resets (like
-  a scale whose timer is continued, which the tracker already handles: a new
-  shot is told from the last one by the cup being lifted or a new dose). The
-  count is declared (``timer_count``) because it is real for the tracker, but
-  it has no backlog or stall information: it is the host clock. Without a
-  timer entity there is no count and no timer state: the tracker then cannot
-  start a brew (it needs a timer).
+  of whole seconds on the host's monotonic clock, like a scale timer: it
+  counts while the entity is ``on`` and holds the value while it is ``off``.
+  A timer that is turned on again within ``COUNT_CONTINUE_SECONDS`` of its
+  stop continues the count (a pour-over pause; the tracker tells a continued
+  brew from a new shot by the cup being lifted or a new dose, as with a scale
+  whose timer is continued). After a longer stop the count starts at 0 again,
+  as if the scale's timer had been reset: a frame with the count 0 is sent
+  before the timer state, so a brew never starts from the old count (it would
+  start far too early and carry the pause in its duration). The count is
+  declared (``timer_count``) because it is real for the tracker, but it has no
+  backlog or stall information: it is the host clock. Without a timer entity
+  there is no count and no timer state: only the station's Brew switch starts
+  a brew.
 - **Commands**: there is no generic way to stop a timer, so
   ``async_stop_timer`` raises (the auto-stop then keeps the normal capture
   tail and the brew ends when the timer is stopped by hand). The tare button
@@ -54,6 +59,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util.unit_conversion import MassConverter
 
+from .brew import BrewConfig
 from .const import (
     CONF_FLOW_ENTITY,
     CONF_TARE_ENTITY,
@@ -67,6 +73,11 @@ from .stop_model import FlowEstimator
 _LOGGER = logging.getLogger(__name__)
 
 UNIT_ATTRIBUTE = "unit_of_measurement"
+
+# A timer entity turned on again within this time of its stop continues its
+# count; after a longer pause the count starts at 0. The same window the brew
+# tracker uses to continue a stopped brew (``BrewConfig.resume_window_seconds``).
+COUNT_CONTINUE_SECONDS = BrewConfig.resume_window_seconds
 
 
 def mass_to_grams(value: float, unit: str | None) -> float | None:
@@ -135,7 +146,12 @@ class BasicScale:
         # (``_count_base``), plus the running stretch (since ``_t_on``).
         self._count_base = 0
         self._t_on: float | None = None
+        # When the count stopped running (monotonic), None: never ran.
+        self._t_stopped: float | None = None
         self._timer_reported: bool | None = None
+        # The last usable weight frame (grams, flow): repeated with the count
+        # 0 when the count restarts, None while the weight is unusable.
+        self._last_frame: tuple[float, float | None] | None = None
 
     # ------------------------------------------------------------- contract
 
@@ -234,6 +250,14 @@ class BasicScale:
             return False
         return mass_flow_to_g_s(0.0, state.attributes.get(UNIT_ATTRIBUTE)) is not None
 
+    @property
+    def weight_available(self) -> bool:
+        """The weight entity shows a usable weight right now (a number in a
+        mass unit): the precondition of the station's Brew switch."""
+        if self.weight_entity is None:
+            return False
+        return self._grams(self._hass.states.get(self.weight_entity)) is not None
+
     def diagnostics(self) -> dict[str, Any]:
         """What the adapter does with the entities right now."""
         return {
@@ -274,11 +298,13 @@ class BasicScale:
         grams = self._grams(state)
         if grams is None:
             # No usable weight: never a value (contract: None).
+            self._last_frame = None
             self.hub.emit_sample(None, None, self._count(mono), mono, wall)
             return
         flow = self._sensor_flow()
         if flow is None:
             flow = self._flow.feed(mono, grams)
+        self._last_frame = (grams, flow)
         self.hub.emit_sample(grams, flow, self._count(mono), mono, wall)
 
     @staticmethod
@@ -324,10 +350,23 @@ class BasicScale:
         running = _timer_running(state)
         mono = time.monotonic()
         if running is True and self._t_on is None:
+            if (
+                self._count_base
+                and self._t_stopped is not None
+                and mono - self._t_stopped > COUNT_CONTINUE_SECONDS
+            ):
+                # A new run after a long pause: the count starts at 0, and
+                # the consumer sees it before the timer state (a state
+                # without a frame in between would start from the old count).
+                self._count_base = 0
+                if self._last_frame is not None:
+                    grams, flow = self._last_frame
+                    self.hub.emit_sample(grams, flow, 0, mono, time.time())
             self._t_on = mono
         elif running is not True and self._t_on is not None:
             self._count_base += int(mono - self._t_on)
             self._t_on = None
+            self._t_stopped = mono
         if running is not None and running != self._timer_reported:
             self._timer_reported = running
             self.hub.emit_timer_state(running, False)

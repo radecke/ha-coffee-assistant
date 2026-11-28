@@ -1,6 +1,9 @@
 {
   "entity": {
     "button": {
+      "tare": {
+        "default": "mdi:scale-balance"
+      },
       "reset_stop_learning": {
         "default": "mdi:restore"
       },

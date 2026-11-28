@@ -62,6 +62,16 @@ CLOCK_STEP = 1.0  # s
 COMMAND_TIMEOUT = 5.0  # s, a provider command (stop timer, ask the state)
 TIMER_STATE_TIMEOUT = 2.0  # s, wait for the answer to "ask the timer state"
 
+# The Brew switch only starts a brew while the scale delivers weight: with a
+# provider that means a frame with a usable weight at most this old. A scale
+# in range sends several frames a second (DiFluid about 10 Hz); the brew
+# tracker already calls 1 s without a frame silence and 2.5 s a stalled timer,
+# so 5 s tolerates a busy event loop or a BLE hiccup but not a sleeping or
+# silent scale (an hour without frames started a brew in the review). Basic
+# mode has no frame rate to rely on (a sensor may only write when the value
+# changes): there the weight sensor must show a usable value right now.
+SCALE_FRESH_SECONDS = 5.0  # s
+
 type ReadyListener = Callable[[], None]
 
 type CoffeeConfigEntry = ConfigEntry[Station]
@@ -110,6 +120,11 @@ class Station:
         self._last_auto_stop_timing: bool | None = None
         # Warned about a weight without a gram conversion (audit B8).
         self._unit_warned = False
+        # Arrival (monotonic) of the newest frame with a usable weight.
+        self._last_frame_at: float | None = None
+        # Start of the running brew that the Brew switch started: when it
+        # ends without a cut or hand stop the machine switch is turned off.
+        self._manual_start: float | None = None
         # Brew clock (audit A8): wall time for stored starts, but durations
         # inside a brew follow the monotonic clock (see ``_now``).
         self._clock_anchor: tuple[float, float] | None = None
@@ -184,6 +199,7 @@ class Station:
             self._weight_unconvertible()
             return
         self._unit_warned = False
+        self._last_frame_at = time.monotonic()
         caps = self.source.capabilities
         # Without the capability there is no scale clock: no count, so the
         # tracker's backlog and stall correction is cleanly off.
@@ -246,6 +262,12 @@ class Station:
         self._check_scale_settings()
 
     @callback
+    def on_source_ready(self) -> None:
+        """The scale source attached its scale (``ScaleSource``): what
+        depends on the scale's capabilities (the tare button) refreshes."""
+        self.async_update_listeners()
+
+    @callback
     def on_connection(self, connected: bool) -> None:
         """The scale (dis)connected."""
         if self._unloading:
@@ -290,6 +312,22 @@ class Station:
         if provider is None:
             raise self._scale_error("not_connected")
         await self._command(provider.async_stop_timer())
+
+    @property
+    def can_tare(self) -> bool:
+        """The attached scale can be tared (capability ``tare``)."""
+        caps = self.source.capabilities
+        return self.source.provider is not None and caps is not None and caps.tare
+
+    async def async_tare(self) -> None:
+        """Tare the scale (the provider's command, basic mode: the tare
+        button entity). Only with the capability ``tare``."""
+        provider = self.source.provider
+        if provider is None:
+            raise self._scale_error("not_connected")
+        if not self.can_tare:
+            raise self._scale_error("tare_not_supported")
+        await self._command(provider.async_tare())
 
     async def async_request_timer_running(
         self, timeout: float = TIMER_STATE_TIMEOUT
@@ -460,6 +498,7 @@ class Station:
         finally:
             # A bean's ratio chosen during the brew applies from here on.
             self.autostop.apply_deferred_ratio()
+            self._track_manual_brew()
             self._notify_brew_switch()
 
     @callback
@@ -562,13 +601,39 @@ class Station:
         for listener in list(self._brew_listeners):
             listener()
 
+    def _brew_start_error(self) -> HomeAssistantError | None:
+        """Why a brew cannot start now (the scale does not deliver weight),
+        None when it can. Only existing state is checked, nothing is waited
+        for: the scale must be connected and have a usable weight (provider:
+        a frame at most ``SCALE_FRESH_SECONDS`` old; basic mode: the weight
+        sensor shows a usable value now)."""
+        if self.connected is not True:
+            return self._scale_error("brew_start_scale_not_connected")
+        if self.source.is_basic:
+            delivers = self.source.basic_weight_available
+        else:
+            delivers = (
+                self._last_frame_at is not None
+                and time.monotonic() - self._last_frame_at <= SCALE_FRESH_SECONDS
+            )
+        if not delivers:
+            return self._scale_error("brew_start_no_weight")
+        return None
+
     async def async_start_brew(self) -> None:
         """Brew switch on: start a brew without the scale timer, then turn
-        the machine switch on (if configured). A running brew: nothing. If
+        the machine switch on (if configured). A running brew: nothing.
+
+        Only with a scale that delivers weight (ADR 0059, 6): otherwise the
+        start is refused with an error, the switch stays off and the machine
+        is not switched on (without weight nothing could end the brew). If
         the machine switch cannot be turned on the brew is ended again (a
-        short run is discarded) and an error is raised."""
+        short run is discarded), the machine switch is told to go off again
+        in case the call did get through, and an error is raised."""
         if self._unloading or self.brew_tracker.running:
             return
+        if (error := self._brew_start_error()) is not None:
+            raise error
         self._guarded(
             "brew tracker",
             lambda: self._handle_brew_result(
@@ -581,6 +646,20 @@ class Station:
             return
         self.end_brew(tail=False)
         raise self._scale_error("machine_switch_on_failed")
+
+    @callback
+    def _track_manual_brew(self) -> None:
+        """Backstop for a brew the Brew switch started: when it ends (the
+        park grace period after the scale got lost, ...) and nobody told the
+        machine switch to go off (a cut, a hand stop), it is turned off now.
+        The tracker's own state decides; an unload never does it."""
+        tracker = self.brew_tracker
+        if tracker.manual and tracker.running:
+            self._manual_start = tracker.start
+            return
+        start, self._manual_start = self._manual_start, None
+        if start is not None and not tracker.running and not self._unloading:
+            self._guarded("auto-stop", self.autostop.machine_off_backstop, start)
 
     @callback
     def end_brew(self, tail: bool = True) -> None:
