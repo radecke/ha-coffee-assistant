@@ -57,7 +57,7 @@ class ScaleListener(Protocol):
 
     def on_sample(
         self,
-        weight_g: float,
+        weight_g: float | None,
         flow_g_s: float | None,
         timer_count: int | None,
         arrival_monotonic: float,
@@ -133,13 +133,14 @@ class ProviderEventHub:
 
     def emit_sample(
         self,
-        weight_g: float,
+        weight_g: float | None,
         flow_g_s: float | None,
         timer_count: int | None,
         arrival_monotonic: float,
         arrival_wall: float,
     ) -> None:
-        """Every frame, also when the weight did not change."""
+        """Every frame, also when the weight did not change. ``weight_g`` None:
+        the frame arrived but its weight is not convertible to grams."""
         self._emit(
             "on_sample",
             weight_g,

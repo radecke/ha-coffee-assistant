@@ -198,3 +198,11 @@ def test_clear_on_unload_drops_listeners():
     p.hub.emit_connection(True)
     assert rec.calls == []
     unsub()  # still safe after clear
+
+
+def test_unconvertible_weight_is_delivered_as_none():
+    p = Provider()
+    rec = Recorder()
+    p.add_listener(rec)
+    p.hub.emit_sample(None, None, 5, 1.0, 100.0)
+    assert rec.calls == [("sample", (None, None, 5, 1.0, 100.0))]

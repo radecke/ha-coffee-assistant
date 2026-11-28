@@ -66,9 +66,9 @@ def entity_device_class(hass: HomeAssistant, entity_id: str) -> str | None:
 
 
 class _ConnectionListener:
-    """Minimal provider listener (T3 replaces it with the Station). Keeps the
-    last connection state; ``on_sample``/``on_timer_state`` are optional in the
-    contract and not needed yet."""
+    """Default provider listener when none is given (the station passes
+    itself). Keeps the last connection state; ``on_sample``/``on_timer_state``
+    are optional in the contract."""
 
     def __init__(self) -> None:
         self.connected: bool | None = None
@@ -80,14 +80,22 @@ class _ConnectionListener:
 class ScaleSource:
     """The scale source of one station."""
 
-    def __init__(self, hass: HomeAssistant, options: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        options: dict[str, Any],
+        listener: Any = None,
+    ) -> None:
+        """``listener``: the object that gets the scale events (the station);
+        default a minimal connection listener."""
         self._hass = hass
         self.mode: str | None = options.get(CONF_SCALE_MODE)
         self.device_id: str | None = options.get(CONF_PROVIDER_DEVICE)
         self.weight_entity: str | None = options.get(CONF_WEIGHT_ENTITY)
         self.provider: Any = None
         self.capabilities: Capabilities | None = None
-        self.listener = _ConnectionListener()
+        self.listener = listener if listener is not None else _ConnectionListener()
+        self._own_listener = listener is None
         self.state = (
             SourceState.WAITING if self.mode == SCALE_MODE_PROVIDER else SourceState.READY
         )
@@ -124,13 +132,31 @@ class ScaleSource:
     @callback
     def _registered(self, _device_id: str | None = None) -> None:
         # A provider registered again under the same device id replaces the
-        # old object: drop the old listener first.
+        # old object: drop the old listener first (the old scale is lost).
+        was_attached = self.provider is not None
         self._detach()
+        if was_attached:
+            self._notify_lost()
         self._attach()
 
     @callback
     def _unregistered(self, _device_id: str | None = None) -> None:
+        # The provider went away (its integration unloads): to the consumer
+        # that is a lost scale, even if it never sent ``on_connection(False)``
+        # (a provider clears its listeners before it signals).
+        was_attached = self.provider is not None
         self._detach()
+        if was_attached:
+            self._notify_lost()
+
+    def _notify_lost(self) -> None:
+        callback_ = getattr(self.listener, "on_connection", None)
+        if callback_ is None:
+            return
+        try:
+            callback_(False)
+        except Exception:  # noqa: BLE001 - a listener must not break the signal
+            _LOGGER.exception("Station failed to handle a lost scale provider")
 
     def _attach(self) -> None:
         provider = self._hass.data.get(DATA_PROVIDERS, {}).get(self.device_id)
@@ -147,7 +173,8 @@ class ScaleSource:
             self.state = SourceState.INCOMPATIBLE
             return
         self.provider = provider
-        self.listener = _ConnectionListener()
+        if self._own_listener:
+            self.listener = _ConnectionListener()
         self._unsub_listener = provider.add_listener(self.listener)
         self.state = SourceState.READY
 

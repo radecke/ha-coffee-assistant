@@ -66,7 +66,11 @@ A listener is any object; each method is optional (missing ones are skipped).
 
 - `on_sample(weight_g, flow_g_s, timer_count, arrival_monotonic, arrival_wall)`
   — for **every** frame received, also when the weight did not change.
-  - `weight_g`: float, grams.
+  - `weight_g`: float, grams; or `None` when the frame arrived but its
+    weight cannot be converted to grams (e.g. a display unit without a known
+    conversion). The provider still sends every frame; the consumer treats
+    `None` as "no weight" (pump back to full power, a running pump profile
+    ends) and never as a value.
   - `flow_g_s`: float in grams per second as the scale reports it, or `None`.
   - `timer_count`: int or `None`. The scale's own timer counter in **whole
     seconds** (`TIMER_UNIT_SECONDS = 1.0`). For DiFluid it is an unsigned

@@ -57,15 +57,25 @@ class FakeProvider:
         self.capabilities = capabilities if capabilities is not None else Caps()
         self.hub = ProviderEventHub()
         self.stopped = 0
+        # Commands received, in order ("stop_timer", "get_status"), and an
+        # optional reply to "ask the timer state" (the scale answering).
+        self.written: list[str] = []
+        self.on_status: Any = None
 
     def add_listener(self, listener: Any):
         return self.hub.add_listener(listener)
 
     async def async_stop_timer(self) -> None:
         self.stopped += 1
+        self.written.append("stop_timer")
+        # Like DiFluid's provider (b9's ``async_stop_timer``): after the
+        # stop it asks for the state so the stop is seen at once.
+        await self.async_request_timer_state()
 
     async def async_request_timer_state(self) -> None:
-        return None
+        self.written.append("get_status")
+        if self.on_status is not None:
+            self.on_status()
 
     async def async_tare(self) -> None:
         return None

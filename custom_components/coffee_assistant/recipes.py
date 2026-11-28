@@ -25,7 +25,7 @@ with the fields that differ; "save" overwrites it, "save as new" makes
 another one, choosing it again discards the changes.
 
 The recipes and the chosen one are runtime data in the integration's own
-store (``difluid_scale.recipes.<entry_id>``), never in the config entry
+store (``coffee_assistant.recipes.<entry_id>``), never in the config entry
 options (every options write makes Home Assistant and integrations
 watching config entries do work far beyond this integration).
 
@@ -676,7 +676,7 @@ class RecipeManager:
             if autostop.bean_by_id(bean_id) is None:
                 _LOGGER.warning(
                     "%s: recipe %s: its bean is gone; the active bean stays",
-                    autostop.coordinator.address, recipe[RECIPE_NAME],
+                    autostop.station.address, recipe[RECIPE_NAME],
                 )
             else:
                 autostop.select_bean(bean_id)
@@ -684,7 +684,7 @@ class RecipeManager:
         if profile is None:
             _LOGGER.warning(
                 "%s: recipe %s: its pump profile is gone; the active profile "
-                "stays", autostop.coordinator.address, recipe[RECIPE_NAME],
+                "stays", autostop.station.address, recipe[RECIPE_NAME],
             )
         else:
             # Set by the recipe, not chosen by hand: the bean memory is not

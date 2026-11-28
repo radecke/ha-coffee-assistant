@@ -1,4 +1,4 @@
-"""Pure brew detection for the DiFluid Microbalance (no HA imports).
+"""Pure brew detection for a coffee station (no HA imports).
 
 A brew is the window in which the scale's own timer runs, plus a short
 capture tail so drips still count towards the yield. The dose is the last
