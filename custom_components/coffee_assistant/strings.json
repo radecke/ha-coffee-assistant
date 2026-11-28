@@ -1,0 +1,249 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Coffee station",
+        "description": "Name the station and choose where its weight comes from. \"Scale integration\" uses an integration that provides the Coffee Assistant scale interface (for example DiFluid Microbalance 1.0) and is only offered while one is loaded. \"Entities\" works with any scale that has a weight sensor in Home Assistant, with less precision.",
+        "data": {
+          "name": "Name",
+          "scale_mode": "Scale"
+        },
+        "data_description": {
+          "name": "Name of the station, e.g. the room or the machine.",
+          "scale_mode": "Scale integration: precise, uses every frame of the scale. Entities: weight (and optionally flow, tare and timer) from existing entities."
+        }
+      },
+      "provider": {
+        "title": "Scale integration",
+        "description": "Choose the scale this station uses.",
+        "data": {
+          "provider_device": "Scale"
+        }
+      },
+      "basic": {
+        "title": "Scale entities",
+        "description": "Choose the entities of your scale. Only the weight sensor is required; without a flow sensor the flow is derived from the weight, without a timer entity the brew is detected from the weight alone.",
+        "data": {
+          "weight_entity": "Weight sensor",
+          "flow_entity": "Flow sensor",
+          "tare_entity": "Tare button",
+          "timer_entity": "Timer"
+        },
+        "data_description": {
+          "weight_entity": "A sensor with the device class weight (grams or ounces).",
+          "flow_entity": "Optional. A sensor with the flow of the shot.",
+          "tare_entity": "Optional. A button that tares the scale.",
+          "timer_entity": "Optional. A binary sensor that is on while the scale's timer runs."
+        }
+      },
+      "extras": {
+        "title": "Machine control",
+        "description": "Both are optional and can be changed later in the options.",
+        "data": {
+          "stop_switch": "Stop switch",
+          "pump_power": "Pump power"
+        },
+        "data_description": {
+          "stop_switch": "A switch that ends the shot when turned off, usually the smart plug of the espresso machine. Leave empty to disable the auto-stop.",
+          "pump_power": "Optional, experimental. A number entity that sets the pump power (0-100 % of its range). Leave empty if your machine has no such control."
+        }
+      }
+    },
+    "error": {
+      "provider_unavailable": "This scale is not available any more. Check that its integration is loaded.",
+      "incompatible_provider": "This scale integration uses an interface version that this version of Coffee Assistant cannot use.",
+      "entity_not_found": "This entity does not exist.",
+      "weight_not_weight": "The weight sensor needs the device class weight.",
+      "wrong_domain": "Choose an entity of the matching type."
+    },
+    "abort": {
+      "no_scale": "No scale source is available."
+    }
+  },
+  "exceptions": {
+    "weight_entity_missing": {
+      "message": "The weight sensor {entity_id} does not exist (yet). Retrying."
+    },
+    "weight_entity_not_configured": {
+      "message": "No weight sensor is configured for this station."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options",
+        "description": "Brew detection and the auto-stop switch, the grind setting range, or the bean profiles. A bean profile stores a target ratio per bean: choose the bean with the entity 'Bean' and the target ratio follows; changing 'Target ratio' while a bean is active updates its profile.",
+        "menu_options": {
+          "scale": "Scale source",
+          "detection": "Brew detection and stop switch",
+          "grind": "Grind setting range",
+          "add_bean": "Add bean profile",
+          "edit_bean": "Edit bean profile",
+          "delete_bean": "Delete bean profile"
+        }
+      },
+      "detection": {
+        "title": "Brew detection",
+        "description": "A brew is the time the scale's timer runs, plus a short capture tail for the drips. The dose is detected automatically from weighing the beans before the brew. All values below have sensible defaults; change them only if brews are missed, split, or saved with a wrong dose. Optional: a stop switch for the adaptive auto-stop. Bean profiles are in their own menu entries.",
+        "data": {
+          "tail_seconds": "Extra weighing after the weight is calm",
+          "min_duration": "Minimum brew duration",
+          "min_yield": "Minimum yield",
+          "dose_min": "Dose range minimum",
+          "dose_max": "Dose range maximum",
+          "stability_tolerance": "Dose stability tolerance (±)",
+          "stability_seconds": "Dose stable for at least",
+          "dose_lookback_minutes": "Dose lookback before brew start",
+          "stop_switch": "Stop switch",
+          "pump_power": "Pump power"
+        },
+        "data_description": {
+          "tail_seconds": "With the auto-stop: after the cut the scale's timer keeps running until the weight is calm, then this much longer for late drops; then the timer is stopped and the weight at that moment is the yield (and what the auto-stop learns from). Lifting the cup ends it at once. Without the auto-stop (timer stopped by hand or by the scale) recording also goes on for this long after the timer stop, but the paused scale sends no weight, so drops after the stop are not counted: stop the timer only once the drips are in.",
+          "min_duration": "Timer runs shorter than this are not saved as brews, e.g. a quick flush or an accidental timer start.",
+          "min_yield": "Runs that end with less than this in the cup are not saved as brews, e.g. the timer ran without coffee.",
+          "dose_min": "How the dose is found: put the dosing cup or portafilter on the scale, tare, add the beans. The last weight that stays stable inside this range before the brew counts as the dose. Set the range around your usual dose (default 12–25 g).",
+          "dose_max": "Upper end of the dose range (see above). Heavier stable weights, e.g. a full cup, are not taken as the dose. The range is also the range of the number 'Dose' (the dose a brew gets when none was weighed).",
+          "stability_tolerance": "How much the weight may wobble and still count as stable when detecting the dose.",
+          "stability_seconds": "How long the weight has to stay stable to count as the dose.",
+          "dose_lookback_minutes": "Only weight plateaus this recent before the brew can become its dose; older ones are ignored.",
+          "stop_switch": "Optional. A switch that ends the shot when turned off, usually the smart plug of the espresso machine. During a brew the integration turns it off early enough that the cup ends on the target once the drips have settled, and learns the machine's delay and drip from every shot. The target is the entity 'Target ratio' × the dose, or a 'weight ≥' / 'ratio ≥' exit in the last phase of the pump profile. A brew without a target is not stopped and reported by the 'Auto-stop' event ('No target'). Leave empty to disable the auto-stop.",
+          "pump_power": "Optional, experimental. A number entity that sets the pump power (e.g. a phase or pulse-skip dimmer in the pump circuit). Its range (min to max) is used as 0-100 %. With it and the stop switch, the pump throttle can slow down a shot that would end too early (entity 'Pump throttle': off, observe, throttle). The pump must fall back to full power on its own when Home Assistant is unreachable. Leave empty if your machine has no such control: the throttle then only observes."
+        }
+      },
+      "grind": {
+        "title": "Grind setting",
+        "description": "Range and step of the number 'Grind setting' (your grinder's scale, e.g. 0–40 in steps of 0.5). Recipes store the grind setting, and every brew records it. Changing the range changes no stored value: a grind setting outside the new range stays as it is and is shown as outside.",
+        "data": {
+          "grind_min": "Minimum",
+          "grind_max": "Maximum",
+          "grind_step": "Step"
+        },
+        "data_description": {
+          "grind_min": "Lowest grind setting.",
+          "grind_max": "Highest grind setting; above the minimum.",
+          "grind_step": "Increment of the − / + buttons, e.g. 1, 0.5 or 0.1; the steps from the minimum must reach the maximum exactly."
+        }
+      },
+      "add_bean": {
+        "title": "Add bean profile",
+        "description": "A bean profile remembers the target ratio for one coffee. The auto-stop keeps learning one shared model for all beans; the bean only labels the brews.",
+        "data": {
+          "name": "Name",
+          "ratio": "Target ratio",
+          "note": "Note",
+          "shot_time": "Target shot time",
+          "profile": "Pump profile"
+        },
+        "data_description": {
+          "name": "Shown in the entity 'Bean', in the brew card and saved with every brew made while it is active. Must be unique.",
+          "ratio": "Yield / dose for this bean with the pump profile below (Standard without one), e.g. 2.0 for 18 g in, 36 g out. The bean keeps a ratio per pump profile: its ratios for other profiles stay. Selecting the bean sets the target ratio of the auto-stop to it.",
+          "note": "Optional, for yourself (roaster, roast date, grind setting).",
+          "shot_time": "Optional. Target shot time of the pump throttle for this bean (pump on to pump off). Empty: the global 'Target shot time'.",
+          "profile": "Optional. Selecting this bean also selects this pump profile; choosing another profile while the bean is active makes that one the bean's. Empty: the active profile stays until one is chosen."
+        }
+      },
+      "edit_bean": {
+        "title": "Edit bean profile",
+        "description": "Choose the bean profile to change.",
+        "data": {
+          "id": "Bean"
+        }
+      },
+      "edit_bean_details": {
+        "title": "Edit {name}",
+        "description": "Stored brews keep the name they were saved with.",
+        "data": {
+          "name": "Name",
+          "ratio": "Target ratio",
+          "note": "Note",
+          "shot_time": "Target shot time",
+          "profile": "Pump profile"
+        },
+        "data_description": {
+          "name": "Shown in the entity 'Bean', in the brew card and saved with every brew made while it is active. Must be unique.",
+          "ratio": "Yield / dose for this bean with the pump profile below (Standard without one), e.g. 2.0 for 18 g in, 36 g out. The bean keeps a ratio per pump profile: its ratios for other profiles stay. Selecting the bean sets the target ratio of the auto-stop to it.",
+          "note": "Optional, for yourself (roaster, roast date, grind setting).",
+          "shot_time": "Optional. Target shot time of the pump throttle for this bean (pump on to pump off). Empty: the global 'Target shot time'.",
+          "profile": "Optional. Selecting this bean also selects this pump profile; choosing another profile while the bean is active makes that one the bean's. Empty: the active profile stays until one is chosen."
+        }
+      },
+      "delete_bean": {
+        "title": "Delete bean profile",
+        "description": "Stored brews keep the bean name. If the deleted bean is active, the newest remaining bean becomes active and its ratio the target; after the last one no bean is active (the target ratio stays).",
+        "data": {
+          "id": "Bean"
+        }
+      },
+      "scale": {
+        "title": "Scale source",
+        "description": "Where the weight of this station comes from. Brew history, learned models and settings stay.",
+        "data": {
+          "scale_mode": "Scale"
+        }
+      },
+      "scale_provider": {
+        "title": "Scale integration",
+        "description": "Choose the scale this station uses.",
+        "data": {
+          "provider_device": "Scale"
+        }
+      },
+      "scale_basic": {
+        "title": "Scale entities",
+        "description": "Choose the entities of your scale. Only the weight sensor is required; without a flow sensor the flow is derived from the weight, without a timer entity the brew is detected from the weight alone.",
+        "data": {
+          "weight_entity": "Weight sensor",
+          "flow_entity": "Flow sensor",
+          "tare_entity": "Tare button",
+          "timer_entity": "Timer"
+        },
+        "data_description": {
+          "weight_entity": "A sensor with the device class weight (grams or ounces).",
+          "flow_entity": "Optional. A sensor with the flow of the shot.",
+          "tare_entity": "Optional. A button that tares the scale.",
+          "timer_entity": "Optional. A binary sensor that is on while the scale's timer runs."
+        }
+      }
+    },
+    "error": {
+      "dose_range": "Dose range minimum must be lower than the maximum.",
+      "bean_name_empty": "Enter a name.",
+      "bean_name_taken": "A bean with this name already exists.",
+      "bean_name_reserved": "This name is reserved (“no bean”, unknown, unavailable).",
+      "bean_name_too_long": "At most 60 characters.",
+      "bean_in_recipe": "This bean is used by the recipes {recipes}; delete or change them first.",
+      "grind_range": "The maximum must be above the minimum.",
+      "grind_step": "The step must be above 0.",
+      "grind_step_range": "The step must fit the range a whole number of times (from the minimum to the maximum).",
+      "grind_decimals": "At most 3 decimals.",
+      "provider_unavailable": "This scale is not available any more. Check that its integration is loaded.",
+      "incompatible_provider": "This scale integration uses an interface version that this version of Coffee Assistant cannot use.",
+      "entity_not_found": "This entity does not exist.",
+      "weight_not_weight": "The weight sensor needs the device class weight.",
+      "wrong_domain": "Choose an entity of the matching type."
+    },
+    "abort": {
+      "unknown_bean": "The bean profile no longer exists."
+    }
+  },
+  "selector": {
+    "bean_profile": {
+      "options": {
+        "none": "None (keep the active profile)",
+        "standard": "Standard",
+        "soft_preinfusion": "Soft preinfusion",
+        "blooming": "Blooming",
+        "allonge": "Allongé",
+        "lever": "Lever approximation",
+        "target_time": "Target time"
+      }
+    },
+    "scale_mode": {
+      "options": {
+        "provider": "Scale integration",
+        "basic": "Entities"
+      }
+    }
+  }
+}

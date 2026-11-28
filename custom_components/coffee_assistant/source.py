@@ -1,0 +1,168 @@
+"""Resolve and follow the scale source of a station.
+
+Skeleton for T3/T4: this module only finds out *which* scale a station uses and
+whether it is usable. Provider mode checks the registered provider
+(``provider_api.check_provider``), attaches a listener and follows the
+provider's registered/unregistered signals. Basic mode only validates that the
+configured entities exist (the entity adapter is built in T4).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from enum import StrEnum
+import logging
+from typing import Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+from .const import (
+    CONF_PROVIDER_DEVICE,
+    CONF_SCALE_MODE,
+    CONF_WEIGHT_ENTITY,
+    SCALE_MODE_BASIC,
+    SCALE_MODE_PROVIDER,
+)
+from .provider_api import (
+    DATA_PROVIDERS,
+    SIGNAL_PROVIDER_REGISTERED,
+    SIGNAL_PROVIDER_UNREGISTERED,
+    Capabilities,
+    ProviderError,
+    check_provider,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class SourceState(StrEnum):
+    """What the station can do with its scale right now."""
+
+    WAITING = "waiting_for_provider"  # provider mode, nothing registered yet
+    INCOMPATIBLE = "incompatible_provider"  # registered, but another major version
+    READY = "ready"  # provider attached / basic entities present
+
+
+def entity_exists(hass: HomeAssistant, entity_id: str) -> bool:
+    """Known to HA: has a state or a registry entry (an entity that is not
+    loaded yet after a restart still has its registry entry)."""
+    return (
+        hass.states.get(entity_id) is not None
+        or er.async_get(hass).async_get(entity_id) is not None
+    )
+
+
+def entity_device_class(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Device class from the state, else from the entity registry."""
+    state = hass.states.get(entity_id)
+    if state is not None and (device_class := state.attributes.get("device_class")):
+        return str(device_class)
+    entry = er.async_get(hass).async_get(entity_id)
+    if entry is not None:
+        return entry.device_class or entry.original_device_class
+    return None
+
+
+class _ConnectionListener:
+    """Minimal provider listener (T3 replaces it with the Station). Keeps the
+    last connection state; ``on_sample``/``on_timer_state`` are optional in the
+    contract and not needed yet."""
+
+    def __init__(self) -> None:
+        self.connected: bool | None = None
+
+    def on_connection(self, connected: bool) -> None:
+        self.connected = connected
+
+
+class ScaleSource:
+    """The scale source of one station."""
+
+    def __init__(self, hass: HomeAssistant, options: dict[str, Any]) -> None:
+        self._hass = hass
+        self.mode: str | None = options.get(CONF_SCALE_MODE)
+        self.device_id: str | None = options.get(CONF_PROVIDER_DEVICE)
+        self.weight_entity: str | None = options.get(CONF_WEIGHT_ENTITY)
+        self.provider: Any = None
+        self.capabilities: Capabilities | None = None
+        self.listener = _ConnectionListener()
+        self.state = (
+            SourceState.WAITING if self.mode == SCALE_MODE_PROVIDER else SourceState.READY
+        )
+        self._unsub_listener: Callable[[], None] | None = None
+        self._unsubs: list[Callable[[], None]] = []
+
+    @callback
+    def async_start(self) -> None:
+        """Provider mode: attach now if registered, and follow the signals."""
+        if self.mode != SCALE_MODE_PROVIDER or not self.device_id:
+            return
+        self._unsubs = [
+            async_dispatcher_connect(
+                self._hass,
+                SIGNAL_PROVIDER_REGISTERED.format(self.device_id),
+                self._registered,
+            ),
+            async_dispatcher_connect(
+                self._hass,
+                SIGNAL_PROVIDER_UNREGISTERED.format(self.device_id),
+                self._unregistered,
+            ),
+        ]
+        self._attach()
+
+    @callback
+    def async_stop(self) -> None:
+        """Drop the signals and the provider listener."""
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs = []
+        self._detach()
+
+    @callback
+    def _registered(self, _device_id: str | None = None) -> None:
+        # A provider registered again under the same device id replaces the
+        # old object: drop the old listener first.
+        self._detach()
+        self._attach()
+
+    @callback
+    def _unregistered(self, _device_id: str | None = None) -> None:
+        self._detach()
+
+    def _attach(self) -> None:
+        provider = self._hass.data.get(DATA_PROVIDERS, {}).get(self.device_id)
+        if provider is None:
+            self.state = SourceState.WAITING
+            return
+        try:
+            self.capabilities = check_provider(provider)
+        except ProviderError as err:
+            _LOGGER.warning(
+                "Scale provider of device %s cannot be used: %s", self.device_id, err
+            )
+            self.capabilities = None
+            self.state = SourceState.INCOMPATIBLE
+            return
+        self.provider = provider
+        self.listener = _ConnectionListener()
+        self._unsub_listener = provider.add_listener(self.listener)
+        self.state = SourceState.READY
+
+    def _detach(self) -> None:
+        if self._unsub_listener is not None:
+            try:
+                self._unsub_listener()
+            except Exception:  # noqa: BLE001 - a provider must not break unload
+                _LOGGER.exception("Removing the scale listener failed")
+            self._unsub_listener = None
+        self.provider = None
+        self.capabilities = None
+        if self.mode == SCALE_MODE_PROVIDER:
+            self.state = SourceState.WAITING
+
+    @property
+    def is_basic(self) -> bool:
+        return self.mode == SCALE_MODE_BASIC

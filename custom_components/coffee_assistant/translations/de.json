@@ -1,0 +1,249 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Kaffeestation",
+        "description": "Benenne die Station und wähle, woher ihr Gewicht kommt. „Waagen-Integration“ nutzt eine Integration, die die Waagen-Schnittstelle von Coffee Assistant bereitstellt (z. B. DiFluid Microbalance 1.0) und wird nur angeboten, solange eine geladen ist. „Entitäten“ funktioniert mit jeder Waage, die in Home Assistant einen Gewichtssensor hat, mit geringerer Genauigkeit.",
+        "data": {
+          "name": "Name",
+          "scale_mode": "Waage"
+        },
+        "data_description": {
+          "name": "Name der Station, z. B. der Raum oder die Maschine.",
+          "scale_mode": "Waagen-Integration: präzise, nutzt jeden Frame der Waage. Entitäten: Gewicht (und optional Fluss, Tara und Timer) aus vorhandenen Entitäten."
+        }
+      },
+      "provider": {
+        "title": "Waagen-Integration",
+        "description": "Wähle die Waage, die diese Station nutzt.",
+        "data": {
+          "provider_device": "Waage"
+        }
+      },
+      "basic": {
+        "title": "Waagen-Entitäten",
+        "description": "Wähle die Entitäten deiner Waage. Nur der Gewichtssensor ist Pflicht; ohne Flusssensor wird der Fluss aus dem Gewicht abgeleitet, ohne Timer-Entität wird der Bezug allein am Gewicht erkannt.",
+        "data": {
+          "weight_entity": "Gewichtssensor",
+          "flow_entity": "Flusssensor",
+          "tare_entity": "Tara-Taste",
+          "timer_entity": "Timer"
+        },
+        "data_description": {
+          "weight_entity": "Ein Sensor mit der Geräteklasse Gewicht (Gramm oder Unzen).",
+          "flow_entity": "Optional. Ein Sensor mit dem Fluss des Bezugs.",
+          "tare_entity": "Optional. Eine Taste, die die Waage tariert.",
+          "timer_entity": "Optional. Ein Binärsensor, der an ist, solange der Timer der Waage läuft."
+        }
+      },
+      "extras": {
+        "title": "Maschinensteuerung",
+        "description": "Beides ist optional und lässt sich später in den Optionen ändern.",
+        "data": {
+          "stop_switch": "Stopp-Schalter",
+          "pump_power": "Pumpenleistung"
+        },
+        "data_description": {
+          "stop_switch": "Ein Schalter, der den Bezug beim Ausschalten beendet, meist die Steckdose der Espressomaschine. Leer lassen, um den Auto-Stopp abzuschalten.",
+          "pump_power": "Optional, experimentell. Eine Number-Entität, die die Pumpenleistung setzt (0–100 % ihres Bereichs). Leer lassen, wenn die Maschine so etwas nicht hat."
+        }
+      }
+    },
+    "error": {
+      "provider_unavailable": "Diese Waage ist nicht mehr verfügbar. Prüfe, ob ihre Integration geladen ist.",
+      "incompatible_provider": "Diese Waagen-Integration nutzt eine Schnittstellenversion, die diese Version von Coffee Assistant nicht verwenden kann.",
+      "entity_not_found": "Diese Entität gibt es nicht.",
+      "weight_not_weight": "Der Gewichtssensor braucht die Geräteklasse Gewicht.",
+      "wrong_domain": "Wähle eine Entität des passenden Typs."
+    },
+    "abort": {
+      "no_scale": "Keine Waagenquelle verfügbar."
+    }
+  },
+  "exceptions": {
+    "weight_entity_missing": {
+      "message": "Der Gewichtssensor {entity_id} existiert (noch) nicht. Neuer Versuch folgt."
+    },
+    "weight_entity_not_configured": {
+      "message": "Für diese Station ist kein Gewichtssensor eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Optionen",
+        "description": "Bezugserkennung und Stopp-Schalter des Auto-Stopps, der Bereich des Mahlgrads, oder die Bohnenprofile. Ein Bohnenprofil merkt sich das Zielverhältnis je Bohne: Wähle die Bohne über die Entität „Bohne“, und das Zielverhältnis folgt; änderst du „Zielverhältnis“, während eine Bohne aktiv ist, wird ihr Profil angepasst.",
+        "menu_options": {
+          "scale": "Waagenquelle",
+          "detection": "Bezugserkennung und Stopp-Schalter",
+          "grind": "Bereich des Mahlgrads",
+          "add_bean": "Bohnenprofil anlegen",
+          "edit_bean": "Bohnenprofil bearbeiten",
+          "delete_bean": "Bohnenprofil löschen"
+        }
+      },
+      "detection": {
+        "title": "Bezugserkennung",
+        "description": "Ein Bezug ist die Zeit, in der der Timer der Waage läuft, plus ein kurzer Nachlauf für die Tropfen. Die Dosis erkennt die Integration automatisch, wenn die Bohnen vor dem Bezug gewogen werden. Alle Werte haben sinnvolle Voreinstellungen; ändere sie nur, wenn Bezüge fehlen, geteilt oder mit falscher Dosis gespeichert werden. Optional: ein Stopp-Schalter für den lernenden Auto-Stopp. Bohnenprofile haben eigene Menüpunkte.",
+        "data": {
+          "tail_seconds": "Nachwiegen, wenn das Gewicht ruhig ist",
+          "min_duration": "Mindestdauer eines Bezugs",
+          "min_yield": "Mindestmenge im Becher",
+          "dose_min": "Dosisbereich von",
+          "dose_max": "Dosisbereich bis",
+          "stability_tolerance": "Toleranz für stabile Dosis (±)",
+          "stability_seconds": "Dosis mindestens stabil für",
+          "dose_lookback_minutes": "Dosis höchstens so lange vor dem Bezug",
+          "stop_switch": "Stopp-Schalter",
+          "pump_power": "Pumpenleistung"
+        },
+        "data_description": {
+          "tail_seconds": "Mit Auto-Stopp: Nach dem Abschalten läuft der Timer der Waage weiter, bis das Gewicht ruhig ist, und dann noch so lange für späte Tropfen; erst dann wird der Timer angehalten, und das Gewicht in diesem Moment ist das Endgewicht (und das, woraus der Auto-Stopp lernt). Abheben der Tasse beendet das sofort. Ohne Auto-Stopp (Timer von Hand oder von der Waage gestoppt) wird nach dem Timer-Stopp ebenfalls so lange weiter aufgezeichnet, aber die angehaltene Waage sendet kein Gewicht, Tropfen nach dem Stopp zählen also nicht: Stoppe den Timer erst, wenn die Tropfen drin sind.",
+          "min_duration": "Kürzere Timerläufe werden nicht als Bezug gespeichert, z. B. ein kurzes Spülen oder ein versehentlich gestarteter Timer.",
+          "min_yield": "Läufe mit weniger Gewicht in der Tasse werden nicht als Bezug gespeichert, z. B. wenn der Timer ohne Kaffee lief.",
+          "dose_min": "So wird die Dosis erkannt: Dosierbecher oder Siebträger auf die Waage, tarieren, Bohnen einfüllen. Das letzte stabile Gewicht in diesem Bereich vor dem Bezug gilt als Dosis. Stell den Bereich um deine übliche Dosis (Voreinstellung 12–25 g).",
+          "dose_max": "Obergrenze des Dosisbereichs (siehe oben). Schwerere stabile Gewichte, z. B. eine volle Tasse, gelten nicht als Dosis. Der Bereich gilt auch für die Zahl 'Dosis' (die Dosis eines Bezugs, wenn keine eingewogen wurde).",
+          "stability_tolerance": "Wie stark das Gewicht schwanken darf und trotzdem als stabil für die Dosis gilt.",
+          "stability_seconds": "Wie lange das Gewicht stabil bleiben muss, damit es als Dosis gilt.",
+          "dose_lookback_minutes": "Nur Gewichtsplateaus, die höchstens so lange vor dem Bezug lagen, können seine Dosis werden; ältere werden ignoriert.",
+          "stop_switch": "Optional. Ein Schalter, der den Bezug beim Ausschalten beendet, meist die Steckdose der Espressomaschine. Während eines Bezugs schaltet die Integration ihn so früh aus, dass die Tasse nach dem Nachtropfen beim Ziel landet, und lernt Verzögerung und Nachtropfen der Maschine aus jedem Bezug. Das Ziel ist die Entität „Zielverhältnis“ × Dosis oder ein Ausstieg „Gewicht ≥“ / „Verhältnis ≥“ in der letzten Phase des Brühprofils. Ein Bezug ohne Ziel wird nicht abgeschaltet und über das Ereignis „Auto-Stopp“ gemeldet („Kein Ziel“). Leer lassen, um den Auto-Stopp abzuschalten.",
+          "pump_power": "Optional, experimentell. Eine Number-Entität, die die Pumpenleistung setzt (z. B. ein Phasen- oder Pulspaket-Dimmer im Pumpenzweig). Ihr Bereich (min bis max) gilt als 0–100 %. Mit ihr und dem Stopp-Schalter kann die Pumpendrosselung einen Bezug bremsen, der zu früh fertig würde (Entität „Pumpendrosselung“: Aus, Beobachten, Drosseln). Die Pumpe muss ohne Home Assistant selbst auf volle Leistung zurückfallen. Leer lassen, wenn die Maschine so etwas nicht hat: die Drosselung beobachtet dann nur."
+        }
+      },
+      "grind": {
+        "title": "Mahlgrad",
+        "description": "Bereich und Schrittweite der Number „Mahlgrad“ (die Skala deiner Mühle, z. B. 0–40 in Schritten von 0,5). Rezepte speichern den Mahlgrad, jeder Bezug hält ihn fest. Eine Änderung des Bereichs ändert keinen gespeicherten Wert: Ein Mahlgrad außerhalb des neuen Bereichs bleibt erhalten und wird als außerhalb angezeigt.",
+        "data": {
+          "grind_min": "Minimum",
+          "grind_max": "Maximum",
+          "grind_step": "Schrittweite"
+        },
+        "data_description": {
+          "grind_min": "Kleinster Mahlgrad.",
+          "grind_max": "Größter Mahlgrad; über dem Minimum.",
+          "grind_step": "Schritt der Tasten − / +, z. B. 1, 0,5 oder 0,1; die Schritte ab dem Minimum müssen das Maximum genau treffen."
+        }
+      },
+      "add_bean": {
+        "title": "Bohnenprofil anlegen",
+        "description": "Ein Bohnenprofil merkt sich das Zielverhältnis für einen Kaffee. Der Auto-Stopp lernt weiter ein gemeinsames Modell für alle Bohnen; die Bohne kennzeichnet nur die Bezüge.",
+        "data": {
+          "name": "Name",
+          "ratio": "Zielverhältnis",
+          "note": "Notiz",
+          "shot_time": "Ziel-Bezugszeit",
+          "profile": "Brühprofil"
+        },
+        "data_description": {
+          "name": "Erscheint in der Entität „Bohne“, in der Bezugskarte und wird mit jedem Bezug gespeichert, der entsteht, während sie aktiv ist. Muss eindeutig sein.",
+          "ratio": "Ausbeute / Dosis für diese Bohne mit dem Brühprofil unten (ohne Profil: Standard), z. B. 2,0 für 18 g rein, 36 g raus. Die Bohne merkt sich je Brühprofil ein Verhältnis; die für andere Profile bleiben. Wählst du die Bohne, wird das Zielverhältnis des Auto-Stopps darauf gesetzt.",
+          "note": "Optional, für dich (Rösterei, Röstdatum, Mahlgrad).",
+          "shot_time": "Optional. Ziel-Bezugszeit der Pumpendrosselung für diese Bohne (Pumpe an bis Pumpe aus). Leer: die globale „Ziel-Bezugszeit“.",
+          "profile": "Optional. Wählst du die Bohne, wird auch dieses Brühprofil gewählt; wählst du bei aktiver Bohne ein anderes Profil, wird es ihres. Leer: das aktive Profil bleibt, bis eins gewählt wird."
+        }
+      },
+      "edit_bean": {
+        "title": "Bohnenprofil bearbeiten",
+        "description": "Wähle das Bohnenprofil, das du ändern willst.",
+        "data": {
+          "id": "Bohne"
+        }
+      },
+      "edit_bean_details": {
+        "title": "{name} bearbeiten",
+        "description": "Gespeicherte Bezüge behalten den Namen, mit dem sie gespeichert wurden.",
+        "data": {
+          "name": "Name",
+          "ratio": "Zielverhältnis",
+          "note": "Notiz",
+          "shot_time": "Ziel-Bezugszeit",
+          "profile": "Brühprofil"
+        },
+        "data_description": {
+          "name": "Erscheint in der Entität „Bohne“, in der Bezugskarte und wird mit jedem Bezug gespeichert, der entsteht, während sie aktiv ist. Muss eindeutig sein.",
+          "ratio": "Ausbeute / Dosis für diese Bohne mit dem Brühprofil unten (ohne Profil: Standard), z. B. 2,0 für 18 g rein, 36 g raus. Die Bohne merkt sich je Brühprofil ein Verhältnis; die für andere Profile bleiben. Wählst du die Bohne, wird das Zielverhältnis des Auto-Stopps darauf gesetzt.",
+          "note": "Optional, für dich (Rösterei, Röstdatum, Mahlgrad).",
+          "shot_time": "Optional. Ziel-Bezugszeit der Pumpendrosselung für diese Bohne (Pumpe an bis Pumpe aus). Leer: die globale „Ziel-Bezugszeit“.",
+          "profile": "Optional. Wählst du die Bohne, wird auch dieses Brühprofil gewählt; wählst du bei aktiver Bohne ein anderes Profil, wird es ihres. Leer: das aktive Profil bleibt, bis eins gewählt wird."
+        }
+      },
+      "delete_bean": {
+        "title": "Bohnenprofil löschen",
+        "description": "Gespeicherte Bezüge behalten den Bohnennamen. Ist die gelöschte Bohne aktiv, wird die neueste verbleibende Bohne aktiv und ihr Verhältnis wird zum Zielverhältnis; nach der letzten ist keine Bohne aktiv (das Zielverhältnis bleibt).",
+        "data": {
+          "id": "Bohne"
+        }
+      },
+      "scale": {
+        "title": "Waagenquelle",
+        "description": "Woher das Gewicht dieser Station kommt. Bezugshistorie, gelernte Modelle und Einstellungen bleiben.",
+        "data": {
+          "scale_mode": "Waage"
+        }
+      },
+      "scale_provider": {
+        "title": "Waagen-Integration",
+        "description": "Wähle die Waage, die diese Station nutzt.",
+        "data": {
+          "provider_device": "Waage"
+        }
+      },
+      "scale_basic": {
+        "title": "Waagen-Entitäten",
+        "description": "Wähle die Entitäten deiner Waage. Nur der Gewichtssensor ist Pflicht; ohne Flusssensor wird der Fluss aus dem Gewicht abgeleitet, ohne Timer-Entität wird der Bezug allein am Gewicht erkannt.",
+        "data": {
+          "weight_entity": "Gewichtssensor",
+          "flow_entity": "Flusssensor",
+          "tare_entity": "Tara-Taste",
+          "timer_entity": "Timer"
+        },
+        "data_description": {
+          "weight_entity": "Ein Sensor mit der Geräteklasse Gewicht (Gramm oder Unzen).",
+          "flow_entity": "Optional. Ein Sensor mit dem Fluss des Bezugs.",
+          "tare_entity": "Optional. Eine Taste, die die Waage tariert.",
+          "timer_entity": "Optional. Ein Binärsensor, der an ist, solange der Timer der Waage läuft."
+        }
+      }
+    },
+    "error": {
+      "dose_range": "Der Dosisbereich muss unten kleiner sein als oben.",
+      "bean_name_empty": "Gib einen Namen ein.",
+      "bean_name_taken": "Eine Bohne mit diesem Namen gibt es schon.",
+      "bean_name_reserved": "Dieser Name ist reserviert („keine Bohne“, unbekannt, nicht verfügbar).",
+      "bean_name_too_long": "Höchstens 60 Zeichen.",
+      "bean_in_recipe": "Diese Bohne wird von den Rezepten {recipes} verwendet; lösche oder ändere sie zuerst.",
+      "grind_range": "Das Maximum muss über dem Minimum liegen.",
+      "grind_step": "Die Schrittweite muss über 0 liegen.",
+      "grind_step_range": "Die Schrittweite muss ganzzahlig in den Bereich passen (vom Minimum bis zum Maximum).",
+      "grind_decimals": "Höchstens 3 Nachkommastellen.",
+      "provider_unavailable": "Diese Waage ist nicht mehr verfügbar. Prüfe, ob ihre Integration geladen ist.",
+      "incompatible_provider": "Diese Waagen-Integration nutzt eine Schnittstellenversion, die diese Version von Coffee Assistant nicht verwenden kann.",
+      "entity_not_found": "Diese Entität gibt es nicht.",
+      "weight_not_weight": "Der Gewichtssensor braucht die Geräteklasse Gewicht.",
+      "wrong_domain": "Wähle eine Entität des passenden Typs."
+    },
+    "abort": {
+      "unknown_bean": "Das Bohnenprofil gibt es nicht mehr."
+    }
+  },
+  "selector": {
+    "bean_profile": {
+      "options": {
+        "none": "Keins (aktives Profil bleibt)",
+        "standard": "Standard",
+        "soft_preinfusion": "Sanfte Vorbrühung",
+        "blooming": "Blooming",
+        "allonge": "Allongé",
+        "lever": "Hebel-Annäherung",
+        "target_time": "Zielzeit"
+      }
+    },
+    "scale_mode": {
+      "options": {
+        "provider": "Waagen-Integration",
+        "basic": "Entitäten"
+      }
+    }
+  }
+}
