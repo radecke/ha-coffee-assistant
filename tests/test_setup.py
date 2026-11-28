@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType
 
+from custom_components.coffee_assistant.basic import BasicScale
 from custom_components.coffee_assistant.const import DOMAIN
 from custom_components.coffee_assistant.provider_api import DATA_PROVIDERS
 from custom_components.coffee_assistant.source import SourceState
@@ -160,9 +161,11 @@ async def test_basic_mode_loads_and_unloads(hass: HomeAssistant) -> None:
     assert entry.state is ConfigEntryState.LOADED
     source = entry.runtime_data.source
     assert source.is_basic and source.state is SourceState.READY
-    assert source.provider is None
+    assert isinstance(source.provider, BasicScale)  # the entity adapter (T4)
+    assert len(source.provider.hub) == 1  # the station listens
     assert len(dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)) == 1
     assert await hass.config_entries.async_unload(entry.entry_id)
+    assert source.provider is None and source.capabilities is None
     assert entry.state is ConfigEntryState.NOT_LOADED
     assert DOMAIN not in hass.data
 

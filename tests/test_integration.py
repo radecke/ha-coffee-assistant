@@ -1331,6 +1331,7 @@ async def test_live_mode_stream(
     assert ready["event"] == {
         "type": "live_ready", "ready": False, "dose": None, "entry_id": entry.entry_id,
         "target": None, "target_source": None,
+        "basic_mode": False,
     }
 
     station = entry.runtime_data
@@ -1446,6 +1447,7 @@ async def test_brew_ready_websocket(
     assert msg == {
         "type": "live_ready", "ready": True, "dose": None, "entry_id": entry.entry_id,
         "target": None, "target_source": None,  # auto-stop off
+        "basic_mode": False,
     }
 
     # The dose of the next brew comes with it as soon as a plateau is known.
@@ -1455,6 +1457,7 @@ async def test_brew_ready_websocket(
     assert msg == {
         "type": "live_ready", "ready": True, "dose": 18.0, "entry_id": entry.entry_id,
         "target": None, "target_source": None,
+        "basic_mode": False,
     }
     await _switch(hass, False)
     assert (await ws.receive_json())["event"]["dose"] is None

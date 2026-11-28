@@ -72,9 +72,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> bo
     station = Station(hass, entry)
     source = station.source
     if source.is_basic:
-        # Basic mode: only check that the weight sensor is known; the adapter
-        # is built in T4. A sensor of an integration that loads later is
-        # retried instead of failing for good.
+        # Basic mode: check that the weight sensor is known (the adapter
+        # starts below, after the entities exist). A sensor of an integration
+        # that loads later is retried instead of failing for good.
         weight = entry.options.get(CONF_WEIGHT_ENTITY)
         if not weight:
             raise ConfigEntryNotReady(

@@ -33,6 +33,10 @@ async def async_get_config_entry_diagnostics(
         },
         "scale": {
             "mode": source.mode,
+            "basic_mode": station.basic_mode,
+            "basic": source.provider.diagnostics()
+            if station.basic_mode and source.provider is not None
+            else None,
             "source_state": str(source.state),
             "connected": station.connected,
             "capabilities": None

@@ -200,6 +200,12 @@
     },
     "import_failed": {
       "message": "The data of DiFluid could not be imported: {error}. Nothing was changed; the setup is tried again on a reload."
+    },
+    "basic_mode_no_timer_stop": {
+      "message": "The scale is made of entities: Home Assistant has no command to stop its timer. Stop the timer on the scale."
+    },
+    "basic_mode_no_tare": {
+      "message": "The scale has no tare button entity configured."
     }
   },
   "options": {
@@ -1170,5 +1176,8 @@
       "name": "Clear value",
       "description": "Leaves the number 'Grind setting' or 'Dose' without a value (state unknown, '—' in the tile). Other numbers of the integration are skipped when reached through an area, device or label, and refused when named."
     }
+  },
+  "common": {
+    "basic_mode_auto_stop_hint": "Basic mode (scale from entities): the auto-stop is less precise, because there is no scale timer."
   }
 }
