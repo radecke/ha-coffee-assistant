@@ -58,7 +58,8 @@ from custom_components.coffee_assistant.const import (  # noqa: E402
     STORAGE_KEY,
     STORAGE_MINOR_VERSION,
 )
-from custom_components.coffee_assistant.importer import async_run_import  # noqa: E402
+from custom_components.coffee_assistant.importer import async_run_import, difluid_device_id  # noqa: E402
+from custom_components.coffee_assistant.provider_api import DATA_PROVIDERS  # noqa: E402
 from fakes import FakeProvider, register_provider  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -112,9 +113,12 @@ def make_difluid(
     address: str = ADDRESS,
     device: bool = True,
     minor: int = 6,
+    provider: bool | None = None,
 ) -> MockConfigEntry:
     """A DiFluid entry as 1.0.0b10 leaves it: options and the four stores as
-    the older version wrote them (``stores``: kind -> (minor, data))."""
+    the older version wrote them (``stores``: kind -> (minor, data)). Its
+    scale provider is registered (DiFluid loaded) unless ``provider`` is False;
+    default: registered for a migrated entry (minor 6), not for an older one."""
     source = MockConfigEntry(
         domain="difluid_scale",
         title=title,
@@ -130,6 +134,9 @@ def make_difluid(
             identifiers={("difluid_scale", address)},
             name=title,
         )
+        if provider if provider is not None else minor >= 6:
+            device_id = difluid_device_id(hass, source)
+            hass.data.setdefault(DATA_PROVIDERS, {})[device_id] = FakeProvider()
     for kind, (store_minor, data) in (stores or {}).items():
         key = f"difluid_scale.{kind}.{source.entry_id}"
         hass_storage[key] = _store_file(key, store_minor, copy.deepcopy(data))
@@ -321,6 +328,7 @@ async def test_scale_and_name_come_from_the_difluid_entry(
     name_field = next(k for k in result["data_schema"].schema if k == "name")
     assert name_field.default() == "Bar scale"
     assert result["description_placeholders"] == {"source": "Bar scale"}
+    del hass.data[DATA_PROVIDERS][device_id]  # DiFluid unloads meanwhile
     result = await flow.async_configure(result["flow_id"], {"name": "Bar scale"})
     imported = result["result"]
     await hass.async_block_till_done()
@@ -826,7 +834,7 @@ async def test_a6_difluid_with_a_registered_provider_is_offered(
     assert result["menu_options"] == ["station", "import_difluid"]
 
 
-async def test_a6_migrated_difluid_entry_is_offered(
+async def test_a6_migrated_difluid_entry_with_its_provider_is_offered(
     hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
 ) -> None:
     data = DATASETS["b9-live-recipes"]

@@ -92,7 +92,11 @@ the scale is already connected would never learn it. A provider therefore
 exposes an optional read-only attribute `connected` (bool): the consumer reads
 it right after `add_listener()` and treats it as the first `on_connection`. A
 provider without it (or one that returns something that is not a bool) stays
-"unknown" until its first `on_connection`. Additive, so the contract stays at
+"unknown" until its first `on_connection`. While the connection is unknown the
+station's Brew switch refuses every start (it needs a connected scale), so a
+provider that sends `on_connection(True)` only on a later change, or never,
+keeps the switch from starting a brew until its first `on_connection(True)`:
+expose `connected`, or send `on_connection` right after the listener is added. Additive, so the contract stays at
 minor 1.0 (still unreleased).
 
 ## Commands

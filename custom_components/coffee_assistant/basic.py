@@ -131,9 +131,16 @@ class BasicScale:
 
     contract_version = CONTRACT_VERSION
 
-    def __init__(self, hass: HomeAssistant, options: dict[str, Any]) -> None:
-        """Nothing listens until ``async_start``."""
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        options: dict[str, Any],
+        on_change: Callable[[], None] | None = None,
+    ) -> None:
+        """Nothing listens until ``async_start``. ``on_change``: called when
+        the tare entity's availability changes (the station's tare button)."""
         self._hass = hass
+        self._on_change = on_change
         self.weight_entity: str | None = options.get(CONF_WEIGHT_ENTITY) or None
         self.flow_entity: str | None = options.get(CONF_FLOW_ENTITY) or None
         self.tare_entity: str | None = options.get(CONF_TARE_ENTITY) or None
@@ -152,6 +159,11 @@ class BasicScale:
         # The last usable weight frame (grams, flow): repeated with the count
         # 0 when the count restarts, None while the weight is unusable.
         self._last_frame: tuple[float, float | None] | None = None
+        # The station ended a brew while the timer entity was counting: the
+        # count restarts at 0 when the entity stops (``brew_ended``).
+        self._restart_when_stopped = False
+        # The count was reset and no frame has carried the 0 to the consumer.
+        self._zero_unsent = False
 
     # ------------------------------------------------------------- contract
 
@@ -170,6 +182,18 @@ class BasicScale:
     def add_listener(self, listener: Any) -> Callable[[], None]:
         """Subscribe a consumer; returns an idempotent unsubscribe."""
         return self.hub.add_listener(listener)
+
+    @callback
+    def brew_ended(self) -> None:
+        """The station ended a brew by its own command (the auto-stop of a
+        timer entity brew, the Brew switch off) while the timer entity may
+        still be counting. The entity keeps counting past the brew's end, so
+        when it stops its held count would be above the brew's stop count and
+        the tracker would take it for the same brew counting on (a duplicate
+        with the old start). The count therefore restarts at 0 when the entity
+        stops (or becomes unavailable): a new run, never a continued one."""
+        if self._t_on is not None:
+            self._restart_when_stopped = True
 
     async def async_stop_timer(self) -> None:
         """No generic stop command exists for a timer entity."""
@@ -222,6 +246,12 @@ class BasicScale:
                     self._hass, [self.timer_entity], self._timer_changed
                 )
             )
+        if self.tare_entity is not None:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self._hass, [self.tare_entity], self._tare_changed
+                )
+            )
         # Startup: only what is known is reported. No weight sample (there is
         # no frame yet; the next write is the first one), the timer state
         # only when it is valid.
@@ -249,6 +279,24 @@ class BasicScale:
         if state is None:
             return False
         return mass_flow_to_g_s(0.0, state.attributes.get(UNIT_ATTRIBUTE)) is not None
+
+    @property
+    def tare_available(self) -> bool:
+        """The tare button entity exists and is not unavailable."""
+        if self.tare_entity is None:
+            return False
+        state = self._hass.states.get(self.tare_entity)
+        return state is not None and state.state != STATE_UNAVAILABLE
+
+    @callback
+    def _tare_changed(self, event: Event[Any]) -> None:
+        """Only an availability change matters (a press changes the state's
+        timestamp, not its availability)."""
+        old, new = event.data["old_state"], event.data["new_state"]
+        was = old is not None and old.state != STATE_UNAVAILABLE
+        now = new is not None and new.state != STATE_UNAVAILABLE
+        if was != now and self._on_change is not None:
+            self._on_change()
 
     @property
     def weight_available(self) -> bool:
@@ -288,6 +336,12 @@ class BasicScale:
             connected = None
         if connected is not None and connected != self._connected:
             self._connected = connected
+            if not connected and self._t_on is None:
+                # The weight is gone while the timer is stopped: the tracker
+                # forgets what it saw (``disconnect``) and takes a count
+                # above its stop value after the gap for a timer that went on
+                # counting. The entity's count does not: it restarts at 0.
+                self._restart_count()
             self.hub.emit_connection(connected)
 
     @callback
@@ -299,12 +353,14 @@ class BasicScale:
         if grams is None:
             # No usable weight: never a value (contract: None).
             self._last_frame = None
+            self._zero_unsent = False
             self.hub.emit_sample(None, None, self._count(mono), mono, wall)
             return
         flow = self._sensor_flow()
         if flow is None:
             flow = self._flow.feed(mono, grams)
         self._last_frame = (grams, flow)
+        self._zero_unsent = False
         self.hub.emit_sample(grams, flow, self._count(mono), mono, wall)
 
     @staticmethod
@@ -341,6 +397,14 @@ class BasicScale:
             return self._count_base
         return self._count_base + int(mono - self._t_on)
 
+    def _restart_count(self) -> None:
+        """The count is back at 0 (never ran, nothing to continue)."""
+        if self._count_base:
+            self._zero_unsent = True
+        self._count_base = 0
+        self._t_stopped = None
+        self._restart_when_stopped = False
+
     @callback
     def _timer(self, state: State | None) -> None:
         """The timer entity changed. ``on`` counts, ``off`` holds; the entity
@@ -355,18 +419,23 @@ class BasicScale:
                 and self._t_stopped is not None
                 and mono - self._t_stopped > COUNT_CONTINUE_SECONDS
             ):
-                # A new run after a long pause: the count starts at 0, and
-                # the consumer sees it before the timer state (a state
-                # without a frame in between would start from the old count).
-                self._count_base = 0
-                if self._last_frame is not None:
-                    grams, flow = self._last_frame
-                    self.hub.emit_sample(grams, flow, 0, mono, time.time())
+                self._restart_count()
+            if self._zero_unsent and self._last_frame is not None:
+                # A new run: the count starts at 0, and the consumer sees it
+                # before the timer state (a state without a frame in between
+                # would start from the old count).
+                grams, flow = self._last_frame
+                self.hub.emit_sample(grams, flow, 0, mono, time.time())
+            self._zero_unsent = False
             self._t_on = mono
         elif running is not True and self._t_on is not None:
             self._count_base += int(mono - self._t_on)
             self._t_on = None
             self._t_stopped = mono
+            if self._restart_when_stopped:
+                # The brew ended while the entity counted on: this count is
+                # not a continuation of that brew.
+                self._restart_count()
         if running is not None and running != self._timer_reported:
             self._timer_reported = running
             self.hub.emit_timer_state(running, False)

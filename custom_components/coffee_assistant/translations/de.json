@@ -61,6 +61,10 @@
         "title": "DiFluid muss aktualisiert werden",
         "description": "DiFluid Microbalance ({scales}) hält noch Bezugsdaten, die übernommen werden könnten, stellt seine Waage aber in dieser Version noch nicht für Coffee Assistant bereit. Zuerst DiFluid Microbalance aktualisieren (auf 1.0.0b10 oder neuer) und Home Assistant neu starten; dann wird der Import angeboten. Weitermachen richtet eine neue Kaffeestation ohne diese Daten ein."
       },
+      "difluid_not_loaded": {
+        "title": "DiFluid läuft nicht",
+        "description": "DiFluid Microbalance ({scales}) hält noch Bezugsdaten, die übernommen werden könnten, aber seine Waage steht Coffee Assistant gerade nicht zur Verfügung: DiFluid ist nicht geladen (deaktiviert, nicht gestartet oder startet noch) oder es ist eine ältere Version als 1.0.0b10 installiert. DiFluid Microbalance zum Laufen bringen (Einstellungen > Geräte & Dienste; 1.0.0b10 oder neuer) und die Kaffeestation dann erneut hinzufügen; dann wird der Import angeboten. Weitermachen richtet eine neue Kaffeestation ohne diese Daten ein."
+      },
       "import_difluid": {
         "title": "Daten aus DiFluid übernehmen",
         "description": "Wähle die DiFluid-Waage, deren Daten diese Station übernimmt. In DiFluid wird nichts gelöscht, bevor die Übernahme vollständig ist.",
@@ -212,9 +216,15 @@
     "machine_switch_on_failed": {
       "message": "Der Maschinen-Schalter ließ sich nicht einschalten, daher wurde der Bezug nicht gestartet. Siehe Reparaturmeldung und Log."
     },
-    "brew_start_scale_not_connected": "Die Waage ist nicht verbunden, daher wurde der Bezug nicht gestartet und die Maschine nicht eingeschaltet. Waage einschalten und erneut versuchen.",
-    "brew_start_no_weight": "Die Waage liefert kein Gewicht, daher wurde der Bezug nicht gestartet und die Maschine nicht eingeschaltet. Prüfen, ob die Waage wach ist und ein Gewicht meldet, dann erneut versuchen.",
-    "tare_not_supported": "Die Waage lässt sich von hier aus nicht tarieren (kein Tara-Befehl verfügbar).",
+    "brew_start_scale_not_connected": {
+      "message": "Die Waage ist nicht verbunden, daher wurde der Bezug nicht gestartet und die Maschine nicht eingeschaltet. Waage einschalten und erneut versuchen."
+    },
+    "brew_start_no_weight": {
+      "message": "Die Waage liefert kein Gewicht, daher wurde der Bezug nicht gestartet und die Maschine nicht eingeschaltet. Prüfen, ob die Waage wach ist und ein Gewicht meldet (eine Waage mit pausiertem Timer sendet kein Gewicht: den Timer der Waage zurücksetzen), dann erneut versuchen."
+    },
+    "tare_not_supported": {
+      "message": "Die Waage lässt sich von hier aus nicht tarieren (kein Tara-Befehl verfügbar)."
+    },
     "basic_mode_no_tare": {
       "message": "Für die Waage ist keine Tara-Taste (Entität) eingerichtet."
     }
@@ -963,6 +973,10 @@
     "profile_bloom_scale_auto_stop": {
       "title": "Brühprofil {profile} von {name}: Auto-Timerstopp der Waage ausschalten",
       "description": "Das aktive Brühprofil {profile} hat eine Pause (Pumpe aus), und der waageneigene *Auto-Timerstopp* ist an. Die Waage kann ihren Timer anhalten, solange kein Kaffee fließt; das beendet den Bezug – und damit den Auto-Stopp – mitten im Shot. Schalte den Schalter *Auto-Timerstopp* von {scale} aus oder wähle ein Profil ohne Pause. Die Meldung verschwindet von selbst."
+    },
+    "profile_bloom_scale_auto_stop_unnamed": {
+      "title": "Brühprofil {profile} von {name}: Auto-Timerstopp der Waage ausschalten",
+      "description": "Das aktive Brühprofil {profile} hat eine Pause (Pumpe aus), und der waageneigene *Auto-Timerstopp* ist an. Die Waage kann ihren Timer anhalten, solange kein Kaffee fließt; das beendet den Bezug – und damit den Auto-Stopp – mitten im Shot. Schalte den Schalter *Auto-Timerstopp* der Waage aus oder wähle ein Profil ohne Pause. Die Meldung verschwindet von selbst."
     },
     "profile_bloom_pump_min": {
       "title": "Brühprofil {profile} von {name}: Pumpe kann nicht ausgeschaltet werden",

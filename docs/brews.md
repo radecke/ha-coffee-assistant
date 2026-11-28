@@ -39,7 +39,7 @@ All thresholds in brackets are the defaults; change them under **Settings → De
 Every station has a switch **Brew** (`switch.<station>_brew`). It is on while a brew runs, however the brew was started: by the scale's timer or by the switch itself. Its attribute `start_source` is `switch` or `timer`.
 
 - **Turn on:** a brew starts now (in addition to the scale's timer) and, if a machine switch is set up, the machine switch is turned on. Without a timer on the scale, for example in basic mode without a timer entity, this is the only way to start a brew. If a brew is already running, nothing happens.
-- **Only with a scale that delivers weight:** without weight there is no yield and nothing can end the brew, so turning the switch on fails with an error when the scale is not connected or has sent no weight in the last few seconds (in basic mode: the weight sensor does not show a number in a mass unit right now). The switch stays off and the machine switch is not turned on. Nothing is waited for: wake the scale and try again.
+- **Only with a scale that delivers weight:** without weight there is no yield and nothing can end the brew, so turning the switch on fails with an error when the scale is not connected or has sent no weight in the last few seconds (in basic mode: the weight sensor does not show a number in a mass unit right now). The switch stays off and the machine switch is not turned on. Nothing is waited for: wake the scale and try again. A scale whose timer is paused (DiFluid sends no weight then) counts as silent too: reset the scale's timer, then try again.
 - **Turn off by hand:** the same as a stop: the machine switch is turned off and the brew ends after the drips are captured.
 - **Auto-stop at the target:** the brew ends and the switch turns itself off.
 - **Failed start:** if the machine switch cannot be turned on (error or no answer in time), the brew is ended again (a very short run is discarded), the machine switch is turned **off** again so the machine does not run without a brew, and the switch reports an error.
@@ -64,7 +64,9 @@ A station without a scale integration reads the scale from entities: a weight se
 
 ## Tare button
 
-A station has a button **Tare** (`button.<station>_tare`) that tares the scale. It is available when the scale can tare: a scale integration that offers it, or, in basic mode, a tare button entity chosen in the setup. Without it the button is unavailable.
+A station has a button **Tare** (`button.<station>_tare`) that tares the scale. It is available when the scale can tare: a scale integration that offers it, or, in basic mode, a tare button entity chosen in the setup. Without it the button is unavailable, and in basic mode it is also unavailable while the tare button entity itself is unavailable.
+
+The scale integration's own tare button is a different entity. If you name the station like the scale (for example *Microbalance*, as recommended in the [upgrade guide](upgrading.md)), the scale keeps `button.microbalance_tare` and the station's button becomes `button.microbalance_tare_2`, because the ID is taken. Rename the entity in its settings if you want another ID.
 
 ## Brew entities
 

@@ -27,6 +27,7 @@ from .const import (
     ISSUE_CUT_FAILED,
     ISSUE_PROFILE_BLOOM_PUMP,
     ISSUE_PROFILE_BLOOM_SCALE,
+    ISSUE_PROFILE_BLOOM_SCALE_UNNAMED,
     ISSUE_PUMP_MIN_UNMEASURED,
     ISSUE_STOP_SWITCH,
     ISSUE_SWITCH_LATENCY,
@@ -236,15 +237,35 @@ def async_update_profile_issues(
     the pump minimum is not measured (the throttle only observes).
     ``scale`` = the name of the scale's device (the *Auto timer stop* switch
     lives there, not on the station); None = unknown."""
-    for key, active, placeholders, name in (
-        (ISSUE_PROFILE_BLOOM_SCALE, profile is not None and scale_auto_stop, {}, profile),
+    # Without the scale's device name the issue has its own text (no gap to
+    # fill in a language): the same id, another translation key.
+    bloom_scale_text = (
+        ISSUE_PROFILE_BLOOM_SCALE
+        if scale
+        else ISSUE_PROFILE_BLOOM_SCALE_UNNAMED
+    )
+    for key, text, active, placeholders, name in (
         (
+            ISSUE_PROFILE_BLOOM_SCALE,
+            bloom_scale_text,
+            profile is not None and scale_auto_stop,
+            {"scale": scale} if scale else {},
+            profile,
+        ),
+        (
+            ISSUE_PROFILE_BLOOM_PUMP,
             ISSUE_PROFILE_BLOOM_PUMP,
             profile is not None and pump is not None and (pump_min or 0) > 0,
             {"entity_id": pump or "", "min": f"{pump_min or 0:g}"},
             profile,
         ),
-        (ISSUE_PUMP_MIN_UNMEASURED, unmeasured is not None, {}, unmeasured),
+        (
+            ISSUE_PUMP_MIN_UNMEASURED,
+            ISSUE_PUMP_MIN_UNMEASURED,
+            unmeasured is not None,
+            {},
+            unmeasured,
+        ),
     ):
         issue_id = profile_issue_id(key, entry.entry_id)
         if not active:
@@ -257,11 +278,9 @@ def async_update_profile_issues(
             is_fixable=False,
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
-            translation_key=key,
+            translation_key=text,
             translation_placeholders={
                 "name": entry_name(entry),
-                "scale": scale
-                or ("der Waage" if hass.config.language.startswith("de") else "the scale"),
                 # A built-in by its name in the server's language (ids are
                 # not for people), an imported one by its label.
                 "profile": display_name(name, hass.config.language) if name else "",

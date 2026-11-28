@@ -12,7 +12,7 @@ Coming from an older version (0.5.1 and before): update to the versions above in
 - The entities live on a new device, the **coffee station**, not on the scale's device.
 - Entities of the scale itself (weight, flow rate, timer, battery, device state, connected, tare, timer buttons, auto timer start/stop, weight unit, key press) stay as they are.
 - New: a **Brew** switch per station that starts and ends a brew from Home Assistant (see [Brew switch](brews.md#brew-switch)). It only starts with a scale that is connected and delivers a weight.
-- New: a **Tare** button per station that tares the scale (see [Tare button](brews.md#tare-button)).
+- New: a **Tare** button per station that tares the scale (see [Tare button](brews.md#tare-button)). If the station is named like the scale, its ID is `button.<station>_tare_2`, because the scale's own tare button already has `button.<station>_tare`.
 - Not carried over: customisations of the old brew entities (their names, icons, areas, labels and disabled state). They are removed from the entity registry when DiFluid updates; set them again on the new ones.
 
 ### Steps
@@ -25,7 +25,7 @@ Coming from an older version (0.5.1 and before): update to the versions above in
    - the learned stop model with its journal, the pump throttle learning, the measured switch latencies,
    - beans, recipes and your own pump profiles,
    - all brew options: brew detection, dose range, grind range, bean definitions, the machine switch and the pump power entity.
-5. **Name the station like your old scale** (for example *Microbalance*): then the new entity IDs are the old ones, and dashboards and automations keep working for most entities. Check the tables below for the exceptions.
+5. **Name the station like your old scale** (for example *Microbalance*): then the new entity IDs are the old ones, and dashboards and automations keep working for most entities. Check the tables below for the exceptions (for example the new Tare button, whose ID gets a `_2` then).
 6. **Update dashboards, automations and scripts** with the tables below: brew card, tile features, services, the event, entity IDs of the entities that changed.
 7. **Done:** after the import DiFluid deletes its old stores and the old brew options and the repair issue disappears by itself.
 
@@ -68,6 +68,7 @@ An import never overwrites anything: it always creates a **new** station. If ano
 | switch | `brew_ready` | Prepare brew | `switch.<old device>_prepare_brew` | `switch.<station>_prepare_brew` |
 | switch | `throttle_learning` | Pump throttle learning | `switch.<old device>_pump_throttle_learning` | `switch.<station>_pump_throttle_learning` |
 | switch | `brew` | Brew | – (new) | `switch.<station>_brew` |
+| button | `tare` | Tare | – (new; the scale's own tare button stays `button.<old device>_tare`) | `button.<station>_tare`, or `button.<station>_tare_2` when the station is named like the old scale |
 | button | `reset_stop_learning` | Reset stop learning | `button.<old device>_reset_stop_learning` | `button.<station>_reset_stop_learning` |
 | button | `reset_throttle_learning` | Reset pump throttle learning | `button.<old device>_reset_pump_throttle_learning` | `button.<station>_reset_pump_throttle_learning` |
 | event | `auto_stop` | Auto-stop | `event.<old device>_auto_stop` | `event.<station>_auto_stop` |

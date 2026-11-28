@@ -110,6 +110,7 @@ from .importer import (
     async_marker,
     async_outdated_candidates,
     async_station_has_data,
+    async_unloaded_candidates,
     difluid_device_id,
 )
 from .profiles import BUILTIN_LABELS, PROFILE_STANDARD, label_key
@@ -382,6 +383,7 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
         self._import_options: dict[str, Any] = {}
         self._menu_done = False
         self._outdated: list[ConfigEntry] = []
+        self._unloaded: list[ConfigEntry] = []
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -394,10 +396,32 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
             }
             if self._candidates:
                 return await self.async_step_menu()
+            self._unloaded = await async_unloaded_candidates(self.hass)
+            if self._unloaded:
+                return await self.async_step_difluid_not_loaded()
             self._outdated = await async_outdated_candidates(self.hass)
             if self._outdated:
                 return await self.async_step_difluid_update()
         return await self._async_step_station(user_input)
+
+    async def async_step_difluid_not_loaded(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """DiFluid data exists and that DiFluid could provide the scale, but
+        it is not loaded: no import is offered; say so, then go on (with the
+        update hint when another entry is too old, else a new station)."""
+        if user_input is not None:
+            self._outdated = await async_outdated_candidates(self.hass)
+            if self._outdated:
+                return await self.async_step_difluid_update()
+            return await self._async_step_station(None)
+        return self.async_show_form(
+            step_id="difluid_not_loaded",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "scales": ", ".join(e.title for e in self._unloaded)
+            },
+        )
 
     async def async_step_difluid_update(
         self, user_input: dict[str, Any] | None = None

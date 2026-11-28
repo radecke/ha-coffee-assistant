@@ -70,6 +70,7 @@ SWITCH_LATENCY_ISSUE_STREAK: Final = 3
 # but the scale's own "auto stop timing" is on (it may end the brew in the
 # bloom) / the pump entity's min is above 0 (it cannot be off).
 ISSUE_PROFILE_BLOOM_SCALE: Final = "profile_bloom_scale_auto_stop"
+ISSUE_PROFILE_BLOOM_SCALE_UNNAMED: Final = "profile_bloom_scale_auto_stop_unnamed"
 ISSUE_PROFILE_BLOOM_PUMP: Final = "profile_bloom_pump_min"
 # Repair issue (1.0.0b2): mode throttle with the profile Target time, but the
 # pump minimum is not measured: the throttle only observes.

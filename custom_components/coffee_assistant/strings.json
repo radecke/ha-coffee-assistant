@@ -61,6 +61,10 @@
         "title": "DiFluid needs an update",
         "description": "DiFluid Microbalance ({scales}) still holds brew data that could be taken over, but this version of DiFluid does not provide its scale to Coffee Assistant yet. Update DiFluid Microbalance first (to 1.0.0b10 or newer) and restart Home Assistant; the import is offered then. Continuing sets up a new station without that data."
       },
+      "difluid_not_loaded": {
+        "title": "DiFluid is not running",
+        "description": "DiFluid Microbalance ({scales}) still holds brew data that could be taken over, but its scale is not available to Coffee Assistant right now: DiFluid is not loaded (disabled, failed to start, or still starting), or an older version than 1.0.0b10 is installed. Get DiFluid Microbalance running (Settings > Devices & services; 1.0.0b10 or newer), then add the station again; the import is offered then. Continuing sets up a new station without that data."
+      },
       "import_difluid": {
         "title": "Import data from DiFluid",
         "description": "Choose the DiFluid scale whose data this station takes over. Nothing is deleted from DiFluid until the import is complete.",
@@ -212,9 +216,15 @@
     "machine_switch_on_failed": {
       "message": "The machine switch could not be turned on, so the brew was not started. See the repair issue and the log."
     },
-    "brew_start_scale_not_connected": "The scale is not connected, so the brew was not started and the machine was not switched on. Switch the scale on and try again.",
-    "brew_start_no_weight": "The scale does not deliver a weight, so the brew was not started and the machine was not switched on. Check that the scale is awake and reports a weight, then try again.",
-    "tare_not_supported": "The scale cannot be tared from here (no tare command available).",
+    "brew_start_scale_not_connected": {
+      "message": "The scale is not connected, so the brew was not started and the machine was not switched on. Switch the scale on and try again."
+    },
+    "brew_start_no_weight": {
+      "message": "The scale does not deliver a weight, so the brew was not started and the machine was not switched on. Check that the scale is awake and reports a weight (a scale whose timer is paused sends no weight: reset the scale's timer), then try again."
+    },
+    "tare_not_supported": {
+      "message": "The scale cannot be tared from here (no tare command available)."
+    },
     "basic_mode_no_tare": {
       "message": "The scale has no tare button entity configured."
     }
@@ -963,6 +973,10 @@
     "profile_bloom_scale_auto_stop": {
       "title": "Pump profile {profile} of {name}: turn off the scale's auto timer stop",
       "description": "The active pump profile {profile} has a pause (pump off), and the scale's own *Auto timer stop* is on. The scale may stop its timer while no coffee flows, which ends the brew – and with it the auto-stop – in the middle of the shot. Turn off the switch *Auto timer stop* of {scale}, or choose a profile without a pause. This message disappears by itself."
+    },
+    "profile_bloom_scale_auto_stop_unnamed": {
+      "title": "Pump profile {profile} of {name}: turn off the scale's auto timer stop",
+      "description": "The active pump profile {profile} has a pause (pump off), and the scale's own *Auto timer stop* is on. The scale may stop its timer while no coffee flows, which ends the brew – and with it the auto-stop – in the middle of the shot. Turn off the switch *Auto timer stop* of the scale, or choose a profile without a pause. This message disappears by itself."
     },
     "profile_bloom_pump_min": {
       "title": "Pump profile {profile} of {name}: the pump cannot be switched off",

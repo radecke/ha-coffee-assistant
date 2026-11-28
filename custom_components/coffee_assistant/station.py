@@ -315,9 +315,13 @@ class Station:
 
     @property
     def can_tare(self) -> bool:
-        """The attached scale can be tared (capability ``tare``)."""
+        """The attached scale can be tared (capability ``tare``; basic mode:
+        and the tare button entity is available)."""
         caps = self.source.capabilities
-        return self.source.provider is not None and caps is not None and caps.tare
+        if self.source.provider is None or caps is None or not caps.tare:
+            return False
+        # Basic mode: the button entity itself must be there (not unavailable).
+        return self.source.basic_tare_available if self.source.is_basic else True
 
     async def async_tare(self) -> None:
         """Tare the scale (the provider's command, basic mode: the tare
@@ -665,12 +669,17 @@ class Station:
     def end_brew(self, tail: bool = True) -> None:
         """End the running brew now (Brew switch off, or the auto-stop for a
         brew that does not follow the scale timer); ``tail``: capture tail."""
+        was_running = self.brew_tracker.running
         self._guarded(
             "brew tracker",
             lambda: self._handle_brew_result(
                 self.brew_tracker.stop_now(self._now(), tail)
             ),
         )
+        if was_running:
+            # A timer entity that counts on must not be able to continue this
+            # brew when it stops (basic mode adapter, see ``brew_ended``).
+            self.source.basic_brew_ended()
 
     @callback
     def async_stop_brew(self) -> None:

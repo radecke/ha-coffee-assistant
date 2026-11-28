@@ -216,26 +216,40 @@ async def async_has_data(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 def difluid_provides_scale(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """The DiFluid entry has the scale-provider interface (DiFluid 1.0.0b10 or
-    newer): its provider is registered for the device, or the entry was
-    migrated by such a version (minor version 6 or higher). Only then the
-    station can use the scale and take the data over; an older DiFluid
-    (1.0.0b9 and before) still keeps the data and the brew features itself."""
+    """The DiFluid entry's scale provider is registered right now (DiFluid
+    1.0.0b10 or newer, loaded). Only then the station can use the scale and
+    take the data over. The entry's minor version is no proof: it stays 6
+    after a downgrade to 1.0.0b9, and the entry may not be loaded."""
     device_id = difluid_device_id(hass, entry)
-    if device_id is not None and device_id in hass.data.get(DATA_PROVIDERS, {}):
-        return True
+    return device_id is not None and device_id in hass.data.get(DATA_PROVIDERS, {})
+
+
+def difluid_migrated(entry: ConfigEntry) -> bool:
+    """The entry was migrated by a DiFluid with the scale-provider interface
+    (minor version 6 or higher); used only to tell a DiFluid that is not
+    loaded from one that is too old."""
     return entry.minor_version >= DIFLUID_PROVIDER_MINOR_VERSION
 
 
 async def _async_importable(
-    hass: HomeAssistant, *, provider: bool
+    hass: HomeAssistant, kind: str
 ) -> list[ConfigEntry]:
+    """DiFluid entries with data to import, no marker and a device, of one
+    kind: ``provider`` (provides the scale now), ``not_loaded`` (migrated by a
+    DiFluid with the interface, but no provider registered) or ``outdated``
+    (not migrated: DiFluid 1.0.0b9 or older)."""
     found: list[ConfigEntry] = []
     for entry in hass.config_entries.async_entries(DIFLUID_DOMAIN):
         if difluid_device_id(hass, entry) is None:
             continue
         try:
-            if difluid_provides_scale(hass, entry) is not provider:
+            if difluid_provides_scale(hass, entry):
+                entry_kind = "provider"
+            elif difluid_migrated(entry):
+                entry_kind = "not_loaded"
+            else:
+                entry_kind = "outdated"
+            if entry_kind != kind:
                 continue
             if await async_marker(hass, entry.entry_id) is not None:
                 continue
@@ -248,14 +262,21 @@ async def _async_importable(
 
 async def async_candidates(hass: HomeAssistant) -> list[ConfigEntry]:
     """DiFluid entries that can be imported: data, a device, no marker, and a
-    DiFluid that provides the scale (``difluid_provides_scale``)."""
-    return await _async_importable(hass, provider=True)
+    DiFluid whose scale provider is registered (``difluid_provides_scale``)."""
+    return await _async_importable(hass, "provider")
 
 
 async def async_outdated_candidates(hass: HomeAssistant) -> list[ConfigEntry]:
     """DiFluid entries with data to import whose DiFluid is too old to
     provide the scale: not offered, the flow says to update DiFluid first."""
-    return await _async_importable(hass, provider=False)
+    return await _async_importable(hass, "outdated")
+
+
+async def async_unloaded_candidates(hass: HomeAssistant) -> list[ConfigEntry]:
+    """DiFluid entries with data to import whose DiFluid has the interface
+    but is not loaded (disabled, failed, still starting): not offered, the
+    flow says to get DiFluid running first."""
+    return await _async_importable(hass, "not_loaded")
 
 
 async def async_station_has_data(hass: HomeAssistant, station: ConfigEntry) -> bool:

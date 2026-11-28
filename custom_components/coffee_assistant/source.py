@@ -152,7 +152,7 @@ class ScaleSource:
         """Attach the station to the entity adapter (no signals: it is ours)."""
         if self._basic is not None:
             return
-        scale = BasicScale(self._hass, self._options)
+        scale = BasicScale(self._hass, self._options, self._notify_ready)
         self._basic = scale
         self.provider = scale
         if self._own_listener:
@@ -279,6 +279,17 @@ class ScaleSource:
     def basic_weight_available(self) -> bool:
         """Basic mode: the weight sensor shows a usable value right now."""
         return self._basic is not None and self._basic.weight_available
+
+    @property
+    def basic_tare_available(self) -> bool:
+        """Basic mode: the tare button entity can be pressed right now."""
+        return self._basic is not None and self._basic.tare_available
+
+    def basic_brew_ended(self) -> None:
+        """Basic mode: the station ended a brew by its own command (see
+        ``BasicScale.brew_ended``); a no-op for a provider."""
+        if self._basic is not None:
+            self._basic.brew_ended()
 
     @property
     def is_basic(self) -> bool:
