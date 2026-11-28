@@ -19,7 +19,7 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
 - **Profile editor:** a dashboard card to create and change your own pump profiles — phases, pump power or flow, transitions and exit conditions — with a live preview of the pump course.
 - **Brew card:** a bundled dashboard card draws the flow curve live, shows each brew's target, bean, pump profile and metrics, lets you browse (also by swiping), replay and delete the last 20 brews, and can expand to full screen while a brew is prepared or running.
 - **Provider or basic mode:** with a scale integration the station gets every frame, the scale's timer and its commands (precise). Without one it reads the scale from entities (basic mode, less precise).
-- **Import from DiFluid:** takes over brews, learning, beans, recipes and options from DiFluid Microbalance 0.7.0 / 1.0.0b.
+- **Import from DiFluid:** takes over brews, learning, beans, recipes and options from DiFluid Microbalance 0.7.0 / 1.0.0b. DiFluid Microbalance has to be updated to the new version first; the import is offered only then (see the [upgrade guide](docs/upgrading.md)).
 - **Diagnostics** download and repair issues.
 
 > Not affiliated with or endorsed by DiFluid or any other scale or machine maker.
@@ -52,7 +52,7 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
 - **Home Assistant 2026.5.4 or newer.**
 - **A scale** in one of two ways:
   - a scale integration that provides the Coffee Assistant [scale interface](docs/scale_provider.md) (today: DiFluid Microbalance 1.0.0 or newer) — precise; or
-  - **basic mode:** a weight sensor (device class `weight`, e.g. in grams or ounces) from any integration. Optional: a flow sensor, a tare button and a timer (a binary sensor that is on while the scale's timer runs). Without a timer entity a brew starts with the station's [Brew switch](#brew-switch).
+  - **basic mode:** a weight sensor (device class `weight`, with a mass unit such as grams or ounces) from any integration. Optional: a flow sensor, a tare button and a timer (a binary sensor that is on while the scale's timer runs). Without a timer entity a brew starts with the station's [Brew switch](#brew-switch).
 - For the auto-stop: a switch that powers the machine or its pump, so that turning it off stops the pump (e.g. the machine's smart plug or pump relay): the **machine switch**.
 - For pump profiles and the pump throttle, additionally: the machine switch is the pump relay. Setting the pump power (mode `throttle`) needs a number entity for it; `observe` works without one.
 
@@ -121,15 +121,15 @@ All rules and stored fields: [Brew detection and brew data](docs/brews.md).
 
 ## Brew switch
 
-Every station has a switch **Brew** (`switch.kitchen_brew`) that is on while a brew runs, however it was started. Turn it on to start a brew from Home Assistant (the machine switch is turned on too, if one is set up); turn it off to end the brew like a stop. The auto-stop turns it off by itself at the target. It is also the way to record brews with a scale that has no timer. The brew card has the same control as a button. Details: [Brew switch](docs/brews.md#brew-switch).
+Every station has a switch **Brew** (`switch.kitchen_brew`) that is on while a brew runs, however it was started. Turn it on to start a brew from Home Assistant (the machine switch is turned on too, if one is set up); turn it off to end the brew like a stop. The auto-stop turns it off by itself at the target. It is also the way to record brews with a scale that has no timer. The scale has to be connected and deliver a weight: otherwise turning the switch on fails with an error, the switch stays off and the machine is not turned on. If the machine switch cannot be turned on, it is turned off again; if a brew started with the switch ends without the auto-stop cutting it, the machine is turned off too. The brew card has the same control as a button. A button **Tare** on the station tares the scale when the scale can do it. Details: [Brew switch](docs/brews.md#brew-switch).
 
 ## Brew card
 
 The integration ships a Lovelace card and registers it as a dashboard resource automatically (storage mode). It plots the **flow rate** of a brew over time, with the weight as a second curve, and lets you browse the stored brews — with the arrow buttons or, on touch devices, by swiping (to the right for older brews, to the left for newer ones).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant-microbalance/main/docs/brew-card-dark.png">
-  <img alt="Brew card showing a real espresso: 16.0 g dose, 43.2 g yield (target 43.2 g), ratio 1:2.70, 24.9 s shot time, with bean, pump profile Standard, shot metrics and the smoothed flow line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant-microbalance/main/docs/brew-card-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-dark.png">
+  <img alt="Brew card showing a real espresso: 16.0 g dose, 43.2 g yield (target 43.2 g), ratio 1:2.70, 24.9 s shot time, with bean, pump profile Standard, shot metrics and the smoothed flow line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
 </picture>
 
 <sub>A real brew recorded by the integration with the auto-stop: 16.0 g dose, 43.2 g yield, 24.9 s shot time (pump on to off).</sub>
@@ -167,8 +167,8 @@ All options and views: [Brew card](docs/card.md).
 A tile feature for the *Pump profile* select. Under the select's dropdown it draws the selected profile: the pump power of each phase, what ends each phase (weight, time, flow) above the graph and the phase names below it. For *Target time* it shows the target shot time and for *Standard* the Standard pump power instead, each with − and + buttons. Under every profile a **Brew Ratio** row sets the target ratio — except for a profile whose last phase ends the shot (see [Auto-stop](#auto-stop)): then a read-only row shows its target, e.g. *Target 1 : 2.7 (from profile)* — and except for your own profile without such an exit: it is stopped by hand, and a read-only row shows *Manual*.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant-microbalance/main/docs/profile-preview-dark.png">
-  <img alt="Tile card for the Pump profile select with the profile preview: Blooming - fill at full power until 1.5 g or 12 s, bloom with the pump off for 30 s, then a flow phase at 2.2 g/s until the target weight; Brew Ratio 1 : 2.7" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant-microbalance/main/docs/profile-preview-light.png" width="480">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-preview-dark.png">
+  <img alt="Tile card for the Pump profile select with the profile preview: Blooming - fill at full power until 1.5 g or 12 s, bloom with the pump off for 30 s, then a flow phase at 2.2 g/s until the target weight; Brew Ratio 1 : 2.7" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-preview-light.png" width="480">
 </picture>
 
 <sub>The built-in profile Blooming with a target ratio of 1 : 2.7 (43.2 g for a 16 g dose).</sub>
@@ -418,7 +418,8 @@ Own frontends can use the [websocket API](docs/brews.md#websocket-api).
 ## Limitations
 
 - **Basic mode is less precise.** The weight arrives only as often as the weight entity updates, the flow is derived from the weight unless the flow sensor reports mass per second, and the station cannot stop the scale's timer. The auto-stop works, but its timing is less exact than with a scale integration; the card says "Basic mode". A weight sensor that is `unavailable` or `unknown` is never used as a weight.
-- **Basic mode needs** a weight sensor with device class `weight`, and either a timer entity or the station's Brew switch to start a brew. A flow sensor, a tare button and a timer entity are optional.
+- **A weight sensor that only writes a new state when the value changes** (basic mode) sends too few readings for automatic dose detection: set the number *Dose* yourself.
+- **Basic mode needs** a weight sensor with device class `weight` and a mass unit (the setup refuses other units), and either a timer entity or the station's Brew switch to start a brew. A flow sensor, a tare button and a timer entity are optional.
 - **Two stations with the same pump power entity** both write to that pump; use one pump entity per station. The same holds for two stations that use the same machine switch.
 - A reload of the integration (or a restart) in the middle of a brew gives that brew the bean that is active when it ends, not the one at its start.
 - With a scale integration: a reload, restart or connection drop between an auto-stop cut and the timer stop leaves the timer running until it is stopped by hand, and the saved brew time is the full timer time (the cut time is only kept in memory).

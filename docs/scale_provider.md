@@ -73,14 +73,11 @@ A listener is any object; each method is optional (missing ones are skipped).
     ends) and never as a value.
   - `flow_g_s`: float in grams per second as the scale reports it, or `None`.
   - `timer_count`: int or `None`. The scale's own timer counter in **whole
-    seconds** (`TIMER_UNIT_SECONDS = 1.0`). For DiFluid it is an unsigned
-    16-bit value from the frame, "unit undocumented" in the protocol and
-    observed as whole seconds on the display
-    (`difluid_scale/protocol.py:125` and `:273`; `difluid_scale/brew.py:27-28`);
-    it advances about once per second of scale time. Because it runs on the
-    scale and not on the host, a consumer can use it to place frames that
-    arrived late (BLE backlog) at their scale time
-    (`BacklogClock`, `difluid_scale/brew.py:270`).
+    seconds**. For DiFluid it is an unsigned 16-bit value from the frame
+    (its unit is undocumented in the protocol; observed as whole seconds on
+    the display); it advances about once per second of scale time. Because it
+    runs on the scale and not on the host, Coffee Assistant uses it to place
+    frames that arrived late (BLE backlog) at their scale time.
   - `arrival_monotonic`: `time.monotonic()` seconds when the frame reached the
     provider; `arrival_wall`: `time.time()` seconds (epoch) at the same moment.
 - `on_timer_state(running, reset)` — bools; the scale's timer started/stopped

@@ -226,13 +226,16 @@ def async_update_profile_issues(
     pump: str | None,
     pump_min: float | None,
     unmeasured: str | None = None,
+    scale: str | None = None,
 ) -> None:
     """Pump profiles (0.7.0): ``profile`` = the active profile's label if
     it has a pause phase and profiles run (mode not off), else None. Creates
     or clears one issue per cause: the scale's auto stop timing is on; the
     pump entity's min is above 0 (``pump_min``). 1.0.0b2: ``unmeasured`` =
     the active profile's label when it is Target time in mode throttle and
-    the pump minimum is not measured (the throttle only observes)."""
+    the pump minimum is not measured (the throttle only observes).
+    ``scale`` = the name of the scale's device (the *Auto timer stop* switch
+    lives there, not on the station); None = unknown."""
     for key, active, placeholders, name in (
         (ISSUE_PROFILE_BLOOM_SCALE, profile is not None and scale_auto_stop, {}, profile),
         (
@@ -257,6 +260,8 @@ def async_update_profile_issues(
             translation_key=key,
             translation_placeholders={
                 "name": entry_name(entry),
+                "scale": scale
+                or ("der Waage" if hass.config.language.startswith("de") else "the scale"),
                 # A built-in by its name in the server's language (ids are
                 # not for people), an imported one by its label.
                 "profile": display_name(name, hass.config.language) if name else "",

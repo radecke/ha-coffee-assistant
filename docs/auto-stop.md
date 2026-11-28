@@ -4,7 +4,7 @@ Reference for [Coffee Assistant for Home Assistant](../README.md#auto-stop). The
 
 **Machine switch.** The *machine switch* is the switch you choose in the station's options (usually the machine's smart plug, or a pump relay). The auto-stop turns it off early enough that the cup ends on the target; the machine or pump stops there and the brew ends once the drips are captured. The station's [Brew switch](brews.md#brew-switch) turns it on when a brew is started from Home Assistant.
 
-**Basic mode.** With a scale that comes from plain entities (no scale integration) the auto-stop works the same way but is less precise: the weight arrives only as often as the entity updates, and the station cannot stop the scale's timer. The card says "Basic mode" then, and the saved brew ends when the timer entity goes off or the Brew switch is turned off (see [Basic mode](brews.md#basic-mode)).
+**Basic mode.** With a scale that comes from plain entities (no scale integration) the auto-stop works the same way but is less precise: the weight arrives only as often as the entity updates, and the station cannot stop the scale's timer. The card says "Basic mode" then, and the saved brew ends at the cut, even if the timer entity keeps running, or, without a cut, when the timer entity goes off or the Brew switch is turned off (see [Basic mode](brews.md#basic-mode)).
 
 - [Entities](#entities)
 - [Target from the pump profile](#target-from-the-pump-profile)
@@ -29,7 +29,7 @@ Reference for [Coffee Assistant for Home Assistant](../README.md#auto-stop). The
 | Last switch latency | Last auto-stop: seconds from the `turn_off` call until the machine switch reported `off` (unknown: no report within 5 s, switch `off` or unavailable at the cut, or the call failed). Attributes: `nominal_switch_latency` (median of the last 15 measurements, 0.07 s until 3 are known), `measurements` (diagnostic) |
 | Stop drip | Learned `c` in grams (diagnostic) |
 | Stop learning samples | Number of shots the model has learned from (diagnostic). Attributes: `journal_samples` (of those, the ones in the learning journal, which deleting their brew takes out again) and `journal_base_samples` (older ones; both add up to the state) |
-| Stop deviation | Settled yield − target of the last auto-stopped shot. Attributes: `target`, `target_source` (`ratio` or `profile`), `dose`, `dose_source`, `bean`, `cut_weight`, `cut_flow`, `predicted_overshoot`, `lead`, `final_yield`, `overshoot`, `accepted`, `reason` (`outlier`, `not_settled`, `cup_lifted`, `brew_discarded`, `brew_truncated`, `switch_latency_unknown`, `delayed_data`), `delayed_data` (true: the stop fell on held-back data), `switch_latency`, `nominal_switch_latency`, `adjusted_overshoot` (the learned value: overshoot − flow × (switch latency − nominal)), and for the pump throttle `throttled`, `throttled_deviation_mean`, `throttled_deviation_count` (mean deviation of the throttled brews) |
+| Stop deviation | Settled yield − target of the last auto-stopped shot. Attributes: `target`, `target_source` (`ratio`, `profile` or `hand`), `dose`, `dose_source`, `bean`, `cut_weight`, `cut_flow`, `predicted_overshoot`, `lead`, `final_yield`, `overshoot`, `accepted`, `reason` (`outlier`, `not_settled`, `cup_lifted`, `brew_discarded`, `brew_truncated`, `switch_latency_unknown`, `delayed_data`), `delayed_data` (true: the stop fell on held-back data), `switch_latency`, `nominal_switch_latency`, `adjusted_overshoot` (the learned value: overshoot − flow × (switch latency − nominal)), and for the pump throttle `throttled`, `throttled_deviation_mean`, `throttled_deviation_count` (mean deviation of the throttled brews) |
 | Auto-stop | Event entity, see below |
 | Reset stop learning | Button: back to the starting values (also empties the learning journal) |
 
@@ -78,7 +78,7 @@ One event per step of an auto-stop. Event types:
 
 | Event type | Meaning |
 |---|---|
-| `cut` | The switch was turned off. `attempt` 1 = the cut itself, > 1 = a retry that succeeded. Fires when the call returns, usually before the switch reports, so it carries no `switch_latency`. |
+| `cut` | The switch was turned off. `attempt` 1 = the cut itself, > 1 = a retry that succeeded. Fires when the call returns, usually before the switch reports, so it carries no `switch_latency`. Also fires when the machine switch is turned off without the auto-stop reaching a target: turning the [Brew switch](brews.md#brew-switch) off, a brew started with it that ends without a cut, or a failed start. These carry `target_source: hand` and `target` 0, and nothing is learned from them. An automation on `cut` therefore sees every stop of the machine, not only those at the target. |
 | `switch_failed` | The `turn_off` call failed, or the switch is missing or unavailable. The cut is then retried (see [Failed cuts and retries](#failed-cuts-and-retries)); failed retries only log. |
 | `cut_failed` | Given up after 2 minutes; `attempt` = attempts made. The machine may still run. `reason: handover_expired`: Home Assistant was down for more than 10 minutes during the retries, so they were not taken up again. |
 | `no_target` | Once per brew: a machine switch is set, but the brew has [no target](#no-target). The machine is not stopped. |

@@ -235,7 +235,7 @@
       },
       "detection": {
         "title": "Brew detection",
-        "description": "A brew is the time the scale's timer runs, plus a short capture tail for the drips. The dose is detected automatically from weighing the beans before the brew. All values below have sensible defaults; change them only if brews are missed, split, or saved with a wrong dose. Optional: a machine switch for the adaptive auto-stop. Bean profiles are in their own menu entries.",
+        "description": "A brew is the time the scale's timer runs or the station's Brew switch is on, plus a short capture tail for the drips. The dose is detected automatically from weighing the beans before the brew. All values below have sensible defaults; change them only if brews are missed, split, or saved with a wrong dose. Optional: a machine switch for the adaptive auto-stop. Bean profiles are in their own menu entries.",
         "data": {
           "tail_seconds": "Extra weighing after the weight is calm",
           "min_duration": "Minimum brew duration",
@@ -954,15 +954,15 @@
   "issues": {
     "stop_switch_unavailable": {
       "title": "Machine switch of {name} could not be used",
-      "description": "The auto-stop of {name} uses the switch `{entity_id}`, but it does not exist, or it was missing or unavailable when the auto-stop tried to switch the machine off, so brews are not stopped at the target. A switch that only becomes unavailable while the machine is off (e.g. a relay powered from the same socket) is not reported. Make the switch available again or choose another one (or none) under Settings > Devices & services > Coffee Assistant > Configure > Brew detection and machine switch. This message disappears by itself once the switch is back."
+      "description": "{name} uses the switch `{entity_id}` as its machine switch, but it does not exist, or it was missing or unavailable when the Brew switch tried to switch the machine on, or when the auto-stop (or switching the Brew switch off) tried to switch it off, so brews do not start the machine or are not stopped at the target. A switch that only becomes unavailable while the machine is off (e.g. a relay powered from the same socket) is not reported. Make the switch available again or choose another one (or none) under Settings > Devices & services > Coffee Assistant > Configure > Brew detection and machine switch. This message disappears by itself once the switch is back."
     },
     "stop_switch_latency_unknown": {
       "title": "Machine switch of {name} does not report off in time",
       "description": "The auto-stop of {name} turns off `{entity_id}`, but at the last {count} auto-stops in a row the switch did not report `off` within 5 seconds (or the call failed). Without that report the switch's delay cannot be separated from the drip, so these shots were not learned and the auto-stop no longer adapts. Check the switch's connection (e.g. Zigbee signal, MQTT reporting) or choose another switch under Settings > Devices & services > Coffee Assistant > Configure > Brew detection and machine switch. This message disappears by itself at the next auto-stop with a measured latency."
     },
     "profile_bloom_scale_auto_stop": {
-      "title": "Pump profile {profile} of {name}: turn off the scale's auto stop timing",
-      "description": "The active pump profile {profile} has a pause (pump off), and the scale's own *Auto stop timing* is on. The scale may stop its timer while no coffee flows, which ends the brew – and with it the auto-stop – in the middle of the shot. Turn off the switch *Auto stop timing* of {name}, or choose a profile without a pause. This message disappears by itself."
+      "title": "Pump profile {profile} of {name}: turn off the scale's auto timer stop",
+      "description": "The active pump profile {profile} has a pause (pump off), and the scale's own *Auto timer stop* is on. The scale may stop its timer while no coffee flows, which ends the brew – and with it the auto-stop – in the middle of the shot. Turn off the switch *Auto timer stop* of {scale}, or choose a profile without a pause. This message disappears by itself."
     },
     "profile_bloom_pump_min": {
       "title": "Pump profile {profile} of {name}: the pump cannot be switched off",
@@ -995,12 +995,12 @@
       "description": "Removes a stored brew from the history and takes its sample out of the auto-stop learning (the model is recomputed from the remaining samples). Brew count and coffee total are totals of all brews made and are not reduced. Returns the brew ID, whether it was in the learning and the model afterwards.",
       "fields": {
         "entry_id": {
-          "name": "Scale",
-          "description": "Config entry of the scale. Optional with a single scale."
+          "name": "Station",
+          "description": "Config entry of the station. Optional with a single station."
         },
         "device_id": {
           "name": "Device",
-          "description": "Scale device (instead of the config entry)."
+          "description": "Station device (instead of the config entry)."
         },
         "brew_id": {
           "name": "Brew ID",
@@ -1013,12 +1013,12 @@
       "description": "Feeds a past brew into the auto-stop model: weight and weight-derived flow at the cut time from the stored profile, overshoot = stored yield - weight at cut. Same acceptance checks as a live sample. Returns the computed sample. If the brew's sample is still in the learning journal (the last 50 samples), it is replaced instead of counted twice.",
       "fields": {
         "entry_id": {
-          "name": "Scale",
-          "description": "Config entry of the scale. Optional with a single scale."
+          "name": "Station",
+          "description": "Config entry of the station. Optional with a single station."
         },
         "device_id": {
           "name": "Device",
-          "description": "Scale device (instead of the config entry)."
+          "description": "Station device (instead of the config entry)."
         },
         "brew_id": {
           "name": "Brew ID",
@@ -1048,7 +1048,7 @@
         },
         "ratio": {
           "name": "Target ratio",
-          "description": "Yield / dose, 0.5–5, for the bean's pump profile (Standard without one). Empty: the current target ratio of the scale."
+          "description": "Yield / dose, 0.5–5, for the bean's pump profile (Standard without one). Empty: the current target ratio of the station."
         },
         "note": {
           "name": "Note",
@@ -1067,8 +1067,8 @@
           "description": "Make it the active bean right away, so the target ratio follows (default: on). The first bean is always activated."
         },
         "config_entry_id": {
-          "name": "Scale",
-          "description": "Config entry of the scale. Only needed with more than one scale."
+          "name": "Station",
+          "description": "Config entry of the station. Only needed with more than one station."
         }
       }
     },
@@ -1089,8 +1089,8 @@
           "description": "Delete the active bean (instead of name or ID)."
         },
         "config_entry_id": {
-          "name": "Scale",
-          "description": "Config entry of the scale. Only needed with more than one scale."
+          "name": "Station",
+          "description": "Config entry of the station. Only needed with more than one station."
         }
       }
     },
@@ -1111,8 +1111,8 @@
           "description": "Make it the active pump profile right away."
         },
         "config_entry_id": {
-          "name": "Scale",
-          "description": "Config entry of the scale. Only needed with more than one scale."
+          "name": "Station",
+          "description": "Config entry of the station. Only needed with more than one station."
         }
       }
     },
@@ -1125,8 +1125,8 @@
           "description": "Label (name) of the profile."
         },
         "config_entry_id": {
-          "name": "Scale",
-          "description": "Config entry of the scale. Only needed with more than one scale."
+          "name": "Station",
+          "description": "Config entry of the station. Only needed with more than one station."
         }
       }
     },
@@ -1139,8 +1139,8 @@
           "description": "Label (name) of the profile. Empty: the active one."
         },
         "config_entry_id": {
-          "name": "Scale",
-          "description": "Config entry of the scale. Only needed with more than one scale."
+          "name": "Station",
+          "description": "Config entry of the station. Only needed with more than one station."
         }
       }
     },
@@ -1153,8 +1153,8 @@
           "description": "Name of a new recipe. Empty: overwrite the chosen recipe."
         },
         "config_entry_id": {
-          "name": "Scale",
-          "description": "Config entry of the scale. Only needed with more than one scale."
+          "name": "Station",
+          "description": "Config entry of the station. Only needed with more than one station."
         }
       }
     },
@@ -1171,8 +1171,8 @@
           "description": "The recipe's new name."
         },
         "config_entry_id": {
-          "name": "Scale",
-          "description": "Config entry of the scale. Only needed with more than one scale."
+          "name": "Station",
+          "description": "Config entry of the station. Only needed with more than one station."
         }
       }
     },
@@ -1185,8 +1185,8 @@
           "description": "Name (or ID) of the recipe."
         },
         "config_entry_id": {
-          "name": "Scale",
-          "description": "Config entry of the scale. Only needed with more than one scale."
+          "name": "Station",
+          "description": "Config entry of the station. Only needed with more than one station."
         }
       }
     },
@@ -1196,6 +1196,6 @@
     }
   },
   "common": {
-    "basic_mode_auto_stop_hint": "Basic mode (scale from entities): the auto-stop is less precise, because there is no scale timer."
+    "basic_mode_auto_stop_hint": "Basic mode (scale from entities): the auto-stop is less precise, because the weight arrives only at the sensor's update rate and the station cannot stop the scale's timer."
   }
 }

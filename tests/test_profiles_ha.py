@@ -1111,8 +1111,18 @@ async def test_profile_repair_issues(
     throttle.profiles.check_issues()
     assert reg.async_get_issue(DOMAIN, scale_id) is None  # Standard: no bloom
     assert reg.async_get_issue(DOMAIN, pump_id) is None
+    from homeassistant.helpers import device_registry as dr
+
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("difluid_scale", "AA:BB")},
+        name="Kitchen scale",
+    )
+    station.source.device_id = device.id
     throttle.select_profile("blooming")
-    assert reg.async_get_issue(DOMAIN, scale_id) is not None
+    scale_issue = reg.async_get_issue(DOMAIN, scale_id)
+    assert scale_issue is not None
+    # The switch lives on the scale's device, not the station: its name is passed.
+    assert scale_issue.translation_placeholders["scale"] == "Kitchen scale"
     issue = reg.async_get_issue(DOMAIN, pump_id)
     assert issue is not None and issue.translation_placeholders["min"] == "20"
     assert issue.translation_placeholders["profile"] == "Blooming"  # the name, not the id

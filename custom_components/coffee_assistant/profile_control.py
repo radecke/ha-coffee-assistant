@@ -43,6 +43,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import BREW_TICK_INTERVAL
@@ -614,8 +615,14 @@ class ProfileControl:
         self._issue_key = key
         async_update_profile_issues(
             self.hass, self.throttle.station.config_entry, key[0], key[1], pump, key[3],
-            unmeasured,
+            unmeasured, self._scale_device_name(),
         )
+
+    def _scale_device_name(self) -> str | None:
+        """The name of the scale's device (provider mode), None if unknown."""
+        device_id = self.throttle.station.source.device_id
+        device = dr.async_get(self.hass).async_get(device_id) if device_id else None
+        return (device.name_by_user or device.name) if device else None
 
     def run_for(self, brew: _Brew | None) -> _Run | None:
         """The run of that brew (its matched relay start)."""

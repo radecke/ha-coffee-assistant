@@ -5,6 +5,7 @@ Reference for [Coffee Assistant for Home Assistant](../README.md). The README ha
 - [Brew detection](#brew-detection)
 - [Brew switch](#brew-switch)
 - [Basic mode](#basic-mode)
+- [Tare button](#tare-button)
 - [Brew entities](#brew-entities)
 - [Brew metrics](#brew-metrics)
 - [Stored brew](#stored-brew)
@@ -38,11 +39,13 @@ All thresholds in brackets are the defaults; change them under **Settings → De
 Every station has a switch **Brew** (`switch.<station>_brew`). It is on while a brew runs, however the brew was started: by the scale's timer or by the switch itself. Its attribute `start_source` is `switch` or `timer`.
 
 - **Turn on:** a brew starts now (in addition to the scale's timer) and, if a machine switch is set up, the machine switch is turned on. Without a timer on the scale, for example in basic mode without a timer entity, this is the only way to start a brew. If a brew is already running, nothing happens.
+- **Only with a scale that delivers weight:** without weight there is no yield and nothing can end the brew, so turning the switch on fails with an error when the scale is not connected or has sent no weight in the last few seconds (in basic mode: the weight sensor does not show a number in a mass unit right now). The switch stays off and the machine switch is not turned on. Nothing is waited for: wake the scale and try again.
 - **Turn off by hand:** the same as a stop: the machine switch is turned off and the brew ends after the drips are captured.
 - **Auto-stop at the target:** the brew ends and the switch turns itself off.
-- **Failed start:** if the machine switch cannot be turned on, the brew is ended again (a very short run is discarded) and the switch reports an error.
+- **Failed start:** if the machine switch cannot be turned on (error or no answer in time), the brew is ended again (a very short run is discarded), the machine switch is turned **off** again so the machine does not run without a brew, and the switch reports an error.
 - A brew started with the switch ignores the scale's timer until it ends: a timer that starts or stops meanwhile neither starts a second brew nor ends this one.
-- After a restart the switch follows the brew: a brew that was running when Home Assistant stopped shows as running until it is closed.
+- **Restart or reload mid-brew:** a brew started with the switch is handed to the new instance like any other brew. It goes on when the scale sends weight again, and the auto-stop still cuts it at the target.
+- **A brew that ends without a cut:** if a brew started with the switch ends in any other way than the auto-stop cutting it (for example the scale was lost for too long), the machine switch is turned off, so the machine does not keep running.
 
 The [brew card](card.md#brew-button) shows the same control as a button.
 
@@ -51,10 +54,17 @@ The [brew card](card.md#brew-button) shows the same control as a button.
 A station without a scale integration reads the scale from entities: a weight sensor (required), optionally a flow sensor, a tare button and a timer (a binary sensor that is on while the scale's timer runs). What differs from a station with a scale integration:
 
 - Weight and flow arrive as often as the entities update, not frame by frame. The flow comes from the flow sensor when it reports mass per second (g/s, kg/s, oz/s, ...); otherwise it is derived from the weight.
-- The timer entity is optional; it starts and ends brews like the scale's own timer. Without it only the [Brew switch](#brew-switch) starts a brew.
-- The station cannot stop a scale's timer. The auto-stop still switches the machine off; a brew that was started by the timer entity ends when the timer entity goes off.
+- The timer entity is optional; it starts and ends brews like the scale's own timer. Without it only the [Brew switch](#brew-switch) starts a brew. A timer entity that is off or unavailable is treated like a paused scale timer: if it comes back within a few minutes the brew continues, after a longer break the next start is a new brew.
+- The station cannot stop a scale's timer. The auto-stop still switches the machine off and ends the brew at the cut, even if the timer entity keeps running; that timer then starts no new brew. A brew that was not cut by the auto-stop ends when the timer entity goes off.
+- The weight sensor must have a mass unit (g, kg, oz, ...). The setup refuses a sensor with another unit.
+- The dose is detected from the weight readings before the brew. A weight sensor that only writes a new state when the value changes sends too few readings for that: set the number *Dose* yourself.
+- The station's **Tare** button works when you choose a tare button entity for the scale (see [Tare button](#tare-button)).
 - Weight in ounces is converted to grams. `unavailable`, `unknown` and values that are not a weight are never used as a weight; an `unavailable` weight sensor counts as a lost connection.
 - The auto-stop is less precise than with a scale integration, and the card says so.
+
+## Tare button
+
+A station has a button **Tare** (`button.<station>_tare`) that tares the scale. It is available when the scale can tare: a scale integration that offers it, or, in basic mode, a tare button entity chosen in the setup. Without it the button is unavailable.
 
 ## Brew entities
 
@@ -67,6 +77,7 @@ A station without a scale integration reads the scale from entities: a weight se
 | Coffee ground total | Sum of all known doses in grams (total increasing); a dose set in the number *Dose* counts too — only for brews that started with *Prepare brew* on, so flushes and rinses add nothing — and a smaller dose later (weighed or corrected) does not lower the sum |
 | Dose correction | Number, 1–60 g: sets the dose of the latest brew manually; the ratio is recomputed. Correcting a dose down and up again does not add to the coffee total twice. |
 | Brew | Switch: on while a brew runs, however it was started; turning it on or off starts or ends a brew, see [Brew switch](#brew-switch) |
+| Tare | Button: tares the scale, see [Tare button](#tare-button) |
 | Prepare brew | Switch: a brew is about to start. The [card](card.md#ready-mode) shows an empty live chart, and [pump profiles](pump-control.md#prepare-brew-gate) run only if it is on at the pump relay start. Available while the scale is off. Turns itself off when the brew ends (saved or discarded) or after 10 minutes without a brew starting. Starts off after a restart. |
 
 These entities keep their values while the scale is off. The last 20 brews, including their flow profiles, are stored in Home Assistant.

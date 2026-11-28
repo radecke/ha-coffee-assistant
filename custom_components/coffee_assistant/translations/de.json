@@ -165,7 +165,7 @@
       "message": "Die Waage hat den Befehl nicht angenommen: {error}"
     },
     "no_scale": {
-      "message": "Keine geladene Coffee Assistant-Waage passt; entry_id oder device_id angeben."
+      "message": "Keine geladene Kaffeestation passt; entry_id oder device_id angeben."
     },
     "unknown_brew": {
       "message": "Kein gespeicherter Bezug mit der ID {brew_id}."
@@ -177,10 +177,10 @@
       "message": "Das Profil des Bezugs hat keinen Punkt bei oder vor {cut_offset} s (oder der Bezug hat kein Gewicht)."
     },
     "bean_entry_unknown": {
-      "message": "Keine geladene Coffee Assistant-Waage mit dem Konfigurationseintrag {config_entry_id}."
+      "message": "Keine geladene Kaffeestation mit dem Konfigurationseintrag {config_entry_id}."
     },
     "bean_entry_ambiguous": {
-      "message": "Es sind mehrere Coffee Assistant-Waagen eingerichtet; wähle eine mit config_entry_id."
+      "message": "Es sind mehrere Kaffeestationen eingerichtet; wähle eine mit config_entry_id."
     },
     "bean_ratio_range": {
       "message": "Das Zielverhältnis {ratio} liegt außerhalb von {min}–{max}."
@@ -195,13 +195,13 @@
       "message": "Keine Bohne angegeben und keine Bohne aktiv."
     },
     "bean_no_scale": {
-      "message": "Es ist keine Coffee Assistant-Waage geladen."
+      "message": "Es ist keine Kaffeestation geladen."
     },
     "bean_delete_which": {
       "message": "Gib genau eines an: name, bean_id oder active: true."
     },
     "clear_value_unsupported": {
-      "message": "{entity_id} hat keinen Wert zum Leeren: nur „Mahlgrad“ und „Dosis“ einer Coffee Assistant-Waage lassen sich leeren."
+      "message": "{entity_id} hat keinen Wert zum Leeren: nur „Mahlgrad“ und „Dosis“ einer Kaffeestation lassen sich leeren."
     },
     "import_failed": {
       "message": "Die Daten von DiFluid ließen sich nicht übernehmen: {error}. Es wurde nichts geändert; beim Neuladen wird es erneut versucht."
@@ -235,7 +235,7 @@
       },
       "detection": {
         "title": "Bezugserkennung",
-        "description": "Ein Bezug ist die Zeit, in der der Timer der Waage läuft, plus ein kurzer Nachlauf für die Tropfen. Die Dosis erkennt die Integration automatisch, wenn die Bohnen vor dem Bezug gewogen werden. Alle Werte haben sinnvolle Voreinstellungen; ändere sie nur, wenn Bezüge fehlen, geteilt oder mit falscher Dosis gespeichert werden. Optional: ein Maschinen-Schalter für den lernenden Auto-Stopp. Bohnenprofile haben eigene Menüpunkte.",
+        "description": "Ein Bezug ist die Zeit, in der der Timer der Waage läuft oder der Schalter „Bezug“ der Station an ist, plus ein kurzer Nachlauf für die Tropfen. Die Dosis erkennt die Integration automatisch, wenn die Bohnen vor dem Bezug gewogen werden. Alle Werte haben sinnvolle Voreinstellungen; ändere sie nur, wenn Bezüge fehlen, geteilt oder mit falscher Dosis gespeichert werden. Optional: ein Maschinen-Schalter für den lernenden Auto-Stopp. Bohnenprofile haben eigene Menüpunkte.",
         "data": {
           "tail_seconds": "Nachwiegen, wenn das Gewicht ruhig ist",
           "min_duration": "Mindestdauer eines Bezugs",
@@ -954,7 +954,7 @@
   "issues": {
     "stop_switch_unavailable": {
       "title": "Maschinen-Schalter von {name} war nicht nutzbar",
-      "description": "Der Auto-Stopp von {name} nutzt den Schalter `{entity_id}`, aber den gibt es nicht, oder er fehlte oder war nicht verfügbar, als der Auto-Stopp die Maschine ausschalten wollte, deshalb werden Bezüge nicht beim Ziel gestoppt. Ein Schalter, der nur bei ausgeschalteter Maschine nicht verfügbar ist (z. B. ein Relais an derselben Steckdose), wird nicht gemeldet. Mach den Schalter wieder verfügbar oder wähle einen anderen (oder keinen) unter Einstellungen > Geräte & Dienste > Coffee Assistant > Konfigurieren > Bezugserkennung und Maschinen-Schalter. Diese Meldung verschwindet von selbst, sobald der Schalter wieder da ist."
+      "description": "{name} nutzt den Schalter `{entity_id}` als Maschinen-Schalter, aber den gibt es nicht, oder er fehlte oder war nicht verfügbar, als der Schalter „Bezug“ die Maschine einschalten wollte oder als der Auto-Stopp (oder das Ausschalten des Schalters „Bezug“) sie ausschalten wollte, deshalb starten Bezüge die Maschine nicht oder werden nicht beim Ziel gestoppt. Ein Schalter, der nur bei ausgeschalteter Maschine nicht verfügbar ist (z. B. ein Relais an derselben Steckdose), wird nicht gemeldet. Mach den Schalter wieder verfügbar oder wähle einen anderen (oder keinen) unter Einstellungen > Geräte & Dienste > Coffee Assistant > Konfigurieren > Bezugserkennung und Maschinen-Schalter. Diese Meldung verschwindet von selbst, sobald der Schalter wieder da ist."
     },
     "stop_switch_latency_unknown": {
       "title": "Maschinen-Schalter von {name} meldet „aus“ nicht rechtzeitig",
@@ -962,7 +962,7 @@
     },
     "profile_bloom_scale_auto_stop": {
       "title": "Brühprofil {profile} von {name}: Auto-Timerstopp der Waage ausschalten",
-      "description": "Das aktive Brühprofil {profile} hat eine Pause (Pumpe aus), und der waageneigene *Auto-Timerstopp* ist an. Die Waage kann ihren Timer anhalten, solange kein Kaffee fließt; das beendet den Bezug – und damit den Auto-Stopp – mitten im Shot. Schalte den Schalter *Auto-Timerstopp* von {name} aus oder wähle ein Profil ohne Pause. Die Meldung verschwindet von selbst."
+      "description": "Das aktive Brühprofil {profile} hat eine Pause (Pumpe aus), und der waageneigene *Auto-Timerstopp* ist an. Die Waage kann ihren Timer anhalten, solange kein Kaffee fließt; das beendet den Bezug – und damit den Auto-Stopp – mitten im Shot. Schalte den Schalter *Auto-Timerstopp* von {scale} aus oder wähle ein Profil ohne Pause. Die Meldung verschwindet von selbst."
     },
     "profile_bloom_pump_min": {
       "title": "Brühprofil {profile} von {name}: Pumpe kann nicht ausgeschaltet werden",
@@ -995,12 +995,12 @@
       "description": "Entfernt einen gespeicherten Bezug aus dem Verlauf und nimmt seine Probe aus dem Auto-Stopp-Lernen (das Modell wird aus den übrigen Proben neu berechnet). Bezugsanzahl und Kaffeemenge gesamt zählen alle je gemachten Bezüge und werden nicht verringert. Gibt die Bezugs-ID zurück, ob er im Lernen war, und das Modell danach.",
       "fields": {
         "entry_id": {
-          "name": "Waage",
-          "description": "Konfigurationseintrag der Waage. Bei nur einer Waage optional."
+          "name": "Station",
+          "description": "Konfigurationseintrag der Station. Bei nur einer Station optional."
         },
         "device_id": {
           "name": "Gerät",
-          "description": "Waagen-Gerät (statt des Konfigurationseintrags)."
+          "description": "Gerät der Station (statt des Konfigurationseintrags)."
         },
         "brew_id": {
           "name": "Bezugs-ID",
@@ -1013,12 +1013,12 @@
       "description": "Lernt das Auto-Stopp-Modell aus einem früheren Bezug: Gewicht und aus dem Gewicht abgeleiteter Durchfluss zum Abschaltzeitpunkt aus dem gespeicherten Profil, Nachlauf = gespeichertes Gewicht − Gewicht beim Abschalten. Gleiche Annahmeprüfung wie ein Live-Lernwert. Gibt den berechneten Lernwert zurück. Ist die Probe des Bezugs noch im Lernjournal (die letzten 50 Proben), wird sie ersetzt statt doppelt gezählt.",
       "fields": {
         "entry_id": {
-          "name": "Waage",
-          "description": "Konfigurationseintrag der Waage. Bei nur einer Waage optional."
+          "name": "Station",
+          "description": "Konfigurationseintrag der Station. Bei nur einer Station optional."
         },
         "device_id": {
           "name": "Gerät",
-          "description": "Waagen-Gerät (statt des Konfigurationseintrags)."
+          "description": "Gerät der Station (statt des Konfigurationseintrags)."
         },
         "brew_id": {
           "name": "Bezugs-ID",
@@ -1048,7 +1048,7 @@
         },
         "ratio": {
           "name": "Zielverhältnis",
-          "description": "Ausbeute / Dosis, 0,5–5, für das Brühprofil der Bohne (ohne Profil: Standard). Leer: das aktuelle Zielverhältnis der Waage."
+          "description": "Ausbeute / Dosis, 0,5–5, für das Brühprofil der Bohne (ohne Profil: Standard). Leer: das aktuelle Zielverhältnis der Station."
         },
         "note": {
           "name": "Notiz",
@@ -1067,8 +1067,8 @@
           "description": "Gleich zur aktiven Bohne machen, damit das Zielverhältnis folgt (Standard: an). Die erste Bohne wird immer aktiviert."
         },
         "config_entry_id": {
-          "name": "Waage",
-          "description": "Konfigurationseintrag der Waage. Nur bei mehreren Waagen nötig."
+          "name": "Station",
+          "description": "Konfigurationseintrag der Station. Nur bei mehreren Stationen nötig."
         }
       }
     },
@@ -1089,8 +1089,8 @@
           "description": "Die aktive Bohne löschen (statt Name oder ID)."
         },
         "config_entry_id": {
-          "name": "Waage",
-          "description": "Konfigurationseintrag der Waage. Nur bei mehreren Waagen nötig."
+          "name": "Station",
+          "description": "Konfigurationseintrag der Station. Nur bei mehreren Stationen nötig."
         }
       }
     },
@@ -1111,8 +1111,8 @@
           "description": "Sofort zum aktiven Brühprofil machen."
         },
         "config_entry_id": {
-          "name": "Waage",
-          "description": "Konfigurationseintrag der Waage. Nur bei mehreren Waagen nötig."
+          "name": "Station",
+          "description": "Konfigurationseintrag der Station. Nur bei mehreren Stationen nötig."
         }
       }
     },
@@ -1125,8 +1125,8 @@
           "description": "Name (label) des Profils."
         },
         "config_entry_id": {
-          "name": "Waage",
-          "description": "Konfigurationseintrag der Waage. Nur bei mehreren Waagen nötig."
+          "name": "Station",
+          "description": "Konfigurationseintrag der Station. Nur bei mehreren Stationen nötig."
         }
       }
     },
@@ -1139,8 +1139,8 @@
           "description": "Name (label) des Profils. Leer: das aktive."
         },
         "config_entry_id": {
-          "name": "Waage",
-          "description": "Konfigurationseintrag der Waage. Nur bei mehreren Waagen nötig."
+          "name": "Station",
+          "description": "Konfigurationseintrag der Station. Nur bei mehreren Stationen nötig."
         }
       }
     },
@@ -1153,8 +1153,8 @@
           "description": "Name eines neuen Rezepts. Leer: das gewählte Rezept überschreiben."
         },
         "config_entry_id": {
-          "name": "Waage",
-          "description": "Konfigurationseintrag der Waage. Nur bei mehreren Waagen nötig."
+          "name": "Station",
+          "description": "Konfigurationseintrag der Station. Nur bei mehreren Stationen nötig."
         }
       }
     },
@@ -1171,8 +1171,8 @@
           "description": "Der neue Name des Rezepts."
         },
         "config_entry_id": {
-          "name": "Waage",
-          "description": "Konfigurationseintrag der Waage. Nur bei mehreren Waagen nötig."
+          "name": "Station",
+          "description": "Konfigurationseintrag der Station. Nur bei mehreren Stationen nötig."
         }
       }
     },
@@ -1185,8 +1185,8 @@
           "description": "Name (oder ID) des Rezepts."
         },
         "config_entry_id": {
-          "name": "Waage",
-          "description": "Konfigurationseintrag der Waage. Nur bei mehreren Waagen nötig."
+          "name": "Station",
+          "description": "Konfigurationseintrag der Station. Nur bei mehreren Stationen nötig."
         }
       }
     },
@@ -1196,6 +1196,6 @@
     }
   },
   "common": {
-    "basic_mode_auto_stop_hint": "Basis-Modus (Waage aus Entitäten): Der Auto-Stopp ist weniger genau, weil es keinen Waagen-Timer gibt."
+    "basic_mode_auto_stop_hint": "Basis-Modus (Waage aus Entitäten): Der Auto-Stopp ist weniger genau, weil das Gewicht nur im Takt des Sensors ankommt und die Station den Timer der Waage nicht anhalten kann."
   }
 }

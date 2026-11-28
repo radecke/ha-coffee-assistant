@@ -11,7 +11,8 @@ Coming from an older version (0.5.1 and before): update to the versions above in
 - The brew entities, services, the event, the card and the websocket commands now belong to Coffee Assistant and have **new names** (tables below). Dashboards, automations and scripts that use them have to be changed.
 - The entities live on a new device, the **coffee station**, not on the scale's device.
 - Entities of the scale itself (weight, flow rate, timer, battery, device state, connected, tare, timer buttons, auto timer start/stop, weight unit, key press) stay as they are.
-- New: a **Brew** switch per station that starts and ends a brew from Home Assistant (see [Brew switch](brews.md#brew-switch)).
+- New: a **Brew** switch per station that starts and ends a brew from Home Assistant (see [Brew switch](brews.md#brew-switch)). It only starts with a scale that is connected and delivers a weight.
+- New: a **Tare** button per station that tares the scale (see [Tare button](brews.md#tare-button)).
 - Not carried over: customisations of the old brew entities (their names, icons, areas, labels and disabled state). They are removed from the entity registry when DiFluid updates; set them again on the new ones.
 
 ### Steps
@@ -19,7 +20,7 @@ Coming from an older version (0.5.1 and before): update to the versions above in
 1. **Back up.** Make a Home Assistant backup (or at least copy `.storage/core.config_entries` and `.storage/difluid_scale.*`). See [Going back](#going-back).
 2. **Update DiFluid Microbalance to 1.0.0** (HACS, then restart). On the first start it removes the brew entities from the entity registry and raises a repair issue *Brew features of &lt;scale&gt; moved to Coffee Assistant*. Your stored brews, learning, beans, recipes and options are **not** touched yet.
 3. **Install Coffee Assistant** (HACS, see the [README](../README.md#installation)) and restart.
-4. **Add the station:** Settings → Devices & services → Add integration → Coffee Assistant → **Import data from DiFluid** (German: *Daten aus DiFluid übernehmen*), choose your scale and give the station a name. The import reads everything first; if a file cannot be read, nothing is created. It takes over:
+4. **Add the station** (the import is offered only for a DiFluid that has been updated to 1.0.0 and restarted, as in step 2; with an older DiFluid the flow tells you to update it first and offers no import): Settings → Devices & services → Add integration → Coffee Assistant → **Import data from DiFluid** (German: *Daten aus DiFluid übernehmen*), choose your scale and give the station a name. The import reads everything first; if a file cannot be read, nothing is created. It takes over:
    - the stored brews (with their flow profiles),
    - the learned stop model with its journal, the pump throttle learning, the measured switch latencies,
    - beans, recipes and your own pump profiles,
@@ -28,7 +29,7 @@ Coming from an older version (0.5.1 and before): update to the versions above in
 6. **Update dashboards, automations and scripts** with the tables below: brew card, tile features, services, the event, entity IDs of the entities that changed.
 7. **Done:** after the import DiFluid deletes its old stores and the old brew options and the repair issue disappears by itself.
 
-An import never overwrites anything: it always creates a **new** station. If another station already holds data or uses the same scale, the flow asks for confirmation first. A DiFluid scale can be imported once.
+An import never overwrites anything: it always creates a **new** station. If another station already holds data or uses the same scale, the flow asks for confirmation first. A DiFluid scale can be imported once. When the import is complete, the station no longer depends on DiFluid's data: you can remove the DiFluid scale later without breaking the station.
 
 ### Entities
 

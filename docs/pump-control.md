@@ -169,7 +169,7 @@ Measure again after changing the pump control (dimmer, firmware).
 
 ### Pauses (blooms)
 
-`{"target": "pause"}` turns the pump off for the phase; the integration does not touch the valve (on machines whose three-way valve follows the brew switch, not the pump, it stays closed), so the pressure stays in the puck. A transition into a pause first runs down to 0 % (the pump minimum) and turns the pump off at its end; a transition out of a pause starts at 0 %. In the previews a pause is drawn apart from a 0 % line: dotted on the axis, without a fill.
+`{"target": "pause"}` turns the pump off for the phase; the integration does not touch the valve (on machines whose three-way valve follows the machine's brew lever, not the pump, it stays closed), so the pressure stays in the puck. A transition into a pause first runs down to 0 % (the pump minimum) and turns the pump off at its end; a transition out of a pause starts at 0 %. In the previews a pause is drawn apart from a 0 % line: dotted on the axis, without a fill.
 
 That the pressure stays in the puck during a pause assumes the machine keeps its three-way valve closed while the pump is off and the stop relay stays on (as on a vibration-pump machine whose relay powers pump and valve together); a machine that opens the valve releases the pressure instead.
 
