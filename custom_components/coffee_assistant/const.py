@@ -132,6 +132,9 @@ SCALE_SOURCE_KEYS: Final = (
     CONF_TIMER_ENTITY,
 )
 
+CARD_FILENAME: Final = "coffee-assistant-card.js"
+CARD_URL: Final = f"/{DOMAIN}/{CARD_FILENAME}"
+
 MANUFACTURER: Final = "Coffee Assistant"
 MODEL: Final = "Coffee station"
 

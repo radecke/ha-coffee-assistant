@@ -27,6 +27,7 @@ from .const import (
     STOP_STORAGE_KEY,
     STOP_STORAGE_VERSION,
 )
+from .frontend import async_register_card
 from .importer import ImportFailed, async_reload_difluid, async_run_import
 from .issues import (
     async_clear_cut_failed_issue,
@@ -55,11 +56,11 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the websocket API and the services once (the card resource
-    is registered with the card, T7)."""
+    """Register the websocket API, the services and the brew card once."""
     async_register_websocket(hass)
     async_register_editor(hass)
     async_register_services(hass)
+    await async_register_card(hass)
     return True
 
 
