@@ -48,6 +48,32 @@
           "stop_switch": "A switch that ends the shot when turned off, usually the smart plug of the espresso machine. Leave empty to disable the auto-stop.",
           "pump_power": "Optional, experimental. A number entity that sets the pump power (0-100 % of its range). Leave empty if your machine has no such control."
         }
+      },
+      "menu": {
+        "title": "Coffee station",
+        "description": "Set up a new station, or take over the data of DiFluid Microbalance (brews, learned stop model, beans, recipes and options).",
+        "menu_options": {
+          "station": "Set up a new station",
+          "import_difluid": "Import data from DiFluid"
+        }
+      },
+      "import_difluid": {
+        "title": "Import data from DiFluid",
+        "description": "Choose the DiFluid scale whose data this station takes over. Nothing is deleted from DiFluid until the import is complete.",
+        "data": {
+          "import_from": "DiFluid scale"
+        }
+      },
+      "import_name": {
+        "title": "Import data from DiFluid",
+        "description": "The station uses the scale {source} and takes over its brews, learned stop model, beans, recipes and options. Name the station.",
+        "data": {
+          "name": "Name"
+        }
+      },
+      "import_confirm": {
+        "title": "A station with data exists",
+        "description": "The station {station} already uses this scale or holds data. The import creates one more, separate station with the data of {source} and does not change {station}. Continue?"
       }
     },
     "error": {
@@ -58,7 +84,9 @@
       "wrong_domain": "Choose an entity of the matching type."
     },
     "abort": {
-      "no_scale": "No scale source is available."
+      "no_scale": "No scale source is available.",
+      "nothing_to_import": "There is no DiFluid data left to import.",
+      "import_unreadable": "The DiFluid data could not be read. Nothing was changed; see the log."
     }
   },
   "exceptions": {
@@ -169,6 +197,9 @@
     },
     "clear_value_unsupported": {
       "message": "{entity_id} has no value to clear: only the 'Grind setting' and 'Dose' of a coffee station can be cleared."
+    },
+    "import_failed": {
+      "message": "The data of DiFluid could not be imported: {error}. Nothing was changed; the setup is tried again on a reload."
     }
   },
   "options": {

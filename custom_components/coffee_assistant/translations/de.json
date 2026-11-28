@@ -48,6 +48,32 @@
           "stop_switch": "Ein Schalter, der den Bezug beim Ausschalten beendet, meist die Steckdose der Espressomaschine. Leer lassen, um den Auto-Stopp abzuschalten.",
           "pump_power": "Optional, experimentell. Eine Number-Entität, die die Pumpenleistung setzt (0–100 % ihres Bereichs). Leer lassen, wenn die Maschine so etwas nicht hat."
         }
+      },
+      "menu": {
+        "title": "Kaffeestation",
+        "description": "Richte eine neue Station ein oder übernimm die Daten von DiFluid Microbalance (Bezüge, gelerntes Stoppmodell, Bohnen, Rezepte und Optionen).",
+        "menu_options": {
+          "station": "Neue Station einrichten",
+          "import_difluid": "Daten aus DiFluid übernehmen"
+        }
+      },
+      "import_difluid": {
+        "title": "Daten aus DiFluid übernehmen",
+        "description": "Wähle die DiFluid-Waage, deren Daten diese Station übernimmt. In DiFluid wird nichts gelöscht, bevor die Übernahme vollständig ist.",
+        "data": {
+          "import_from": "DiFluid-Waage"
+        }
+      },
+      "import_name": {
+        "title": "Daten aus DiFluid übernehmen",
+        "description": "Die Station nutzt die Waage {source} und übernimmt deren Bezüge, gelerntes Stoppmodell, Bohnen, Rezepte und Optionen. Benenne die Station.",
+        "data": {
+          "name": "Name"
+        }
+      },
+      "import_confirm": {
+        "title": "Es gibt schon eine Station mit Daten",
+        "description": "Die Station {station} nutzt diese Waage schon oder enthält Daten. Die Übernahme legt eine weitere, getrennte Station mit den Daten von {source} an und ändert {station} nicht. Fortfahren?"
       }
     },
     "error": {
@@ -58,7 +84,9 @@
       "wrong_domain": "Wähle eine Entität des passenden Typs."
     },
     "abort": {
-      "no_scale": "Keine Waagenquelle verfügbar."
+      "no_scale": "Keine Waagenquelle verfügbar.",
+      "nothing_to_import": "Es gibt keine DiFluid-Daten mehr zu übernehmen.",
+      "import_unreadable": "Die DiFluid-Daten ließen sich nicht lesen. Es wurde nichts geändert; siehe Protokoll."
     }
   },
   "exceptions": {
@@ -169,6 +197,9 @@
     },
     "clear_value_unsupported": {
       "message": "{entity_id} hat keinen Wert zum Leeren: nur „Mahlgrad“ und „Dosis“ einer Coffee Assistant-Waage lassen sich leeren."
+    },
+    "import_failed": {
+      "message": "Die Daten von DiFluid ließen sich nicht übernehmen: {error}. Es wurde nichts geändert; beim Neuladen wird es erneut versucht."
     }
   },
   "options": {

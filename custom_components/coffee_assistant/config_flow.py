@@ -6,14 +6,18 @@ A station is configured in steps: ``user`` (name + scale mode), then
 carries the options of DiFluid Microbalance 1.0.0b9 over 1:1 (same keys,
 defaults, validation) and can change the scale source.
 
-Extension point for the DiFluid import (T6): a step that sets
-``self._scale`` (``{CONF_SCALE_MODE: SCALE_MODE_PROVIDER, CONF_PROVIDER_DEVICE:
-<device id>}``) and ``self._name``, then returns ``await
-self.async_step_extras()``; the flow's ``_finish`` writes the entry.
+DiFluid import: when a DiFluid Microbalance entry with data exists that was
+not imported yet, the first step is a menu (new station / import). The import
+picks the entry's device as the scale (provider mode), proposes its title as
+the name, asks for a confirmation when a station with data or the same scale
+exists, and creates the station with the normalised options and
+``data = {CONF_IMPORT_FROM: <DiFluid entry id>}``; the stores are written on
+the station's first setup (``importer.py``).
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -69,6 +73,7 @@ from .const import (
     CONF_DOSE_MAX,
     CONF_DOSE_MIN,
     CONF_FLOW_ENTITY,
+    CONF_IMPORT_FROM,
     CONF_GRIND_MAX,
     CONF_GRIND_MIN,
     CONF_GRIND_STEP,
@@ -90,10 +95,21 @@ from .const import (
     SCALE_MODE_PROVIDER,
     SCALE_SOURCE_KEYS,
 )
+from .importer import (
+    ImportFailed,
+    async_build_plan,
+    async_candidates,
+    async_marker,
+    async_station_has_data,
+    difluid_device_id,
+)
 from .profiles import BUILTIN_LABELS, PROFILE_STANDARD, label_key
 from .provider_api import DATA_PROVIDERS, ProviderError, check_provider
 from .recipes import grind_config, grind_error, round_grind
 from .source import entity_device_class, entity_exists
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------ scale source helpers
@@ -333,8 +349,150 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._name: str | None = None
         self._scale: dict[str, Any] = {}
+        # DiFluid import: the entries on offer, the chosen one, its plan.
+        self._candidates: dict[str, ConfigEntry] = {}
+        self._source: ConfigEntry | None = None
+        self._import_options: dict[str, Any] = {}
+        self._menu_done = False
 
     async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Name and scale mode; a menu first when DiFluid data can be imported."""
+        if user_input is None and not self._menu_done:
+            self._menu_done = True
+            self._candidates = {
+                e.entry_id: e for e in await async_candidates(self.hass)
+            }
+            if self._candidates:
+                return await self.async_step_menu()
+        return await self._async_step_station(user_input)
+
+    async def async_step_menu(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """New station or import (a menu has no input of its own)."""
+        return self.async_show_menu(
+            step_id="menu", menu_options=["station", "import_difluid"]
+        )
+
+    async def async_step_station(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Menu choice: a new station without imported data."""
+        return await self._async_step_station(None)
+
+    # ------------------------------------------------------- DiFluid import
+
+    async def async_step_import_difluid(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the DiFluid scale whose data is taken over."""
+        self._candidates = {e.entry_id: e for e in await async_candidates(self.hass)}
+        if not self._candidates:
+            return self.async_abort(reason="nothing_to_import")
+        if user_input is None and len(self._candidates) > 1:
+            return self.async_show_form(
+                step_id="import_difluid",
+                data_schema=vol.Schema(
+                    {
+                        vol.Required(CONF_IMPORT_FROM): SelectSelector(
+                            SelectSelectorConfig(
+                                options=[
+                                    SelectOptionDict(value=e.entry_id, label=e.title)
+                                    for e in self._candidates.values()
+                                ],
+                                mode=SelectSelectorMode.DROPDOWN,
+                            )
+                        )
+                    }
+                ),
+            )
+        chosen = (
+            user_input[CONF_IMPORT_FROM]
+            if user_input is not None
+            else next(iter(self._candidates))
+        )
+        source = self._candidates.get(chosen)
+        if source is None:
+            return self.async_abort(reason="nothing_to_import")
+        try:
+            # Dry run: reads and normalises everything, writes nothing. A
+            # file that cannot be read stops here, before anything exists.
+            plan = await async_build_plan(self.hass, source)
+        except ImportFailed:
+            _LOGGER.warning("DiFluid data not importable", exc_info=True)
+            return self.async_abort(reason="import_unreadable")
+        device_id = difluid_device_id(self.hass, source)
+        assert device_id is not None  # candidates have a device
+        self._source = source
+        self._import_options = plan.options
+        self._scale = {
+            CONF_SCALE_MODE: SCALE_MODE_PROVIDER,
+            CONF_PROVIDER_DEVICE: device_id,
+        }
+        return await self.async_step_import_name()
+
+    async def async_step_import_name(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The station's name; the DiFluid entry's title is proposed."""
+        assert self._source is not None
+        if user_input is not None:
+            self._name = user_input[CONF_NAME]
+            if await self._existing_overlap():
+                return await self.async_step_import_confirm()
+            return await self._finish_import()
+        return self.async_show_form(
+            step_id="import_name",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_NAME, default=self._source.title): TextSelector()}
+            ),
+            description_placeholders={"source": self._source.title},
+        )
+
+    async def _existing_overlap(self) -> str | None:
+        """Title of a station that already holds data or uses the same scale
+        (None: none)."""
+        for station in self._async_current_entries():
+            if (
+                station.options.get(CONF_PROVIDER_DEVICE)
+                == self._scale[CONF_PROVIDER_DEVICE]
+                or await async_station_has_data(self.hass, station)
+            ):
+                return station.title
+        return None
+
+    async def async_step_import_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Stations with data exist: the import creates one more, separate
+        station and never changes an existing one; ask first."""
+        assert self._source is not None
+        if user_input is not None:
+            return await self._finish_import()
+        return self.async_show_form(
+            step_id="import_confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "station": await self._existing_overlap() or "",
+                "source": self._source.title,
+            },
+        )
+
+    async def _finish_import(self) -> ConfigFlowResult:
+        """Create the station; its first setup writes the stores."""
+        assert self._source is not None and self._name is not None
+        if await async_marker(self.hass, self._source.entry_id) is not None:
+            return self.async_abort(reason="nothing_to_import")
+        await self.async_set_unique_id(ulid_now())
+        return self.async_create_entry(
+            title=self._name,
+            data={CONF_IMPORT_FROM: self._source.entry_id},
+            options=with_scale(self._import_options, self._scale),
+        )
+
+    async def _async_step_station(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Name and scale mode."""
