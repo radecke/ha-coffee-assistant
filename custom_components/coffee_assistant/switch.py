@@ -20,6 +20,11 @@ BREW_READY = SwitchEntityDescription(
     translation_key="brew_ready",
 )
 
+BREW = SwitchEntityDescription(
+    key="brew",
+    translation_key="brew",
+)
+
 THROTTLE_LEARNING = SwitchEntityDescription(
     key="throttle_learning",
     translation_key="throttle_learning",
@@ -36,10 +41,48 @@ async def async_setup_entry(
     station = entry.runtime_data
     async_add_entities(
         [
+            StationBrewSwitch(station, BREW),
             StationBrewReadySwitch(station, BREW_READY),
             StationThrottleLearningSwitch(station, THROTTLE_LEARNING),
         ]
     )
+
+
+class StationBrewSwitch(StationEntity, SwitchEntity):
+    """"Brew": on while a brew runs, however it started.
+
+    On starts a brew without the scale timer and turns the machine switch
+    on (if configured); off ends it by hand like a cut (machine switch off,
+    capture tail). It also goes off by itself when the auto-stop ends the
+    brew or the scale timer stops it. Follows the brew tracker, so it is
+    not restored across restarts (it starts off; a brew pending from before
+    the restart shows as running until the tracker closes it).
+    """
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the station's brew."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.station.async_add_brew_listener(self.async_write_ha_state)
+        )
+
+    @property
+    def is_on(self) -> bool:
+        """Return True while a brew runs."""
+        return self.station.brew_running
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """How the running brew started: ``switch`` or ``timer``."""
+        return {"start_source": self.station.brew_start_source}
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Start a brew."""
+        await self.station.async_start_brew()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """End the running brew."""
+        self.station.async_stop_brew()
 
 
 class StationBrewReadySwitch(StationEntity, SwitchEntity):

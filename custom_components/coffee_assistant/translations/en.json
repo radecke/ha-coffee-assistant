@@ -23,7 +23,7 @@
       },
       "basic": {
         "title": "Scale entities",
-        "description": "Choose the entities of your scale. Only the weight sensor is required; without a flow sensor the flow is derived from the weight, without a timer entity the brew is detected from the weight alone.",
+        "description": "Choose the entities of your scale. Only the weight sensor is required; without a flow sensor the flow is derived from the weight, a brew starts with the station's Brew switch (a timer entity can start it too).",
         "data": {
           "weight_entity": "Weight sensor",
           "flow_entity": "Flow sensor",
@@ -34,7 +34,7 @@
           "weight_entity": "A sensor with the device class weight (grams or ounces).",
           "flow_entity": "Optional. A sensor with the flow of the shot.",
           "tare_entity": "Optional. A button that tares the scale.",
-          "timer_entity": "Optional. A binary sensor that is on while the scale's timer runs."
+          "timer_entity": "Optional. A binary sensor that is on while the scale's timer runs; it starts a brew too. Without it, only the Brew switch starts a brew."
         }
       },
       "extras": {
@@ -204,6 +204,9 @@
     "basic_mode_no_timer_stop": {
       "message": "The scale is made of entities: Home Assistant has no command to stop its timer. Stop the timer on the scale."
     },
+    "machine_switch_on_failed": {
+      "message": "The machine switch could not be turned on, so the brew was not started. See the repair issue and the log."
+    },
     "basic_mode_no_tare": {
       "message": "The scale has no tare button entity configured."
     }
@@ -330,7 +333,7 @@
       },
       "scale_basic": {
         "title": "Scale entities",
-        "description": "Choose the entities of your scale. Only the weight sensor is required; without a flow sensor the flow is derived from the weight, without a timer entity the brew is detected from the weight alone.",
+        "description": "Choose the entities of your scale. Only the weight sensor is required; without a flow sensor the flow is derived from the weight, a brew starts with the station's Brew switch (a timer entity can start it too).",
         "data": {
           "weight_entity": "Weight sensor",
           "flow_entity": "Flow sensor",
@@ -341,7 +344,7 @@
           "weight_entity": "A sensor with the device class weight (grams or ounces).",
           "flow_entity": "Optional. A sensor with the flow of the shot.",
           "tare_entity": "Optional. A button that tares the scale.",
-          "timer_entity": "Optional. A binary sensor that is on while the scale's timer runs."
+          "timer_entity": "Optional. A binary sensor that is on while the scale's timer runs; it starts a brew too. Without it, only the Brew switch starts a brew."
         }
       }
     },
@@ -784,6 +787,9 @@
       }
     },
     "switch": {
+      "brew": {
+        "name": "Brew"
+      },
       "brew_ready": {
         "name": "Prepare brew"
       },

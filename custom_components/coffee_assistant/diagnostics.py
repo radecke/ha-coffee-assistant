@@ -31,6 +31,12 @@ async def async_get_config_entry_diagnostics(
             "title": entry.title,
             "options": dict(entry.options),
         },
+        # The Brew switch: a brew runs, and how it started (switch | timer).
+        "brew_switch": {
+            "running": station.brew_running,
+            "start_source": station.brew_start_source,
+            "tracker_state": str(station.brew_tracker.state),
+        },
         "scale": {
             "mode": source.mode,
             "basic_mode": station.basic_mode,

@@ -635,6 +635,12 @@ class BrewTracker:
         self.last_lateness: float | None = None
         # Backlog stretches of the brew finished last: (start, spans).
         self.finished_backlog: tuple[float, list[tuple[float, float]]] | None = None
+        # After a brew ended by hand (Brew switch) the scale timer may still
+        # count: its counts are no start until it stalls (or a status says
+        # stopped). Baseline count and the time of its last advance.
+        self._ignore_timer = False
+        self._guard_timer: int | None = None
+        self._guard_t = 0.0
         self._reset_brew()
 
     def _reset_brew(self) -> None:
@@ -682,6 +688,12 @@ class BrewTracker:
         # (a backlog shows a higher count right behind it).
         self._gap_frame: tuple[float, int, float] | None = None
         self._gap_pending: tuple[float, float, float] | None = None
+        # Started by ``start_manual`` (the station's Brew switch): the scale
+        # timer is not looked at while it runs, only ``stop_now`` ends it.
+        self._manual = False
+        # Ended by hand with ``stop_now``: a timer that goes on does not
+        # continue it.
+        self._forced_stop = False
 
     @property
     def _tail_seconds(self) -> float:
@@ -712,6 +724,58 @@ class BrewTracker:
     def active(self) -> bool:
         """True while a brew, its capture tail or a parked brew is pending."""
         return self.state != IDLE
+
+    @property
+    def running(self) -> bool:
+        """True while a brew runs, i.e. is not stopped yet: brewing, or
+        parked by a gap in the scale data (the stop was not seen)."""
+        return self.state in (BREWING, PARKED)
+
+    @property
+    def start_source(self) -> str | None:
+        """How the active brew started: ``switch`` (``start_manual``) or
+        ``timer`` (the scale timer); None when idle."""
+        if not self.active:
+            return None
+        return "switch" if self._manual else "timer"
+
+    @property
+    def manual(self) -> bool:
+        """The active brew was started by ``start_manual``."""
+        return self._manual and self.active
+
+    def start_manual(self, t: float) -> BrewResult | None:
+        """Start a brew at ``t`` without the scale timer (the Brew switch).
+
+        A running brew (brewing or parked) is left alone. A brew in its
+        capture tail is closed first (its result is returned) and this one
+        starts. The scale timer is ignored while this brew runs (no second
+        brew, no reset, no stall stop); only ``stop_now`` ends it.
+        """
+        if self.running:
+            return None
+        result = self._finish() if self.state == TAIL else None
+        self._ignore_timer = False
+        self._start(t, 0)
+        self._manual = True
+        self._last_timer = None
+        return result
+
+    def stop_now(self, t: float, tail: bool = True) -> BrewResult | None:
+        """End the running brew at ``t`` by hand (Brew switch off, or the
+        auto-stop reached its end): the capture tail follows unless ``tail``
+        is False. A brew parked by a gap is closed with what it has."""
+        if self.state == PARKED:
+            self._stop_t = max(self._park_sample_t or self._t0, self._t0)
+            self._forced_stop = True
+            return self._finish(truncated=True, resumable=False)
+        if self.state != BREWING:
+            return None
+        self._forced_stop = True
+        self._stop(t)
+        if not tail:
+            self._tail_override = 0.0
+        return self.tick(t)
 
     # ------------------------------------------------------- live accessors
 
@@ -782,6 +846,8 @@ class BrewTracker:
             # park (or do nothing): it never finishes a brew here.
             caught_up = self.tick(t)
             assert caught_up is None, "catching up ticks finished a brew"
+        if self._manual and self.state != IDLE:
+            timer = None  # a manual brew does not follow the scale timer
         prev_timer, self._last_timer = self._last_timer, timer
         prev_sample_t, self._last_sample_t = self._last_sample_t, t
         self.last_sample = (t, weight, flow, timer)
@@ -848,7 +914,7 @@ class BrewTracker:
                 # Counted up across a short gap: it may have stopped in it.
                 self._last_timer_change = None
                 self._probe = (t, timer)  # type: ignore[assignment]
-        elif self.state == TAIL and advanced and (
+        elif self.state == TAIL and advanced and not self._forced_stop and (
             self._stop_timer is None
             or timer >= self._stop_timer + RESUME_MIN_COUNTS  # type: ignore[operator]
         ):
@@ -867,18 +933,23 @@ class BrewTracker:
         ``reset`` marks a state that means the timer is back at 0 (idle,
         ready): the last brew can no longer be continued.
         """
+        if self._manual and self.state != IDLE:
+            return self.tick(t)  # a manual brew does not follow the timer
         if reset:
             self._resume = None
             self._resumable = False
             self._next_base = 0
         if not running:
             self._pending_running = False
+            self._ignore_timer = False  # the timer stopped: nothing to ignore
         if self.state == PARKED:
             # Decided by the timer field of the next sample (same start or
             # not); the grace period is the backstop.
             return self.tick(t)
         if running:
             if self.state == IDLE:
+                if self._ignore_timer:
+                    return None  # still counting after a hand stop
                 if (
                     self._last_timer is None
                     or self._last_sample_t is None
@@ -890,7 +961,7 @@ class BrewTracker:
                     self._pending_running = True
                     return None
                 self._start_running(t, self._last_timer)
-            elif self.state == TAIL:
+            elif self.state == TAIL and not self._forced_stop:
                 self.state = BREWING
                 self._tail_max = None
                 self._last_timer_change = t
@@ -963,6 +1034,10 @@ class BrewTracker:
         while self._preroll and self._preroll[0][0] < t - PREROLL_SECONDS:
             self._preroll.popleft()
         self.plateau.feed(t, weight)
+        if self._ignore_timer:
+            self._guard_step(t, timer)
+            if self._ignore_timer:
+                return None
         res = self._resume_candidate(t)
         if res is not None and res.observed and self._interrupted(res, weight):
             # Cup lifted or a new dose weighed since the stop: a count on
@@ -988,6 +1063,19 @@ class BrewTracker:
             self._start((t - (timer - self._next_base) * TIMER_UNIT_SECONDS), self._next_base)
             self._last_timer_change = t
         return None
+
+    def _guard_step(self, t: float, timer: int | None) -> None:
+        """After a hand stop: the timer counting on is not a start; once it
+        has not advanced for TIMER_STALL_SECONDS the guard is lifted."""
+        if timer is None:
+            return
+        if self._guard_timer is None:
+            self._guard_timer = timer
+        elif timer > self._guard_timer:
+            self._guard_timer = timer
+            self._guard_t = t
+        elif t - self._guard_t >= TIMER_STALL_SECONDS:
+            self._ignore_timer = False
 
     def _start_running(self, t: float, timer: int) -> None:
         """A status said the timer runs; ``timer`` is the current count."""
@@ -1057,6 +1145,12 @@ class BrewTracker:
         self, t: float, weight: float, flow: float, timer: int | None
     ) -> tuple[BrewResult | None, bool]:
         """First samples after a reconnect. Returns (result, fully handled)."""
+        if self._manual:
+            # No timer to compare: the scale is back, the brew goes on.
+            self.state = BREWING
+            self._park_timer = None
+            self._probe = None
+            return None, False
         if timer is None or self._park_timer is None:
             if self._park_timer is None and timer is not None:
                 # Nothing to compare against: treat like a timer reset.
@@ -1399,8 +1493,9 @@ class BrewTracker:
             # Counts that came in after the stop (late frames, a gap) without
             # the timer running on: it stopped at the value it shows now.
             stop_timer = max(stop_timer, self._last_timer)
+        by_hand = self._manual or self._forced_stop
         self._resume = None
-        if resumable and self._resumable and points and stop_timer:
+        if not by_hand and resumable and self._resumable and points and stop_timer:
             self._resume = _ResumeCandidate(
                 t0=self._t0,
                 stop_t=self._stop_t,
@@ -1419,6 +1514,10 @@ class BrewTracker:
         self._finalize(self._clock.pending)
         self.finished_backlog = (self._t0, list(self.backlog_spans))
         self._reset_brew()
+        if by_hand:
+            self._ignore_timer = True
+            self._guard_timer = self._last_timer
+            self._guard_t = self._last_sample_t or 0.0
         self.plateau.suppress()
         return result
 

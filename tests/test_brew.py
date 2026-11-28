@@ -1150,6 +1150,188 @@ def test_metrics_synthetic_and_edge_cases() -> None:
     assert brew.monotone_weights([7.0, 3.8, 6.2, 7.3]) == [7.0, 7.0, 7.0, 7.3]
 
 
+# ------------------------------------------------ Brew switch (start_manual)
+
+
+def _pour(sim: Sim, seconds: float, cut_at: float = 36.0, pre: float = 6.0) -> None:
+    """Weight rising 1.4 g/s after ``pre`` s up to ``cut_at`` (no timer)."""
+    state = {"w": 0.0}
+
+    def weight(r: float) -> float:
+        if r >= pre:
+            state["w"] = min(cut_at, state["w"] + 1.4 * RATE)
+        return round(state["w"], 1)
+
+    sim.run(seconds, weight, lambda r: 1.4 if pre <= r and state["w"] < cut_at else 0.0)
+
+
+def _manual_sim() -> Sim:
+    """A scale without a timer: samples carry no count."""
+    sim = Sim()
+    sim.timer = None
+    weigh_dose(sim, 18.0)
+    return sim
+
+
+def test_manual_start_without_timer_is_one_brew_until_stopped() -> None:
+    sim = _manual_sim()
+    tr = sim.tracker
+    assert not tr.running and tr.start_source is None
+    assert tr.start_manual(sim.t) is None
+    assert tr.running and tr.manual and tr.start_source == "switch"
+    _pour(sim, 40)  # long constant stretch: no stall stop without a timer
+    assert tr.state == "brewing" and not sim.results
+    sim._collect(tr.stop_now(sim.t))
+    assert tr.state == "tail" and not tr.running and tr.start_source == "switch"
+    sim.run(5, 36.4)
+    assert tr.state == "idle" and tr.start_source is None
+    assert len(sim.results) == 1
+    r = sim.results[0]
+    assert (r.dose, r.yield_g, round(r.duration)) == (18.0, 36.4, 40), r
+    report("manual start without timer", sim)
+
+
+def test_manual_stop_without_tail_ends_at_once() -> None:
+    sim = _manual_sim()
+    sim.tracker.start_manual(sim.t)
+    _pour(sim, 30)
+    sim._collect(sim.tracker.stop_now(sim.t, tail=False))
+    assert sim.tracker.state == "idle" and len(sim.results) == 1
+    assert sim.results[0].yield_g == 33.6
+
+
+def test_running_brew_is_not_started_again() -> None:
+    sim = _manual_sim()
+    sim.tracker.start_manual(sim.t)
+    t0 = sim.tracker.start
+    sim.run(3, 0.0)
+    assert sim.tracker.start_manual(sim.t) is None
+    assert sim.tracker.start == t0
+    sim2 = Sim()  # a timer brew counts as running too, source timer
+    weigh_dose(sim2)
+    sim2.timer_go()
+    sim2.run(4, 5.0)
+    tr = sim2.tracker
+    assert tr.running and tr.start_source == "timer" and not tr.manual
+    started = tr.start
+    assert tr.start_manual(sim2.t) is None and tr.start == started
+    assert Sim().tracker.stop_now(T0) is None
+
+
+def test_timer_after_manual_start_is_the_same_brew() -> None:
+    """Both sources may start; the timer neither makes a second brew nor
+    resets or stops the manual one (it is not looked at while it runs)."""
+    sim = _manual_sim()
+    tr = sim.tracker
+    tr.start_manual(sim.t)
+    t0 = tr.start
+    _pour(sim, 4)
+    sim.state(True)
+    sim.timer_go()  # the scale timer starts 4 s into the brew
+    _pour(sim, 6)
+    sim.timer_reset()  # reset while running: no stop
+    sim.state(False)  # status stopped: no stop
+    sim.run(2, 5.0)
+    assert tr.state == "brewing" and tr.start == t0 and not sim.results
+    sim.timer_go()
+    sim.run(5, 5.0)
+    sim.timer_stop()  # stall: no stop either
+    sim.run(5, 5.0)
+    assert tr.state == "brewing" and tr.start == t0
+    sim._collect(tr.stop_now(sim.t, tail=False))
+    assert len(sim.results) == 1 and sim.results[0].start == t0
+
+
+def test_timer_counting_after_a_manual_stop_is_no_new_brew() -> None:
+    sim = _manual_sim()
+    tr = sim.tracker
+    tr.start_manual(sim.t)
+    sim.timer_go()
+    _pour(sim, 20)
+    sim._collect(tr.stop_now(sim.t, tail=False))
+    assert len(sim.results) == 1
+    sim.run(10, 36.2)  # the scale timer still counts
+    assert tr.state == "idle" and len(sim.results) == 1
+    sim.state(True)
+    assert tr.state == "idle"
+    sim.timer_stop()
+    sim.state(False)
+    sim.run(4, 36.2)
+    # A later, real timer brew starts normally.
+    sim.timer_reset()
+    sim.run(3, 0.0)
+    pull_shot(sim)
+    assert len(sim.results) == 2 and sim.results[1].yield_g > 30
+
+
+def test_hand_stop_of_a_timer_brew_is_not_continued_by_the_timer() -> None:
+    sim = Sim()
+    weigh_dose(sim)
+    sim.timer_go()
+    sim.state(True)
+    sim.run(12, lambda r: max(0.0, round((r - 3) * 1.4, 1)))
+    tr = sim.tracker
+    assert tr.state == "brewing" and tr.start_source == "timer"
+    sim._collect(tr.stop_now(sim.t))
+    assert tr.state == "tail"
+    sim.run(8, 12.6)  # the timer keeps counting (basic mode cannot stop it)
+    assert tr.state == "idle" and len(sim.results) == 1
+    sim.state(True)
+    sim.run(5, 12.6)
+    assert tr.state == "idle" and len(sim.results) == 1
+
+
+def test_manual_brew_parked_by_a_gap_goes_on_when_the_scale_is_back() -> None:
+    sim = _manual_sim()
+    tr = sim.tracker
+    tr.start_manual(sim.t)
+    t0 = tr.start
+    _pour(sim, 20)
+    sim.disconnect()
+    assert tr.state == "parked" and tr.running
+    sim.gap(3)
+    sim.run(5, 15.0)
+    assert tr.state == "brewing" and tr.start == t0
+    # Parked and never back: closed truncated after the grace period.
+    sim.disconnect()
+    sim.gap(tr.config.park_grace_seconds + 1)
+    assert tr.state == "idle" and len(sim.results) == 1
+
+
+def test_stop_now_closes_a_parked_brew() -> None:
+    sim = _manual_sim()
+    tr = sim.tracker
+    tr.start_manual(sim.t)
+    _pour(sim, 20)
+    sim.disconnect()
+    sim._collect(tr.stop_now(sim.t))
+    assert tr.state == "idle" and len(sim.results) == 1 and sim.results[0].truncated
+
+
+def test_manual_start_in_a_tail_closes_the_old_brew_first() -> None:
+    sim = _manual_sim()
+    tr = sim.tracker
+    tr.start_manual(sim.t)
+    _pour(sim, 20)
+    sim._collect(tr.stop_now(sim.t))
+    assert tr.state == "tail"
+    old = tr.start
+    sim._collect(tr.start_manual(sim.t))
+    assert len(sim.results) == 1 and sim.results[0].start == old
+    assert tr.state == "brewing" and tr.start != old
+
+
+def test_manual_brew_is_exported_and_restored_parked() -> None:
+    sim = _manual_sim()
+    sim.tracker.start_manual(sim.t)
+    _pour(sim, 10)
+    data = sim.tracker.export_active(sim.t)
+    assert data is not None and data["state"] == "parked"
+    other = Sim()
+    assert other.tracker.restore_active(data)
+    assert other.tracker.state == "parked"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for test in tests:

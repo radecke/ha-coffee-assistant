@@ -23,7 +23,7 @@
       },
       "basic": {
         "title": "Waagen-Entitäten",
-        "description": "Wähle die Entitäten deiner Waage. Nur der Gewichtssensor ist Pflicht; ohne Flusssensor wird der Fluss aus dem Gewicht abgeleitet, ohne Timer-Entität wird der Bezug allein am Gewicht erkannt.",
+        "description": "Wähle die Entitäten deiner Waage. Nur der Gewichtssensor ist Pflicht; ohne Flusssensor wird der Fluss aus dem Gewicht abgeleitet, ein Bezug beginnt mit dem Schalter „Bezug“ der Station (eine Timer-Entität kann ihn auch starten).",
         "data": {
           "weight_entity": "Gewichtssensor",
           "flow_entity": "Flusssensor",
@@ -34,7 +34,7 @@
           "weight_entity": "Ein Sensor mit der Geräteklasse Gewicht (Gramm oder Unzen).",
           "flow_entity": "Optional. Ein Sensor mit dem Fluss des Bezugs.",
           "tare_entity": "Optional. Eine Taste, die die Waage tariert.",
-          "timer_entity": "Optional. Ein Binärsensor, der an ist, solange der Timer der Waage läuft."
+          "timer_entity": "Optional. Ein Binärsensor, der an ist, solange der Timer der Waage läuft; er startet auch einen Bezug. Ohne ihn startet nur der Schalter „Bezug“ einen Bezug."
         }
       },
       "extras": {
@@ -204,6 +204,9 @@
     "basic_mode_no_timer_stop": {
       "message": "Die Waage besteht aus Entitäten: Home Assistant kennt keinen Befehl, ihren Timer zu stoppen. Stoppe den Timer an der Waage."
     },
+    "machine_switch_on_failed": {
+      "message": "Der Maschinen-Schalter ließ sich nicht einschalten, daher wurde der Bezug nicht gestartet. Siehe Reparaturmeldung und Log."
+    },
     "basic_mode_no_tare": {
       "message": "Für die Waage ist keine Tara-Taste (Entität) eingerichtet."
     }
@@ -330,7 +333,7 @@
       },
       "scale_basic": {
         "title": "Waagen-Entitäten",
-        "description": "Wähle die Entitäten deiner Waage. Nur der Gewichtssensor ist Pflicht; ohne Flusssensor wird der Fluss aus dem Gewicht abgeleitet, ohne Timer-Entität wird der Bezug allein am Gewicht erkannt.",
+        "description": "Wähle die Entitäten deiner Waage. Nur der Gewichtssensor ist Pflicht; ohne Flusssensor wird der Fluss aus dem Gewicht abgeleitet, ein Bezug beginnt mit dem Schalter „Bezug“ der Station (eine Timer-Entität kann ihn auch starten).",
         "data": {
           "weight_entity": "Gewichtssensor",
           "flow_entity": "Flusssensor",
@@ -341,7 +344,7 @@
           "weight_entity": "Ein Sensor mit der Geräteklasse Gewicht (Gramm oder Unzen).",
           "flow_entity": "Optional. Ein Sensor mit dem Fluss des Bezugs.",
           "tare_entity": "Optional. Eine Taste, die die Waage tariert.",
-          "timer_entity": "Optional. Ein Binärsensor, der an ist, solange der Timer der Waage läuft."
+          "timer_entity": "Optional. Ein Binärsensor, der an ist, solange der Timer der Waage läuft; er startet auch einen Bezug. Ohne ihn startet nur der Schalter „Bezug“ einen Bezug."
         }
       }
     },
@@ -784,6 +787,9 @@
       }
     },
     "switch": {
+      "brew": {
+        "name": "Bezug"
+      },
       "brew_ready": {
         "name": "Bezug vorbereiten"
       },

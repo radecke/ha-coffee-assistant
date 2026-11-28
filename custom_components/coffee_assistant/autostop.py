@@ -88,6 +88,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -250,6 +251,8 @@ CUT_RETRY_WINDOW = 120.0  # s
 # pump restore. The call itself is not cancelled (it runs on): a late success
 # still turns the machine off, and its ``off`` report ends the retries.
 CUT_CALL_TIMEOUT = SWITCH_LATENCY_TIMEOUT  # s
+# ``Cut.source`` of a cut made by the Brew switch (off by hand): no target.
+SOURCE_HAND = "hand"
 # A cut retry handed over at an unload (reload, HA stop) older than this
 # when the next instance starts is not retried any more (switching off then
 # could hit a later shot): reported as given up (``cut_failed`` with
@@ -2195,6 +2198,110 @@ class AutoStop:
             self.last["switch_latency"] = latency
         self._async_changed()
 
+    async def async_machine_switch_on(self) -> bool:
+        """Turn the machine switch on (Brew switch on). True when it was
+        switched or none is configured; False on any failure.
+
+        Safety path, one attempt, no retry (a retry loop could switch a
+        machine on again and again): every exception except a cancellation
+        is a failed attempt, the call has a timeout (it is not cancelled, it
+        runs on), and the repair issue for a missing or unavailable switch
+        is raised like at a cut.
+        """
+        switch = self.switch_entity
+        if switch is None:
+            return True
+        ok = stop_switch_ok(self.hass, switch)
+        if ok:
+            call = self.hass.async_create_task(
+                self.hass.services.async_call(
+                    SWITCH_DOMAIN,
+                    SERVICE_TURN_ON,
+                    {ATTR_ENTITY_ID: switch},
+                    blocking=True,
+                ),
+                "coffee_assistant machine switch on",
+            )
+            call.add_done_callback(
+                lambda task: _log_late_result(task, switch, 1)
+            )
+            try:
+                if not call.done():
+                    done, _pending = await asyncio.wait(
+                        (call,), timeout=CUT_CALL_TIMEOUT
+                    )
+                    if not done:
+                        raise TimeoutError
+                if call.cancelled():
+                    raise HomeAssistantError("turn_on call cancelled")
+                call.result()
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001 - any failure is a failed attempt
+                if isinstance(err, TimeoutError) and not call.done():
+                    err = f"no answer within {CUT_CALL_TIMEOUT:.0f} s"
+                _LOGGER.warning(
+                    "%s: could not turn on the machine switch %s: %s",
+                    self.station.address, switch, err,
+                )
+                ok = False
+        else:
+            _LOGGER.warning(
+                "%s: the machine switch %s is missing or unavailable",
+                self.station.address, switch,
+            )
+        if not self.station.unloading:
+            async_update_stop_switch_issue(
+                self.hass, self.station.config_entry, None if ok else switch
+            )
+        return ok
+
+    @callback
+    def hand_stop(self) -> None:
+        """The Brew switch was turned off during a brew: the machine switch
+        goes off like at a cut (same call, retries and repair issue), the
+        throttle and a pump profile end, and the scale timer is stopped if
+        it runs. The brew itself ends in the tracker (the station), with
+        its capture tail. Nothing is learned from it."""
+        tracker = self.station.brew_tracker
+        start = tracker.start
+        if start is None:
+            return
+        sample = tracker.last_sample
+        t, weight, flow = (sample[0], sample[1], sample[2]) if sample else (start, 0.0, 0.0)
+        switch = self.switch_entity
+        if switch is not None:
+            cut = Cut(
+                start=start, t=t, weight=weight, flow=flow, target=0.0,
+                predicted=0.0, source=SOURCE_HAND, bean=self.brew_bean(start),
+                clean=False, late=True,
+                nominal_latency=self.latencies.nominal(switch),
+                throttled=self.throttle.applied_for(start),
+            )
+            self._cancel_retry(None)
+            self.throttle.hold_restore()
+            self.station.config_entry.async_create_background_task(
+                self.hass,
+                self._async_switch_off(switch, cut),
+                "coffee_assistant hand stop switch",
+            )
+        try:
+            self.throttle.on_cut(start)
+        except Exception:
+            _LOGGER.exception("%s: error ending the pump throttle", self.station.address)
+        self.station.config_entry.async_create_background_task(
+            self.hass, self._async_hand_stop_timer(), "coffee_assistant hand stop timer"
+        )
+
+    async def _async_hand_stop_timer(self) -> None:
+        """Stop the scale timer after a hand stop, only while it is timing
+        (the same rule as ``_async_stop_timer``, but the capture tail stays)."""
+        try:
+            if await self.station.async_request_timer_running():
+                await self.station.async_stop_timer()
+        except HomeAssistantError as err:
+            _LOGGER.debug("Hand stop could not stop the scale timer: %s", err)
+
     async def _async_stop_timer(self) -> None:
         """Stop the scale timer, but only while it is timing.
 
@@ -2202,11 +2309,20 @@ class AutoStop:
         (timer already stopped by hand, reset) it could do something else.
         Without an answer about the timer (no ``timer_state`` capability, no
         reply in time) the brew tracker's view (timer counting) decides.
+
+        A brew started by the Brew switch does not follow the scale timer:
+        here it ends, whatever the timer does (or cannot do: basic mode).
         """
+        tracker = self.station.brew_tracker
+        ended = False
+        if tracker.manual and tracker.state == BREWING:
+            # The drips are in (calm + tail): end it at this moment.
+            self.station.end_brew(tail=False)
+            ended = True
         try:
             timing = await self.station.async_request_timer_running()
             if timing is None:
-                timing = self.station.brew_tracker.state == BREWING
+                timing = ended or tracker.state == BREWING
             if not timing:
                 _LOGGER.debug(
                     "%s: auto-stop leaves the timer alone (timer not running)",
@@ -2215,12 +2331,12 @@ class AutoStop:
                 return
             # The drips are in (calm + tail): the brew ends at this stop,
             # without the tracker's capture tail (nothing more to weigh).
-            self.station.brew_tracker.end_without_tail()
+            tracker.end_without_tail()
             await self.station.async_stop_timer()
         except HomeAssistantError as err:
             # Timer still running (e.g. connection drop): a later hand stop
             # keeps the normal capture tail.
-            self.station.brew_tracker.keep_tail()
+            tracker.keep_tail()
             _LOGGER.debug("Auto-stop could not stop the scale timer: %s", err)
 
     @property

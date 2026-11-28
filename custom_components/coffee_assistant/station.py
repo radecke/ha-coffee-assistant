@@ -95,6 +95,9 @@ class Station:
         self._ready_listeners: list[ReadyListener] = []
         # Listeners of scale-side changes (connection, timer, scale setting).
         self._listeners: list[Callable[[], None]] = []
+        # Brew switch: follows the tracker (a brew runs / how it started).
+        self._brew_listeners: list[Callable[[], None]] = []
+        self._brew_shown: tuple[bool, str | None] = (False, None)
         # Adaptive stop at the target (ratio x dose, or the profile's exit).
         self.autostop = AutoStop(hass, self, entry.entry_id)
         # The ready view shows the target: follow target and option changes.
@@ -457,6 +460,7 @@ class Station:
         finally:
             # A bean's ratio chosen during the brew applies from here on.
             self.autostop.apply_deferred_ratio()
+            self._notify_brew_switch()
 
     @callback
     def _handle_brew_step(self, result: BrewResult | None) -> None:
@@ -523,6 +527,80 @@ class Station:
             )
         elif not tracker.active:
             self._stop_brew_tick()
+
+    # ---------------------------------------------------------- brew switch
+
+    @property
+    def brew_running(self) -> bool:
+        """A brew runs (the Brew switch is on): brewing, or parked by a gap
+        in the scale data. Off from its stop (the capture tail follows)."""
+        return self.brew_tracker.running
+
+    @property
+    def brew_start_source(self) -> str | None:
+        """``switch`` or ``timer`` while a brew is active, else None."""
+        return self.brew_tracker.start_source
+
+    @callback
+    def async_add_brew_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
+        """Call ``listener`` when the Brew switch's state changes."""
+        self._brew_listeners.append(listener)
+
+        @callback
+        def _remove() -> None:
+            if listener in self._brew_listeners:
+                self._brew_listeners.remove(listener)
+
+        return _remove
+
+    @callback
+    def _notify_brew_switch(self) -> None:
+        shown = (self.brew_running, self.brew_start_source)
+        if shown == self._brew_shown:
+            return
+        self._brew_shown = shown
+        for listener in list(self._brew_listeners):
+            listener()
+
+    async def async_start_brew(self) -> None:
+        """Brew switch on: start a brew without the scale timer, then turn
+        the machine switch on (if configured). A running brew: nothing. If
+        the machine switch cannot be turned on the brew is ended again (a
+        short run is discarded) and an error is raised."""
+        if self._unloading or self.brew_tracker.running:
+            return
+        self._guarded(
+            "brew tracker",
+            lambda: self._handle_brew_result(
+                self.brew_tracker.start_manual(self._now())
+            ),
+        )
+        if not self.brew_tracker.running:
+            return
+        if await self.autostop.async_machine_switch_on():
+            return
+        self.end_brew(tail=False)
+        raise self._scale_error("machine_switch_on_failed")
+
+    @callback
+    def end_brew(self, tail: bool = True) -> None:
+        """End the running brew now (Brew switch off, or the auto-stop for a
+        brew that does not follow the scale timer); ``tail``: capture tail."""
+        self._guarded(
+            "brew tracker",
+            lambda: self._handle_brew_result(
+                self.brew_tracker.stop_now(self._now(), tail)
+            ),
+        )
+
+    @callback
+    def async_stop_brew(self) -> None:
+        """Brew switch off: the machine switch off like at a cut (first,
+        it is the safety path), then the brew ends with its capture tail."""
+        if self._unloading or not self.brew_tracker.running:
+            return
+        self._guarded("auto-stop", self.autostop.hand_stop)
+        self.end_brew(tail=True)
 
     @callback
     def _async_brew_tick(self, _now: datetime) -> None:

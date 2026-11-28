@@ -57,6 +57,9 @@
       }
     },
     "switch": {
+      "brew": {
+        "default": "mdi:coffee-maker-outline"
+      },
       "brew_ready": {
         "default": "mdi:coffee-outline"
       },
