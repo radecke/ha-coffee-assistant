@@ -402,6 +402,9 @@ class Station:
     @callback
     def async_restore_brew(self) -> None:
         """Take over a brew in progress from the previous instance (reload)."""
+        # Basic mode: a timer run that belongs to a brew the station ended.
+        self.source.timer_run_ended = self.brews.timer_run_ended
+        self.source.on_timer_run_ended = self.brews.set_timer_run_ended
         if (active := self.brews.take_active()) is None:
             return
         if self.brew_tracker.restore_active(active):

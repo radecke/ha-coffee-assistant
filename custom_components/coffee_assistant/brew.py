@@ -641,6 +641,10 @@ class BrewTracker:
         self._ignore_timer = False
         self._guard_timer: int | None = None
         self._guard_t = 0.0
+        # The guard saw the timer count on; once a status ends the guard, the
+        # count it reached (a late count step may still follow the status).
+        self._guard_counted = False
+        self._guard_floor: int | None = None
         self._reset_brew()
 
     def _reset_brew(self) -> None:
@@ -941,7 +945,15 @@ class BrewTracker:
             self._next_base = 0
         if not running:
             self._pending_running = False
+            if self._ignore_timer and self._guard_counted:
+                # The timer ran on after the hand stop and now stopped: one
+                # count step may still be on its way (the status can come
+                # before the frame with the last count). It belongs to the
+                # ended brew, not to a new one.
+                self._guard_floor = self._guard_timer
             self._ignore_timer = False  # the timer stopped: nothing to ignore
+        else:
+            self._guard_floor = None  # a start: the next counts are real
         if self.state == PARKED:
             # Decided by the timer field of the next sample (same start or
             # not); the grace period is the backstop.
@@ -1038,6 +1050,10 @@ class BrewTracker:
             self._guard_step(t, timer)
             if self._ignore_timer:
                 return None
+        if self._guard_floor is not None and timer is not None:
+            if self._guard_floor <= timer <= self._guard_floor + 1:
+                return None  # the last count step of the ended brew's timer
+            self._guard_floor = None
         res = self._resume_candidate(t)
         if res is not None and res.observed and self._interrupted(res, weight):
             # Cup lifted or a new dose weighed since the stop: a count on
@@ -1074,6 +1090,7 @@ class BrewTracker:
         elif timer > self._guard_timer:
             self._guard_timer = timer
             self._guard_t = t
+            self._guard_counted = True
         elif t - self._guard_t >= TIMER_STALL_SECONDS:
             self._ignore_timer = False
 
@@ -1518,6 +1535,8 @@ class BrewTracker:
             self._ignore_timer = True
             self._guard_timer = self._last_timer
             self._guard_t = self._last_sample_t or 0.0
+            self._guard_counted = False
+            self._guard_floor = None
         self.plateau.suppress()
         return result
 

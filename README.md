@@ -417,7 +417,7 @@ Own frontends can use the [websocket API](docs/brews.md#websocket-api).
 
 ## Limitations
 
-- **Basic mode is less precise.** The weight arrives only as often as the weight entity updates, the flow is derived from the weight unless the flow sensor reports mass per second, and the station cannot stop the scale's timer. The auto-stop works, but its timing is less exact than with a scale integration; the card says "Basic mode". A weight sensor that is `unavailable` or `unknown` is never used as a weight.
+- **Basic mode is less precise.** The weight arrives only as often as the weight entity updates, the flow is derived from the weight unless the flow sensor reports mass per second, and the station cannot stop the scale's timer. The auto-stop works, but its timing is less exact than with a scale integration; the card says "Basic mode". A weight sensor that is `unavailable` or `unknown` is never used as a weight. If the timer entity keeps running after the auto-stop, a further shot is only captured once the timer entity went off and on again, or with the Brew switch.
 - **A weight sensor that only writes a new state when the value changes** (basic mode) sends too few readings for automatic dose detection: set the number *Dose* yourself.
 - **Basic mode needs** a weight sensor with device class `weight` and a mass unit (the setup refuses other units), and either a timer entity or the station's Brew switch to start a brew. A flow sensor, a tare button and a timer entity are optional.
 - **Two stations with the same pump power entity** both write to that pump; use one pump entity per station. The same holds for two stations that use the same machine switch.

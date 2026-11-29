@@ -98,6 +98,11 @@ class ScaleSource:
         self.provider: Any = None
         self._capabilities: Capabilities | None = None
         self._basic: BasicScale | None = None
+        # Basic mode: the timer entity's run belongs to a brew the station
+        # ended (kept in the station's store: ``BasicScale.run_ended``). The
+        # station sets both before ``async_start``.
+        self.timer_run_ended = False
+        self.on_timer_run_ended: Callable[[bool], None] | None = None
         self.listener = listener if listener is not None else _ConnectionListener()
         self._own_listener = listener is None
         self.state = (
@@ -152,7 +157,13 @@ class ScaleSource:
         """Attach the station to the entity adapter (no signals: it is ours)."""
         if self._basic is not None:
             return
-        scale = BasicScale(self._hass, self._options, self._notify_ready)
+        scale = BasicScale(
+            self._hass,
+            self._options,
+            self._notify_ready,
+            run_ended=self.timer_run_ended,
+            on_run_ended=self.on_timer_run_ended,
+        )
         self._basic = scale
         self.provider = scale
         if self._own_listener:

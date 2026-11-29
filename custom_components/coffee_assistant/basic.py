@@ -136,9 +136,14 @@ class BasicScale:
         hass: HomeAssistant,
         options: dict[str, Any],
         on_change: Callable[[], None] | None = None,
+        run_ended: bool = False,
+        on_run_ended: Callable[[bool], None] | None = None,
     ) -> None:
         """Nothing listens until ``async_start``. ``on_change``: called when
-        the tare entity's availability changes (the station's tare button)."""
+        the tare entity's availability changes (the station's tare button).
+        ``run_ended`` / ``on_run_ended``: the run of the timer entity belongs
+        to a brew the station ended (see ``brew_ended``); the station keeps
+        the flag in its store, so it survives a reload."""
         self._hass = hass
         self._on_change = on_change
         self.weight_entity: str | None = options.get(CONF_WEIGHT_ENTITY) or None
@@ -164,6 +169,11 @@ class BasicScale:
         self._restart_when_stopped = False
         # The count was reset and no frame has carried the 0 to the consumer.
         self._zero_unsent = False
+        # The entity's current run belongs to a brew the station ended: until
+        # the entity was ``off`` once, an ``on`` (also after ``unavailable``
+        # or a reload) is the same run, not a new one.
+        self._run_ended = run_ended
+        self._on_run_ended = on_run_ended
 
     # ------------------------------------------------------------- contract
 
@@ -194,6 +204,14 @@ class BasicScale:
         stops (or becomes unavailable): a new run, never a continued one."""
         if self._t_on is not None:
             self._restart_when_stopped = True
+            self._set_run_ended(True)
+
+    def _set_run_ended(self, ended: bool) -> None:
+        if ended == self._run_ended:
+            return
+        self._run_ended = ended
+        if self._on_run_ended is not None:
+            self._on_run_ended(ended)
 
     async def async_stop_timer(self) -> None:
         """No generic stop command exists for a timer entity."""
@@ -413,6 +431,13 @@ class BasicScale:
         not say whether the timer is back at 0)."""
         running = _timer_running(state)
         mono = time.monotonic()
+        if running is True and self._t_on is None and self._run_ended:
+            # Still the run of a brew the station ended (unavailable -> on, or
+            # on at a reload): it neither counts nor reports. Only ``off``
+            # releases it; the Brew switch can always start a brew.
+            return
+        if running is False:
+            self._set_run_ended(False)
         if running is True and self._t_on is None:
             if (
                 self._count_base

@@ -150,6 +150,9 @@ class BrewHistory:
         self._dirty = False
         # A brew in progress handed over across an unload/reload.
         self._active: dict[str, Any] | None = None
+        # Basic mode: the station ended a brew while the timer entity was still
+        # counting; that run is no new brew until the entity was off once.
+        self.timer_run_ended = False
 
     async def async_load(self) -> None:
         """Load stored brews and totals."""
@@ -186,6 +189,17 @@ class BrewHistory:
         self.brew_count = int(data.get("brew_count", len(self.brews)))
         self.coffee_total = float(data.get("coffee_total", 0.0))
         self._active = data.get("active")
+        self.timer_run_ended = bool(data.get("timer_run_ended"))
+
+    @callback
+    def set_timer_run_ended(self, ended: bool) -> None:
+        """Remember (or forget) that the timer entity's current run belongs to
+        a brew the station ended; survives a reload or restart."""
+        if ended == self.timer_run_ended:
+            return
+        self.timer_run_ended = ended
+        self._dirty = True
+        self._store.async_delay_save(self._data_to_save, 1)
 
     def take_active(self) -> dict[str, Any] | None:
         """The brew in progress saved on the last unload (once)."""
@@ -252,6 +266,8 @@ class BrewHistory:
         }
         if self._active is not None:
             data["active"] = self._active
+        if self.timer_run_ended:
+            data["timer_run_ended"] = True
         return data
 
     @callback
