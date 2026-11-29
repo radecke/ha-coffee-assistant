@@ -235,7 +235,8 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
 // own profile with its name, the kind badge, no "modified".
 {
   const { el, be, html } = await makeEditor();
-  assert.deepEqual(types(be), ["profile/list", "profile/get"]);
+  // 1.1.0b2: the pour-over profiles and the recipes (which use a profile) come with the list.
+  assert.deepEqual(types(be), ["profile/list", "pourover_profile/list", "recipes", "profile/get"]);
   assert.equal(lastOf(be, "profile/get").profile, "u1");
   const h = html();
   assert.match(h, /<option value="blooming">Blooming<\/option>/);
@@ -1168,6 +1169,11 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.match(html(), /data-action="new"[^>]*>[\s\S]*?<span>New<\/span>/);
   const n = be.calls.length;
   el._act("new");
+  // 1.1.0b2 (D94): "New" asks the kind of profile first (pump / pour-over).
+  assert.match(html(), /data-kind="newkind"/);
+  assert.match(html(), /data-action="pick-pump"/);
+  assert.match(html(), /data-action="pick-pour"/);
+  el._act("pick-pump");
   await flush();
   await flush();
   assert.ok(!be.calls.slice(n).some((c) => /profile\/(save|duplicate)/.test(c.type)), "nothing stored yet");
@@ -1203,6 +1209,8 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.equal(el._draft.data.label, "Changed");
   el._act("new");
   el._act("switch-discard");
+  assert.match(html(), /data-kind="newkind"/, "after discarding, the kind is asked");
+  el._act("pick-pump");
   await flush();
   assert.equal(el._draft.phases.length, 0);
   // A new, untouched profile: choosing another one asks nothing.
@@ -1215,6 +1223,8 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.match(de.html(), /data-action="new" aria-label="Neu"/);
   assert.doesNotMatch(de.html(), /<span>Neu<\/span>/);
   de.el._act("new");
+  assert.match(de.html(), /Welche Art von Profil soll es werden\?/);
+  de.el._act("pick-pump");
   await flush();
   assert.equal(de.el._draft.data.label, "Neues Profil");
   assert.match(de.html(), /Mindestens eine Phase/);

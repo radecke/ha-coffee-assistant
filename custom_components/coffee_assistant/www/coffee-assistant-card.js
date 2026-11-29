@@ -259,11 +259,10 @@ const STRINGS = {
     param_field_ratio: "Exit ratio",
     param_dec: "Decrease {name}",
     param_inc: "Increase {name}",
-    pour_summary: "Dose {dose} · target time {window}",
-    pour_col_start: "Start",
-    pour_col_water: "Water",
-    pour_col_pace: "Pace",
-    pour_end: "End = dose × ratio",
+    pour_n: "Pour {n}",
+    recipe_profile_pour: "Pour-over profile",
+    pour_hint: "Final water {water} g · Target time {window} · Default 1 : {ratio} · {temp} °C",
+    pour_hint_nodose: "Target time {window} · Default 1 : {ratio} · {temp} °C",
     pour_ratio: "Ratio",
     pour_temperature: "Temperature",
     preview_manual: "Manual",
@@ -300,11 +299,7 @@ const STRINGS = {
     recipe_delete: "Delete…",
     recipe_save_new_title: "Save as new recipe",
     recipe_pour_mark: "Pour-over recipe",
-    recipe_builtin_hint: "A built-in recipe cannot be changed. Save it as a new recipe instead.",
     recipe_copy_suffix: "copy",
-    recipe_ref_dose: "Reference dose",
-    recipe_pours: "Pours",
-    recipe_pour_values_hint: "The recipe's current values are taken over (ratio and temperature as they run now), with the bean and grind setting of the card.",
     recipe_rename_title: "Rename recipe",
     recipe_delete_title: "Delete recipe",
     recipe_delete_text: "Delete the recipe “{name}”? The bean, the pump profile and the current settings stay as they are.",
@@ -473,11 +468,10 @@ const STRINGS = {
     param_field_ratio: "Ausstieg Ratio",
     param_dec: "{name} verringern",
     param_inc: "{name} erhöhen",
-    pour_summary: "Dosis {dose} · Zielzeit {window}",
-    pour_col_start: "Start",
-    pour_col_water: "Wasser",
-    pour_col_pace: "Tempo",
-    pour_end: "Ende = Dosis × Ratio",
+    pour_n: "Aufguss {n}",
+    recipe_profile_pour: "Pourover-Profil",
+    pour_hint: "Endwasser {water} g · Zielzeit {window} · Standard 1 : {ratio} · {temp} °C",
+    pour_hint_nodose: "Zielzeit {window} · Standard 1 : {ratio} · {temp} °C",
     pour_ratio: "Ratio",
     pour_temperature: "Temperatur",
     preview_manual: "Manuell",
@@ -514,11 +508,7 @@ const STRINGS = {
     recipe_delete: "Löschen …",
     recipe_save_new_title: "Als neues Rezept speichern",
     recipe_pour_mark: "Pourover-Rezept",
-    recipe_builtin_hint: "Ein eingebautes Rezept lässt sich nicht ändern. Speichere es stattdessen als neues Rezept.",
     recipe_copy_suffix: "Kopie",
-    recipe_ref_dose: "Referenzdosis",
-    recipe_pours: "Aufgüsse",
-    recipe_pour_values_hint: "Übernommen werden die aktuellen Werte des Rezepts (Ratio und Temperatur, wie sie jetzt laufen) sowie Bohne und Mahlgrad der Karte.",
     recipe_rename_title: "Rezept umbenennen",
     recipe_delete_title: "Rezept löschen",
     recipe_delete_text: "Das Rezept „{name}“ löschen? Bohne, Brühprofil und die aktuellen Einstellungen bleiben, wie sie sind.",
@@ -2216,7 +2206,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._hover = null;
     if (this._confirm && !this._confirm.busy) this._confirm = null;
     // Header: recipe chip, LIVE from the first flow, Done while a run goes on.
-    this._renderRecipeChip({ recipe: p.recipe });
+    this._renderRecipeChip({ recipe: p.recipe, profile_name: p.profile_name, profile: p.profile, method: "pourover" });
     const started = running && Object.keys(this._pourSeen || {}).length > 0;
     e.badgeText.textContent = t("live");
     e.badge.classList.remove("parked", "tail");
@@ -2347,8 +2337,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const goal = Math.round(s.target);
     // A pause ends a pour that is not the last; the pouring ends only with
     // the final target (rounded) reached (F2-4).
-    const reached = (stopped && !last) || wr >= goal;
-    const done = last && stopped && wr >= goal;
+    // F3-2: the server's ``pour_end`` (a pause up to 3 g below the final
+    // target after flow in the last pour) also ends the pouring.
+    const done = last && (p.pour_end === true || (stopped && wr >= goal));
+    const reached = (stopped && !last) || wr >= goal || done;
     const upNext = reached && !!nxt;
     const rest = Math.max(0, goal - wr);
     const dev = provisional ? 0 : wr - Math.round(pourTargetAt(ramps, elapsed));
@@ -2358,7 +2350,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // without flow (pause) and before the first verdict.
     let tempo = ["slow", "ok", "fast"].includes(p.flow_state) ? p.flow_state : null;
     if (tempo) this._pourTempo = { pour: k, tempo };
-    else if (running && wr >= goal && fz >= POUR_FLOW_ACTIVE && this._pourTempo && this._pourTempo.pour === k) tempo = this._pourTempo.tempo;
+    else if (running && wr >= goal && fz >= POUR_FLOW_ACTIVE && this._pourTempo && this._pourTempo.pour === k && this._pourTempo.tempo !== "slow") tempo = this._pourTempo.tempo; // F3-1: no "slow" held past the target
     else if (!running || fz < POUR_FLOW_ACTIVE || wr < goal) this._pourTempo = null;
     // Distance to the plan in words; coloured only when action is needed and
     // not contradicting the pace verdict.
@@ -4003,7 +3995,18 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _renderRecipeChip(summary) {
     const e = this._els;
     if (!e.recipeChip) return; // test doubles without it
-    const name = summary && summary.recipe != null ? String(summary.recipe).trim() : "";
+    let name = summary && summary.recipe != null ? String(summary.recipe).trim() : "";
+    // 1.1.0b2: a pour-over brew may have no recipe (a profile alone): the
+    // profile's name then; a string ``profile`` is a name (the espresso
+    // ``profile`` of a stored brew is its curve).
+    if (!name && summary && summary.method === "pourover") {
+      for (const k of ["profile_name", "profile"]) {
+        if (typeof summary[k] === "string" && summary[k].trim()) {
+          name = summary[k].trim();
+          break;
+        }
+      }
+    }
     e.recipeChip.classList.toggle("hidden", !name);
     e.recipeChipText.textContent = name;
     const hint = summary && summary.recipe_modified
@@ -5257,6 +5260,55 @@ function pourRecipeNames(list) {
   return new Set(recipes.filter((r) => r && r.method === "pourover").map((r) => r.name));
 }
 
+// 1.1.0b2 (decision 0062): the tile's pour-over state follows the PROFILE
+// select (its ``method`` attribute), not the recipe: a pour-over profile is
+// chosen, with or without a recipe. ``list``: the ``recipes`` answer.
+// Returns {profile, list, stale} or null (a pump profile, no list yet).
+// ``stale``: the list is still the previous profile's.
+function pourSelection(hass, context, list) {
+  const id = context && context.entity_id;
+  const st = hass && id ? hass.states[id] : null;
+  if (!st || !list || !Array.isArray(list.pourover_profiles)) return null;
+  if (((st.attributes || {}).method) !== "pourover") return null;
+  const cur = list.current || {};
+  const profile = list.pourover_profiles.find((p) => String(p.id) === String(cur.profile));
+  if (!profile) return null;
+  const stale = cur.profile_label != null && String(cur.profile_label) !== String(st.state);
+  return { profile, list, stale };
+}
+
+// ratio / temperature as they run: set by hand, else the recipe's, else the
+// profile's standard (the list's ``pourover_running``); the profile's
+// standard while the list is stale.
+function pourRunning(sel, key) {
+  const run = !sel.stale && sel.list.pourover_running;
+  const v = run && run[key] != null ? run[key] : sel.profile[key];
+  return v == null ? null : Number(v);
+}
+
+// The ratio / temperature the preview feature shows (taps included), for the
+// hint line of the last feature of the tile (``POUR_SHARED``): by profile
+// select entity {profile, ratio, temperature}; listeners are redrawn.
+const POUR_SHARED = { values: new Map(), listeners: new Set() };
+function publishPour(entity, profile, ratio, temperature) {
+  const was = POUR_SHARED.values.get(entity);
+  if (was && was.profile === profile && was.ratio === ratio && was.temperature === temperature) return;
+  POUR_SHARED.values.set(entity, { profile, ratio, temperature });
+  for (const fn of [...POUR_SHARED.listeners]) fn();
+}
+
+// What the extra key of the list loader holds for a profile select: the
+// brew method and the chosen recipe (its modified fields change when a value
+// is set by hand elsewhere).
+function pourListKey(hass, context) {
+  const rid = findRecipeSelect(hass, context);
+  const rst = rid && hass ? hass.states[rid] : null;
+  const ra = (rst && rst.attributes) || {};
+  const id = context && context.entity_id;
+  const st = hass && id ? hass.states[id] : null;
+  return [((st && st.attributes) || {}).method ?? "", rst ? rst.state : "", ra.recipe_id ?? "", (ra.modified_fields || []).join("\u0001")].join("\u0002");
+}
+
 // The ``recipes`` answer of a scale for a tile feature, refetched when the
 // recipe select changes (chosen recipe, options, where it is modified).
 // unavailable / unknown fetch nothing and keep what is known. A failed
@@ -5272,7 +5324,7 @@ class RecipeListLoader {
     this.onChange = onChange;
   }
 
-  sync(hass, rid, language, wanted = () => true) {
+  sync(hass, rid, language, wanted = () => true, extra = "") {
     if (rid !== this.rid) {
       this.rid = rid;
       this.data = null;
@@ -5283,7 +5335,7 @@ class RecipeListLoader {
     if (!st || !isKnownState(st) || !wanted(st)) return;
     const a = st.attributes || {};
     const key = [rid, st.state, a.recipe_id ?? "", (a.options || []).join("\u0001"),
-      (a.modified_fields || []).join("\u0001"), language || ""].join("\u0000");
+      (a.modified_fields || []).join("\u0001"), language || "", extra].join("\u0000");
     if (key !== this.key) {
       this.key = key;
       this.failures = 0;
@@ -5584,8 +5636,9 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     }
     const key = this._fetchKey();
     this._dropTapsOnSwitch();
-    // A chosen recipe may be a pour-over one: only the list tells.
-    this._rl.sync(this._hass, findRecipeSelect(this._hass, this._context), this._language(), (st) => st.state !== "none");
+    // A pour-over profile chosen (the select's method): its definition comes
+    // with the list; a pump profile needs no list.
+    this._rl.sync(this._hass, this._entityId(), this._language(), (st) => (st.attributes || {}).method === "pourover", pourListKey(this._hass, this._context));
     if (key !== null && key !== this._key) {
       this._key = key;
       this._failures = 0;
@@ -5794,7 +5847,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     setFeatureHidden(this, !html);
     if (html === this._html) return;
     this._html = html;
-    if (pour) this._lastHeight = this._pourHeight(pour);
+    if (pour) this._lastHeight = this._pourHeight();
     else if (view) this._lastHeight = this._heightOf(view);
     this.shadowRoot.innerHTML = html ? `<style>${CoffeeAssistantProfilePreview.styles}</style>${html}` : "";
   }
@@ -5993,38 +6046,17 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     this._render();
   }
 
-  // The chosen recipe's id; unavailable / unknown is not knowing (the last
-  // known id stays), "none" is null.
-  _knownRecipeId() {
-    const rid = findRecipeSelect(this._hass, this._context);
-    const st = rid ? this._hass.states[rid] : null;
-    if (st && isKnownState(st)) {
-      this._curRecipeId = st.state === "none" ? null : (st.attributes || {}).recipe_id ?? null;
-    }
-    return this._curRecipeId;
-  }
-
-  // The chosen pour-over recipe and how its tile is drawn, or null (no
-  // list yet, no recipe chosen, an espresso recipe: the pump profile
-  // preview). ``stale``: the list is still the previous recipe's.
+  // The chosen pour-over profile and how its tile is drawn, or null (no
+  // list yet, a pump profile: the pump profile preview). ``stale``: the list
+  // is still the previous profile's.
   _pourView() {
-    const list = this._rl.data;
-    if (!this._hass || !list || !Array.isArray(list.recipes)) return null;
-    const id = this._knownRecipeId();
-    if (id == null) return null;
-    const entry = list.recipes.find((r) => String(r.id) === String(id));
-    if (!entry || entry.method !== "pourover" || !entry.pourover) return null;
-    return { entry, list, stale: String(list.active ?? "") !== String(id) };
+    return pourSelection(this._hass, this._context, this._rl.data);
   }
 
-  // The server's value of ratio / temperature: as it runs (set by hand,
-  // else the recipe's), as of the list's own chosen recipe.
+  // The server's value of ratio / temperature: as it runs.
   _pourServer(key) {
     const view = this._pourView();
-    if (!view) return null;
-    const running = !view.stale && view.list.pourover_running;
-    const v = running && running[key] != null ? running[key] : view.entry.pourover[key];
-    return v == null ? null : Number(v);
+    return view ? pourRunning(view, key) : null;
   }
 
   _pourValue(view, key) {
@@ -6040,48 +6072,40 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     return { min: Number(lim.min ?? dflt.min), max: Number(lim.max ?? dflt.max), step: Number(lim.step ?? dflt.step) };
   }
 
-  // Seconds as m:ss.
-  _clock(sec) {
-    const t = Math.max(0, Math.round(Number(sec) || 0));
-    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+  _pourHeight() {
+    return PREVIEW_TOP + PREVIEW_CHIP_H + 4 + PREVIEW_GRAPH_H + PREVIEW_NAMES_H + PREVIEW_BLOCK_GAP + 2 * PREVIEW_ROW_H + PREVIEW_PARAM_GAP;
   }
 
-  // The pace band of a pour: "5–10 g/s", "≥ 5 g/s", "≤ 10 g/s" or a dash.
-  _pourBand(pour) {
-    const lo = pour.flow_min;
-    const hi = pour.flow_max;
-    if (lo != null && hi != null) return `${this._paramNum(lo)}–${this._paramNum(hi)} g/s`;
-    if (lo != null) return `≥ ${this._paramNum(lo)} g/s`;
-    if (hi != null) return `≤ ${this._paramNum(hi)} g/s`;
-    return "–";
+  // The dose the water course is drawn for: the dose number of the tile, null
+  // when it has none (the chips then show the share in percent).
+  _pourDose() {
+    const id = findDoseNumber(this._hass, this._context);
+    const st = id && this._hass ? this._hass.states[id] : null;
+    const v = st && isKnownState(st) ? Number(st.state) : NaN;
+    return Number.isFinite(v) && v > 0 ? v : null;
   }
 
-  _pourHeight(view) {
-    const n = (view.entry.pourover.pours || []).length;
-    return PREVIEW_TOP + 16 + 4 + (n + 1) * 20 + 8 + PREVIEW_BLOCK_GAP + 2 * PREVIEW_ROW_H + PREVIEW_PARAM_GAP;
-  }
-
-  // The step list (start, water, pace; the last pour ends with dose x ratio)
-  // and the rows of ratio and temperature (− value +, like the profile
-  // values of decision 0060).
+  // The water course of the profile in the pump preview's parts (chips with
+  // the water at the end of each pour, the plot with the target-time band,
+  // the names) and below it the rows of ratio and temperature (− value +,
+  // like the profile values of decision 0060).
   _pourHtml(view) {
-    const r = view.entry.pourover;
-    const pours = Array.isArray(r.pours) ? r.pours : [];
+    const profile = view.profile;
     const ratio = this._pourValue(view, "ratio");
-    const total = Number(r.dose) * ratio;
-    const summary = this._t("pour_summary")
-      .replace("{dose}", `${this._paramNum(r.dose)} g`)
-      .replace("{window}", `${this._clock(r.time_min)}–${this._clock(r.time_max)}`);
-    const steps = pours.map((p, i) => {
-      const last = i === pours.length - 1;
-      const water = last
-        ? `${escapeHtml(this._t("pour_end"))}${Number.isFinite(total) ? ` <span class="ps-total">(${escapeHtml(this._paramNum(total))} g)</span>` : ""}`
-        : p.target != null ? escapeHtml(`${this._paramNum(p.target)} g`) : "–";
-      return `<div class="pour-step${last ? " last" : ""}" data-role="pour-step" role="listitem">`
-        + `<span class="ps-start">${escapeHtml(this._clock(p.start))}</span>`
-        + `<span class="ps-water">${water}</span>`
-        + `<span class="ps-pace">${escapeHtml(this._pourBand(p))}</span></div>`;
-    }).join("");
+    if (!view.stale) publishPour(this._entityId(), profile.id, ratio, this._pourValue(view, "temperature"));
+    const dose = this._pourDose();
+    const total = dose != null && Number.isFinite(ratio) ? dose * ratio : null;
+    const W = this._width || this.clientWidth || 300;
+    const H = PREVIEW_GRAPH_H;
+    const plotW = Math.max(20, W - 8);
+    const model = pourModel(profile, total != null ? total : 100);
+    const graph = pourGraphHtml(model, {
+      W, H, left: 4, right: 4 + plotW, top: 3, bottom: H - 2,
+      fmt: (g) => (total != null ? `${this._paramNum(g)} g` : `${this._paramNum(g)} %`),
+      name: (n, short) => (short ? String(n) : this._t("pour_n").replace("{n}", String(n))),
+      cls: { graph: "graph", chips: "chips", chip: "chip", names: "phases", name: "phase" },
+      axis: null,
+    });
     const mod = recipeModified(this._hass, this._context);
     const row = (key, label, text) => {
       const lim = this._pourLimits(view, key);
@@ -6100,14 +6124,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
         </div>
       </div>`;
     };
-    return `<div class="pour" data-role="pour">
-      <div class="pour-sum" data-role="pour-summary">${escapeHtml(summary)}</div>
-      <div class="pour-steps" data-role="pour-steps" role="list">
-        <div class="pour-head" aria-hidden="true"><span>${escapeHtml(this._t("pour_col_start"))}</span><span>${escapeHtml(this._t("pour_col_water"))}</span><span class="ps-pace">${escapeHtml(this._t("pour_col_pace"))}</span></div>
-        ${steps}
-      </div>
-      <div class="params" data-role="params">${row("ratio", this._t("pour_ratio"), (v) => `1 : ${this._paramNum(v)}`)}${row("temperature", this._t("pour_temperature"), (v) => `${this._paramNum(v)} °C`)}</div>
-    </div>`;
+    return `<div class="mode-graph" data-role="pour">${graph}<div class="params" data-role="params">${row("ratio", this._t("pour_ratio"), (v) => `1 : ${this._paramNum(v)}`)}${row("temperature", this._t("pour_temperature"), (v) => `${this._paramNum(v)} °C`)}</div></div>`;
   }
 
   // − / + of ratio or temperature: shown at once, sent when the taps pause
@@ -6375,17 +6392,6 @@ CoffeeAssistantProfilePreview.styles = `
   .row-label .phase-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
   .row-label .field-name { flex: none; white-space: nowrap; }
   .params .row.modified .row-label::after { flex: none; white-space: pre; }
-  .pour { display: flex; flex-direction: column; min-width: 0; }
-  .pour-sum { font-family: var(--ha-font-family-body, inherit); font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pour-steps { display: flex; flex-direction: column; padding: 2px 10px; border-radius: var(--feature-border-radius, 12px); background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
-  .pour-head, .pour-step { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; min-height: 20px; font-family: var(--ha-font-family-body, inherit); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .pour-head { min-height: 16px; font-size: 10px; color: var(--secondary-text-color); }
-  .pour-step { color: var(--primary-text-color); }
-  .pour-step + .pour-step { border-top: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
-  .pour-step span, .pour-head span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pour-head .ps-pace, .pour-step .ps-pace { text-align: right; color: var(--secondary-text-color); }
-  .pour-step .ps-total { color: var(--secondary-text-color); }
-  .pour .params { margin-top: ${PREVIEW_BLOCK_GAP}px; }
 `;
 CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS = PARAM_DEBOUNCE_MS;
 
@@ -6563,23 +6569,21 @@ function recipeMenu(stateObj, entry = null) {
   const a = (stateObj && stateObj.attributes) || {};
   const chosen = available && st !== "none" ? st : null;
   const modified = !!(chosen && a.modified);
-  // 1.1.0: a built-in recipe is read only (only "save as new" works); a
-  // pour-over recipe is marked. ``entry``: the chosen recipe of the list.
-  const builtin = !!(chosen && entry && entry.builtin);
+  // 1.1.0b2: a recipe for a pour-over profile is marked (``entry``: the
+  // chosen recipe of the list); there are no built-in recipes any more.
   const pour = !!(chosen && entry && entry.method === "pourover");
   return {
     available,
-    builtin,
     pour,
     chosen,
     id: chosen ? a.recipe_id || null : null,
     modified,
     items: {
-      save: !!chosen && !builtin,
+      save: !!chosen,
       save_new: available,
       discard: modified,
-      rename: !!chosen && !builtin,
-      delete: !!chosen && !builtin,
+      rename: !!chosen,
+      delete: !!chosen,
     },
   };
 }
@@ -6829,9 +6833,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const menu = recipeMenu(this._state(), this._chosenEntry());
     const item = (action, icon, label, opts = {}) => {
       const off = !menu.items[action];
-      const why = off && menu.builtin && ["save", "rename", "delete"].includes(action)
-        ? ` title="${escapeHtml(this._t("recipe_builtin_hint"))}"` : "";
-      return `<button class="item${opts.danger ? " danger" : ""}" role="menuitem" data-action="${action}"${why}${off ? ' disabled aria-disabled="true"' : ""}>`
+      return `<button class="item${opts.danger ? " danger" : ""}" role="menuitem" data-action="${action}"${off ? ' disabled aria-disabled="true"' : ""}>`
         + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"></path></svg>${escapeHtml(this._t(label))}</button>`;
     };
     const html = `<style>${CoffeeAssistantRecipeSelect.styles}</style>`
@@ -7075,17 +7077,20 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
         }
         return;
       }
-      // 1.1.0: a pour-over recipe has no pump profile: its own values.
-      const entry = this._chosenEntry(list);
-      if (entry && entry.method === "pourover" && entry.pourover) {
+      // 1.1.0b2: a pour-over profile has no pump parameters: ratio and
+      // temperature as they run are the values it adds (and no profile
+      // definition to ask for).
+      if (list.method === "pourover" && (list.current || {}).method === "pourover") {
         if (!this._dialog || this._dialog.kind !== "save_new") return;
+        const current = list.current || {};
         this._dialog = {
           ...this._dialog,
           loading: false,
-          current: list.current || {},
-          pour: this._pourDialogValues(entry, list),
+          current,
+          pour: this._pourDialogValues(list),
           grindConfig: list.grind_config || null,
-          name: suggestCopyName(entry.name, (list.recipes || []).map((r) => r.name), this._t("recipe_copy_suffix")),
+          doseConfig: list.dose_config || null,
+          name: suggestRecipeName(current, (list.recipes || []).map((r) => r.name)),
         };
         this._renderDialog();
         return;
@@ -7124,31 +7129,17 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     return n.toLocaleString(lang(this._hass), { minimumFractionDigits: d, maximumFractionDigits: d });
   }
 
-  // The values "save as new" takes over from a pour-over recipe: ratio and
-  // temperature as they run, the reference dose and the number of pours.
-  _pourDialogValues(entry, list) {
-    const p = entry.pourover || {};
+  // The values "save as new" adds for a pour-over profile: ratio and
+  // temperature as they run (set by hand, else the recipe's, else the
+  // profile's standard).
+  _pourDialogValues(list) {
+    const cur = list.current || {};
+    const profile = (list.pourover_profiles || []).find((p) => String(p.id) === String(cur.profile)) || {};
     const run = list.pourover_running || {};
     return {
-      ratio: run.ratio != null ? run.ratio : p.ratio,
-      temperature: run.temperature != null ? run.temperature : p.temperature,
-      dose: p.dose,
-      pours: Array.isArray(p.pours) ? p.pours.length : null,
+      ratio: run.ratio != null ? run.ratio : profile.ratio,
+      temperature: run.temperature != null ? run.temperature : profile.temperature,
     };
-  }
-
-  _pourValuesHtml(current, pour, grindConfig) {
-    const row = (label, value) => `<div class="kv"><span class="k">${escapeHtml(label)}</span><span class="v">${escapeHtml(value)}</span></div>`;
-    const rows = [
-      row(this._t("recipe_bean"), current.bean_name || this._t("recipe_none")),
-      row(this._t("recipe_grind"), current.grind != null
-        ? formatGrind(current.grind, grindConfig && grindConfig.step, lang(this._hass)) : this._t("grind_unset")),
-    ];
-    if (pour.ratio != null) rows.push(row(this._t("pour_ratio"), `1 : ${this._fmtNum(pour.ratio)}`));
-    if (pour.temperature != null) rows.push(row(this._t("pour_temperature"), `${this._fmtNum(pour.temperature)} °C`));
-    if (pour.dose != null) rows.push(row(this._t("recipe_ref_dose"), `${this._fmtNum(pour.dose)} g`));
-    if (pour.pours != null) rows.push(row(this._t("recipe_pours"), String(pour.pours)));
-    return `<div class="values" data-role="values">${rows.join("")}</div>`;
   }
 
   _openDialog(dialog) {
@@ -7171,14 +7162,18 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
 
   // The values "save as new recipe" takes over: bean, profile, ratio, the
   // profile's parameters (units from their numbers).
-  _valuesHtml(current, paramEntities, paramInfo = {}, grindConfig = null, doseConfig = null) {
+  _valuesHtml(current, paramEntities, paramInfo = {}, grindConfig = null, doseConfig = null, pour = null) {
     const row = (label, value) => `<div class="kv"><span class="k">${escapeHtml(label)}</span><span class="v">${escapeHtml(value)}</span></div>`;
     const rows = [
       row(this._t("recipe_bean"), current.bean_name || this._t("recipe_none")),
-      row(this._t("recipe_profile"), current.profile_name || this._t("recipe_none")),
+      row(this._t(pour ? "recipe_profile_pour" : "recipe_profile"), current.profile_name || this._t("recipe_none")),
     ];
-    // 1.0.0b3: no ratio for a profile that ends the shot by itself (null).
-    if (current.ratio != null) {
+    // 1.1.0b2: a pour-over profile: ratio and temperature as they run.
+    if (pour) {
+      if (pour.ratio != null) rows.push(row(this._t("pour_ratio"), `1 : ${this._fmtNum(pour.ratio)}`));
+      if (pour.temperature != null) rows.push(row(this._t("pour_temperature"), `${this._fmtNum(pour.temperature)} °C`));
+    } else if (current.ratio != null) {
+      // 1.0.0b3: no ratio for a profile that ends the shot by itself (null).
       rows.push(row(this._t("recipe_ratio"), current.ratio > 0 ? `1 : ${this._fmtNum(current.ratio)}` : this._t("preview_off")));
     }
     // 1.0.0b5: the grind setting, when set (with the step's decimals).
@@ -7222,11 +7217,8 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     } else {
       body = `<label class="field"><span class="lbl">${escapeHtml(this._t("recipe_name"))}</span>`
         + `<input type="text" maxlength="60" autocomplete="off" value="${escapeHtml(d.name || "")}"${d.loading ? " disabled" : ""}></label>`;
-      if (d.kind === "save_new" && d.current && d.pour) {
-        body += this._pourValuesHtml(d.current, d.pour, d.grindConfig);
-        body += `<p class="hint">${escapeHtml(this._t("recipe_pour_values_hint"))}</p>`;
-      } else if (d.kind === "save_new" && d.current) {
-        body += this._valuesHtml(d.current, d.paramEntities, d.paramInfo, d.grindConfig, d.doseConfig);
+      if (d.kind === "save_new" && d.current) {
+        body += this._valuesHtml(d.current, d.paramEntities, d.paramInfo, d.grindConfig, d.doseConfig, d.pour || null);
         // Only when a target shot time is taken over (profile Target time).
         const timeHint = d.current.params && d.current.params.target_shot_time != null
           ? ` ${this._t("recipe_target_time_hint")}` : "";
@@ -7607,6 +7599,15 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     this._ctrl = null; // the grind setting's controller
     this._doseEntity = null;
     this._doseCtrl = null; // the dose's controller (1.0.0b8)
+    // 1.1.0b2: the pour-over profile's definition (the hint line below the dose).
+    this._rl = new RecipeListLoader(() => {
+      this._grindHtml = null;
+      this._render();
+    });
+    this._shared = () => {
+      this._grindHtml = null;
+      this._render();
+    };
     this._listener = (event, detail) => {
       if (event === "error") this._toast(this._errorText(detail));
       else {
@@ -7655,10 +7656,12 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
 
   connectedCallback() {
     for (const ctrl of this._ctrls()) ctrl.listeners.add(this._listener);
+    POUR_SHARED.listeners.add(this._shared);
     if (this._featureHidden != null) setFeatureHidden(this, this._featureHidden, this._featureShown);
   }
 
   disconnectedCallback() {
+    POUR_SHARED.listeners.delete(this._shared);
     restoreFeatureWrapper(this);
     // A tap waiting for the pause is sent now, not lost.
     for (const ctrl of this._ctrls()) {
@@ -7756,10 +7759,40 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     let rows = "";
     if (grindSt) rows += this._rowHtml(grindSpec, grindSt, this._ctrl, modifiedFields);
     if (doseSt) rows += this._rowHtml(doseSpec, doseSt, this._doseCtrl, modifiedFields);
+    rows += this._pourHintHtml(doseSt);
     const html = `<style>${CoffeeAssistantGrindSelect.styles}</style>${rows}`;
     if (html === this._grindHtml) return;
     this._grindHtml = html;
     host.innerHTML = html;
+  }
+
+  // With a pour-over profile chosen, one small line as the last element of the
+  // tile (D98, D100): the final water (dose x ratio), the target time and the
+  // profile's standards.
+  _pourHintHtml(doseSt) {
+    const h = this._hass;
+    const id = this._context && this._context.entity_id;
+    const st = id ? h.states[id] : null;
+    const language = (h.locale && h.locale.language) || h.language;
+    this._rl.sync(h, id, language, (s) => (s.attributes || {}).method === "pourover", pourListKey(h, this._context));
+    const sel = pourSelection(h, this._context, this._rl.data);
+    if (!sel || !st || sel.stale) return "";
+    const shared = POUR_SHARED.values.get(id);
+    const own = shared && shared.profile === sel.profile.id ? shared : null;
+    const ratio = own && Number.isFinite(own.ratio) ? own.ratio : pourRunning(sel, "ratio");
+    const dose = doseSt && isKnownState(doseSt) && this._doseCtrl ? this._doseCtrl.shown(doseSt) : NaN;
+    const num = (v) => Number(Math.round(v * 100) / 100).toLocaleString(lang(h), { maximumFractionDigits: 2 });
+    const p = sel.profile;
+    const clock = (sec) => `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, "0")}`;
+    const vars = {
+      water: Number.isFinite(dose) && Number.isFinite(ratio) ? num(dose * ratio) : "",
+      window: `${clock(p.time_min)}–${clock(p.time_max)}`,
+      ratio: num(p.ratio),
+      temp: num(p.temperature),
+    };
+    let text = this._t(vars.water ? "pour_hint" : "pour_hint_nodose");
+    for (const [k, v] of Object.entries(vars)) text = text.split(`{${k}}`).join(v);
+    return `<p class="pour-hint" data-role="pour-hint">${escapeHtml(text)}</p>`;
   }
 
   _onClick(ev) {
@@ -7792,6 +7825,7 @@ CoffeeAssistantGrindSelect.styles = `
   .grind .button svg { width: 16px; height: 16px; fill: currentColor; }
   .grind .button[disabled] { opacity: 0.4; cursor: not-allowed; }
   .grind .button:focus-visible { outline: 2px solid var(--control-number-buttons-focus-color, var(--secondary-text-color)); outline-offset: -2px; border-radius: var(--feature-border-radius, 12px); }
+  .grind .pour-hint { margin: 0; font-family: var(--ha-font-family-body, inherit); font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
   .grind .row.modified .row-label { color: var(--warning-color); }
   .grind .row.modified .row-label::after { content: " ●"; }
   .grind .row.modified .number { outline: 1px solid var(--warning-color); outline-offset: -1px; }
@@ -7836,7 +7870,7 @@ const ICON_ALERT = "M13,13H11V7H13M13,17H11V15H13M12,2A10,10 0 0,0 2,12A10,10 0 
 const EDITOR_STRINGS = {
   en: {
     picker_name: "Coffee Assistant profile editor",
-    picker_desc: "Edit pump profiles: phases, pump, transitions and exits, with a live preview.",
+    picker_desc: "Edit pump profiles (phases, pump, transitions, exits) and pour-over profiles (pours, ratio, temperature, target time), with a live preview.",
     profile: "Profile",
     builtin: "built-in",
     own: "own",
@@ -7934,10 +7968,84 @@ const EDITOR_STRINGS = {
     valve: "Valve",
     moved: "{name} moved to position {n}",
     changed_elsewhere: "This profile was changed elsewhere. Reload to see it (unsaved changes are lost).",
+    type_pump: "Pump profile",
+    type_pour: "Pour-over profile",
+    new_badge: "new",
+    group_pump_own: "Pump profiles · own",
+    group_pump_builtin: "Pump profiles · built-in",
+    group_pour_own: "Pour-over profiles · own",
+    group_pour_builtin: "Pour-over profiles · built-in",
+    new_label_pour: "New pour-over profile",
+    newkind_title: "New profile",
+    newkind_text: "Which kind of profile should it be? The kind cannot be changed after it is created.",
+    newkind_pump: "Pump profile",
+    newkind_pump_d: "Espresso: phases with pump, transitions and exits",
+    newkind_pour: "Pour-over profile",
+    newkind_pour_d: "Filter coffee: pours with a start, a share of the final water and a pace",
+    delete_text_pour: "Delete the pour-over profile “{name}”? This cannot be undone.",
+    confirm_cancel: "Cancel",
+    p_ratio: "Default ratio (1 : x)",
+    p_temperature: "Default temperature",
+    p_time_min: "Target time from",
+    p_time_max: "Target time to",
+    p_time_hint: "m:ss or seconds",
+    p_preview: "Preview",
+    p_preview_label: "Preview: water over time",
+    p_dose: "Dose for the preview",
+    p_dose_err: "Enter a number above 0.",
+    p_total: "Final water = dose × ratio = ",
+    p_total_open: "Final water: check dose and ratio",
+    p_preview_hint: "View only: the profile has no dose; the grams follow the dose of the recipe.",
+    p_pours: "Pours",
+    p_pour_n: "Pour {n}",
+    p_pour_end: "Pour {n} · end",
+    p_start: "Start",
+    p_share: "Share of the final water",
+    p_locked: "fixed, locked",
+    p_water: "Water at {dose} g",
+    p_end_note: "End = dose × ratio",
+    p_pour_more: "+{g} g to pour",
+    p_slow: "Slowest pace",
+    p_fast: "Fastest pace",
+    p_optional: "optional",
+    p_add: "Add pour",
+    p_remove: "Remove pour",
+    p_up: "Move up",
+    p_down: "Move down",
+    p_moved: "Pace moved to pour {n}",
+    p_fix: "Fix the marked fields first.",
+    p_deleted: "Profile deleted",
+    pf_name: "Name",
+    pf_ratio: "Ratio",
+    pf_temperature: "Temperature",
+    pf_time_min: "Target time from",
+    pf_time_max: "Target time to",
+    pf_start: "Pour {n} · start",
+    pf_share: "Pour {n} · share",
+    pf_flow_min: "Pour {n} · slowest pace",
+    pf_flow_max: "Pour {n} · fastest pace",
+    pour_profile_number: "“{field}” must be a number.",
+    pour_profile_range: "“{field}” must be between {min} and {max}.",
+    pour_profile_step: "“{field}” must be in steps of {step} from its lower limit.",
+    pour_profile_count: "A pour-over profile has {min} to {max} pours.",
+    pour_profile_first_start: "The first pour starts at 0:00.",
+    pour_profile_start_order: "Pour {n} must start later than the pour before it.",
+    pour_profile_share_range: "The share of pour {n} must be above 0 % and at most 100 %.",
+    pour_profile_share_order: "The share of pour {n} must be above that of the pour before it and below 100 % (the last pour is always 100 %).",
+    pour_profile_share_last: "The last pour must reach 100 % of the final water.",
+    pour_profile_flow: "The pace of pour {n} is invalid: the slowest must be above 0, below the fastest and at most 50 g/s.",
+    pour_profile_window: "The target time must start before it ends.",
+    pour_profile_unknown_field: "“{field}” is not a field of a pour.",
+    pour_profile_name_empty: "Enter a name for the profile.",
+    pour_profile_name_too_long: "The profile name is longer than {max} characters.",
+    pour_profile_name_reserved: "“{name}” is not allowed as a profile name.",
+    pour_profile_name_taken: "A profile “{name}” exists already.",
+    pour_profile_unknown: "This pour-over profile no longer exists.",
+    pour_profile_builtin: "A built-in profile cannot be changed. Duplicate it to start from it.",
   },
   de: {
     picker_name: "Coffee Assistant Profil-Editor",
-    picker_desc: "Pumpenprofile bearbeiten: Phasen, Pumpe, Übergänge und Ausstiege, mit Live-Vorschau.",
+    picker_desc: "Pumpenprofile (Phasen, Pumpe, Übergänge, Ausstiege) und Pourover-Profile (Aufgüsse, Ratio, Temperatur, Zielzeit) bearbeiten, mit Live-Vorschau.",
     profile: "Profil",
     builtin: "eingebaut",
     own: "eigenes",
@@ -8035,6 +8143,80 @@ const EDITOR_STRINGS = {
     valve: "Ventil",
     moved: "{name} an Position {n} verschoben",
     changed_elsewhere: "Dieses Profil wurde anderswo geändert. Neu laden zeigt es (ungespeicherte Änderungen gehen verloren).",
+    type_pump: "Pumpenprofil",
+    type_pour: "Pourover-Profil",
+    new_badge: "neu",
+    group_pump_own: "Pumpenprofile · eigene",
+    group_pump_builtin: "Pumpenprofile · eingebaute",
+    group_pour_own: "Pourover-Profile · eigene",
+    group_pour_builtin: "Pourover-Profile · eingebaute",
+    new_label_pour: "Neues Pourover-Profil",
+    newkind_title: "Neues Profil",
+    newkind_text: "Welche Art von Profil soll es werden? Die Art lässt sich nach dem Anlegen nicht mehr ändern.",
+    newkind_pump: "Pumpenprofil",
+    newkind_pump_d: "Espresso: Phasen mit Pumpe, Übergängen und Ausstiegen",
+    newkind_pour: "Pourover-Profil",
+    newkind_pour_d: "Filterkaffee: Aufgüsse mit Start, Anteil am Endwasser und Tempo",
+    delete_text_pour: "Das Pourover-Profil „{name}“ löschen? Das lässt sich nicht rückgängig machen.",
+    confirm_cancel: "Abbrechen",
+    p_ratio: "Standard-Ratio (1 : x)",
+    p_temperature: "Standard-Temperatur",
+    p_time_min: "Zielzeit von",
+    p_time_max: "Zielzeit bis",
+    p_time_hint: "m:ss oder Sekunden",
+    p_preview: "Vorschau",
+    p_preview_label: "Vorschau: Wasser über die Zeit",
+    p_dose: "Dosis für die Vorschau",
+    p_dose_err: "Zahl über 0 eingeben.",
+    p_total: "Endwasser = Dosis × Ratio = ",
+    p_total_open: "Endwasser: Dosis und Ratio prüfen",
+    p_preview_hint: "Nur zur Ansicht: Das Profil kennt keine Dosis; die Gramm folgen der Dosis im Rezept.",
+    p_pours: "Aufgüsse",
+    p_pour_n: "Aufguss {n}",
+    p_pour_end: "Aufguss {n} · Ende",
+    p_start: "Start",
+    p_share: "Anteil am Endwasser",
+    p_locked: "fest, gesperrt",
+    p_water: "Wasser bei {dose} g",
+    p_end_note: "Ende = Dosis × Ratio",
+    p_pour_more: "+{g} g gießen",
+    p_slow: "Tempo langsamstes",
+    p_fast: "Tempo schnellstes",
+    p_optional: "optional",
+    p_add: "Aufguss hinzufügen",
+    p_remove: "Aufguss entfernen",
+    p_up: "Nach oben",
+    p_down: "Nach unten",
+    p_moved: "Tempo nach Aufguss {n} verschoben",
+    p_fix: "Bitte zuerst die markierten Felder korrigieren.",
+    p_deleted: "Profil gelöscht",
+    pf_name: "Name",
+    pf_ratio: "Ratio",
+    pf_temperature: "Temperatur",
+    pf_time_min: "Zielzeit von",
+    pf_time_max: "Zielzeit bis",
+    pf_start: "Aufguss {n} · Start",
+    pf_share: "Aufguss {n} · Anteil",
+    pf_flow_min: "Aufguss {n} · langsamstes Tempo",
+    pf_flow_max: "Aufguss {n} · schnellstes Tempo",
+    pour_profile_number: "„{field}“ muss eine Zahl sein.",
+    pour_profile_range: "„{field}“ muss zwischen {min} und {max} liegen.",
+    pour_profile_step: "„{field}“ muss in Schritten von {step} ab dem unteren Grenzwert liegen.",
+    pour_profile_count: "Ein Pourover-Profil hat {min} bis {max} Aufgüsse.",
+    pour_profile_first_start: "Der erste Aufguss beginnt bei 0:00.",
+    pour_profile_start_order: "Aufguss {n} muss später beginnen als der davor.",
+    pour_profile_share_range: "Der Anteil von Aufguss {n} muss über 0 % und höchstens bei 100 % liegen.",
+    pour_profile_share_order: "Der Anteil von Aufguss {n} muss über dem des vorigen und unter 100 % liegen (der letzte Aufguss ist immer 100 %).",
+    pour_profile_share_last: "Der letzte Aufguss muss 100 % des Endwassers erreichen.",
+    pour_profile_flow: "Das Tempo von Aufguss {n} passt nicht: das langsamste muss über 0, unter dem schnellsten und höchstens bei 50 g/s liegen.",
+    pour_profile_window: "Die Zielzeit muss beginnen, bevor sie endet.",
+    pour_profile_unknown_field: "„{field}“ ist kein Feld eines Aufgusses.",
+    pour_profile_name_empty: "Gib dem Profil einen Namen.",
+    pour_profile_name_too_long: "Der Profilname ist länger als {max} Zeichen.",
+    pour_profile_name_reserved: "„{name}“ ist als Profilname nicht erlaubt.",
+    pour_profile_name_taken: "Ein Profil „{name}“ gibt es schon.",
+    pour_profile_unknown: "Dieses Pourover-Profil gibt es nicht mehr.",
+    pour_profile_builtin: "Ein eingebautes Profil lässt sich nicht ändern. Dupliziere es, um davon auszugehen.",
   },
 };
 
@@ -8208,6 +8390,327 @@ function draftUidsAt(draft) {
   return draft ? draft.phases.map((p) => ({ uid: p.uid, targets: p.targets.map((t) => t.tuid) })) : null;
 }
 
+// ---------------------------------------------------------------------
+// Pour-over profiles (1.1.0b2, decision 0062): pure helpers of the
+// profile editor and of the recipe tile (no DOM). A pour-over profile is
+// {id, name, builtin, ratio, temperature, time_min, time_max, pours:
+// [{start, share, flow_min?, flow_max?}]}; `share` is the part of the final
+// water (dose x ratio, 0 < share <= 1) the scale shows when the pour ends.
+// ---------------------------------------------------------------------
+
+const POUR_LIMITS = {
+  ratio: { min: 10, max: 20, step: 0.5 },
+  temperature: { min: 70, max: 100, step: 1 },
+  time: { min: 10, max: 1800 },
+  pours: { min: 1, max: 10 },
+  flow_max: 50,
+  name_max: 60,
+};
+const POUR_RESERVED = new Set(["none", "—", "-", "keine", "kein", "unknown", "unavailable"]);
+const POUR_SUGGEST_GAP = 30; // s between the start of a new pour and the one before
+const POUR_PREVIEW_DOSE = "15"; // g, the editor preview's starting dose
+
+// The limits of the profile websocket (``pourover_profile/list``) or of the
+// ``recipes`` answer (``pourover_limits``) in one shape.
+function pourLimitsOf(raw) {
+  const r = raw || {};
+  const pick = (a, b, d) => {
+    const v = Number(a ?? b);
+    return Number.isFinite(v) ? v : d;
+  };
+  return {
+    ratio: {
+      min: pick(r.ratio_min, r.ratio && r.ratio.min, POUR_LIMITS.ratio.min),
+      max: pick(r.ratio_max, r.ratio && r.ratio.max, POUR_LIMITS.ratio.max),
+      step: pick(r.ratio_step, r.ratio && r.ratio.step, POUR_LIMITS.ratio.step),
+    },
+    temperature: {
+      min: pick(r.temperature_min, r.temperature && r.temperature.min, POUR_LIMITS.temperature.min),
+      max: pick(r.temperature_max, r.temperature && r.temperature.max, POUR_LIMITS.temperature.max),
+      step: pick(r.temperature_step, r.temperature && r.temperature.step, POUR_LIMITS.temperature.step),
+    },
+    time: {
+      min: pick(r.time_min, r.time && r.time.min, POUR_LIMITS.time.min),
+      max: pick(r.time_max, r.time && r.time.max, POUR_LIMITS.time.max),
+    },
+    pours: {
+      min: pick(r.pours_min, r.pours && r.pours.min, POUR_LIMITS.pours.min),
+      max: pick(r.pours_max, r.pours && r.pours.max, POUR_LIMITS.pours.max),
+    },
+    flow_max: pick(r.flow_max, null, POUR_LIMITS.flow_max),
+    name_max: pick(r.name_max, null, POUR_LIMITS.name_max),
+  };
+}
+
+// A number typed by a person ("15", "15,5", " 93 "), else null.
+function pourNum(text) {
+  if (typeof text === "number") return Number.isFinite(text) ? text : null;
+  const s = String(text ?? "").trim().replace(",", ".");
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(s)) return null;
+  const v = Number(s);
+  return Number.isFinite(v) ? v : null;
+}
+
+// Seconds from "m:ss" ("2:30", "0:05.5") or plain seconds ("150"), else null.
+function pourTime(text) {
+  if (typeof text === "number") return Number.isFinite(text) ? text : null;
+  const s = String(text ?? "").trim();
+  const m = /^(\d+):(\d{1,2}(?:[.,]\d+)?)$/.exec(s);
+  if (m) {
+    const sec = pourNum(m[2]);
+    if (sec == null || sec >= 60) return null;
+    return Number(m[1]) * 60 + sec;
+  }
+  return pourNum(s);
+}
+
+const pourRound = (v, d = 2) => Math.round(Number(v) * 10 ** d) / 10 ** d + 0;
+
+// Seconds as "m:ss" (a fraction of a second after the point).
+function pourFmtTime(sec) {
+  const s = Number(sec);
+  if (!Number.isFinite(s)) return "";
+  const m = Math.floor(s / 60);
+  const r = pourRound(s - m * 60);
+  return `${m}:${r < 10 ? "0" : ""}${r}`;
+}
+
+// A limit or step as the server words it (10, 0.5).
+const pourG = (v) => String(pourRound(v, 6));
+
+// The draft (strings, as typed) of a stored profile. The share is typed in
+// percent with two decimals (decision D92); the stored fraction stays
+// attached (``exact``) so an untouched share is saved as it was.
+let pourUid = 0;
+function pourDraftOf(profile, fmtNum, fmtShare) {
+  return {
+    name: profile.name,
+    ratio: fmtNum(profile.ratio),
+    temperature: fmtNum(profile.temperature),
+    tmin: pourFmtTime(profile.time_min),
+    tmax: pourFmtTime(profile.time_max),
+    pours: (profile.pours || []).map((x) => ({
+      uid: `u${++pourUid}`,
+      start: pourFmtTime(x.start),
+      share: fmtShare(Number(x.share) * 100),
+      exact: Number(x.share),
+      fmin: x.flow_min == null ? "" : fmtNum(x.flow_min),
+      fmax: x.flow_max == null ? "" : fmtNum(x.flow_max),
+    })),
+  };
+}
+
+// A draft's pour as the websocket takes it. The last pour is always 100 %
+// (decision D91).
+function pourPayload(draft) {
+  const last = draft.pours.length - 1;
+  return {
+    name: String(draft.name).trim(),
+    ratio: pourRound(pourNum(draft.ratio)),
+    temperature: pourRound(pourNum(draft.temperature)),
+    time_min: pourRound(pourTime(draft.tmin)),
+    time_max: pourRound(pourTime(draft.tmax)),
+    pours: draft.pours.map((x, i) => {
+      const typed = pourNum(x.share);
+      const keep = x.exact != null && typed != null && Math.abs(pourRound(x.exact * 100) - pourRound(typed)) < 1e-9;
+      const o = {
+        start: pourRound(pourTime(x.start)),
+        share: i === last ? 1 : keep ? x.exact : pourRound(typed / 100, 6),
+      };
+      if (String(x.fmin).trim() !== "") o.flow_min = pourRound(pourNum(x.fmin));
+      if (String(x.fmax).trim() !== "") o.flow_max = pourRound(pourNum(x.fmax));
+      return o;
+    }),
+  };
+}
+
+// The checks of the server for a draft, as {key: {code, vars}} (the first
+// problem of a field; the codes are the server's translation keys). Keys:
+// name, ratio, temperature, time_min, time_max, pours, and
+// `<uid>:start|share|flow` per pour. ``taken``: lower-cased names of the
+// other profiles (pour-over and pump).
+function pourValidate(draft, limits, taken) {
+  const L = pourLimitsOf(limits);
+  const errors = {};
+  const put = (key, code, vars = {}) => {
+    if (!errors[key]) errors[key] = { code, vars };
+  };
+  const name = String(draft.name ?? "").trim();
+  if (!name) put("name", "pour_profile_name_empty");
+  else if (name.length > L.name_max) put("name", "pour_profile_name_too_long", { max: L.name_max });
+  else if (POUR_RESERVED.has(name.toLowerCase())) put("name", "pour_profile_name_reserved", { name });
+  else if (taken && taken.has(name.toLowerCase())) put("name", "pour_profile_name_taken", { name });
+  const stepped = (key, text, spec) => {
+    const v = pourNum(text);
+    if (v == null) return put(key, "pour_profile_number", { field: key });
+    const r = pourRound(v);
+    if (r < spec.min || r > spec.max) return put(key, "pour_profile_range", { field: key, min: pourG(spec.min), max: pourG(spec.max) });
+    const k = (r - spec.min) / spec.step;
+    if (Math.abs(k - Math.round(k)) > 1e-6) put(key, "pour_profile_step", { field: key, step: pourG(spec.step) });
+    return undefined;
+  };
+  stepped("ratio", draft.ratio, L.ratio);
+  stepped("temperature", draft.temperature, L.temperature);
+  const timeNum = (key, text) => {
+    const v = pourTime(text);
+    if (v == null) {
+      put(key, "pour_profile_number", { field: key });
+      return null;
+    }
+    const r = pourRound(v);
+    if (r < L.time.min || r > L.time.max) {
+      put(key, "pour_profile_range", { field: key, min: pourFmtTime(L.time.min), max: pourFmtTime(L.time.max) });
+      return null;
+    }
+    return r;
+  };
+  const tmin = timeNum("time_min", draft.tmin);
+  const tmax = timeNum("time_max", draft.tmax);
+  if (tmin != null && tmax != null && tmin >= tmax) put("time_max", "pour_profile_window");
+  const pours = draft.pours || [];
+  if (pours.length < L.pours.min || pours.length > L.pours.max) {
+    put("pours", "pour_profile_count", { min: L.pours.min, max: L.pours.max });
+  }
+  let prevStart = null;
+  let prevShare = 0;
+  const last = pours.length - 1;
+  pours.forEach((p, i) => {
+    const n = i + 1;
+    const start = pourTime(p.start);
+    const sKey = `${p.uid}:start`;
+    if (start == null) {
+      put(sKey, "pour_profile_number", { field: `pours[${n}].start` });
+    } else {
+      const s = pourRound(start);
+      if (s < 0 || s > L.time.max) {
+        put(sKey, "pour_profile_range", { field: `pours[${n}].start`, min: pourFmtTime(0), max: pourFmtTime(L.time.max) });
+      } else if (n === 1 && s !== 0) {
+        put(sKey, "pour_profile_first_start");
+      } else if (prevStart != null && s <= prevStart) {
+        put(sKey, "pour_profile_start_order", { n });
+      }
+      prevStart = s;
+    }
+    if (i !== last) {
+      const hKey = `${p.uid}:share`;
+      const h = pourNum(p.share);
+      if (h == null) put(hKey, "pour_profile_number", { field: `pours[${n}].share` });
+      else if (pourRound(h) <= 0 || pourRound(h) > 100) put(hKey, "pour_profile_share_range", { n });
+      else if (pourRound(h) >= 100 || pourRound(h) <= prevShare) put(hKey, "pour_profile_share_order", { n });
+      else prevShare = pourRound(h);
+    }
+    const fKey = `${p.uid}:flow`;
+    const band = {};
+    for (const [prop, text] of [["flow_min", p.fmin], ["flow_max", p.fmax]]) {
+      if (String(text ?? "").trim() === "") continue;
+      const v = pourNum(text);
+      if (v == null) {
+        put(fKey, "pour_profile_number", { field: `pours[${n}].${prop}` });
+        continue;
+      }
+      const r = pourRound(v);
+      if (!(r > 0 && r <= L.flow_max)) put(fKey, "pour_profile_flow", { n });
+      band[prop] = r;
+    }
+    if (band.flow_min != null && band.flow_max != null && band.flow_min >= band.flow_max) put(fKey, "pour_profile_flow", { n });
+  });
+  return errors;
+}
+
+// Where a server error belongs: the field key of `pourValidate`, or null
+// (shown on top). `uids`: the pours' ids in order.
+function pourErrorKey(code, vars, uids) {
+  const v = vars || {};
+  const uid = (n) => uids[Number(n) - 1];
+  if (String(code).startsWith("pour_profile_name_")) return "name";
+  switch (code) {
+    case "pour_profile_count":
+    case "pour_profile_share_last": return "pours";
+    case "pour_profile_window": return "time_max";
+    case "pour_profile_first_start": return uids[0] ? `${uids[0]}:start` : null;
+    case "pour_profile_start_order": return uid(v.n) ? `${uid(v.n)}:start` : null;
+    case "pour_profile_share_range":
+    case "pour_profile_share_order": return uid(v.n) ? `${uid(v.n)}:share` : null;
+    case "pour_profile_flow": return uid(v.n) ? `${uid(v.n)}:flow` : null;
+    case "pour_profile_number":
+    case "pour_profile_range":
+    case "pour_profile_step": {
+      const f = String(v.field ?? "");
+      if (["ratio", "temperature", "time_min", "time_max"].includes(f)) return f;
+      const m = /^pours\[(\d+)\]\.(start|share|flow_min|flow_max)$/.exec(f);
+      if (m && uid(m[1])) return `${uid(m[1])}:${m[2].startsWith("flow") ? "flow" : m[2]}`;
+      return null;
+    }
+    default: return null;
+  }
+}
+
+// The water course of a profile for the previews: its pours as the guidance
+// chart's steps (target = share x final water, the pace band) and the ramps
+// the chart draws; ``total`` is the final water (g). {steps, ramps, xmax,
+// segs: [{t0, t1, g, n}]}
+function pourModel(profile, total) {
+  const pours = profile.pours || [];
+  const steps = pours.map((p) => ({
+    start: Number(p.start),
+    target: Number(p.share) * total,
+    band: pourBandOf(p.flow_min, p.flow_max),
+  }));
+  const tmin = Number(profile.time_min);
+  const tmax = Number(profile.time_max);
+  const ramps = steps.length ? pourRamps(steps, Number.isFinite(tmin) ? tmin : null) : { pts: [[0, 0]], ends: [], rampEnd: [] };
+  const end = ramps.pts[ramps.pts.length - 1][0];
+  const xmax = Math.max(Number.isFinite(tmax) ? tmax : 0, end, 60) + 10;
+  const segs = steps.map((s, i) => ({ t0: s.start, t1: i + 1 < steps.length ? steps[i + 1].start : xmax, g: s.target, n: i + 1 }));
+  return { steps, ramps, xmax, total, segs, window: Number.isFinite(tmin) && Number.isFinite(tmax) && tmax > tmin ? [tmin, tmax] : null };
+}
+
+// The preview of a pour-over profile as markup, in the pump previews' parts:
+// chips row (water at the end of each pour), the plot (axis line, pour
+// starts as fine ticks, the target-time band, the water course) and the
+// names row. o: {W, H, left, right, top, bottom, fmt(g) -> "45 g", name(n,
+// narrow) -> text, cls: {graph, chips, chip, names, name}, axis: [top,
+// bottom] | null, label, bandCls}.
+function pourGraphHtml(m, o) {
+  const { W, H, left, right, top, bottom } = o;
+  const x = (t) => left + (t / m.xmax) * (right - left);
+  const y = (g) => bottom - Math.max(0, Math.min(1, m.total > 0 ? g / m.total : 0)) * (bottom - top);
+  let chips = "";
+  let names = "";
+  for (const s of m.segs) {
+    const l = x(s.t0);
+    const w = x(s.t1) - l;
+    const chip = o.fmt(s.g);
+    if (chip && w - 3 >= chip.length * PREVIEW_CHAR_W + PREVIEW_CHIP_PAD) {
+      chips += `<span class="${o.cls.chip}" data-role="chip" style="left: ${(l + 1.5).toFixed(1)}px; width: ${(w - 3).toFixed(1)}px">${escapeHtml(chip)}</span>`;
+    }
+    let nm = o.name(s.n, false);
+    if (nm && w - 4 < nm.length * PREVIEW_CHAR_W) nm = o.name(s.n, true);
+    if (nm && w - 4 >= PREVIEW_LABEL_MIN) {
+      names += `<span class="${o.cls.name}" data-role="phase-label" style="left: ${(l + 2).toFixed(1)}px; width: ${(w - 4).toFixed(1)}px">${escapeHtml(nm)}</span>`;
+    }
+  }
+  const ticks = m.segs.filter((s) => s.t0 > 0)
+    .map((s) => `<line x1="${x(s.t0).toFixed(1)}" x2="${x(s.t0).toFixed(1)}" y1="${top}" y2="${H}" stroke="var(--divider-color)" stroke-width="1" data-role="phase-tick"></line>`).join("");
+  const win = m.window
+    ? `<rect data-role="window" x="${x(m.window[0]).toFixed(1)}" y="${top}" width="${(x(m.window[1]) - x(m.window[0])).toFixed(1)}" height="${bottom - top}" fill="var(--primary-color)" fill-opacity="0.14"></rect>`
+    : "";
+  const d = m.ramps.pts.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+  const axis = o.axis
+    ? `<text x="${left - 6}" y="${top + 8}" text-anchor="end" class="axis">${escapeHtml(o.axis[0])}</text><text x="${left - 6}" y="${bottom}" text-anchor="end" class="axis">${escapeHtml(o.axis[1])}</text>`
+    : "";
+  return `<div class="${o.cls.graph}" data-role="preview" data-kind="pour">
+        <div class="${o.cls.chips}">${chips}</div>
+        <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" ${o.label ? `role="img" aria-label="${escapeHtml(o.label)}"` : 'aria-hidden="true"'}>
+          ${axis}
+          <line x1="${left}" x2="${right}" y1="${bottom}" y2="${bottom}" stroke="var(--divider-color)" stroke-width="1"></line>
+          ${win}${ticks}
+          <path d="${d}" fill="none" stroke="var(--primary-color)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" data-role="fixed"></path>
+        </svg>
+        <div class="${o.cls.names}">${names}</div>
+      </div>`;
+}
+
 class CoffeeAssistantProfileEditor extends HTMLElement {
   constructor() {
     super();
@@ -8237,6 +8740,11 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     this._drag = null;
     this._optionsKey = null;
     this._html = null;
+    // 1.1.0b2: the second kind of profile, the pour-over profile.
+    this._kind = "pump"; // pump | pour: what the editor shows
+    this._pourList = null; // pourover_profile/list result (null: none / not offered)
+    this._recipesAnswer = null; // recipes result (which recipes use a profile)
+    this._pour = null; // {loaded, draft, baseline, server, dose}
     const root = this.shadowRoot;
     if (root && root.addEventListener) {
       root.addEventListener("click", (ev) => this._onEvent(ev, "click"));
@@ -8345,21 +8853,26 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   }
 
   get _readOnly() {
+    if (this._isPour) return !!this._pour.loaded && !!this._pour.loaded.builtin;
     return !this._loaded || !!this._loaded.builtin;
   }
 
   get _dirty() {
+    if (this._isPour) return this._pDirty();
     return !!this._draft && JSON.stringify(definitionFromDraft(this._draft)) !== this._baseline;
   }
 
   // 1.0.0b4: a new profile ("New"), not stored yet (no id).
   get _isNew() {
+    if (this._isPour) return !this._pour.loaded;
     return !!this._loaded && !this._loaded.builtin && this._loaded.id == null;
   }
 
   // Save is possible: changes (a new profile: at least one phase, the
-  // server refuses none with "at least one phase").
+  // server refuses none with "at least one phase"; a new pour-over profile
+  // is checked at the click).
   get _canSave() {
+    if (this._isPour) return !this._readOnly && !this._busy && (this._isNew || this._pDirty());
     if (this._readOnly || this._busy || !this._draft) return false;
     if (this._isNew) return this._draft.phases.length > 0;
     return this._dirty;
@@ -8447,6 +8960,11 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   // The chosen recipe changed: its values over this profile (hints) and
   // the recipes using it, without touching the draft.
   async _refreshHints() {
+    if (this._isPour) {
+      // A pour-over profile: which recipes use it may have changed.
+      this._pRefreshUses();
+      return;
+    }
     if (this._isNew) return; // nothing stored yet
     const id = this._loaded.id;
     let res;
@@ -8513,16 +9031,42 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       this._render();
       return;
     }
+    // 1.1.0b2: the pour-over profiles and the recipes using them (an older
+    // integration has none: the pump profiles only).
+    const [pour, recipes] = await Promise.all([this._pFetchList(), this._pFetchRecipes()]);
     this._list = list;
+    this._pourList = pour || (choose ? null : this._pourList);
+    if (recipes) this._recipesAnswer = recipes;
     this._state = "idle";
     const ids = (list.profiles || []).map((p) => p.id);
+    const pours = (this._pourList && this._pourList.profiles) || [];
+    if (this._isPour) {
+      // A pour-over profile stays open; one deleted elsewhere gives way to
+      // the first one, an untouched one follows the stored profile.
+      const cur = this._pour.loaded;
+      const now = cur ? pours.find((p) => p.id === cur.id) : null;
+      if (!cur) this._render();
+      else if (!now) {
+        if (pours[0]) this._pShow(pours[0]);
+        else await this._load(list.active || ids[0]);
+      } else if (!this._pDirty() && !this._busy && now.revision !== cur.revision) this._pShow(now);
+      else this._render();
+      return;
+    }
     // A new, unsaved profile (1.0.0b4) stays open.
     if (!choose && this._isNew) {
       this._render();
     } else if (choose || !ids.includes(this._selected)) {
       const wanted = this._config && this._config.profile;
       const byLabel = wanted && (list.profiles || []).find((p) => p.id === wanted || p.label === wanted);
+      const wantedPour = !byLabel && wanted ? pours.find((p) => p.id === wanted || p.name === wanted) : null;
+      // Without a configured profile: the pour-over profile the select has
+      // chosen (the recipes answer names it), else the active pump profile.
+      const r = this._recipesAnswer;
+      const running = !wanted && r && r.method === "pourover" && r.current ? pours.find((p) => p.id === r.current.profile) : null;
       await this._load(byLabel ? byLabel.id : list.active || ids[0]);
+      const open = wantedPour || running;
+      if (open) this._pShow(open);
     } else {
       this._render();
     }
@@ -8540,7 +9084,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     } catch (_err) {
       if (this._selected !== id) return;
       // The chooser goes back to the profile still shown.
-      this._selected = this._loaded ? (this._isNew ? EDITOR_NEW : this._loaded.id) : null;
+      this._selected = this._selectedValue();
       this._message = { kind: "error", text: this._t("load_failed") };
       this._render();
       return;
@@ -8549,8 +9093,22 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     this._take(res);
   }
 
+  // The chooser's value for what the editor shows.
+  _selectedValue() {
+    if (this._isPour) return this._pour.loaded ? `pour:${this._pour.loaded.id}` : EDITOR_NEW;
+    return this._loaded ? (this._isNew ? EDITOR_NEW : this._loaded.id) : null;
+  }
+
+  // Opens a chooser value: a pump profile's id or "pour:<id>".
+  _go(value) {
+    if (String(value).startsWith("pour:")) this._pLoad(String(value).slice(5));
+    else this._load(value);
+  }
+
   // A profile as the server has it: the draft starts from its definition.
   _take(res, carry = null) {
+    this._kind = "pump";
+    this._pour = null;
     // Answers for the draft before (validate, preview) no longer apply.
     this._token++;
     if (this._timer) clearTimeout(this._timer);
@@ -8651,7 +9209,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           this._render(true);
           return;
         }
-        this._load(value);
+        this._go(value);
         return;
       case "switch-keep":
         this._confirm = null;
@@ -8661,8 +9219,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       case "switch-discard": {
         const to = this._confirm && this._confirm.to;
         this._confirm = null;
-        if (to === EDITOR_NEW) this._startNew();
-        else if (to) this._load(to);
+        if (to === EDITOR_NEW) this._askKind();
+        else if (to) this._go(to);
         return;
       }
       case "new":
@@ -8673,7 +9231,35 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           this._render(true);
           return;
         }
+        this._askKind();
+        return;
+      case "pick-pump":
+        this._confirm = null;
         this._startNew();
+        return;
+      case "pick-pour":
+        this._confirm = null;
+        this._pStartNew();
+        return;
+      case "confirm-cancel":
+        this._confirm = null;
+        this._render(true);
+        return;
+      case "p-set":
+        this._pSet(d, value);
+        this._render();
+        return;
+      case "p-add":
+        this._pAdd();
+        return;
+      case "p-remove":
+        this._pRemove(d.uid);
+        return;
+      case "p-up":
+        this._pMove(d.uid, -1);
+        return;
+      case "p-down":
+        this._pMove(d.uid, 1);
         return;
       case "expand":
         this._open = this._open === d.uid ? null : d.uid;
@@ -8710,7 +9296,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         this._delete();
         return;
       case "reload":
-        this._load(this._selected);
+        if (this._isPour) this._pReload();
+        else this._load(this._selected);
         return;
       default:
         break;
@@ -8902,7 +9489,25 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
 
   // ------------------------------------------------- save / copy / delete
 
+  // "New": which kind of profile (decision D94; the kind is fixed after).
+  _askKind() {
+    this._confirm = { kind: "newkind" };
+    this._render(true);
+  }
+
+  // Back to the stored version of the open pour-over profile.
+  async _pReload() {
+    await this._loadList(false);
+    const cur = this._pour && this._pour.loaded;
+    const now = cur ? ((this._pourList && this._pourList.profiles) || []).find((p) => p.id === cur.id) : null;
+    if (now) this._pShow(now);
+  }
+
   async _save() {
+    if (this._isPour) {
+      await this._pSave();
+      return;
+    }
     if (!this._canSave) return;
     this._busy = true;
     this._message = { kind: "info", text: this._t("saving") };
@@ -8969,6 +9574,10 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   }
 
   async _duplicate() {
+    if (this._isPour) {
+      await this._pDuplicate();
+      return;
+    }
     if (this._busy || !this._loaded || this._loaded.copyable === false) return;
     this._busy = true;
     this._render();
@@ -8988,6 +9597,10 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   }
 
   async _delete() {
+    if (this._isPour) {
+      await this._pDelete();
+      return;
+    }
     if (this._readOnly || this._busy) return;
     this._busy = true;
     this._render();
@@ -9015,11 +9628,17 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const el = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
     if (!el) return;
     const action = el.dataset.action;
-    const text = ["label", "phase-name"].includes(action);
+    const text = ["label", "phase-name", "p-set"].includes(action);
     const field = action === "set" || action === "choose" || (action === "transition" && el.localName === "select");
     if (kind === "input") {
       // Typing: the draft follows without a redraw (the field keeps its
       // focus and caret); validation and preview after a pause.
+      if (action === "p-set") {
+        if (this._busy) return;
+        this._pSet({ ...el.dataset }, el.value);
+        this._render();
+        return;
+      }
       if (!text || this._readOnly || !this._draft || this._busy) return;
       if (action === "label") this._draft.data.label = el.value;
       else {
@@ -9287,6 +9906,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     if (this._state === "noscale") return `<div class="state">${escapeHtml(this._t("no_scale"))}</div>`;
     if (this._state === "error") return `<div class="state">${escapeHtml(this._t("load_failed"))}</div>`;
     if (!this._list || !this._loaded || !this._draft) return `<div class="state">${escapeHtml(this._t("loading"))}</div>`;
+    if (this._isPour) return this._pBodyHtml();
     return [
       this._headHtml(),
       this._nameHtml(),
@@ -9302,27 +9922,42 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
 
   _headHtml() {
     const ro = this._readOnly;
+    const pour = this._isPour;
     const profiles = this._list.profiles || [];
-    const opt = (p) => `<option value="${escapeHtml(p.id)}"${p.id === this._selected ? " selected" : ""}>${escapeHtml(p.name)}</option>`;
-    const builtins = profiles.filter((p) => p.builtin).map(opt).join("");
+    const pours = this._pourList ? this._pourList.profiles || [] : null;
+    const opt = (value, name, selected) => `<option value="${escapeHtml(value)}"${selected ? " selected" : ""}>${escapeHtml(name)}</option>`;
+    const pumpOpt = (p) => opt(p.id, p.name, !pour && p.id === this._selected);
+    const pourOpt = (p) => opt(`pour:${p.id}`, p.name, pour && `pour:${p.id}` === this._selected);
+    const isNew = this._isNew;
     // 1.0.0b4: a new profile shows in the chooser until it is saved.
-    const fresh = this._isNew
-      ? `<option value="${EDITOR_NEW}" selected>${escapeHtml(`${this._draft.data.label || this._t("new_label")} (${this._t("new_unsaved")})`)}</option>`
-      : "";
-    const own = profiles.filter((p) => !p.builtin).map(opt).join("") + fresh;
-    const groups = `<optgroup label="${escapeHtml(this._t("builtin"))}">${builtins}</optgroup>`
-      + (own ? `<optgroup label="${escapeHtml(this._t("own"))}">${own}</optgroup>` : "");
-    const badges = `<span class="badge" data-role="kind">${escapeHtml(this._t(ro ? "builtin" : "own"))}</span>`
+    const freshName = pour ? (this._pour.draft.name || this._t("new_label_pour")) : (this._draft.data.label || this._t("new_label"));
+    const fresh = isNew ? `<option value="${EDITOR_NEW}" selected>${escapeHtml(`${freshName} (${this._t("new_unsaved")})`)}</option>` : "";
+    let groups;
+    if (pours) {
+      // 1.1.0b2: pump and pour-over profiles in four groups.
+      const group = (label, html) => (html ? `<optgroup label="${escapeHtml(this._t(label))}">${html}</optgroup>` : "");
+      groups = group("group_pump_own", profiles.filter((p) => !p.builtin).map(pumpOpt).join("") + (isNew && !pour ? fresh : ""))
+        + group("group_pump_builtin", profiles.filter((p) => p.builtin).map(pumpOpt).join(""))
+        + group("group_pour_own", pours.filter((p) => !p.builtin).map(pourOpt).join("") + (isNew && pour ? fresh : ""))
+        + group("group_pour_builtin", pours.filter((p) => p.builtin).map(pourOpt).join(""));
+    } else {
+      const builtins = profiles.filter((p) => p.builtin).map(pumpOpt).join("");
+      const own = profiles.filter((p) => !p.builtin).map(pumpOpt).join("") + fresh;
+      groups = `<optgroup label="${escapeHtml(this._t("builtin"))}">${builtins}</optgroup>`
+        + (own ? `<optgroup label="${escapeHtml(this._t("own"))}">${own}</optgroup>` : "");
+    }
+    const kindBadge = pours ? `<span class="badge kind" data-role="type" data-type="${pour ? "pour" : "pump"}">${escapeHtml(this._t(pour ? "type_pour" : "type_pump"))}</span>` : "";
+    const badges = kindBadge + `<span class="badge" data-role="kind">${escapeHtml(this._t(isNew && pour ? "new_badge" : ro ? "builtin" : "own"))}</span>`
       + (this._dirty ? `<span class="badge mod" data-role="modified">${escapeHtml(this._t("modified"))}</span>` : "");
     const narrow = this._narrow;
     const busy = this._busy ? " disabled" : "";
     const save = ro ? "" : `<button class="btn primary" data-action="save"${this._canSave ? "" : " disabled"}>${this._icon(ICON_SAVE)}<span>${escapeHtml(this._t("save"))}</span></button>`;
-    const noCopy = this._loaded.copyable === false;
-    const isNew = this._isNew;
-    // 1.0.0b4: an own profile from scratch.
+    const noCopy = !pour && this._loaded.copyable === false;
+    // 1.0.0b4: an own profile from scratch; 1.1.0b2: it asks which kind.
     const add = `<button class="btn" data-action="new" aria-label="${escapeHtml(this._t("new"))}"${busy}>${this._icon(ICON_PLUS)}${narrow ? "" : `<span>${escapeHtml(this._t("new"))}</span>`}</button>`;
     const dup = isNew ? "" : `<button class="btn" data-action="duplicate" aria-label="${escapeHtml(this._t("duplicate"))}"${noCopy ? ` disabled title="${escapeHtml(this._t("no_copy"))}"` : busy}>${this._icon(ICON_COPY)}${narrow ? "" : `<span>${escapeHtml(this._t("duplicate"))}</span>`}</button>`;
-    const used = !ro && (this._loaded.recipes || []).length > 0;
+    const users = pour ? (this._pour.loaded ? this._pUsedBy(this._pour.loaded.id) : []) : this._loaded.recipes || [];
+    const used = !ro && users.length > 0;
     const del = ro || isNew ? "" : `<button class="btn icon danger" data-action="delete" aria-label="${escapeHtml(this._t("delete"))}"${busy || (used ? " disabled" : "")}>${this._icon(ICON_DELETE)}</button>`;
     return `
       <div class="head${narrow ? " narrow" : ""}" data-patch="head">
@@ -9634,10 +10269,26 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
 
   _confirmHtml() {
     const c = this._confirm;
-    const name = (this._loaded && this._loaded.label) || (this._draft && this._draft.data.label) || "";
+    if (c.kind === "newkind") {
+      // 1.1.0b2 (D94): "New" asks the kind of profile; it is fixed after.
+      const kind = (act, icon, title, desc) => `<button class="kindbtn" type="button" data-action="${act}">${this._icon(icon)}<span><b>${escapeHtml(this._t(title))}</b><small>${escapeHtml(this._t(desc))}</small></span></button>`;
+      return `
+      <div class="confirm" role="dialog" aria-modal="true" aria-label="${escapeHtml(this._t("newkind_title"))}" data-role="confirm" data-kind="newkind">
+        <div class="box wide">
+          <p class="title">${escapeHtml(this._t("newkind_title"))}</p>
+          <p>${escapeHtml(this._t("newkind_text"))}</p>
+          <div class="kinds">${kind("pick-pump", ICON_COFFEE, "newkind_pump", "newkind_pump_d")}${kind("pick-pour", ICON_POUR, "newkind_pour", "newkind_pour_d")}</div>
+          <div class="row"><button class="btn" type="button" data-action="confirm-cancel">${escapeHtml(this._t("cancel"))}</button></div>
+        </div>
+      </div>`;
+    }
+    const pour = this._isPour;
+    const name = pour
+      ? (this._pour.draft.name || (this._pour.loaded && this._pour.loaded.name) || "")
+      : (this._loaded && this._loaded.label) || (this._draft && this._draft.data.label) || "";
     const sw = c.kind === "switch";
     const title = this._t(sw ? "switch_title" : "delete_title");
-    const text = sw ? this._t(c.to === EDITOR_NEW ? "switch_text_new" : "switch_text", { name: (this._draft && this._draft.data.label) || name }) : this._t("delete_text", { name });
+    const text = sw ? this._t(c.to === EDITOR_NEW ? "switch_text_new" : "switch_text", { name: pour ? name : (this._draft && this._draft.data.label) || name }) : this._t(pour ? "delete_text_pour" : "delete_text", { name });
     const cancel = sw ? `<button class="btn" data-action="switch-keep">${escapeHtml(this._t("keep"))}</button>`
       : `<button class="btn" data-action="delete-cancel">${escapeHtml(this._t("cancel"))}</button>`;
     const ok = sw ? `<button class="btn danger-fill" data-action="switch-discard">${escapeHtml(this._t("discard"))}</button>`
@@ -9650,6 +10301,526 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           <div class="row">${cancel}${ok}</div>
         </div>
       </div>`;
+  }
+
+  // ------------------------------------------------ pour-over profiles
+  //
+  // 1.1.0b2 (decision 0062, D90): a pour-over profile is a second kind of
+  // profile in this editor. The kind is chosen at "New" and fixed after
+  // that; the shared parts (chooser, badges, Save / New / Duplicate /
+  // Delete, the discard and delete questions) are the pump profiles' own.
+  // The checks run in the card (`pourValidate`, the server's codes); the
+  // server checks again and its errors land at the field.
+
+  get _isPour() {
+    return this._kind === "pour" && !!this._pour;
+  }
+
+  _pNum(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "";
+    return n.toLocaleString(this._lang(), { minimumFractionDigits: 0, maximumFractionDigits: 2, useGrouping: false });
+  }
+
+  _pShare(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "";
+    return n.toLocaleString(this._lang(), { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
+  }
+
+  get _pLimits() {
+    return pourLimitsOf(this._pourList && this._pourList.limits);
+  }
+
+  _pSnapshot() {
+    const d = this._pour && this._pour.draft;
+    return d ? JSON.stringify({ ...d, pours: d.pours.map(({ uid: _u, exact: _e, ...rest }) => rest) }) : "";
+  }
+
+  _pDirty() {
+    return !!this._pour && this._pSnapshot() !== this._pour.baseline;
+  }
+
+  // The recipes using a pour-over profile (the `recipes` answer).
+  _pUsedBy(id) {
+    const list = (this._recipesAnswer && this._recipesAnswer.recipes) || [];
+    return list.filter((r) => r && String(r.profile) === String(id)).map((r) => r.name);
+  }
+
+  // Names of all other profiles, lower-cased (a name is free across both kinds).
+  _pTaken() {
+    const own = this._pour && this._pour.loaded ? this._pour.loaded.id : null;
+    const out = new Set();
+    for (const p of (this._pourList && this._pourList.profiles) || []) if (p.id !== own) out.add(String(p.name).trim().toLowerCase());
+    for (const p of (this._list && this._list.profiles) || []) {
+      for (const v of [p.label, p.name]) if (v) out.add(String(v).trim().toLowerCase());
+    }
+    return out;
+  }
+
+  // A free name: "New pour-over profile", "New pour-over profile 2", ...
+  _pNewLabel() {
+    const base = this._t("new_label_pour");
+    const taken = this._pTaken();
+    for (let n = 1; ; n++) {
+      const label = n === 1 ? base : `${base} ${n}`;
+      if (!taken.has(label.toLowerCase())) return label;
+    }
+  }
+
+  _pFieldLabel(field) {
+    const f = String(field ?? "");
+    const m = /^pours\[(\d+)\]\.(start|share|flow_min|flow_max)$/.exec(f);
+    if (m) return this._t(`pf_${m[2]}`, { n: m[1] });
+    return EDITOR_STRINGS.en[`pf_${f}`] !== undefined ? this._t(`pf_${f}`) : f;
+  }
+
+  // The text of a server code in the UI language, null for an unknown one.
+  _pErrText(code, vars) {
+    if (!String(code).startsWith("pour_profile_") || EDITOR_STRINGS.en[code] === undefined) return null;
+    const v = { ...(vars || {}) };
+    if (v.field !== undefined) v.field = this._pFieldLabel(v.field);
+    return this._t(code, v);
+  }
+
+  // The checks of the draft (field key -> {code, vars, text}); the server's
+  // error of the last save at its field.
+  _pErrors(withServer = true) {
+    const p = this._pour;
+    if (!p) return {};
+    const errors = this._readOnly ? {} : pourValidate(p.draft, this._pLimits, this._pTaken());
+    for (const e of Object.values(errors)) e.text = this._pErrText(e.code, e.vars);
+    if (withServer && p.server) errors[p.server.key] = { text: p.server.text };
+    return errors;
+  }
+
+  async _pFetchList() {
+    try {
+      const res = await this._ws("pourover_profile/list");
+      return res && Array.isArray(res.profiles) ? res : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  async _pFetchRecipes() {
+    try {
+      const res = await this._ws("recipes");
+      return res && Array.isArray(res.recipes) ? res : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  async _pRefreshUses() {
+    const res = await this._pFetchRecipes();
+    if (res) {
+      this._recipesAnswer = res;
+      this._render();
+    }
+  }
+
+  // Shows a stored pour-over profile.
+  _pShow(profile) {
+    this._token++;
+    if (this._timer) clearTimeout(this._timer);
+    this._timer = null;
+    const draft = pourDraftOf(profile, (v) => this._pNum(v), (v) => this._pShare(v));
+    this._kind = "pour";
+    this._pour = { loaded: profile, draft, baseline: "", server: null, dose: POUR_PREVIEW_DOSE };
+    this._pour.baseline = this._pSnapshot();
+    this._selected = `pour:${profile.id}`;
+    this._message = null;
+    this._confirm = null;
+    this._render(true);
+  }
+
+  _pLoad(id) {
+    const profile = ((this._pourList && this._pourList.profiles) || []).find((p) => p.id === id);
+    if (profile) this._pShow(profile);
+  }
+
+  // "New" > Pour-over profile: nothing is sent before Save.
+  _pStartNew() {
+    if (this._busy) return;
+    this._token++;
+    if (this._timer) clearTimeout(this._timer);
+    this._timer = null;
+    const draft = {
+      name: this._pNewLabel(),
+      ratio: this._pNum(15),
+      temperature: this._pNum(93),
+      tmin: pourFmtTime(120),
+      tmax: pourFmtTime(150),
+      pours: [{ uid: `u${++pourUid}`, start: pourFmtTime(0), share: this._pShare(100), exact: null, fmin: "", fmax: "" }],
+    };
+    this._kind = "pour";
+    this._pour = { loaded: null, draft, baseline: "", server: null, dose: POUR_PREVIEW_DOSE };
+    this._pour.baseline = this._pSnapshot();
+    this._selected = EDITOR_NEW;
+    this._message = null;
+    this._confirm = null;
+    this._render(true);
+  }
+
+  // A field changed (typing: no redraw here).
+  _pSet(data, value) {
+    const p = this._pour;
+    if (!p) return;
+    const text = String(value ?? "");
+    const f = data.field;
+    if (f === "pdose") {
+      p.dose = text; // a view setting: also for a built-in profile
+      return;
+    }
+    if (this._readOnly) return;
+    if (data.uid) {
+      const q = p.draft.pours.find((x) => x.uid === data.uid);
+      if (q && ["start", "share", "fmin", "fmax"].includes(f)) q[f] = text;
+    } else if (["name", "ratio", "temperature", "tmin", "tmax"].includes(f)) {
+      p.draft[f] = text;
+    }
+    // The server's error belonged to the text before.
+    p.server = null;
+    if (this._message && this._message.kind !== "conflict") this._message = null;
+  }
+
+  // Add a pour: the one that was the last (100 %) becomes an intermediate one
+  // halfway to 100 %, the new last starts 30 s later.
+  _pAdd() {
+    const p = this._pour;
+    if (!p || this._readOnly) return;
+    const d = p.draft;
+    if (d.pours.length >= this._pLimits.pours.max) return;
+    const li = d.pours[d.pours.length - 1];
+    const before = d.pours.length > 1 ? pourNum(d.pours[d.pours.length - 2].share) : 0;
+    const mid = pourRound(((before == null ? 0 : before) + 100) / 2);
+    li.share = this._pShare(mid >= 100 ? 99 : mid);
+    li.exact = null;
+    const start = pourTime(li.start);
+    d.pours.push({ uid: `u${++pourUid}`, start: start == null ? "" : pourFmtTime(start + POUR_SUGGEST_GAP), share: this._pShare(100), exact: null, fmin: "", fmax: "" });
+    p.server = null;
+    this._message = null;
+    this._render(true);
+  }
+
+  _pRemove(uid) {
+    const p = this._pour;
+    if (!p || this._readOnly) return;
+    const d = p.draft;
+    const i = d.pours.findIndex((x) => x.uid === uid);
+    if (i < 0 || d.pours.length <= this._pLimits.pours.min) return;
+    d.pours.splice(i, 1);
+    // The last pour is always 100 %; the first starts at 0:00.
+    d.pours[d.pours.length - 1].share = this._pShare(100);
+    d.pours[d.pours.length - 1].exact = null;
+    d.pours[0].start = pourFmtTime(0);
+    p.server = null;
+    this._message = null;
+    this._render(true);
+  }
+
+  // Start and share belong to the position (they only rise, the last pour is
+  // 100 %); a move swaps the pace bands of two pours.
+  _pMove(uid, delta) {
+    const p = this._pour;
+    if (!p || this._readOnly) return;
+    const d = p.draft;
+    const i = d.pours.findIndex((x) => x.uid === uid);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= d.pours.length || i === d.pours.length - 1 || j === d.pours.length - 1) return;
+    const a = d.pours[i];
+    const b = d.pours[j];
+    [a.fmin, b.fmin] = [b.fmin, a.fmin];
+    [a.fmax, b.fmax] = [b.fmax, a.fmax];
+    p.server = null;
+    this._message = null;
+    this._announce = this._t("p_moved", { n: j + 1 });
+    this._render(true);
+  }
+
+  async _pSave() {
+    const p = this._pour;
+    if (!p || this._busy || this._readOnly || !this._canSave) return;
+    if (Object.keys(this._pErrors(false)).length) {
+      this._message = { kind: "error", text: this._t("p_fix") };
+      this._render(true);
+      return;
+    }
+    const payload = pourPayload(p.draft);
+    const extra = p.loaded ? { profile_id: p.loaded.id, revision: p.loaded.revision ?? null } : {};
+    this._busy = true;
+    this._message = { kind: "info", text: this._t("saving") };
+    p.server = null;
+    this._render(true);
+    let res;
+    try {
+      res = await this._ws("pourover_profile/save", { ...payload, ...extra });
+    } catch (err) {
+      this._busy = false;
+      this._pFail(err);
+      return;
+    }
+    this._busy = false;
+    const saved = res && res.profile;
+    if (saved) {
+      const list = (this._pourList && this._pourList.profiles) || [];
+      const at = list.findIndex((x) => x.id === saved.id);
+      if (this._pourList) {
+        if (at >= 0) list[at] = saved;
+        else this._pourList.profiles = [...list.filter((x) => x.builtin), saved, ...list.filter((x) => !x.builtin)];
+      }
+      this._pShow(saved);
+    }
+    this._message = { kind: "info", text: this._t("saved") };
+    this._render(true);
+    this._loadList(false);
+  }
+
+  // A server error: at its field, else on top.
+  _pFail(err) {
+    const code = err && err.code;
+    const vars = (err && err.translation_placeholders) || {};
+    const p = this._pour;
+    if (code === "pour_profile_revision_conflict") {
+      this._message = { kind: "conflict", text: this._t("conflict") };
+    } else if (code === "pour_profile_in_use") {
+      const names = String(vars.recipes || "").split(", ").filter(Boolean);
+      this._message = { kind: "error", text: this._t(names.length === 1 ? "err_in_recipe_one" : "err_in_recipe", { names: names.join(", ") }) };
+    } else {
+      const text = this._pErrText(code, vars);
+      const key = text && p ? pourErrorKey(code, vars, p.draft.pours.map((x) => x.uid)) : null;
+      if (key && p) {
+        p.server = { key, text };
+        this._message = null;
+      } else {
+        this._message = { kind: "error", text: text || `${this._t("failed")}${err && err.message ? `: ${err.message}` : ""}` };
+      }
+    }
+    this._render(true);
+  }
+
+  async _pDuplicate() {
+    const p = this._pour;
+    if (!p || !p.loaded || this._busy) return;
+    this._busy = true;
+    this._render();
+    const carry = !this._readOnly && this._pDirty() ? p.draft : null;
+    let res;
+    try {
+      res = await this._ws("pourover_profile/duplicate", { profile: p.loaded.id });
+    } catch (err) {
+      this._busy = false;
+      this._pFail(err);
+      return;
+    }
+    this._busy = false;
+    const copy = res && res.profile;
+    if (!copy) return;
+    if (this._pourList) this._pourList.profiles = [...this._pourList.profiles.filter((x) => x.builtin), ...this._pourList.profiles.filter((x) => !x.builtin), copy];
+    this._pShow(copy);
+    // Unsaved changes carry over to the copy (as with a pump profile).
+    if (carry) this._pour.draft = { ...JSON.parse(JSON.stringify(carry)), name: copy.name };
+    this._render(true);
+    this._loadList(false);
+  }
+
+  async _pDelete() {
+    const p = this._pour;
+    if (!p || !p.loaded || this._readOnly || this._busy) return;
+    this._busy = true;
+    this._render(true);
+    try {
+      await this._ws("pourover_profile/delete", { profile: p.loaded.id });
+    } catch (err) {
+      this._busy = false;
+      this._confirm = null;
+      this._pFail(err);
+      return;
+    }
+    this._busy = false;
+    this._confirm = null;
+    const rest = ((this._pourList && this._pourList.profiles) || []).filter((x) => x.id !== p.loaded.id);
+    if (this._pourList) this._pourList.profiles = rest;
+    const first = rest[0];
+    if (first) {
+      this._pShow(first);
+      this._message = { kind: "info", text: this._t("p_deleted") };
+      this._render(true);
+    } else {
+      this._pour = null;
+      await this._load(this._list.active || ((this._list.profiles || [])[0] || {}).id);
+    }
+    this._loadList(false);
+  }
+
+  // ---- rendering
+
+  _pInput(fkey, label, value, { field, uid, unit = "", error = null, hint = "", decimal = false, errKey = fkey, quiet = false, readonly = false } = {}) {
+    const id = `e-${String(errKey).replace(/[^a-z0-9]/gi, "-")}`;
+    const msg = error && !quiet
+      ? `<span class="err" id="${id}" role="alert" data-role="error" data-error="${escapeHtml(errKey)}">${this._icon(ICON_ALERT)}<span>${escapeHtml(error.text)}</span></span>`
+      : "";
+    return `<label class="fld${error ? " bad" : ""}"><span class="lbl">${escapeHtml(label)}</span>
+      <span class="in"><input class="text${error ? " invalid" : ""}" type="text" inputmode="${decimal ? "decimal" : "text"}" autocomplete="off" data-action="p-set" data-field="${field}"${uid ? ` data-uid="${uid}"` : ""} data-focus="f:${escapeHtml(fkey)}" value="${escapeHtml(value)}"${readonly ? " readonly" : ""}${error ? ` aria-invalid="true" aria-describedby="${id}"` : ""} placeholder="${escapeHtml(hint)}">${unit ? `<span class="unit">${escapeHtml(unit)}</span>` : ""}</span>
+      <span class="slot" data-patch="perr-${escapeHtml(String(errKey).replace(/[^a-z0-9:_-]/gi, "-"))}">${msg}</span></label>`;
+  }
+
+  _pBodyHtml() {
+    const errors = this._pErrors();
+    return [
+      this._headHtml(),
+      this._pStatusHtml(errors),
+      this._pFormHtml(errors),
+      this._pPreviewHtml(errors),
+      this._pPoursHtml(errors),
+      this._confirm ? this._confirmHtml() : "",
+    ].join("");
+  }
+
+  _pStatusHtml(errors) {
+    const ro = this._readOnly;
+    const p = this._pour;
+    const status = [];
+    if (ro) status.push(`<p class="hint" data-role="readonly">${escapeHtml(this._t("builtin_hint"))}</p>`);
+    const used = !ro && p.loaded ? this._pUsedBy(p.loaded.id) : [];
+    if (used.length) {
+      status.push(`<p class="hint" data-role="in-recipes">${escapeHtml(this._t(used.length === 1 ? "in_recipes_one" : "in_recipes", { names: used.join(", ") }))}</p>`);
+    }
+    const n = Object.keys(errors).length;
+    if (!ro && n && this._dirty) {
+      status.push(`<p class="status bad" data-role="error-count">${this._icon(ICON_ALERT)}${escapeHtml(n === 1 ? this._t("errors_one") : this._t("errors_many", { n }))}</p>`);
+    }
+    // An error without a field of its own (the server's, e.g. an unknown field).
+    const m = this._message;
+    if (m) {
+      const reload = m.kind === "conflict" ? `<button class="btn" data-action="reload">${escapeHtml(this._t("reload"))}</button>` : "";
+      status.push(`<p class="status ${m.kind === "info" ? "" : "bad"}" data-role="message" role="${m.kind === "info" ? "status" : "alert"}">${escapeHtml(m.text)}${reload}</p>`);
+    }
+    return `<div class="statuses" data-patch="status">${status.join("")}</div>`;
+  }
+
+  _pFormHtml(errors) {
+    const d = this._pour.draft;
+    const ro = this._readOnly;
+    const f = (key, label, val, o = {}) => this._pInput(key, label, val, { error: errors[o.errKey || key], readonly: ro, ...o });
+    return `<div class="pgrid${this._narrow ? " narrow" : ""}" data-role="pform">
+      <div class="wide">${f("name", this._t("name"), d.name, { field: "name" })}</div>
+      ${f("ratio", this._t("p_ratio"), d.ratio, { field: "ratio", decimal: true })}
+      ${f("temperature", this._t("p_temperature"), d.temperature, { field: "temperature", unit: "°C", decimal: true })}
+      ${f("time_min", this._t("p_time_min"), d.tmin, { field: "tmin", unit: "m:ss", hint: this._t("p_time_hint") })}
+      ${f("time_max", this._t("p_time_max"), d.tmax, { field: "tmax", unit: "m:ss", hint: this._t("p_time_hint") })}
+    </div>`;
+  }
+
+  // The values the previews draw with: the pours of the draft that parse
+  // (a pour with a broken number is left out until it is fixed).
+  _pLenient() {
+    const d = this._pour.draft;
+    const pours = [];
+    let lastStart = -1;
+    let lastShare = 0;
+    d.pours.forEach((x, i) => {
+      const s = pourTime(x.start);
+      const last = i === d.pours.length - 1;
+      const h = last ? 1 : (pourNum(x.share) ?? NaN) / 100;
+      if (s == null || !Number.isFinite(h) || h <= lastShare || s <= lastStart || h > 1) return;
+      lastStart = s;
+      lastShare = h;
+      const lo = String(x.fmin).trim() === "" ? null : pourNum(x.fmin);
+      const hi = String(x.fmax).trim() === "" ? null : pourNum(x.fmax);
+      pours.push({ start: s, share: h, flow_min: lo, flow_max: hi });
+    });
+    const a = pourTime(d.tmin);
+    const b = pourTime(d.tmax);
+    return { pours, time_min: a == null ? 120 : a, time_max: b == null ? 150 : b };
+  }
+
+  _pTotal() {
+    const p = this._pour;
+    const dose = pourNum(p.dose);
+    const ratio = pourNum(p.draft.ratio);
+    return dose != null && dose > 0 && ratio != null && ratio > 0 ? { dose, ratio, total: dose * ratio } : null;
+  }
+
+  // The preview: the profile's water course for a chosen dose (view only),
+  // as the pump profile's preview (decision D99).
+  _pPreviewHtml(_errors) {
+    const p = this._pour;
+    const t = this._pTotal();
+    const doseBad = pourNum(p.dose) == null || pourNum(p.dose) <= 0;
+    const total = t ? t.total : 15 * (pourNum(p.draft.ratio) || 15);
+    const m = pourModel(this._pLenient(), total);
+    const W = Math.max(200, this._width ? this._width - 32 - 26 : 560);
+    const H = EDITOR_GRAPH_H;
+    const graph = pourGraphHtml(m, {
+      W, H, left: EDITOR_AXIS_W, right: W - 4, top: 4, bottom: H - 2,
+      fmt: (g) => `${this._num(Math.round(g * 10) / 10, 1)} g`,
+      name: (n, short) => (short ? String(n) : this._t("p_pour_n", { n })),
+      cls: { graph: "graph", chips: "chips", chip: "chip", names: "names", name: "pname" },
+      axis: [`${this._num(Math.round(total))} g`, "0 g"],
+      label: this._t("p_preview_label"),
+    });
+    const err = doseBad
+      ? `<span class="err" role="alert" data-error="pdose">${this._icon(ICON_ALERT)}<span>${escapeHtml(this._t("p_dose_err"))}</span></span>`
+      : "";
+    return `<div class="pv" data-role="pv">
+      <div class="phead"><span class="title">${escapeHtml(this._t("p_preview"))}</span></div>
+      <div class="prow${this._narrow ? " narrow" : ""}">
+        <label class="fld${doseBad ? " bad" : ""}"><span class="lbl">${escapeHtml(this._t("p_dose"))}</span>
+          <span class="in"><input class="text${doseBad ? " invalid" : ""}" type="text" inputmode="decimal" autocomplete="off" data-action="p-set" data-field="pdose" data-focus="f:pdose" value="${escapeHtml(p.dose)}"${doseBad ? ' aria-invalid="true"' : ""}><span class="unit">g</span></span></label>
+        <div class="tot" data-role="total" data-patch="ptot">${t ? `${escapeHtml(this._t("p_total"))}<b>${escapeHtml(this._num(Math.round(t.total * 10) / 10, 1))} g</b>` : escapeHtml(this._t("p_total_open"))}</div>
+      </div>
+      ${err}
+      <p class="hint">${escapeHtml(this._t("p_preview_hint"))}</p>
+      <div class="gwrap" data-patch="graph">${graph}</div>
+    </div>`;
+  }
+
+  _pPoursHtml(errors) {
+    const p = this._pour;
+    const d = p.draft;
+    const ro = this._readOnly;
+    const L = this._pLimits;
+    const t = this._pTotal();
+    const last = d.pours.length - 1;
+    let prevG = 0;
+    const items = d.pours.map((x, i) => {
+      const n = i + 1;
+      const isLast = i === last;
+      const h = isLast ? 100 : pourNum(x.share);
+      const g = h != null && t ? (h / 100) * t.total : null;
+      const inc = g != null ? g - prevG : null;
+      if (g != null) prevG = g;
+      const move = (act, label, path, off) =>
+        `<button class="btn icon" type="button" data-action="${act}" data-uid="${x.uid}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"${ro || off ? " disabled" : ""}>${this._icon(path)}</button>`;
+      const share = isLast
+        ? `<div class="fld ro" data-role="share-locked"><span class="lbl">${escapeHtml(this._t("p_share"))}</span><span class="endv"><b>${escapeHtml(this._pShare(100))} %</b><small>${escapeHtml(this._t("p_locked"))}</small></span></div>`
+        : this._pInput(`${x.uid}:share`, this._t("p_share"), x.share, { field: "share", uid: x.uid, unit: "%", decimal: true, error: errors[`${x.uid}:share`], readonly: ro });
+      const water = `<div class="fld ro" data-role="grams" data-patch="pg-${x.uid}"><span class="lbl">${escapeHtml(this._t("p_water", { dose: p.dose }))}</span><span class="endv">${g != null
+        ? `<b>${escapeHtml(this._num(Math.round(g * 10) / 10, 1))} g</b><small>${escapeHtml(isLast ? this._t("p_end_note") : inc >= 0 ? this._t("p_pour_more", { g: this._num(Math.round(inc * 10) / 10, 1) }) : "–")}</small>`
+        : "<b>–</b>"}</span></div>`;
+      const bad = ["start", "share", "flow"].some((k) => errors[`${x.uid}:${k}`]);
+      return `<li class="pour${bad ? " bad" : ""}" data-role="pour" data-uid="${x.uid}">
+        <div class="phead"><span class="pn">${escapeHtml(this._t(isLast ? "p_pour_end" : "p_pour_n", { n }))}</span>
+          <span class="pbtn">${move("p-up", this._t("p_up"), ICON_UP, i === 0 || isLast)}${move("p-down", this._t("p_down"), ICON_DOWN, i >= last - 1)}
+          <button class="btn icon danger" type="button" data-action="p-remove" data-uid="${x.uid}" aria-label="${escapeHtml(this._t("p_remove"))}" title="${escapeHtml(this._t("p_remove"))}"${ro || d.pours.length <= L.pours.min ? " disabled" : ""}>${this._icon(ICON_CLOSE)}</button></span></div>
+        <div class="pfields${this._narrow ? " narrow" : ""}">
+          ${this._pInput(`${x.uid}:start`, this._t("p_start"), x.start, { field: "start", uid: x.uid, unit: "m:ss", error: errors[`${x.uid}:start`], readonly: ro })}
+          ${share}
+          ${water}
+          ${this._pInput(`${x.uid}:fmin`, this._t("p_slow"), x.fmin, { field: "fmin", uid: x.uid, unit: "g/s", decimal: true, hint: this._t("p_optional"), error: errors[`${x.uid}:flow`], errKey: `${x.uid}:flow`, readonly: ro })}
+          ${this._pInput(`${x.uid}:fmax`, this._t("p_fast"), x.fmax, { field: "fmax", uid: x.uid, unit: "g/s", decimal: true, hint: this._t("p_optional"), error: errors[`${x.uid}:flow`], errKey: `${x.uid}:flow`, quiet: true, readonly: ro })}
+        </div></li>`;
+    }).join("");
+    const cerr = errors.pours;
+    return `<div class="pours">
+      <div class="phases-head" data-patch="phases-head"><span class="title">${escapeHtml(this._t("p_pours"))}</span><span class="lbl">${escapeHtml(this._t("of", { n: d.pours.length, max: L.pours.max }))}</span></div>
+      <span class="slot" data-patch="perr-pours">${cerr ? `<p class="err" role="alert" data-error="pours">${this._icon(ICON_ALERT)}<span>${escapeHtml(cerr.text)}</span></p>` : ""}</span>
+      <ol class="plist" data-role="pours">${items}</ol>
+      <div class="sr" aria-live="polite" data-role="announce" data-patch="announce">${escapeHtml(this._announce)}</div>
+      <button class="btn wide" type="button" data-action="p-add"${ro || d.pours.length >= L.pours.max ? " disabled" : ""}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("p_add"))}</span></button>
+    </div>`;
   }
 }
 
@@ -9758,441 +10929,79 @@ CoffeeAssistantProfileEditor.styles = `
   .confirm .title { font-weight: var(--ha-font-weight-medium, 500); margin-top: 0; }
   .confirm .row { display: flex; justify-content: flex-end; gap: 8px; }
   .form.narrow { grid-template-columns: 1fr; gap: 6px; }
+  .badge.kind { color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-color) 18%, transparent); }
+  .pgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .pgrid .wide { grid-column: 1 / -1; }
+  .fld { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .fld.bad input.text { border-color: var(--error-color); }
+  .in { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .unit { min-width: 28px; font-size: 13px; color: var(--secondary-text-color); white-space: nowrap; }
+  .err { align-items: flex-start; }
+  .pv { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 5%, var(--card-background-color, transparent)); border: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
+  .pv .prow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+  .pv .prow .fld { flex: 0 0 150px; }
+  .pv .tot { font-size: 14px; min-height: 44px; display: flex; align-items: center; font-variant-numeric: tabular-nums; }
+  .pv .tot b { font-weight: var(--ha-font-weight-medium, 500); margin: 0 4px; }
+  .pv .title, .pours .title, .phead .title { font-weight: var(--ha-font-weight-medium, 500); }
+  .gwrap { min-width: 0; }
+  .graph .win { fill: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+  .pours { display: flex; flex-direction: column; gap: 8px; }
+  .phead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .plist { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+  .pour { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 5%, var(--card-background-color, transparent)); border: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
+  .pour.bad { border-color: var(--error-color); }
+  .pbtn { display: flex; gap: 4px; }
+  .pfields { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; }
+  .fld.ro .endv { font-size: 14px; min-height: 44px; display: flex; flex-direction: column; justify-content: center; font-variant-numeric: tabular-nums; }
+  .endv b { font-weight: var(--ha-font-weight-medium, 500); font-size: 16px; }
+  .endv small { font-size: 12px; color: var(--secondary-text-color); }
+  .confirm .box.wide { max-width: 440px; width: 100%; }
+  .kinds { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+  .kindbtn { display: flex; align-items: center; gap: 14px; text-align: left; min-height: 64px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--primary-text-color) 18%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, transparent)); color: var(--primary-text-color); font: inherit; cursor: pointer; }
+  .kindbtn:hover { border-color: var(--primary-color); }
+  .kindbtn svg { width: 24px; height: 24px; flex: none; color: var(--primary-color); }
+  .kindbtn span { display: flex; flex-direction: column; gap: 2px; }
+  .kindbtn b { font-weight: var(--ha-font-weight-medium, 500); font-size: 15px; }
+  .kindbtn small { font-size: 12px; color: var(--secondary-text-color); }
+  .pgrid.narrow, .pfields.narrow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pv .prow.narrow .fld { flex: 1 1 130px; }
 `;
 
-CoffeeAssistantProfileEditor.math = { draftFromDefinition, definitionFromDraft, editorMove, editorDropIndex, editorPhaseHits, editorPumpMode, ownParamLabel };
+CoffeeAssistantProfileEditor.math = { pourNum, pourTime, pourFmtTime, pourValidate, pourErrorKey, pourPayload, pourDraftOf, pourModel, pourLimitsOf, draftFromDefinition, definitionFromDraft, editorMove, editorDropIndex, editorPhaseHits, editorPumpMode, ownParamLabel };
 
 // ===================================================================
-// Pour-over recipe editor (1.1.0, decision 0061): its own card, like the
-// profile editor but for pour-over recipes (no pump terms). The recipes
-// come from `coffee_assistant/recipes` (method "pourover", `pourover`,
-// `pourover_limits`); saving is `coffee_assistant/recipe/save_pourover`,
-// deleting the service `delete_recipe`. The checks are the server's
-// (recipes.py / pourover_recipes.py), drawn at the field; the server's
-// errors (`code` = translation key plus placeholders) land at the field
-// too. Theme tokens only (no card-mod, no literal colours).
+// The separate pour-over recipe editor card of 1.1.0b1
+// (`custom:coffee-assistant-pourover-editor`) is gone: pour-over profiles
+// are a kind of profile in `custom:coffee-assistant-profile-editor`
+// (1.1.0b2, decision 0062, D90). A dashboard that still has the old card
+// shows a note instead of breaking.
 // ===================================================================
 
-const POUR_NEW = "__new__";
-const POUR_NARROW = 600; // px: below, the phone layout
-const POUR_LIMITS = {
-  dose: { min: 5, max: 100 },
-  ratio: { min: 10, max: 20, step: 0.5 },
-  temperature: { min: 70, max: 100, step: 1 },
-  time: { min: 10, max: 1800 },
-  pours: { min: 1, max: 10 },
-  flow_max: 50,
+const POUR_EDITOR_MOVED = {
+  en: "The pour-over editor was replaced by the profile editor: use the card “custom:coffee-assistant-profile-editor” and choose a pour-over profile.",
+  de: "Der Pourover-Editor wurde durch den Profil-Editor ersetzt: Nimm die Karte „custom:coffee-assistant-profile-editor“ und wähle ein Pourover-Profil.",
 };
-const POUR_NAME_MAX = 60;
-const POUR_SUGGEST_GAP = 30; // s between the start of a new pour and the one before
-
-const POUR_STRINGS = {
-  en: {
-    picker_name: "Coffee Assistant pour-over editor",
-    picker_desc: "Edit pour-over recipes: dose, ratio, temperature, target time and the list of pours.",
-    recipe: "Recipe",
-    group_own: "Own recipes",
-    group_builtin: "Built-in recipes",
-    new: "New recipe",
-    new_label: "New pour-over recipe",
-    new_unsaved: "not saved yet",
-    builtin: "built-in",
-    modified: "modified",
-    save: "Save",
-    saving: "Saving…",
-    saved: "Saved",
-    save_new: "Save as new",
-    saved_new: "Saved as a new recipe",
-    delete: "Delete recipe",
-    delete_title: "Delete recipe",
-    delete_text: "Delete “{name}”? This cannot be undone.",
-    delete_ok: "Delete",
-    cancel: "Cancel",
-    no_scale: "No Coffee Assistant scale found.",
-    load_failed: "The recipes could not be loaded.",
-    loading: "Loading…",
-    failed: "Not saved",
-    fix_fields: "Fix the marked fields first.",
-    readonly: "A built-in recipe cannot be changed. Save it as a new recipe to adjust it.",
-    copy_suffix: "copy",
-    name: "Name",
-    bean: "Bean",
-    bean_none: "No bean",
-    bean_unknown: "Unknown bean",
-    dose: "Reference dose",
-    ratio: "Ratio (1 : x)",
-    temperature: "Temperature",
-    window: "Target time",
-    window_min: "from",
-    window_max: "to",
-    window_hint: "m:ss or seconds",
-    pours: "Pours",
-    pour_n: "Pour {n}",
-    start: "Start",
-    target: "Target weight",
-    end_target: "End = dose × ratio = {total}",
-    end_target_open: "End = dose × ratio",
-    flow: "Pace",
-    flow_min: "slowest (optional)",
-    flow_max: "fastest (optional)",
-    add_pour: "Add pour",
-    remove: "Remove pour",
-    up: "Move up",
-    down: "Move down",
-    f_name: "Name",
-    f_dose: "Reference dose",
-    f_ratio: "Ratio",
-    f_temperature: "Temperature",
-    f_time_min: "Target time from",
-    f_time_max: "Target time to",
-    f_grind: "Grind setting",
-    f_start: "Pour {n} · start",
-    f_target: "Pour {n} · target weight",
-    f_flow_min: "Pour {n} · slowest pace",
-    f_flow_max: "Pour {n} · fastest pace",
-    recipe_name_empty: "Enter a name for the recipe.",
-    recipe_name_too_long: "The recipe name is longer than {max} characters.",
-    recipe_name_reserved: "“{name}” is not allowed as a recipe name.",
-    recipe_name_taken: "A recipe “{name}” already exists.",
-    recipe_bean_unknown: "There is no such bean any more.",
-    recipe_unknown: "This recipe no longer exists.",
-    recipe_builtin: "A built-in recipe cannot be changed.",
-    recipe_not_pourover: "This is not a pour-over recipe.",
-    recipe_pour_number: "“{field}” must be a number.",
-    recipe_pour_range: "“{field}” must be between {min} and {max}.",
-    recipe_pour_count: "A pour-over recipe has {min} to {max} pours.",
-    recipe_pour_first_start: "The first pour starts at 0:00.",
-    recipe_pour_start_order: "Pour {n} must start later than the pour before it.",
-    recipe_pour_target_missing: "Pour {n} needs a target weight (only the last pour has none).",
-    recipe_pour_target_last: "The last pour has no target weight: it is always dose × ratio.",
-    recipe_pour_target_order: "The target weight of pour {n} must be above that of the pour before it.",
-    recipe_pour_target_total: "The target weight of pour {n} must be below the final water weight ({total} g).",
-    recipe_pour_flow: "The pace of pour {n} is invalid: the slowest must be above 0, below the fastest and at most {max} g/s.",
-    recipe_pour_window: "The target time must start before it ends.",
-    recipe_pour_unknown_field: "“{field}” is not a field of a pour.",
-  },
-  de: {
-    picker_name: "Coffee-Assistant-Pourover-Editor",
-    picker_desc: "Pourover-Rezepte bearbeiten: Dosis, Ratio, Temperatur, Zielzeit und die Liste der Aufgüsse.",
-    recipe: "Rezept",
-    group_own: "Eigene Rezepte",
-    group_builtin: "Eingebaute Rezepte",
-    new: "Neues Rezept",
-    new_label: "Neues Pourover-Rezept",
-    new_unsaved: "noch nicht gespeichert",
-    builtin: "eingebaut",
-    modified: "geändert",
-    save: "Speichern",
-    saving: "Speichere…",
-    saved: "Gespeichert",
-    save_new: "Als neu speichern",
-    saved_new: "Als neues Rezept gespeichert",
-    delete: "Rezept löschen",
-    delete_title: "Rezept löschen",
-    delete_text: "„{name}“ löschen? Das lässt sich nicht rückgängig machen.",
-    delete_ok: "Löschen",
-    cancel: "Abbrechen",
-    no_scale: "Keine Coffee-Assistant-Waage gefunden.",
-    load_failed: "Die Rezepte konnten nicht geladen werden.",
-    loading: "Lade…",
-    failed: "Nicht gespeichert",
-    fix_fields: "Bitte zuerst die markierten Felder korrigieren.",
-    readonly: "Ein eingebautes Rezept lässt sich nicht ändern. Speichere es als neues Rezept, um es anzupassen.",
-    copy_suffix: "Kopie",
-    name: "Name",
-    bean: "Bohne",
-    bean_none: "Keine Bohne",
-    bean_unknown: "Unbekannte Bohne",
-    dose: "Referenzdosis",
-    ratio: "Ratio (1 : x)",
-    temperature: "Temperatur",
-    window: "Zielzeit",
-    window_min: "von",
-    window_max: "bis",
-    window_hint: "m:ss oder Sekunden",
-    pours: "Aufgüsse",
-    pour_n: "Aufguss {n}",
-    start: "Start",
-    target: "Zielgewicht",
-    end_target: "Ende = Dosis × Ratio = {total}",
-    end_target_open: "Ende = Dosis × Ratio",
-    flow: "Tempo",
-    flow_min: "langsamstes (optional)",
-    flow_max: "schnellstes (optional)",
-    add_pour: "Aufguss hinzufügen",
-    remove: "Aufguss entfernen",
-    up: "Nach oben",
-    down: "Nach unten",
-    f_name: "Name",
-    f_dose: "Referenzdosis",
-    f_ratio: "Ratio",
-    f_temperature: "Temperatur",
-    f_time_min: "Zielzeit von",
-    f_time_max: "Zielzeit bis",
-    f_grind: "Mahlgrad",
-    f_start: "Aufguss {n} · Start",
-    f_target: "Aufguss {n} · Zielgewicht",
-    f_flow_min: "Aufguss {n} · langsamstes Tempo",
-    f_flow_max: "Aufguss {n} · schnellstes Tempo",
-    recipe_name_empty: "Gib dem Rezept einen Namen.",
-    recipe_name_too_long: "Der Rezeptname ist länger als {max} Zeichen.",
-    recipe_name_reserved: "„{name}“ ist als Rezeptname nicht erlaubt.",
-    recipe_name_taken: "Ein Rezept „{name}“ gibt es schon.",
-    recipe_bean_unknown: "Diese Bohne gibt es nicht mehr.",
-    recipe_unknown: "Dieses Rezept gibt es nicht mehr.",
-    recipe_builtin: "Ein eingebautes Rezept lässt sich nicht ändern.",
-    recipe_not_pourover: "Das ist kein Pourover-Rezept.",
-    recipe_pour_number: "„{field}“ muss eine Zahl sein.",
-    recipe_pour_range: "„{field}“ muss zwischen {min} und {max} liegen.",
-    recipe_pour_count: "Ein Pourover-Rezept hat {min} bis {max} Aufgüsse.",
-    recipe_pour_first_start: "Der erste Aufguss beginnt bei 0:00.",
-    recipe_pour_start_order: "Aufguss {n} muss später beginnen als der davor.",
-    recipe_pour_target_missing: "Aufguss {n} braucht ein Zielgewicht (nur der letzte hat keines).",
-    recipe_pour_target_last: "Der letzte Aufguss hat kein Zielgewicht: es ist immer Dosis × Ratio.",
-    recipe_pour_target_order: "Das Zielgewicht von Aufguss {n} muss über dem des vorigen liegen.",
-    recipe_pour_target_total: "Das Zielgewicht von Aufguss {n} muss unter dem Endgewicht ({total} g) liegen.",
-    recipe_pour_flow: "Das Tempo von Aufguss {n} passt nicht: das langsamste muss über 0, unter dem schnellsten und höchstens bei {max} g/s liegen.",
-    recipe_pour_window: "Die Zielzeit muss beginnen, bevor sie endet.",
-    recipe_pour_unknown_field: "„{field}“ ist kein Feld eines Aufgusses.",
-  },
-};
-
-// A number typed by a person ("15", "15,5", " 93 "), else null.
-function pourNum(text) {
-  if (typeof text === "number") return Number.isFinite(text) ? text : null;
-  const s = String(text ?? "").trim().replace(",", ".");
-  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(s)) return null;
-  const v = Number(s);
-  return Number.isFinite(v) ? v : null;
-}
-
-// Seconds from "m:ss" ("2:30", "0:05.5") or plain seconds ("150"), else null.
-function pourTime(text) {
-  if (typeof text === "number") return Number.isFinite(text) ? text : null;
-  const s = String(text ?? "").trim();
-  const m = /^(\d+):(\d{1,2}(?:[.,]\d+)?)$/.exec(s);
-  if (m) {
-    const sec = pourNum(m[2]);
-    if (sec == null || sec >= 60) return null;
-    return Number(m[1]) * 60 + sec;
-  }
-  return pourNum(s);
-}
-
-const pourRound = (v) => Math.round(Number(v) * 100) / 100 + 0;
-
-// Seconds as "m:ss" (a fraction of a second after the point).
-function pourFmtTime(sec) {
-  const s = Number(sec);
-  if (!Number.isFinite(s)) return "";
-  const m = Math.floor(s / 60);
-  const r = pourRound(s - m * 60);
-  return `${m}:${r < 10 ? "0" : ""}${r}`;
-}
-
-// The draft (strings, as typed) of a recipe entry of the `recipes` answer.
-let pourUid = 0;
-function pourDraftOf(entry, fmtNum) {
-  const p = entry.pourover;
-  return {
-    name: entry.name,
-    bean: entry.bean || "",
-    grind: entry.grind ?? null, // no field of the editor: kept as it is
-    dose: fmtNum(p.dose),
-    ratio: fmtNum(p.ratio),
-    temperature: fmtNum(p.temperature),
-    tmin: pourFmtTime(p.time_min),
-    tmax: pourFmtTime(p.time_max),
-    pours: (p.pours || []).map((x) => ({
-      uid: `u${++pourUid}`,
-      start: pourFmtTime(x.start),
-      target: x.target == null ? "" : fmtNum(x.target),
-      fmin: x.flow_min == null ? "" : fmtNum(x.flow_min),
-      fmax: x.flow_max == null ? "" : fmtNum(x.flow_max),
-    })),
-  };
-}
-
-// The checks of the server for a draft, as {key: {code, vars}} (the first
-// problem of a field). Keys: name, dose, ratio, temperature, time_min,
-// time_max, pours, and `<uid>:start|target|flow` per pour.
-function pourValidate(draft, limits) {
-  const L = { ...POUR_LIMITS, ...(limits || {}) };
-  const errors = {};
-  const put = (key, code, vars = {}) => {
-    if (!errors[key]) errors[key] = { code, vars };
-  };
-  const name = String(draft.name ?? "").trim();
-  if (!name) put("name", "recipe_name_empty");
-  else if (name.length > POUR_NAME_MAX) put("name", "recipe_name_too_long", { max: POUR_NAME_MAX });
-  const num = (key, text, low, high) => {
-    const v = pourNum(text);
-    if (v == null) {
-      put(key, "recipe_pour_number", { field: key });
-      return null;
-    }
-    const r = pourRound(v);
-    if (r < low || r > high) {
-      put(key, "recipe_pour_range", { field: key, min: low, max: high });
-      return null;
-    }
-    return r;
-  };
-  const dose = num("dose", draft.dose, L.dose.min, L.dose.max);
-  const ratio = num("ratio", draft.ratio, L.ratio.min, L.ratio.max);
-  num("temperature", draft.temperature, L.temperature.min, L.temperature.max);
-  const timeNum = (key, text) => {
-    const v = pourTime(text);
-    if (v == null) {
-      put(key, "recipe_pour_number", { field: key });
-      return null;
-    }
-    const r = pourRound(v);
-    if (r < L.time.min || r > L.time.max) {
-      put(key, "recipe_pour_range", { field: key, min: pourFmtTime(L.time.min), max: pourFmtTime(L.time.max) });
-      return null;
-    }
-    return r;
-  };
-  const tmin = timeNum("time_min", draft.tmin);
-  const tmax = timeNum("time_max", draft.tmax);
-  if (tmin != null && tmax != null && tmin >= tmax) put("time_max", "recipe_pour_window");
-  const pours = draft.pours || [];
-  if (pours.length < L.pours.min || pours.length > L.pours.max) {
-    put("pours", "recipe_pour_count", { min: L.pours.min, max: L.pours.max });
-  }
-  const total = dose != null && ratio != null ? pourRound(dose * ratio) : null;
-  let prevStart = null;
-  let prevTarget = 0;
-  pours.forEach((p, i) => {
-    const n = i + 1;
-    const last = i === pours.length - 1;
-    const sKey = `${p.uid}:start`;
-    const start = pourTime(p.start);
-    if (start == null) {
-      put(sKey, "recipe_pour_number", { field: `pours[${n}].start` });
-    } else {
-      const s = pourRound(start);
-      if (s < 0 || s > L.time.max) {
-        put(sKey, "recipe_pour_range", { field: `pours[${n}].start`, min: pourFmtTime(0), max: pourFmtTime(L.time.max) });
-      } else if (n === 1 && s !== 0) {
-        put(sKey, "recipe_pour_first_start");
-      } else if (prevStart != null && s <= prevStart) {
-        put(sKey, "recipe_pour_start_order", { n });
-      }
-      prevStart = s;
-    }
-    const tKey = `${p.uid}:target`;
-    if (!last) {
-      if (String(p.target ?? "").trim() === "") {
-        put(tKey, "recipe_pour_target_missing", { n });
-      } else {
-        const t = pourNum(p.target);
-        if (t == null) {
-          put(tKey, "recipe_pour_number", { field: `pours[${n}].target` });
-        } else {
-          const r = pourRound(t);
-          if (r <= 0 || r <= prevTarget) put(tKey, "recipe_pour_target_order", { n });
-          else if (total != null && r >= total) put(tKey, "recipe_pour_target_total", { n, total });
-          prevTarget = r;
-        }
-      }
-    }
-    const fKey = `${p.uid}:flow`;
-    const band = {};
-    for (const [prop, text] of [["flow_min", p.fmin], ["flow_max", p.fmax]]) {
-      if (String(text ?? "").trim() === "") continue;
-      const v = pourNum(text);
-      if (v == null) {
-        put(fKey, "recipe_pour_number", { field: `pours[${n}].${prop}` });
-        continue;
-      }
-      const r = pourRound(v);
-      if (!(r > 0 && r <= L.flow_max)) put(fKey, "recipe_pour_flow", { n, max: L.flow_max });
-      band[prop] = r;
-    }
-    if (band.flow_min != null && band.flow_max != null && band.flow_min >= band.flow_max) {
-      put(fKey, "recipe_pour_flow", { n, max: L.flow_max });
-    }
-  });
-  return errors;
-}
-
-// Where a server error belongs: the field key of `pourValidate`, or null
-// (shown on top). `uids`: the pours' ids in order.
-function pourErrorKey(code, vars, uids) {
-  const v = vars || {};
-  const uid = (n) => uids[Number(n) - 1];
-  if (String(code).startsWith("recipe_name_")) return "name";
-  switch (code) {
-    case "recipe_bean_unknown": return "bean";
-    case "recipe_pour_count": return "pours";
-    case "recipe_pour_window": return "time_max";
-    case "recipe_pour_first_start": return uids[0] ? `${uids[0]}:start` : null;
-    case "recipe_pour_start_order": return uid(v.n) ? `${uid(v.n)}:start` : null;
-    case "recipe_pour_target_missing":
-    case "recipe_pour_target_order":
-    case "recipe_pour_target_total":
-      return uid(v.n) ? `${uid(v.n)}:target` : null;
-    case "recipe_pour_flow": return uid(v.n) ? `${uid(v.n)}:flow` : null;
-    case "recipe_pour_number":
-    case "recipe_pour_range": {
-      const f = String(v.field ?? "");
-      if (["dose", "ratio", "temperature", "time_min", "time_max"].includes(f)) return f;
-      const m = /^pours\[(\d+)\]\.(start|target|flow_min|flow_max)$/.exec(f);
-      if (m && uid(m[1])) return `${uid(m[1])}:${m[2].startsWith("flow") ? "flow" : m[2]}`;
-      return null;
-    }
-    default: return null;
-  }
-}
 
 class CoffeeAssistantPouroverEditor extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this._config = null;
     this._hass = null;
-    this._width = 0;
-    this._list = null; // the `recipes` answer
-    this._selected = null; // recipe id, POUR_NEW for a new one
-    this._loaded = null; // the recipe entry shown (null: new)
-    this._draft = null;
-    this._baseline = "";
-    this._server = null; // {key, text}: the server's error of the last save, at its field
-    this._state = "idle"; // idle | loading | error | noscale
-    this._busy = false;
-    this._message = null; // {kind: "error" | "info", text}
-    this._confirm = false;
-    this._down = false;
-    this._deferred = false;
-    this._html = null;
-    this._optionsKey = null;
-    this._selectCache = null;
-    const root = this.shadowRoot;
-    if (root && root.addEventListener) {
-      root.addEventListener("click", (ev) => this._onEvent(ev, "click"));
-      root.addEventListener("change", (ev) => this._onEvent(ev, "change"));
-      root.addEventListener("input", (ev) => this._onEvent(ev, "input"));
-      root.addEventListener("pointerdown", () => this._pointerStart(), true);
-    }
+    this._render();
   }
 
   static getStubConfig() {
-    return { type: "custom:coffee-assistant-pourover-editor" };
+    return { type: "custom:coffee-assistant-profile-editor" };
   }
 
   setConfig(config) {
     if (!config) throw new Error("Invalid configuration");
-    this._config = config;
-    this._start();
+    this._render();
   }
 
   set hass(hass) {
-    const first = !this._hass;
     this._hass = hass;
-    if (first) this._start();
-    else this._watchOptions();
+    this._render();
   }
 
   get hass() {
@@ -10200,779 +11009,17 @@ class CoffeeAssistantPouroverEditor extends HTMLElement {
   }
 
   getCardSize() {
-    return 9;
+    return 2;
   }
 
-  getGridOptions() {
-    return { columns: 12, min_columns: 6 };
-  }
-
-  connectedCallback() {
-    if (!this._resize && typeof ResizeObserver !== "undefined") {
-      this._resize = new ResizeObserver((entries) => {
-        const w = Math.round(entries[0].contentRect.width);
-        if (w && w !== this._width) {
-          this._width = w;
-          this._render();
-        }
-      });
-      this._resize.observe(this);
+  _render() {
+    const html = `<style>:host { display: block; } ha-card { display: block; padding: 16px; color: var(--secondary-text-color); font-family: var(--ha-font-family-body, inherit); font-size: 14px; }</style><ha-card data-role="moved">${escapeHtml(POUR_EDITOR_MOVED[lang(this._hass)] || POUR_EDITOR_MOVED.en)}</ha-card>`;
+    if (html !== this._html) {
+      this._html = html;
+      this.shadowRoot.innerHTML = html;
     }
-  }
-
-  disconnectedCallback() {
-    this._endTap();
-    clearTimeout(this._soon);
-    this._soon = null;
-    if (this._resize) this._resize.disconnect();
-    this._resize = null;
-  }
-
-  // ------------------------------------------------------------ helpers
-
-  _lang() {
-    return lang(this._hass);
-  }
-
-  _t(key, vars) {
-    const l = this._lang();
-    let text = POUR_STRINGS[l][key] ?? POUR_STRINGS.en[key] ?? key;
-    if (vars) for (const [k, v] of Object.entries(vars)) text = text.split(`{${k}}`).join(String(v));
-    return text;
-  }
-
-  _language() {
-    const h = this._hass;
-    return (h && ((h.locale && h.locale.language) || h.language)) || undefined;
-  }
-
-  _fmtNum(v) {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return "";
-    return n.toLocaleString(this._lang(), { minimumFractionDigits: 0, maximumFractionDigits: 2, useGrouping: false });
-  }
-
-  get _narrow() {
-    return this._width > 0 && this._width < POUR_NARROW;
-  }
-
-  get _limits() {
-    return { ...POUR_LIMITS, ...((this._list && this._list.pourover_limits) || {}) };
-  }
-
-  get _isNew() {
-    return !this._loaded;
-  }
-
-  get _readOnly() {
-    return !!this._loaded && !!this._loaded.builtin;
-  }
-
-  get _dirty() {
-    return !!this._draft && this._snapshot() !== this._baseline;
-  }
-
-  _snapshot() {
-    const d = this._draft;
-    return JSON.stringify({ ...d, pours: d.pours.map(({ uid: _u, ...rest }) => rest) });
-  }
-
-  _target() {
-    const c = this._config || {};
-    const t = {};
-    if (c.entity) t.entity_id = c.entity;
-    if (c.device_id) t.device_id = c.device_id;
-    if (c.entry_id) t.entry_id = c.entry_id;
-    return t;
-  }
-
-  _ws(type, extra = {}) {
-    return this._hass.callWS({ type: `${DOMAIN}/${type}`, ...this._target(), language: this._language(), ...extra });
-  }
-
-  // The scale's recipe select (from the registry; cached per registry
-  // object): the configured entity's device, the configured device, else
-  // the only scale's.
-  _recipeSelect() {
-    const h = this._hass;
-    const ents = (h && h.entities) || null;
-    if (!ents) return null;
-    if (this._selectCache && this._selectCache.ents === ents) return this._selectCache.id;
-    const c = this._config || {};
-    const ours = Object.keys(ents).filter((id) => ents[id] && ents[id].platform === DOMAIN && ents[id].translation_key === "recipe");
-    let device = c.device_id || null;
-    if (!device && c.entity && ents[c.entity]) device = ents[c.entity].device_id || null;
-    const id = device ? ours.find((e) => ents[e].device_id === device) || null : ours.length === 1 ? ours[0] : null;
-    this._selectCache = { ents, id };
-    return id;
-  }
-
-  // The recipe list follows what happens elsewhere (the recipe select's
-  // options): reloaded unless there are unsaved changes.
-  _watchOptions() {
-    const id = this._recipeSelect();
-    const st = id && this._hass.states ? this._hass.states[id] : null;
-    const opts = st && st.attributes && Array.isArray(st.attributes.options) ? st.attributes.options.join("\u0001") : null;
-    if (opts !== this._optionsKey) {
-      const had = this._optionsKey !== null;
-      this._optionsKey = opts;
-      if (had && opts !== null && this._list && !this._busy && !this._dirty) this._reload(this._selected, false);
-    }
-  }
-
-  // The recipes the editor offers: own first, then the built-in ones.
-  _recipes() {
-    const all = ((this._list && this._list.recipes) || []).filter((r) => r.method === "pourover" && r.pourover);
-    return [...all.filter((r) => !r.builtin), ...all.filter((r) => r.builtin)];
-  }
-
-  // The beans to choose from: the answer's `beans` (id, name) if it has
-  // them, else those the answer names (recipes' beans, the current one).
-  _beans() {
-    const out = new Map();
-    const add = (id, name) => {
-      if (id && name && !out.has(id)) out.set(id, name);
-    };
-    const l = this._list || {};
-    if (Array.isArray(l.beans)) for (const b of l.beans) add(b && b.id, b && b.name);
-    for (const r of l.recipes || []) add(r.bean, r.bean_name);
-    if (l.current) add(l.current.bean, l.current.bean_name);
-    return [...out].map(([id, name]) => ({ id, name }));
-  }
-
-  _takenNames() {
-    return new Set(((this._list && this._list.recipes) || []).map((r) => String(r.name).trim().toLocaleLowerCase()));
-  }
-
-  // A free name: "<name> (copy)", "<name> (copy 2)", ... (case-insensitive).
-  _copyName(name) {
-    const taken = this._takenNames();
-    const base = String(name).trim().slice(0, POUR_NAME_MAX - 12);
-    for (let n = 1; ; n++) {
-      const label = `${base} (${this._t("copy_suffix")}${n === 1 ? "" : ` ${n}`})`;
-      if (!taken.has(label.toLocaleLowerCase())) return label;
-    }
-  }
-
-  _newName() {
-    const taken = this._takenNames();
-    const base = this._t("new_label");
-    for (let n = 1; ; n++) {
-      const label = n === 1 ? base : `${base} ${n}`;
-      if (!taken.has(label.toLocaleLowerCase())) return label;
-    }
-  }
-
-  _newDraft() {
-    const f = this._fmtNum.bind(this);
-    return {
-      name: this._newName(),
-      bean: "",
-      grind: null,
-      dose: f(15),
-      ratio: f(15),
-      temperature: f(93),
-      tmin: pourFmtTime(120),
-      tmax: pourFmtTime(150),
-      pours: [
-        { uid: `u${++pourUid}`, start: pourFmtTime(0), target: f(45), fmin: "", fmax: "" },
-        { uid: `u${++pourUid}`, start: pourFmtTime(30), target: "", fmin: "", fmax: "" },
-      ],
-    };
-  }
-
-  // The checks of the draft (field key -> {code, vars, text}).
-  _errors() {
-    if (!this._draft) return {};
-    const errors = pourValidate(this._draft, this._limits);
-    for (const e of Object.values(errors)) e.text = this._errText(e.code, e.vars);
-    return errors;
-  }
-
-  _fieldLabel(field) {
-    const f = String(field ?? "");
-    const m = /^pours\[(\d+)\]\.(start|target|flow_min|flow_max)$/.exec(f);
-    if (m) return this._t(`f_${m[2]}`, { n: m[1] });
-    return POUR_STRINGS.en[`f_${f}`] !== undefined ? this._t(`f_${f}`) : f;
-  }
-
-  // The text of an error code in the UI language, null for an unknown one.
-  _errText(code, vars) {
-    if (POUR_STRINGS.en[code] === undefined || !String(code).startsWith("recipe_")) return null;
-    const v = { ...(vars || {}) };
-    if (v.field !== undefined) v.field = this._fieldLabel(v.field);
-    return this._t(code, v);
-  }
-
-  // ------------------------------------------------------------ loading
-
-  async _start() {
-    if (!this._hass || !this._config || this._started) {
-      this._render();
-      return;
-    }
-    this._started = true;
-    this._watchOptions();
-    this._state = "loading";
-    this._render();
-    await this._reload(null, true);
-  }
-
-  // Fetches the list and shows `want` (else, at the start, the configured
-  // recipe, else the first one, else a new recipe); a new recipe in the
-  // making (`want` = POUR_NEW, not at the start) stays.
-  async _reload(want, start) {
-    let list;
-    try {
-      list = await this._ws("recipes");
-    } catch (err) {
-      if (!this._list) this._state = err && err.code === "not_found" ? "noscale" : "error";
-      this._render();
-      return;
-    }
-    this._list = list;
-    this._state = "idle";
-    if (!start && want === POUR_NEW && this._draft) {
-      this._render(true);
-      return;
-    }
-    const recipes = this._recipes();
-    let pick = want ? recipes.find((r) => r.id === want) : null;
-    if (!pick && start) {
-      const c = this._config && this._config.recipe;
-      pick = c ? recipes.find((r) => r.id === c || String(r.name).toLocaleLowerCase() === String(c).toLocaleLowerCase()) : null;
-    }
-    this._show(pick || recipes[0] || null);
-  }
-
-  _show(recipe) {
-    this._message = null;
-    this._server = null;
-    this._confirm = false;
-    if (!recipe) {
-      this._selected = POUR_NEW;
-      this._loaded = null;
-      this._draft = this._newDraft();
-    } else {
-      this._selected = recipe.id;
-      this._loaded = recipe;
-      this._draft = pourDraftOf(recipe, this._fmtNum.bind(this));
-    }
-    this._baseline = this._snapshot();
-    this._render(true);
-  }
-
-  // ------------------------------------------------------------ actions
-
-  _act(action, data = {}, value) {
-    switch (action) {
-      case "choose": return this._choose(value);
-      case "set": return this._set(data, value);
-      case "bean":
-        if (!this._readOnly && this._draft) {
-          this._draft.bean = String(value ?? "");
-          this._touch();
-        }
-        return undefined;
-      case "add": return this._addPour();
-      case "remove": return this._removePour(data.uid);
-      case "up": return this._move(data.uid, -1);
-      case "down": return this._move(data.uid, 1);
-      case "save": return this._save(false);
-      case "save-new": return this._save(true);
-      case "delete":
-        if (this._loaded && !this._readOnly) {
-          this._confirm = true;
-          this._render(true);
-        }
-        return undefined;
-      case "delete-cancel": this._confirm = false; this._render(true); return undefined;
-      case "delete-ok": return this._delete();
-      default: return undefined;
-    }
-  }
-
-  _choose(value) {
-    if (this._busy) return;
-    if (value === POUR_NEW) {
-      this._show(null);
-      return;
-    }
-    const r = this._recipes().find((x) => x.id === value);
-    if (r) this._show(r);
-  }
-
-  // A field changed (typing: no redraw, the field keeps its focus).
-  _set(data, value, redraw = true) {
-    if (this._readOnly || !this._draft) return;
-    const d = this._draft;
-    const f = data.field;
-    if (data.uid) {
-      const p = d.pours.find((x) => x.uid === data.uid);
-      if (p && ["start", "target", "fmin", "fmax"].includes(f)) p[f] = String(value ?? "");
-    } else if (["name", "dose", "ratio", "temperature", "tmin", "tmax"].includes(f)) {
-      d[f] = String(value ?? "");
-    }
-    if (redraw) this._touch();
-  }
-
-  _touch() {
-    this._message = null;
-    this._server = null;
-    this._renderSoon();
-  }
-
-  // A target for the pour that stops being the last: halfway between the
-  // one before it and the final weight, in 5 g steps ("" if none fits).
-  _suggestTarget(index) {
-    const d = this._draft;
-    const dose = pourNum(d.dose);
-    const ratio = pourNum(d.ratio);
-    if (dose == null || ratio == null) return "";
-    const total = dose * ratio;
-    let before = 0;
-    for (let i = 0; i < index; i++) {
-      const t = pourNum(d.pours[i].target);
-      if (t != null) before = t;
-    }
-    const mid = Math.round((before + (total - before) / 2) / 5) * 5;
-    return mid > before && mid < total ? this._fmtNum(mid) : "";
-  }
-
-  _addPour() {
-    if (this._readOnly || !this._draft) return;
-    const d = this._draft;
-    if (d.pours.length >= this._limits.pours.max) return;
-    const prev = d.pours[d.pours.length - 1];
-    const start = prev ? pourTime(prev.start) : 0;
-    if (prev && String(prev.target).trim() === "") prev.target = this._suggestTarget(d.pours.length - 1);
-    d.pours.push({
-      uid: `u${++pourUid}`,
-      start: start == null ? "" : pourFmtTime(start + POUR_SUGGEST_GAP),
-      target: "",
-      fmin: "",
-      fmax: "",
-    });
-    this._message = null;
-    this._server = null;
-    this._render(true);
-  }
-
-  _removePour(uid) {
-    if (this._readOnly || !this._draft) return;
-    const d = this._draft;
-    const i = d.pours.findIndex((p) => p.uid === uid);
-    if (i < 0) return;
-    d.pours.splice(i, 1);
-    // The last pour has no target; the first starts at 0:00.
-    if (d.pours.length) {
-      d.pours[d.pours.length - 1].target = "";
-      d.pours[0].start = pourFmtTime(0);
-    }
-    this._message = null;
-    this._server = null;
-    this._render(true);
-  }
-
-  // Start and target belong to the position (they only ever rise, the
-  // last pour has no target); a move swaps the pace bands of two pours.
-  _move(uid, delta) {
-    if (this._readOnly || !this._draft) return;
-    const d = this._draft;
-    const i = d.pours.findIndex((p) => p.uid === uid);
-    const j = i + delta;
-    if (i < 0 || j < 0 || j >= d.pours.length) return;
-    const a = d.pours[i];
-    const b = d.pours[j];
-    [a.fmin, b.fmin] = [b.fmin, a.fmin];
-    [a.fmax, b.fmax] = [b.fmax, a.fmax];
-    this._message = null;
-    this._server = null;
-    this._render(true);
-  }
-
-  _payload() {
-    const d = this._draft;
-    const p = {
-      name: String(d.name).trim(),
-      bean: d.bean || null,
-      dose: pourRound(pourNum(d.dose)),
-      ratio: pourRound(pourNum(d.ratio)),
-      temperature: pourRound(pourNum(d.temperature)),
-      time_min: pourRound(pourTime(d.tmin)),
-      time_max: pourRound(pourTime(d.tmax)),
-      pours: d.pours.map((x, i) => {
-        const o = { start: pourRound(pourTime(x.start)) };
-        if (i < d.pours.length - 1) o.target = pourRound(pourNum(x.target));
-        if (String(x.fmin).trim() !== "") o.flow_min = pourRound(pourNum(x.fmin));
-        if (String(x.fmax).trim() !== "") o.flow_max = pourRound(pourNum(x.fmax));
-        return o;
-      }),
-    };
-    if (d.grind != null) p.grind = d.grind;
-    return p;
-  }
-
-  async _save(asNew) {
-    if (this._busy || !this._draft || !this._hass) return;
-    if (!asNew && this._readOnly) return;
-    if (Object.keys(this._errors()).length) {
-      this._message = { kind: "error", text: this._t("fix_fields") };
-      this._render(true);
-      return;
-    }
-    const copying = asNew && !this._isNew;
-    const payload = this._payload();
-    // A copy needs a name of its own: an unchanged one gets "(copy)".
-    if (copying && (this._readOnly || payload.name.toLocaleLowerCase() === String(this._loaded.name).toLocaleLowerCase())) {
-      payload.name = this._copyName(payload.name);
-    }
-    const extra = !asNew && !this._isNew ? { recipe_id: this._loaded.id } : {};
-    this._busy = true;
-    this._message = null;
-    this._server = null;
-    this._render(true);
-    let res;
-    try {
-      res = await this._ws("recipe/save_pourover", { ...payload, ...extra });
-    } catch (err) {
-      this._busy = false;
-      this._fail(err);
-      return;
-    }
-    this._busy = false;
-    await this._reload(res && res.recipe && res.recipe.id, false);
-    this._message = { kind: "info", text: this._t(res && res.created ? "saved_new" : "saved") };
-    this._render(true);
-  }
-
-  // A server error: at its field, else on top.
-  _fail(err) {
-    const code = err && err.code;
-    const vars = (err && err.translation_placeholders) || {};
-    const text = this._errText(code, vars);
-    const key = text ? pourErrorKey(code, vars, this._draft.pours.map((p) => p.uid)) : null;
-    if (key) {
-      this._server = { key, text };
-      this._message = null;
-    } else {
-      this._server = null;
-      this._message = { kind: "error", text: text || `${this._t("failed")}${err && err.message ? `: ${err.message}` : ""}` };
-    }
-    this._render(true);
-  }
-
-  async _delete() {
-    if (this._busy || !this._loaded || this._readOnly) return;
-    this._busy = true;
-    this._render(true);
-    try {
-      await this._hass.callService(DOMAIN, "delete_recipe", {
-        config_entry_id: this._list && this._list.entry_id,
-        recipe: this._loaded.id,
-      });
-    } catch (err) {
-      this._busy = false;
-      this._confirm = false;
-      const text = this._errText(err && err.code, (err && err.translation_placeholders) || {}) || (err && err.message) || this._t("failed");
-      this._message = { kind: "error", text };
-      this._render(true);
-      return;
-    }
-    this._busy = false;
-    await this._reload(null, false);
-  }
-
-  // ---------------------------------------------------------- events
-
-  _onEvent(ev, kind) {
-    const el = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
-    if (!el) return;
-    const action = el.dataset.action;
-    const text = action === "set";
-    const select = action === "choose" || action === "bean";
-    if (kind === "input") {
-      // Typing: the draft follows, nothing is redrawn.
-      if (text) this._set({ ...el.dataset }, el.value, false);
-      return;
-    }
-    if (kind === "change") {
-      if (text) this._set({ ...el.dataset }, el.value);
-      else if (select) this._act(action, { ...el.dataset }, el.value);
-      return;
-    }
-    if (text || select) return;
-    ev.stopPropagation();
-    this._act(action, { ...el.dataset });
-  }
-
-  // ---------------------------------------------------------- render
-
-  // A tap under way (its field's change fires as the finger goes down):
-  // nothing is rebuilt until its click is through.
-  _pointerStart() {
-    if (this._tap) return;
-    this._down = true;
-    const tap = { timer: null };
-    const finish = () => {
-      this._endTap();
-      requestAnimationFrame(() => {
-        if (this._deferred) {
-          this._deferred = false;
-          this._render();
-        }
-      });
-    };
-    const up = () => {
-      clearTimeout(tap.timer);
-      tap.timer = setTimeout(finish, 300);
-    };
-    tap.off = () => {
-      window.removeEventListener("pointerup", up, true);
-      window.removeEventListener("click", finish, true);
-      window.removeEventListener("pointercancel", finish, true);
-      clearTimeout(tap.timer);
-    };
-    this._tap = tap;
-    window.addEventListener("pointerup", up, true);
-    window.addEventListener("click", finish, true);
-    window.addEventListener("pointercancel", finish, true);
-  }
-
-  _endTap() {
-    if (this._tap) this._tap.off();
-    this._tap = null;
-    this._down = false;
-  }
-
-  // After a field's change: one tick later, so the focus has moved on (Tab)
-  // and is the field to keep.
-  _renderSoon() {
-    clearTimeout(this._soon);
-    this._soon = setTimeout(() => this._render(), 0);
-  }
-
-  _render(force = false) {
-    const root = this.shadowRoot;
-    if (!root) return;
-    if (this._down && !force) {
-      this._deferred = true;
-      return;
-    }
-    const html = `<style>${CoffeeAssistantPouroverEditor.styles}</style><ha-card>${this._bodyHtml()}</ha-card>`;
-    if (html === this._html) return;
-    this._html = html;
-    const active = root.activeElement;
-    const key = active && active.dataset ? active.dataset.f : null;
-    const sel = key && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
-    root.innerHTML = html;
-    if (key && root.querySelector) {
-      const el = root.querySelector(`[data-f="${key}"]`);
-      if (el && el.focus) {
-        el.focus();
-        if (sel && el.setSelectionRange) {
-          try { el.setSelectionRange(sel[0], sel[1]); } catch (_e) { /* not a text field */ }
-        }
-      }
-    }
-  }
-
-  _icon(path) {
-    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"></path></svg>`;
-  }
-
-  _bodyHtml() {
-    if (!this._hass || !this._config) return "";
-    if (this._state === "noscale") return `<div class="state">${escapeHtml(this._t("no_scale"))}</div>`;
-    if (this._state === "error") return `<div class="state">${escapeHtml(this._t("load_failed"))}</div>`;
-    if (!this._list || !this._draft) return `<div class="state">${escapeHtml(this._t("loading"))}</div>`;
-    const errors = this._errors();
-    if (this._server) errors[this._server.key] = { text: this._server.text };
-    return [
-      this._headHtml(),
-      this._message ? this._messageHtml() : "",
-      this._readOnly ? `<p class="hint" data-role="readonly">${escapeHtml(this._t("readonly"))}</p>` : "",
-      this._formHtml(errors),
-      this._poursHtml(errors),
-      this._confirm ? this._confirmHtml() : "",
-    ].join("");
-  }
-
-  _messageHtml() {
-    const m = this._message;
-    return `<p class="msg ${m.kind}" role="${m.kind === "error" ? "alert" : "status"}" data-role="message">${this._icon(ICON_ALERT)}<span>${escapeHtml(m.text)}</span></p>`;
-  }
-
-  _headHtml() {
-    const ro = this._readOnly;
-    const recipes = this._recipes();
-    const opt = (r) => `<option value="${escapeHtml(r.id)}"${r.id === this._selected ? " selected" : ""}>${escapeHtml(r.name)}</option>`;
-    const own = recipes.filter((r) => !r.builtin).map(opt).join("");
-    const fresh = this._isNew
-      ? `<option value="${POUR_NEW}" selected>${escapeHtml(`${this._draft.name || this._t("new_label")} (${this._t("new_unsaved")})`)}</option>`
-      : `<option value="${POUR_NEW}">${escapeHtml(this._t("new"))}</option>`;
-    const builtin = recipes.filter((r) => r.builtin).map(opt).join("");
-    const badges = [
-      ro ? `<span class="badge" data-role="badge-builtin">${escapeHtml(this._t("builtin"))}</span>` : "",
-      !ro && !this._isNew && this._dirty ? `<span class="badge mod" data-role="badge-modified">${escapeHtml(this._t("modified"))}</span>` : "",
-    ].join("");
-    const dis = this._busy ? " disabled" : "";
-    const save = !ro
-      ? `<button class="btn primary" type="button" data-action="save"${dis}>${escapeHtml(this._busy ? this._t("saving") : this._t("save"))}</button>`
-      : "";
-    const saveNew = !this._isNew
-      ? `<button class="btn" type="button" data-action="save-new"${dis}>${this._icon(ICON_COPY)}<span>${escapeHtml(this._t("save_new"))}</span></button>`
-      : "";
-    const del = !ro && !this._isNew
-      ? `<button class="btn icon danger" type="button" data-action="delete" aria-label="${escapeHtml(this._t("delete"))}" title="${escapeHtml(this._t("delete"))}"${dis}>${this._icon(ICON_DELETE)}</button>`
-      : "";
-    return `<div class="head${this._narrow ? " narrow" : ""}">
-      <label class="chooser"><span class="lbl">${escapeHtml(this._t("recipe"))}</span>
-        <select data-action="choose" data-f="choose"${dis}>
-          <optgroup label="${escapeHtml(this._t("group_own"))}">${own}${fresh}</optgroup>
-          ${builtin ? `<optgroup label="${escapeHtml(this._t("group_builtin"))}">${builtin}</optgroup>` : ""}
-        </select></label>
-      <div class="badges">${badges}</div>
-      <div class="actions">${save}${saveNew}${del}</div>
-    </div>`;
-  }
-
-  // One input with its label, unit and error message.
-  _input(fkey, label, value, { field, uid, unit = "", error = null, hint = "", decimal = false, errKey = fkey, quiet = false } = {}) {
-    const ro = this._readOnly;
-    const id = `e-${errKey.replace(/[^a-z0-9]/gi, "-")}`;
-    const msg = error && !quiet ? `<span class="err" id="${id}" role="alert" data-error="${escapeHtml(errKey)}">${this._icon(ICON_ALERT)}<span>${escapeHtml(error.text)}</span></span>` : "";
-    return `<label class="fld${error ? " bad" : ""}"><span class="lbl">${escapeHtml(label)}</span>
-      <span class="in"><input class="text${error ? " invalid" : ""}" type="text" inputmode="${decimal ? "decimal" : "text"}" autocomplete="off" data-action="set" data-field="${field}"${uid ? ` data-uid="${uid}"` : ""} data-f="${escapeHtml(fkey)}" value="${escapeHtml(value)}"${ro ? " readonly" : ""}${error ? ` aria-invalid="true" aria-describedby="${id}"` : ""} placeholder="${escapeHtml(hint)}">${unit ? `<span class="unit">${escapeHtml(unit)}</span>` : ""}</span>
-      ${msg}</label>`;
-  }
-
-  _formHtml(errors) {
-    const d = this._draft;
-    const ro = this._readOnly;
-    const beans = this._beans();
-    const known = beans.some((b) => b.id === d.bean);
-    const options = [
-      `<option value=""${d.bean ? "" : " selected"}>${escapeHtml(this._t("bean_none"))}</option>`,
-      ...beans.map((b) => `<option value="${escapeHtml(b.id)}"${b.id === d.bean ? " selected" : ""}>${escapeHtml(b.name)}</option>`),
-      d.bean && !known ? `<option value="${escapeHtml(d.bean)}" selected>${escapeHtml(this._t("bean_unknown"))}</option>` : "",
-    ].join("");
-    const berr = errors.bean;
-    const bean = `<label class="fld${berr ? " bad" : ""}"><span class="lbl">${escapeHtml(this._t("bean"))}</span>
-      <select data-action="bean" data-f="bean"${ro ? " disabled" : ""}${berr ? ' aria-invalid="true"' : ""}>${options}</select>
-      ${berr ? `<span class="err" role="alert" data-error="bean">${this._icon(ICON_ALERT)}<span>${escapeHtml(berr.text)}</span></span>` : ""}</label>`;
-    const t = (k) => this._t(k);
-    return `<div class="form">
-      <div class="wide">${this._input("name", t("name"), d.name, { field: "name", error: errors.name })}</div>
-      ${bean}
-      ${this._input("dose", t("dose"), d.dose, { field: "dose", unit: "g", decimal: true, error: errors.dose })}
-      ${this._input("ratio", t("ratio"), d.ratio, { field: "ratio", decimal: true, error: errors.ratio })}
-      ${this._input("temperature", t("temperature"), d.temperature, { field: "temperature", unit: "°C", decimal: true, error: errors.temperature })}
-      ${this._input("time_min", `${t("window")} ${t("window_min")}`, d.tmin, { field: "tmin", unit: "m:ss", hint: t("window_hint"), error: errors.time_min })}
-      ${this._input("time_max", `${t("window")} ${t("window_max")}`, d.tmax, { field: "tmax", unit: "m:ss", hint: t("window_hint"), error: errors.time_max })}
-    </div>`;
-  }
-
-  _poursHtml(errors) {
-    const d = this._draft;
-    const ro = this._readOnly;
-    const L = this._limits;
-    const dose = pourNum(d.dose);
-    const ratio = pourNum(d.ratio);
-    const total = dose != null && ratio != null ? pourRound(dose * ratio) : null;
-    const last = d.pours.length - 1;
-    const items = d.pours.map((p, i) => {
-      const n = i + 1;
-      const move = (act, label, path, off) =>
-        `<button class="btn icon" type="button" data-action="${act}" data-uid="${p.uid}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"${ro || off ? " disabled" : ""}>${this._icon(path)}</button>`;
-      const target = i === last
-        ? `<div class="fld end" data-role="end-target"><span class="lbl">${escapeHtml(this._t("target"))}</span><span class="endv">${escapeHtml(total != null ? this._t("end_target", { total: `${this._fmtNum(total)} g` }) : this._t("end_target_open"))}</span></div>`
-        : this._input(`${p.uid}:target`, this._t("target"), p.target, { field: "target", uid: p.uid, unit: "g", decimal: true, error: errors[`${p.uid}:target`] });
-      const bad = ["start", "target", "flow"].some((k) => errors[`${p.uid}:${k}`]);
-      return `<li class="pour${bad ? " bad" : ""}" data-role="pour" data-uid="${p.uid}">
-        <div class="phead"><span class="pn">${escapeHtml(this._t("pour_n", { n }))}</span>
-          <span class="pbtn">${move("up", this._t("up"), ICON_UP, i === 0)}${move("down", this._t("down"), ICON_DOWN, i === last)}
-          <button class="btn icon danger" type="button" data-action="remove" data-uid="${p.uid}" aria-label="${escapeHtml(this._t("remove"))}" title="${escapeHtml(this._t("remove"))}"${ro ? " disabled" : ""}>${this._icon(ICON_CLOSE)}</button></span></div>
-        <div class="pfields">
-          ${this._input(`${p.uid}:start`, this._t("start"), p.start, { field: "start", uid: p.uid, unit: "m:ss", error: errors[`${p.uid}:start`] })}
-          ${target}
-          ${this._input(`${p.uid}:fmin`, `${this._t("flow")} ${this._t("flow_min")}`, p.fmin, { field: "fmin", uid: p.uid, unit: "g/s", decimal: true, error: errors[`${p.uid}:flow`], errKey: `${p.uid}:flow` })}
-          ${this._input(`${p.uid}:fmax`, `${this._t("flow")} ${this._t("flow_max")}`, p.fmax, { field: "fmax", uid: p.uid, unit: "g/s", decimal: true, error: errors[`${p.uid}:flow`], errKey: `${p.uid}:flow`, quiet: true })}
-        </div></li>`;
-    }).join("");
-    const cerr = errors.pours;
-    return `<div class="pours">
-      <div class="phead"><span class="title">${escapeHtml(this._t("pours"))}</span></div>
-      ${cerr ? `<p class="err" role="alert" data-error="pours">${this._icon(ICON_ALERT)}<span>${escapeHtml(cerr.text)}</span></p>` : ""}
-      <ol class="plist">${items}</ol>
-      <button class="btn wide" type="button" data-action="add"${ro || d.pours.length >= L.pours.max ? " disabled" : ""}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_pour"))}</span></button>
-    </div>`;
-  }
-
-  _confirmHtml() {
-    return `<div class="confirm" role="alertdialog" aria-modal="true" data-role="confirm"><div class="box">
-      <p class="title">${escapeHtml(this._t("delete_title"))}</p>
-      <p>${escapeHtml(this._t("delete_text", { name: this._loaded ? this._loaded.name : "" }))}</p>
-      <div class="row"><button class="btn" type="button" data-action="delete-cancel">${escapeHtml(this._t("cancel"))}</button>
-      <button class="btn danger-fill" type="button" data-action="delete-ok"${this._busy ? " disabled" : ""}>${escapeHtml(this._t("delete_ok"))}</button></div></div></div>`;
   }
 }
-
-CoffeeAssistantPouroverEditor.styles = `
-  :host { display: block; }
-  ha-card { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 16px; box-sizing: border-box; color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); }
-  svg { fill: currentColor; }
-  button svg { width: 20px; height: 20px; flex: none; }
-  .state { padding: 8px 0; color: var(--secondary-text-color); }
-  .lbl { font-size: 12px; color: var(--secondary-text-color); letter-spacing: 0.2px; }
-  .head { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
-  .chooser { display: flex; flex-direction: column; gap: 4px; flex: 1 1 220px; min-width: 0; }
-  select, input.text { height: 44px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--primary-text-color) 18%, transparent); border-radius: 12px; padding: 0 12px; background: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, transparent)); color: var(--primary-text-color); font: inherit; font-size: 16px; min-width: 0; width: 100%; }
-  select option, select optgroup { background: var(--card-background-color); color: var(--primary-text-color); }
-  input.text.invalid, .fld.bad select { border-color: var(--error-color); }
-  input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-  .badges { display: flex; gap: 6px; align-items: center; min-height: 44px; }
-  .badge { padding: 2px 8px; border-radius: 10px; font-size: 11px; line-height: 1.5; color: var(--secondary-text-color); background: color-mix(in srgb, var(--primary-text-color) 9%, transparent); white-space: nowrap; }
-  .badge.mod { color: var(--primary-text-color); background: color-mix(in srgb, var(--warning-color) 22%, transparent); border: 1px solid var(--warning-color); }
-  .actions { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
-  .head.narrow .actions { margin-left: 0; width: 100%; }
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; height: 44px; padding: 0 14px; border: none; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); color: var(--primary-text-color); font: inherit; font-size: 14px; cursor: pointer; box-sizing: border-box; }
-  .btn.icon { width: 44px; padding: 0; }
-  .btn.primary { background: var(--primary-color); color: var(--text-primary-color); }
-  .btn.danger { color: var(--error-color); }
-  .btn.danger-fill { background: var(--error-color); color: var(--text-primary-color); }
-  .btn.wide { align-self: flex-start; }
-  .btn[disabled] { opacity: 0.45; cursor: not-allowed; }
-  .hint { margin: 0; font-size: 13px; color: var(--secondary-text-color); }
-  .msg { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; }
-  .msg.error { color: var(--error-color); }
-  .msg.info { color: var(--secondary-text-color); }
-  .msg svg, .err svg { width: 16px; height: 16px; flex: none; }
-  .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-  .form .wide { grid-column: 1 / -1; }
-  .fld { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .in { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .unit { min-width: 28px; font-size: 13px; color: var(--secondary-text-color); white-space: nowrap; }
-  .err { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 12px; color: var(--error-color); }
-  .err svg { margin-top: 1px; }
-  .pours { display: flex; flex-direction: column; gap: 8px; }
-  .title { font-weight: var(--ha-font-weight-medium, 500); }
-  .phead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .plist { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
-  .pour { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 5%, var(--card-background-color, transparent)); border: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
-  .pour.bad { border-color: var(--error-color); }
-  .pn { font-size: 14px; font-weight: var(--ha-font-weight-medium, 500); }
-  .pbtn { display: flex; gap: 4px; }
-  .pfields { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
-  .fld.end { justify-content: center; }
-  .endv { font-size: 14px; color: var(--primary-text-color); min-height: 44px; display: flex; align-items: center; }
-  .confirm { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; border-radius: inherit; background: color-mix(in srgb, var(--card-background-color) 85%, transparent); }
-  .confirm .box { max-width: 360px; padding: 16px; border-radius: 12px; background: var(--card-background-color); box-shadow: 0 4px 16px color-mix(in srgb, var(--primary-text-color) 25%, transparent); }
-  .confirm .title { font-weight: var(--ha-font-weight-medium, 500); margin-top: 0; }
-  .confirm .row { display: flex; justify-content: flex-end; gap: 8px; }
-`;
-
-CoffeeAssistantPouroverEditor.math = { pourNum, pourTime, pourFmtTime, pourValidate, pourErrorKey, pourDraftOf };
 
 // Pure helpers, for tests (tests/card_flow_test.mjs).
 CoffeeAssistantBrewCard.math = { observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems };
@@ -11023,18 +11070,6 @@ if (!window.customCards.some((c) => c.type === "coffee-assistant-profile-editor"
     type: "coffee-assistant-profile-editor",
     name: EDITOR_STRINGS[l].picker_name,
     description: EDITOR_STRINGS[l].picker_desc,
-    preview: false,
-    documentationURL: "https://github.com/radecke/ha-coffee-assistant",
-  });
-}
-
-// Card (1.1.0): the pour-over recipe editor.
-if (!window.customCards.some((c) => c.type === "coffee-assistant-pourover-editor")) {
-  const l = (navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en";
-  window.customCards.push({
-    type: "coffee-assistant-pourover-editor",
-    name: POUR_STRINGS[l].picker_name,
-    description: POUR_STRINGS[l].picker_desc,
     preview: false,
     documentationURL: "https://github.com/radecke/ha-coffee-assistant",
   });
