@@ -212,7 +212,7 @@ grid_options:
 
 In a sections view the card needs `rows: auto`, otherwise the preview overlaps the next card.
 
-A recipe consists of a bean, a pump profile, a grind setting and a dose; the tile chooses and shows them. The course of a profile itself is set in the [profile editor](#profile-editor). The three `none` actions keep the tile from opening more-info; the *Select options* feature keeps the pump profile dropdown in the tile.
+A recipe is a bean, a pump profile with its settings, a brew ratio, a grind setting and a dose (see [Recipes](#recipes)); the tile chooses and shows them. The course of a profile itself is set in the [profile editor](#profile-editor). The three `none` actions keep the tile from opening more-info; the *Select options* feature keeps the pump profile dropdown in the tile.
 
 ### Profile editor
 
@@ -344,7 +344,7 @@ cards:
 
 ## Recipes
 
-A recipe is a named set of a **bean**, a **pump profile**, a **brew ratio** and the **settings of that profile**: *Standard pump power* for Standard; *Target shot time* for Target time; *Allongé flow target* for Allongé; for your own profiles the values you made adjustable in the [profile editor](#profile-editor) (see [below](#recipes-with-your-own-profiles)). Other profiles have no settings of their own, so their recipes store bean, profile and ratio. Your own profiles have no ratio: one whose last phase ends the shot (an exit *weight ≥* or *ratio ≥*, see [Auto-stop](#auto-stop)) stops there, one without such an exit is stopped by hand. Their recipes keep the current ratio stored but ignore it; the exit is a setting if you make it adjustable in recipe.
+A recipe is a named set of a **bean**, a **pump profile**, a **brew ratio**, the **settings of that profile**, and, when set, a **grind setting** and a **dose**. The profile settings are: *Standard pump power* for Standard; *Target shot time* for Target time; *Allongé flow target* for Allongé; for your own profiles the values you made adjustable in the [profile editor](#profile-editor) (see [below](#recipes-with-your-own-profiles)). Other profiles have no settings of their own, so their recipes store bean, profile, ratio (plus grind setting and dose, when set). Your own profiles have no ratio: one whose last phase ends the shot (an exit *weight ≥* or *ratio ≥*, see [Auto-stop](#auto-stop)) stops there, one without such an exit is stopped by hand. Their recipes keep the current ratio stored but ignore it; the exit is a setting if you make it adjustable in recipe.
 
 - **Choose a recipe** with the select **Recipe** (or the recipe row in the recipe tile): the bean is selected first (with its own profile and ratio, as when you pick the bean), then the recipe's pump profile, then its ratio and settings (no ratio for your own profiles — their last phase ends the shot, or they are stopped by hand: the recipe's stored ratio is ignored then). During a brew the running shot keeps its target; the recipe's ratio applies from the next brew, like a bean's.
 - **Modified.** Change the bean, the profile, the ratio or one of the recipe's settings (for *Target time* recipes: the target shot time) by hand and the recipe shows **modified** (the select's attribute `modified`; `modified_fields` names what differs). In the recipe tile the changed bean, ratio, target shot time or Standard pump power is marked. A recipe never changes by itself.

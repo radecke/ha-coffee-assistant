@@ -107,7 +107,7 @@
  * finger went down (no spring when a brew started or ended meanwhile).
  *
  * 0.8.0b1: tile feature coffee-assistant-bean-select - the bean select of the same
- * scale as a dropdown in the pump profile tile (Home Assistant's own
+ * scale as a dropdown in the recipe tile (Home Assistant's own
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
@@ -146,6 +146,8 @@ const STRINGS = {
     parked: "Connection lost, waiting for the scale",
     brew_start: "Start brew",
     brew_stop: "Stop brew",
+    brew_start_short: "Start",
+    brew_stop_short: "Stop",
     basic_mode_hint: "Basic mode (scale from entities): the auto-stop is less precise, because the weight arrives only at the sensor's update rate and the station cannot stop the scale's timer.",
     discarded: "Not saved",
     discard_too_short: "Not saved: too short for a brew",
@@ -269,6 +271,8 @@ const STRINGS = {
     parked: "Verbindung unterbrochen, warte auf die Waage",
     brew_start: "Bezug starten",
     brew_stop: "Bezug stoppen",
+    brew_start_short: "Start",
+    brew_stop_short: "Stopp",
     basic_mode_hint: "Basis-Modus (Waage aus Entitäten): Der Auto-Stopp ist weniger genau, weil das Gewicht nur im Takt des Sensors ankommt und die Station den Timer der Waage nicht anhalten kann.",
     discarded: "Nicht gespeichert",
     discard_too_short: "Nicht gespeichert: zu kurz für einen Bezug",
@@ -1432,7 +1436,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     e.brewSwitch.disabled = !usable || this._brewSwitchBusy;
     const label = this._t(on ? "brew_stop" : "brew_start");
     e.brewSwitchText.textContent = label;
+    // Narrow cards show the short word; the full text stays for assistive tech and the tooltip.
+    e.brewSwitchShort.textContent = this._t(on ? "brew_stop_short" : "brew_start_short");
     e.brewSwitch.title = label;
+    e.brewSwitch.setAttribute("aria-label", label);
   }
 
   async _toggleBrewSwitch() {
@@ -2442,23 +2449,41 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>
         :host { display: block; }
-        ha-card { height: 100%; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 12px; touch-action: pan-y pinch-zoom; }
+        ha-card { container-type: inline-size; height: 100%; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 12px; touch-action: pan-y pinch-zoom; }
         .head { display: flex; flex-direction: column; min-width: 0; }
         /* First row: title (cuts itself) | switch | navigation; the buttons never move. */
-        .head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-        .head-row .title { flex: 1; min-width: 0; }
+        .head-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; }
+        .head-row .title { flex: 1; min-width: 0; overflow: hidden; }
         .head-row .brew-switch, .head-row .nav { flex: none; }
         .title { font-size: 1.1rem; font-weight: 500; color: var(--primary-text-color); line-height: 1.3; }
-        .title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .title-text { flex: 0 1 auto; min-width: 6ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .title .badge { flex: none; }
         .when { font-size: 0.85rem; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .detail { display: flex; font-size: 0.75rem; line-height: 1.3; min-height: 1.3em; height: 1.3em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
         /* Bean and profile name give way (ellipsis); grind and the shot metrics keep their width. */
-        .detail-lead { display: flex; flex: 0 1 auto; min-width: 0; }
+        .detail-lead { display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; }
         .detail-lead .brew-bean, .detail .brew-profile { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .detail-lead .brew-bean { min-width: 6ch; }
         .detail .brew-grind, .detail .sep { flex: none; white-space: pre; }
         .detail-metrics { display: flex; flex: none; white-space: pre; }
         .invisible { visibility: hidden; }
+        .brew-switch .brew-switch-short { display: none; }
+        /* Narrow card (width of the card, not of the screen): the detail line
+           takes two rows (bean, grind, profile / measurements) and the brew
+           switch shrinks to a dot and a short word. The heights are fixed so
+           the header does not jump between live, stored and replay. */
+        @container (max-width: 528px) {
+          .detail { flex-direction: column; height: 2.6em; min-height: 2.6em; }
+          .detail-metrics > .sep:first-child { display: none; }
+          .brew-switch { padding: 0 8px; gap: 5px; }
+          .brew-switch .brew-switch-text { display: none; }
+          .brew-switch .brew-switch-short { display: inline; }
+        }
+        @container (max-width: 340px) {
+          .detail { font-size: 0.68rem; }
+          .brew-switch .brew-switch-short { display: none; }
+          .brew-switch { padding: 0 10px; }
+        }
         .nav { display: flex; align-items: center; gap: 2px; color: var(--secondary-text-color); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
         button { all: unset; cursor: pointer; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--primary-text-color); }
         button:hover { background: var(--secondary-background-color); }
@@ -2533,7 +2558,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         <div class="head">
           <div class="head-row">
             <div class="title"><span class="title-text"></span><span class="recipe-chip hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_RECIPE}"></path></svg><span class="recipe-chip-text"></span></span><span class="badge hidden"><span class="dot"></span><span class="badge-text"></span></span></div>
-            <button class="brew-switch hidden" aria-pressed="false"><span class="brew-switch-dot"></span><span class="brew-switch-text"></span></button>
+            <button class="brew-switch hidden" aria-pressed="false"><span class="brew-switch-dot"></span><span class="brew-switch-text"></span><span class="brew-switch-short"></span></button>
             <div class="nav">
               <button class="delete"><svg viewBox="0 0 24 24"><path d="${ICON_DELETE}"></path></svg></button>
               <button class="replay"><svg viewBox="0 0 24 24"><path d="${ICON_PLAY}"></path></svg></button>
@@ -2573,6 +2598,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       basicHint: $(".basic-hint"),
       brewSwitch: $(".brew-switch"),
       brewSwitchText: $(".brew-switch-text"),
+      brewSwitchShort: $(".brew-switch-short"),
       when: $(".when"),
       detail: $(".detail"),
       nav: $(".nav"),
@@ -4613,7 +4639,7 @@ CoffeeAssistantProfilePreview.styles = `
 const ICON_COFFEE = "M2,21V19H20V21H2M20,8V5H18V8H20M20,3A2,2 0 0,1 22,5V8A2,2 0 0,1 20,10H18V13A4,4 0 0,1 14,17H8A4,4 0 0,1 4,13V3H20M16,5H6V13A2,2 0 0,0 8,15H14A2,2 0 0,0 16,13V5Z";
 const NATIVE_SELECT = "hui-select-options-card-feature";
 
-// Tile feature: the bean select of the same scale, in the pump profile tile
+// Tile feature: the bean select of the same scale, in the recipe tile
 // (a native feature only serves its own tile's entity). It hosts Home
 // Assistant's own select-options feature, pointed at the bean, so it looks
 // and works like the profile's select-options feature (dropdown, disabled
@@ -5474,7 +5500,7 @@ CoffeeAssistantRecipeSelect.styles = `
 //
 // Tile feature "custom:coffee-assistant-grind-select" (1.0.0b7, decision
 // 2026-11-28): the scale's grind setting number as a row "Grind setting"
-// with − / value / +, meant as the last feature of the profile tile (under
+// with − / value / +, meant as the last feature of the recipe tile (under
 // the profile preview). Until 1.0.0b6 it was part of the recipe feature.
 //
 // Coordination (1.0.0b7): the stepper's state lives in one GrindController
@@ -7898,7 +7924,7 @@ if (!customElements.get("coffee-assistant-recipe-select")) {
 if (!customElements.get("coffee-assistant-profile-editor")) {
   customElements.define("coffee-assistant-profile-editor", CoffeeAssistantProfileEditor);
 }
-// Tile feature (1.0.0b7): the grind setting, last in the profile tile.
+// Tile feature (1.0.0b7): the grind setting, last in the recipe tile.
 if (!customElements.get("coffee-assistant-grind-select")) {
   customElements.define("coffee-assistant-grind-select", CoffeeAssistantGrindSelect);
 }
@@ -7960,7 +7986,7 @@ if (!window.customCardFeatures.some((f) => f.type === "coffee-assistant-recipe-s
   });
 }
 
-// Tile feature (1.0.0b7): the grind setting, last row in the profile tile.
+// Tile feature (1.0.0b7): the grind setting, last row in the recipe tile.
 if (!window.customCardFeatures.some((f) => f.type === "coffee-assistant-grind-select")) {
   const l = (navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en";
   window.customCardFeatures.push({

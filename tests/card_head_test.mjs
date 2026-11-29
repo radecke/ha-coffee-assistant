@@ -141,6 +141,32 @@ assert.match(style, /\.title \.badge \{[^}]*flex:\s*none/);
 assert.match(style, /\.brew-bean, \.detail \.brew-profile \{[^}]*text-overflow:\s*ellipsis/);
 assert.match(style, /\.detail-metrics \{[^}]*flex:\s*none/);
 assert.doesNotMatch(style, /\.detail-metrics \{[^}]*(overflow|ellipsis)/);
+// The lead is clipped itself (nothing may paint over the measurements) and
+// the bean keeps a minimum width, so it never shrinks to nothing.
+assert.match(rule(".detail-lead"), /overflow:\s*hidden/);
+assert.match(rule(".detail-lead"), /min-width:\s*0/);
+assert.match(style, /\.detail-lead \.brew-bean \{[^}]*min-width:\s*[1-9]/);
+assert.match(style, /\.detail \.brew-grind, \.detail \.sep \{[^}]*flex:\s*none/);
+// The title row has the height of a button, the detail area a fixed height
+// (the header does not jump between live, stored and replay).
+assert.match(rule(".head-row"), /min-height:\s*36px/);
+assert.match(rule(".detail"), /\bheight:\s*1\.3em/);
+assert.match(rule(".detail"), /min-height:\s*1\.3em/);
+// Narrow cards (container query on the card, not the screen): two detail
+// rows (lead / measurements) with a fixed two-row height, compact brew switch.
+assert.match(style, /ha-card \{[^}]*container-type:\s*inline-size/);
+const q = style.match(/@container \(max-width:\s*(\d+)px\)\s*\{([\s\S]*?)\n        \}/);
+assert.ok(q, "a narrow-card container rule exists");
+assert.ok(Number(q[1]) >= 500 && Number(q[1]) <= 600, "threshold near 560 px card width");
+assert.match(q[2], /\.detail \{[^}]*flex-direction:\s*column[^}]*height:\s*2\.6em[^}]*min-height:\s*2\.6em/);
+assert.match(q[2], /\.detail-metrics > \.sep:first-child \{[^}]*display:\s*none/);
+assert.match(q[2], /\.brew-switch-text \{[^}]*display:\s*none/);
+assert.match(q[2], /\.brew-switch-short \{[^}]*display:\s*inline/);
+// Wide: the short word is hidden. The title text keeps a minimum width.
+assert.match(style, /\.brew-switch \.brew-switch-short \{ display: none; \}/);
+assert.match(rule(".title-text"), /min-width:\s*[1-9]/);
+// No colour inside the container rules either.
+assert.doesNotMatch(q[2], /#[0-9a-f]{3,8}\b|rgb\(/i);
 // No hard-coded colours in the header rules.
 for (const sel of [".head", ".head-row", ".detail", ".detail-lead", ".detail-metrics"]) {
   assert.doesNotMatch(rule(sel), /#[0-9a-f]{3,8}\b|rgb\(/i, sel);
@@ -177,4 +203,20 @@ assert.ok(!card._detailHtml({ bean: "Kenya" }).includes("detail-metrics"));
 // Markup in names is escaped.
 assert.ok(!card._detailHtml({ bean: "<b>x</b>" }).includes("<b>"));
 
-console.log("4 scenarios OK");
+// ---------------------------------------- compact brew switch (narrow)
+// Short word per language next to the full text (the full text is the
+// aria-label/title; see card_station_test.mjs).
+for (const [lng, key, full, word] of [
+  ["en", "start", "Start brew", "Start"],
+  ["en", "stop", "Stop brew", "Stop"],
+  ["de", "start", "Bezug starten", "Start"],
+  ["de", "stop", "Bezug stoppen", "Stopp"],
+]) {
+  const c = new Card();
+  c._hass = { language: lng };
+  assert.equal(c._t(`brew_${key}`), full);
+  assert.equal(c._t(`brew_${key}_short`), word);
+}
+assert.match(markup, /<span class="brew-switch-text"><\/span><span class="brew-switch-short"><\/span>/);
+
+console.log("5 scenarios OK");

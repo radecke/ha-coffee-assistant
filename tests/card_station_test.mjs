@@ -59,6 +59,7 @@ function makeCard(config = {}) {
   card._els = {
     brewSwitch: new FakeEl(),
     brewSwitchText: new FakeEl(),
+    brewSwitchShort: new FakeEl(),
     basicHint: new FakeEl(),
   };
   return card;
@@ -173,6 +174,9 @@ function makeHass(state = "off", calls = [], fail = null) {
   assert.equal(e.on, false);
   assert.equal(e.attrs["aria-pressed"], "false");
   assert.equal(card._els.brewSwitchText.textContent, "Start brew");
+  // Compact form (narrow cards): short word, full text as aria-label and title.
+  assert.equal(card._els.brewSwitchShort.textContent, "Start");
+  assert.equal(e.attrs["aria-label"], "Start brew");
   assert.equal(e.disabled, false);
   card._hass = makeHass("on");
   card._syncBrewSwitch();
@@ -183,6 +187,8 @@ function makeHass(state = "off", calls = [], fail = null) {
   card._hass = { ...makeHass("on"), language: "de" };
   card._syncBrewSwitch();
   assert.equal(card._els.brewSwitchText.textContent, "Bezug stoppen");
+  assert.equal(card._els.brewSwitchShort.textContent, "Stopp");
+  assert.equal(e.attrs["aria-label"], "Bezug stoppen");
   for (const state of ["unavailable", "unknown"]) {
     card._hass = makeHass(state);
     card._syncBrewSwitch();

@@ -240,4 +240,4 @@ def test_card_head_layout() -> None:
         text=True,
         timeout=60,
     )
-    assert "4 scenarios OK" in out.stdout
+    assert "5 scenarios OK" in out.stdout
