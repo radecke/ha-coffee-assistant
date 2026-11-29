@@ -1047,6 +1047,7 @@ class AutoStop:
         self._ensure_active_bean()
         self._async_changed()
 
+    @callback
     def select_bean_only(self, bean_id: str | None) -> None:
         """Make a bean active without taking over its pump profile or its
         ratio (1.1.0: a pour-over recipe names a bean; the machine settings

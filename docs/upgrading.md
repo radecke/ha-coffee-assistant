@@ -169,3 +169,11 @@ Backups are the safe way back. What happens without one:
 - **Going back after the import:** DiFluid 1.0.0 deleted its old stores and the brew options once the import was complete. The older version then starts **without** brews, learning, beans and recipes. The data now lives in Coffee Assistant's own files and is not readable by DiFluid 0.7.0 / 1.0.0b9. Restore the backup from step 1 to get the old state back.
 - **Removing a station** in Coffee Assistant deletes its brews, learning, beans and recipes. Removing the DiFluid scale deletes its old files and its import marker.
 - The import itself can be repeated only while DiFluid still has its data: after the import the DiFluid scale is marked as imported and is not offered again.
+
+## From Coffee Assistant 1.0.x to 1.1.0 (pour-over)
+
+1.1.0 adds [pour-over recipes](../README.md#pour-over). Nothing has to be changed: espresso recipes, brews and options are used as they are, and the data format only gained optional fields.
+
+### Going back from 1.1.0
+
+Versions before 1.1.0 do not know pour-over recipes and ignore them. The **next time the older version writes the recipe store**, your own pour-over recipes and the ratio and temperature you changed on a pour-over recipe are gone. A pour-over brew that is **running** at that moment is kept in the brew store (not in the recipe store) and is gone the next time the older version writes that store. The built-in recipes are not stored; they disappear and are back with 1.1.0 or later. Stored pour-over brews stay in the brew list; how an older version shows them has not been tested. Make a backup before going back.

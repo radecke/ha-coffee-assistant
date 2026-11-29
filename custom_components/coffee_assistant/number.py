@@ -33,6 +33,7 @@ from .throttle import (
     TARGET_TIME_MIN,
 )
 from .profiles import ALLONGE_FLOW_MAX, ALLONGE_FLOW_MIN
+from .pourover_recipes import METHOD_POUROVER
 from .recipes import decimals_of, dose_config, grind_config
 from .throttle_model import POWER_MAX
 
@@ -408,7 +409,11 @@ class StationFallbackDoseNumber(StationGrindNumber):
             (
                 b.get("dose")
                 for b in reversed(self.station.brews.brews)
-                if isinstance(b.get("dose"), (int, float)) and b.get("dose") > 0
+                # Only espresso brews: a pour-over dose (30 g) is no espresso
+                # dose for the stepper.
+                if b.get("method") != METHOD_POUROVER
+                and isinstance(b.get("dose"), (int, float))
+                and b.get("dose") > 0
             ),
             None,
         )

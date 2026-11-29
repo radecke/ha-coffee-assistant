@@ -678,10 +678,13 @@ class Station:
             return
         if (error := self._brew_start_error()) is not None:
             raise error
-        if self._pour_owns():
+        if self.pour.engaged:
             # Pour-over: the switch only starts the flow (no machine switch,
-            # no pump, no auto-stop).
-            self._guarded("pour-over", self._pour_start_manual)
+            # no pump, no auto-stop). With a pour-over recipe chosen it never
+            # takes the espresso start path, also not while the tail of an
+            # espresso brew is still being captured (then it does nothing).
+            if self._pour_owns():
+                self._guarded("pour-over", self._pour_start_manual)
             return
         self._guarded(
             "brew tracker",
@@ -855,8 +858,12 @@ class Station:
         if self.pour.running and self._pour_meta is None:
             self._pour_meta = self.autostop.pour_context()
             self._pour_brew_id = None
+            # A running run suspends the backstop of "Prepare brew"; only its
+            # end turns it off (like an espresso brew).
+            self._stop_ready_timeout()
         if (ended := self.pour.take_ended()) is not None:
             self._store_pour(ended)
+            self.async_set_brew_ready(False)
         if self.pour.engaged and self._cancel_pour_tick is None:
             self._cancel_pour_tick = async_track_time_interval(
                 self.hass, self._async_pour_tick, BREW_TICK_INTERVAL
@@ -936,7 +943,7 @@ class Station:
         """
         if self._unloading:
             return
-        if ready and self._live is None:
+        if ready and self._live is None and not self.pour.running:
             self._stop_ready_timeout()
             self._cancel_ready_timeout = async_call_later(
                 self.hass, READY_TIMEOUT_SECONDS, self._async_ready_timeout
@@ -992,7 +999,7 @@ class Station:
     @callback
     def _async_ready_timeout(self, _now: datetime) -> None:
         self._cancel_ready_timeout = None
-        if self._live is None:
+        if self._live is None and not self.pour.running:
             _LOGGER.debug("%s: no brew started, brew ready off", self.address)
             self.async_set_brew_ready(False)
 

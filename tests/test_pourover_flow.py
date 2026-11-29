@@ -138,12 +138,42 @@ def test_dose_outside_the_range_never_starts_a_run() -> None:
     assert s.state()["phase"] == "ready"
 
 
-def test_a_removed_dose_is_forgotten() -> None:
+def test_a_tare_after_the_dose_keeps_it_but_a_lifted_dripper_forgets_it() -> None:
+    """D57: the weight falling to about 0 g from a known dose is a tare (the
+    dose stays, the start goes on from 0); below 0 the dripper and the coffee
+    were lifted: forgotten."""
     s = Stream()
     s.weigh()
     assert s.state()["phase"] == "dose"
-    s.hold(0.5, 0.0)  # taken off
-    assert s.state()["phase"] == "ready" and s.state()["dose"] is None
+    s.hold(0.5, 0.0)  # tared
+    state = s.state()
+    assert state["phase"] == "dose" and state["dose"] == 15.0
+    assert state["dose_source"] == "remembered" and state["armed"] is True
+    s = Stream()
+    s.weigh()
+    s.hold(0.5, -160.0)  # the dripper with the coffee lifted off a tared scale
+    state = s.state()
+    assert state["phase"] == "ready" and state["dose"] is None and state["armed"] is False
+    s.hold(2.5, 0.0)  # put the empty scale back to 0: no dose remembered
+    state = s.state()
+    assert state["phase"] == "ready" and state["dose"] is None and state["armed"] is True
+
+
+def test_a_remembered_dose_is_forgotten_after_a_long_wait() -> None:
+    s = Stream()
+    s.weigh()
+    s.hold(2.5, 0.0)
+    assert s.state()["dose"] == 15.0
+    s.t += pv.DOSE_MEMORY + 1
+    s.hold(0.5)
+    state = s.state()
+    assert state["dose"] is None and state["phase"] == "ready"
+    s = Stream()
+    s.weigh()
+    s.hold(2.5, 0.0)
+    s.hold(2.5, 55.0)  # something heavy that is no dose is put on
+    s.hold(2.5, 0.0)
+    assert s.state()["dose"] is None
 
 
 def test_unavailable_is_no_zero() -> None:
@@ -160,27 +190,101 @@ def test_unavailable_is_no_zero() -> None:
 # -------------------------------------------------------------- start
 
 
-def test_start_is_the_first_rise_and_the_hold_only_delays_the_detection() -> None:
+def test_start_needs_a_rise_that_goes_on_and_t0_is_the_onset() -> None:
+    """D58: the rise must go on for START_SUSTAIN; the wait only delays the
+    recognition, t0 is the first frame that left the plateau."""
     s = Stream()
     s.weigh()
     onset = s.t
     s.w = 15.0
-    # Frames up to the hold: the run is not recognised yet ...
-    for i in range(1, 4):
-        s.w += 1.0
+    for i in range(1, 22):  # 2.1 s at 7 g/s: not yet
+        s.w += 0.7
         s.frame(7.0)
         assert s.state()["phase"] == "dose", i
-    # ... and is, once the weight stayed 3 g above for 0.5 s.
-    for _ in range(5):
-        s.w += 1.0
+    for _ in range(6):
+        s.w += 0.7
         s.frame(7.0)
     state = s.state()
     assert state["phase"] == "running"
-    # t0 is the first frame that left the plateau, not the detection.
     assert s.session._run.t0 == pytest.approx(onset)  # noqa: SLF001
     assert state["elapsed"] == pytest.approx(s.t - onset, abs=0.05)
     # The frames since the onset are part of the run (nothing was lost).
     assert state["water"] == pytest.approx(s.w - 15.0, abs=0.01)
+
+
+def test_a_jump_after_which_the_weight_stands_is_more_coffee_not_a_start() -> None:
+    """D58: dosing in two portions raises the dose."""
+    s = Stream()
+    s.weigh(8.0)
+    s.hold(3.0)
+    for _ in range(10):  # 7 g in a second
+        s.w += 0.7
+        s.frame()
+    s.hold(1.0)
+    state = s.state()
+    assert state["phase"] == "dose" and state["dose"] == 15.0
+    s.pour(45, 7.5)
+    state = s.state()
+    assert state["phase"] == "running" and state["dose"] == 15.0
+    assert state["water"] == pytest.approx(45.0, abs=0.5)
+    # Two and Done: 16 g and 14 g in two seconds each.
+    s = Stream(TWO)
+    s.weigh(16.0)
+    for _ in range(20):
+        s.w += 0.7
+        s.frame()
+    s.hold(1.0)
+    assert s.state()["phase"] == "dose" and s.state()["dose"] == 30.0
+
+
+def test_a_slow_gentle_pour_starts_and_a_stall_before_the_wait_does_not() -> None:
+    s = Stream()
+    s.weigh()
+    s.pour(12, 2.0)  # a very gentle pour: 6 s
+    assert s.state()["phase"] == "running"
+    assert s.session._run.t0 == pytest.approx(s.t_pour, abs=0.35)  # noqa: SLF001
+    s = Stream()
+    s.weigh()
+    s.pour(4, 2.0)  # 2 s, then it stands
+    s.hold(1.0)
+    assert s.state()["phase"] == "dose" and s.state()["dose"] == pytest.approx(19.0, abs=0.2)
+
+
+def test_pouring_from_a_zero_plateau_uses_the_reference_dose() -> None:
+    """D57: coffee weighed beforehand / the scale tared after filling."""
+    s = Stream()
+    s.hold(2.5, 0.0)
+    state = s.state()
+    assert state["phase"] == "ready" and state["armed"] is True and state["dose"] is None
+    s.pour(45, 7.5)
+    state = s.state()
+    assert state["phase"] == "running" and state["dose_known"] is False
+    assert state["dose"] == 15.0 and state["water"] == pytest.approx(45.0, abs=0.5)
+    s.hold(5)
+    s.session.finish(s.t)
+    ended = s.session.take_ended()
+    assert ended["dose_known"] is False and ended["dose"] == 15.0
+
+
+def test_a_tare_after_the_dose_then_the_pour_keeps_the_measured_dose() -> None:
+    s = Stream(TWO)
+    s.weigh(32.0)
+    s.hold(0.1, 0.0)  # tare
+    s.hold(1.0)  # pours right after the tare, no plateau yet
+    s.pour(45, 7.5)
+    state = s.state()
+    assert state["phase"] == "running" and state["dose_known"] is True
+    assert state["dose"] == 32.0
+    assert state["steps"][0]["target"] == pytest.approx(96.0, abs=0.06)
+    assert state["water"] == pytest.approx(45.0, abs=0.5)
+
+
+def test_a_new_dose_weighed_after_a_tare_replaces_the_remembered_one() -> None:
+    s = Stream()
+    s.weigh(15.0)
+    s.hold(2.5, 0.0)
+    s.weigh(20.0)
+    assert s.state()["dose"] == 20.0 and s.state()["dose_source"] == "measured"
 
 
 def test_a_kettle_set_down_is_no_start() -> None:
@@ -305,7 +409,7 @@ def test_pouring_over_shows_the_deviation_and_keeps_the_targets() -> None:
 
 
 def test_flow_too_slow_ok_and_too_fast() -> None:
-    def rating(rate: float, recipe=ONE, grams=20, **kw) -> str | None:
+    def rating(rate: float, recipe=ONE, grams=36, **kw) -> str | None:
         s = Stream(recipe, **kw)
         s.weigh(recipe["dose"])
         s.pour(grams, rate)
@@ -318,6 +422,7 @@ def test_flow_too_slow_ok_and_too_fast() -> None:
     # Not yet rated in the first moment of a pour (ramp-up).
     s = Stream()
     s.weigh()
+    s.session.start_manual(s.t, s.w)
     s.pour(15, 12.0)
     assert s.state()["phase"] == "running" and s.state()["flow_state"] is None
     # The last pour of One and Done: 9-10 g/s.
@@ -456,7 +561,7 @@ def test_timer_stop_ends_only_a_timer_that_ran() -> None:
 def test_a_short_run_is_not_kept() -> None:
     s = Stream()
     s.weigh()
-    s.pour(10, 8.0)
+    s.pour(25, 8.0)  # D58: a pour that goes on (more than 2.5 s)
     s.hold(1)
     s.session.finish(s.t)
     ended = s.session.take_ended()
@@ -533,7 +638,7 @@ def test_both_built_in_recipes_scale_with_the_measured_dose(recipe, dose, target
     assert state["phase"] == "dose" and state["dose"] == dose
     assert [step["target"] for step in state["steps"]] == pytest.approx(targets, abs=0.06)
     assert state["total"] == pytest.approx(dose * 15.0)
-    s.pour(10, 7.0)
+    s.pour(25, 7.0)  # D58: a pour that goes on
     state = s.state()
     assert state["phase"] == "running" and state["target"] == pytest.approx(targets[0], abs=0.06)
     # Times do not scale.
@@ -545,7 +650,8 @@ def test_ratio_override_sets_the_final_target() -> None:
     s.weigh()
     assert s.state()["total"] == pytest.approx(247.5)
     assert s.state()["steps"][-1]["target"] == pytest.approx(247.5)
-    s.pour(10, 7.0)
+    s.pour(25, 7.0)
+    assert s.state()["phase"] == "running"
     # A running pour keeps the recipe it began with: a new one waits.
     s.session.configure(config(ONE, ratio=14.0))
     assert s.state()["total"] == pytest.approx(247.5)

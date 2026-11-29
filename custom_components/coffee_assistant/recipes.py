@@ -622,9 +622,15 @@ class RecipeManager:
 
     @property
     def all(self) -> list[dict[str, Any]]:
-        """Every recipe the select offers: the stored ones, then the
-        built-in pour-over recipes (1.1.0, read only, not stored)."""
+        """Every recipe: the stored ones, then the built-in pour-over
+        recipes (1.1.0, read only, not stored)."""
         return [*self.recipes, *BUILTIN_RECIPES]
+
+    @property
+    def select_order(self) -> list[dict[str, Any]]:
+        """The recipes in the order the select offers them: the built-in
+        ones first (D59), then the stored ones."""
+        return [*BUILTIN_RECIPES, *self.recipes]
 
     @property
     def active(self) -> dict[str, Any] | None:
@@ -1006,7 +1012,9 @@ class RecipeManager:
         refused for a built-in one; else a copy under ``name``, chosen)."""
         fields = {
             **copy_fields(chosen),
-            "bean": self.autostop.bean_id,
+            # A recipe without a bean stays without one; one with a bean
+            # takes the bean that is active now (it may have been changed).
+            "bean": self.autostop.bean_id if chosen.get(RECIPE_BEAN) else None,
             "grind": self.grind,
             **self.pour_values(),
         }

@@ -172,7 +172,9 @@ class BrewHistory:
             # Stored before 0.5.0: no bean, no metrics (computed from the
             # profile if there is one).
             brew.setdefault("bean", None)
-            if "metrics" in brew:
+            if "metrics" in brew or brew.get("method") == METHOD_POUROVER:
+                # A pour-over brew has no espresso metrics (peak flow, first
+                # drop, ...): none are computed for it, now or later.
                 continue
             try:
                 metrics = brew_metrics(brew.get("profile") or [])

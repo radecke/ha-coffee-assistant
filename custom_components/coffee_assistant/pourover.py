@@ -18,14 +18,24 @@ Phases (``state()["phase"]``):
 - ``done``: ended; the result stays until the weight is lifted or the scale
   timer is reset, a new run is started or another recipe is chosen.
 
-Start. The first rise above the dose plateau: the weight leaves the plateau
-by more than ``ONSET_BAND``, reaches ``START_RISE`` above it and stays there
-for ``START_HOLD``. The hold only delays the *recognition* (a kettle bumped
-against the scale, a short spike, never holds and is not a start): the clock
-``t0`` is the moment the weight first left the plateau. Water poured =
-weight - dose plateau (the coffee stays on the scale). A sudden drop of
-``TARE_DROP`` g in one frame (the scale was tared) is not water: the
-weight is carried on.
+Two ways to dose (decision D57). The coffee is weighed in the filter on the
+scale (a stable weight within the dose range: the *dose*), or it was weighed
+beforehand / the scale was tared after filling: a stable weight around 0 g
+(``ZERO_BAND``) is a start plateau too. Then the dose is the one seen before
+the tare (kept for ``DOSE_MEMORY``), else the recipe's reference dose
+(``dose_known`` false, like the manual start). A tare (the weight drops from
+a known dose to about 0 g) keeps the dose; a weight that goes clearly below 0
+(dripper lifted), a plateau out of range or a long wait forgets it.
+
+Start (decision D58). A *pour* is a rise that goes on: the weight leaves the
+plateau by more than ``ONSET_BAND``, is ``START_RISE`` above it after at
+least ``START_SUSTAIN`` s and is still rising then. A jump after which the
+weight stands again (``STAND_SECONDS``) is no pour but more coffee: the dose
+grows. The wait only delays the *recognition* (a kettle bumped against the
+scale never holds): the clock ``t0`` is the moment the weight first left the
+plateau and the frames since are part of the run. Water poured = weight -
+plateau (the coffee stays on the scale). A sudden drop of ``TARE_DROP`` g in
+one frame (the scale was tared) is not water: the weight is carried on.
 
 Targets. The intermediate targets of the recipe scale with
 ``dose / reference dose``; the final target is always ``dose x ratio``. A
@@ -78,12 +88,24 @@ DOSE_FACTOR_MIN = 0.5
 DOSE_FACTOR_MAX = 2.0
 PLATEAU_RANGE = 0.5  # g, max - min of the frames of a plateau
 PLATEAU_SECONDS = 2.0
-# Start: leave the plateau by ONSET_BAND (the clock starts there), reach
-# START_RISE and stay for START_HOLD (decision D11).
+# Start: leave the plateau by ONSET_BAND (the clock starts there); a pour is
+# a rise that goes on (decision D58): START_RISE above the plateau after
+# START_SUSTAIN s and still rising (RISING_MIN g within RISING_WINDOW s). A
+# portion of coffee tipped into the filter takes up to ~2 s and then stands
+# (STAND_SECONDS within PLATEAU_RANGE): that is more dose, no start. A bloom
+# lasts well beyond START_SUSTAIN; the clock is back-dated, so waiting costs
+# no accuracy.
 ONSET_BAND = 0.5  # g
 START_RISE = 3.0  # g
-START_HOLD = 0.5  # s
-DOSE_LOST_DROP = 3.0  # g below the dose: it was taken away
+START_SUSTAIN = 2.5  # s
+RISING_WINDOW = 0.5  # s
+RISING_MIN = 0.4  # g within RISING_WINDOW (0.8 g/s)
+STAND_SECONDS = 0.8  # s the weight stands after a jump
+RISE_MAX = 30.0  # s, a rise that never becomes a pour or a stand starts again
+# Start from a zero plateau (decision D57): stable within ZERO_BAND of 0 g.
+ZERO_BAND = 1.0  # g
+DOSE_MEMORY = 300.0  # s, a dose seen before a tare is remembered this long
+DOSE_LOST_DROP = 3.0  # g below the plateau: it was taken away
 TARE_DROP = 5.0  # g in one frame: the scale was tared (or lifted)
 RESET_DROP = 5.0  # g below the final weight: the result is cleared
 
@@ -102,6 +124,7 @@ MIN_WATER = 5.0  # g, less water is not stored
 
 PROFILE_STEP = 0.5  # s per stored point
 PROFILE_MAX_POINTS = 400
+PROFILE_RUN_POINTS = 2 * PROFILE_MAX_POINTS  # kept while running (then thinned)
 
 
 def _r1(value: float) -> float:
@@ -189,8 +212,25 @@ class _Run:
         self.pour_since: float | None = None
         self.quiet_since: float | None = None
         self.profile: list[list[float]] = []
+        self.profile_step = PROFILE_STEP
         self.lost_since: float | None = None
+        self.seen = t0  # the last frame, the link coming back or the restore
         self.tares = 0
+
+    def add_point(self, point: list[float]) -> None:
+        """Keep the newest point of each ``profile_step`` s; past
+        ``PROFILE_RUN_POINTS`` every other point goes and the step doubles
+        (a forgotten run does not grow without bound)."""
+        key = int(point[0] / self.profile_step)
+        if self.profile and int(self.profile[-1][0] / self.profile_step) == key:
+            self.profile[-1] = point
+        else:
+            self.profile.append(point)
+        if len(self.profile) > PROFILE_RUN_POINTS:
+            self.profile = self.profile[::2] + (
+                [self.profile[-1]] if (len(self.profile) - 1) % 2 else []
+            )
+            self.profile_step *= 2
 
     @staticmethod
     def _record(plan: dict[str, Any]) -> dict[str, Any]:
@@ -215,7 +255,11 @@ class PourSession:
         self.phase = PHASE_IDLE
         self.connected: bool | None = None
         self._frames: deque[tuple[float, float]] = deque()
-        self._dose: float | None = None
+        self._base: float | None = None  # the plateau the water is counted from
+        self._zero = False  # the plateau is the zero one (no dose measured)
+        self._dose: float | None = None  # measured, or remembered across a tare
+        self._mem: float | None = None
+        self._mem_t = 0.0
         self._hint: str | None = None
         self._raw: float | None = None
         self._last_frame: float | None = None
@@ -284,19 +328,36 @@ class PourSession:
         if self.phase in (PHASE_IDLE, PHASE_DONE):
             self._clear_detection()
             self.phase = PHASE_READY
-        elif self._dose is not None and not self._in_range(self._dose):
-            self._dose = None
-            self.phase = PHASE_READY
-        elif self._dose is not None:
-            self.phase = PHASE_DOSE
+        else:
+            self._revalidate()
 
     def _in_range(self, level: float) -> bool:
         reference = float(self.config["dose"])
         return DOSE_FACTOR_MIN * reference <= level <= DOSE_FACTOR_MAX * reference
 
+    def _revalidate(self) -> None:
+        """Another recipe is chosen: the dose or remembered dose must fit
+        its range."""
+        if self._mem is not None and not self._in_range(self._mem):
+            self._mem = None
+        if self._zero:
+            self._dose = self._mem
+        elif self._base is not None and not self._in_range(self._base):
+            self._forget_base()
+        self.phase = PHASE_DOSE if self._dose is not None else PHASE_READY
+
+    def _forget_base(self) -> None:
+        self._base = None
+        self._dose = None
+        self._zero = False
+
+    def _forget_all(self) -> None:
+        self._forget_base()
+        self._mem = None
+
     def _clear_detection(self) -> None:
         self._frames.clear()
-        self._dose = None
+        self._forget_all()
         self._hint = None
         self._cancel_rise()
         self._notice = None
@@ -359,43 +420,98 @@ class PourSession:
         frames.append((t, w))
         while frames and t - frames[0][0] > 4 * PLATEAU_SECONDS:
             frames.popleft()
+        if self._mem is not None and t - self._mem_t > DOSE_MEMORY:
+            self._mem = None  # nobody poured for long: it is forgotten
+            if self._zero:
+                self._dose = None
+                self.phase = PHASE_READY
         level, span = self._trailing()
         if span >= PLATEAU_SECONDS:
-            if self._in_range(level):
-                self._dose = round(level, 2)
-                self._hint = None
-                self.phase = PHASE_DOSE
-            else:
-                self._dose = None
-                self._hint = "out_of_range" if level >= 1.0 else None
-                self.phase = PHASE_READY
-        dose = self._dose
-        if dose is None:
+            self._plateau(level, t)
+        base = self._base
+        if base is None:
             self._cancel_rise()
             return
-        if w < dose - DOSE_LOST_DROP:
-            self._dose = None
-            self.phase = PHASE_READY
-            self._cancel_rise()
+        if w < base - DOSE_LOST_DROP:
+            self._dropped(w, t)
             return
-        over = w - dose
+        over = w - base
         if over <= ONSET_BAND:
             self._cancel_rise()
             return
-        if self._onset is None:
+        if self._onset is None or t - self._onset > RISE_MAX:
             self._onset = t
             self._rise = []
         self._rise.append((t, w, flow))
-        if over < START_RISE:
-            self._hold_since = None
+        if span >= STAND_SECONDS and level - base > ONSET_BAND:
+            # A jump and the weight stands: more coffee, not a pour.
+            self._cancel_rise()
+            if self._in_range(level):
+                self._measured(level, t)
             return
-        if self._hold_since is None:
-            self._hold_since = t
-        if t - self._hold_since >= START_HOLD:
-            rise, onset = self._rise, self._onset
-            self._begin(onset, dose, dose, True, manual=False)
-            for ft, fw, ff in rise:
-                self._run_frame(ft, fw, ff)
+        if (
+            over < START_RISE
+            or t - self._onset < START_SUSTAIN
+            or not self._still_rising(t)
+        ):
+            return
+        rise, onset = self._rise, self._onset
+        known = self._dose is not None
+        dose = self._dose if known else float(self.config["dose"])
+        self._begin(onset, base, float(dose), known, manual=False)
+        for ft, fw, ff in rise:
+            self._run_frame(ft, fw, ff)
+
+    def _still_rising(self, t: float) -> bool:
+        """The weight gained ``RISING_MIN`` within the last
+        ``RISING_WINDOW`` s (the rise goes on)."""
+        rise = self._rise
+        then = next((w for ft, w, _ in reversed(rise) if t - ft >= RISING_WINDOW), None)
+        return then is not None and rise[-1][1] - then >= RISING_MIN
+
+    def _measured(self, level: float, t: float) -> None:
+        """A dose weighed in the filter: the plateau the water counts from."""
+        level = round(level, 2)
+        self._base = self._dose = self._mem = level
+        self._mem_t = t
+        self._zero = False
+        self._hint = None
+        self.phase = PHASE_DOSE
+
+    def _plateau(self, level: float, t: float) -> None:
+        """A stable weight: a dose, the zero plateau, or neither."""
+        if self._in_range(level):
+            self._measured(level, t)
+        elif abs(level) <= ZERO_BAND:
+            self._base = round(level, 2)
+            self._zero = True
+            self._dose = self._mem
+            self._hint = None
+            self.phase = PHASE_DOSE if self._dose is not None else PHASE_READY
+        else:
+            self._forget_all()
+            self._hint = "out_of_range" if level >= 1.0 else None
+            self.phase = PHASE_READY
+
+    def _dropped(self, w: float, t: float) -> None:
+        """The weight fell below the plateau. Down to about 0 g from a known
+        dose it was a tare: the dose stays remembered and the start goes on
+        from 0. Below 0 the dripper (and the coffee) was lifted: everything
+        is forgotten. Anywhere between, the plateau is gone (the dose
+        stays remembered for a tare that follows)."""
+        self._cancel_rise()
+        if abs(w) <= ZERO_BAND:
+            self._base = round(w, 2)
+            self._zero = True
+            self._dose = self._mem
+            self._mem_t = t
+            self.phase = PHASE_DOSE if self._dose is not None else PHASE_READY
+        elif w < -ZERO_BAND:
+            self._forget_all()
+            self.phase = PHASE_READY
+        else:
+            self._forget_base()
+            self.phase = PHASE_READY
 
     def _begin(self, t0: float, baseline: float, dose: float, known: bool,
                manual: bool) -> None:
@@ -406,6 +522,7 @@ class PourSession:
         self._result = None
         self._final_raw = None
         self._notice = None
+        self._forget_all()
         self._cancel_rise()
         self._frames.clear()
 
@@ -424,7 +541,7 @@ class PourSession:
         known = self._dose is not None
         reference = float(self.config["dose"])
         dose = self._dose if known else reference
-        baseline = self._dose if known else weight
+        baseline = self._base if known and self._base is not None else weight
         self._begin(t, float(baseline), float(dose), known, manual=True)
         assert self._run is not None
         self._run.last_raw = weight
@@ -442,6 +559,7 @@ class PourSession:
         run.water = w - run.baseline + run.offset
         run.last_t = max(run.last_t, t)
         run.lost_since = None
+        run.seen = t
         elapsed = max(0.0, t - run.t0)
         self._advance(t)
         record = run.records[run.idx]
@@ -475,8 +593,8 @@ class PourSession:
             and run.water >= record["water_at_start"] + ACTUAL_START_RISE
         ):
             record["actual_start"] = _r1(elapsed)
-        run.profile.append([round(elapsed, 2), round(run.water, 1),
-                            round(run.flow or 0.0, 1)])
+        run.add_point([round(elapsed, 2), round(run.water, 1),
+                       round(run.flow or 0.0, 1)])
 
     @staticmethod
     def _derived_flow(run: _Run) -> float | None:
@@ -512,6 +630,11 @@ class PourSession:
         if t - run.t0 >= MAX_RUN:
             self._finish(t, END_TIMEOUT)
             return
+        if run.lost_since is None and t - run.seen >= PARK_SECONDS:
+            # The link says it is there but no frame came (a hung
+            # connection, a silent entity): the same as a lost link.
+            self._finish(run.last_t, END_LOST)
+            return
         self._advance(t)
 
     def connection(self, t: float, connected: bool) -> None:
@@ -523,6 +646,7 @@ class PourSession:
             return
         if connected:
             run.lost_since = None
+            run.seen = t  # the wait for a frame starts now
         else:
             run.lost_since = t
             run.flows.clear()
@@ -565,7 +689,7 @@ class PourSession:
             result["discard"] = discard
             self._notice = discard
             self._result = None
-            self._dose = None
+            self._forget_all()
             self._frames.clear()
             self.phase = PHASE_READY
         else:
@@ -645,7 +769,10 @@ class PourSession:
     def state(self, t: float) -> dict[str, Any]:
         """Everything a client shows (JSON-safe). Keys (always): ``phase``,
         ``recipe``, ``temperature``, ``ratio``, ``time_window`` ({min, max}),
-        ``ref_dose``, ``dose`` (measured, or None), ``dose_hint``
+        ``ref_dose``, ``dose`` (measured or, after a tare, remembered; else
+        None), ``dose_source`` (``measured`` / ``remembered`` / None),
+        ``armed`` (a start plateau is known: the next sustained rise starts
+        the run, with the reference dose when ``dose`` is None), ``dose_hint``
         (``out_of_range`` for a stable weight that is no dose), ``total``
         (the final target, g), ``steps`` (each pour: ``n``, ``start``,
         ``target`` (scaled, g), ``flow_min``, ``flow_max``, ``last``,
@@ -687,6 +814,10 @@ class PourSession:
             plan = scaled_pours(config, dose)
             out.update(
                 dose=None if dose is None else _r1(dose),
+                dose_source=(
+                    None if dose is None else "remembered" if self._zero else "measured"
+                ),
+                armed=self._base is not None,
                 dose_hint=self._hint,
                 total=plan[-1]["target"],
                 steps=[{**p, "state": "pending"} for p in plan],
@@ -807,10 +938,13 @@ class PourSession:
     def restore(self, data: dict[str, Any], t: float) -> bool:
         """Take over an exported pour. It continues by the clock; the link
         counts as lost since it was exported (it ends after ``PARK_SECONDS``
-        without frames). False for data that does not fit."""
+        without frames). False (the data is dropped) for anything that does
+        not fit, whatever is wrong with it."""
         try:
             run = _Run(data["config"], float(data["t0"]), float(data["baseline"]),
                        float(data["dose"]), bool(data["dose_known"]))
+            if not (math.isfinite(run.dose) and run.dose > 0):
+                return False
             run.offset = float(data["offset"])
             run.water = float(data["water"])
             run.last_raw = None if data["last_raw"] is None else float(data["last_raw"])
@@ -819,13 +953,27 @@ class PourSession:
             records = data["records"]
             if len(records) != len(run.plan) or not 0 <= run.idx < len(records):
                 return False
+            keys = set(run.records[0])
+            for record in records:
+                if not isinstance(record, dict) or set(record) != keys:
+                    return False
+                for key, value in record.items():
+                    if value is not None and _finite(value) is None:
+                        return False
             run.records = records
-            run.profile = [list(p) for p in data["profile"]]
+            profile = [[float(v) for v in p] for p in data["profile"]]
+            if any(len(p) != 3 or not all(math.isfinite(v) for v in p) for p in profile):
+                return False
+            run.profile = profile[-PROFILE_RUN_POINTS:]
             run.tares = int(data.get("tares", 0))
             run.lost_since = float(data["exported"])
+            run.seen = t
             manual = bool(data.get("manual"))
             timer_on = bool(data.get("timer_on"))
-        except (KeyError, TypeError, ValueError):
+            if not all(math.isfinite(v) for v in (run.t0, run.baseline, run.offset,
+                                                  run.water, run.last_t)):
+                return False
+        except Exception:  # noqa: BLE001 - a damaged store never fails the setup
             return False
         self.config = copy.deepcopy(run.config)
         self._run = run

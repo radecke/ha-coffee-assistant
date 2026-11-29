@@ -190,7 +190,7 @@ class StationRecipeSelect(StationThrottleEntity, SelectEntity):
     @property
     def options(self) -> list[str]:
         """"none" and the recipe names."""
-        return [RECIPE_NONE, *(r["name"] for r in self.station.autostop.recipes.all)]
+        return [RECIPE_NONE, *(r["name"] for r in self.station.autostop.recipes.select_order)]
 
     @property
     def current_option(self) -> str:
