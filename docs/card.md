@@ -4,7 +4,7 @@ Reference for [Coffee Assistant for Home Assistant](../README.md). The card plot
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="brew-card-dark.png">
-  <img alt="Brew card showing a real espresso: 16.0 g dose, 41.5 g yield (target 41.6 g), ratio 1:2.59, 24.1 s, with bean, shot metrics and the smoothed flow line" src="brew-card-light.png" width="720">
+  <img alt="Brew card showing a real espresso: 16.0 g dose, 48.5 g yield (target 48.0 g from the profile), ratio 1:3.03, 17.7 s shot time, with the recipe chip, the Start brew button, bean, grind setting, pump profile Turbo, shot metrics and the smoothed flow line" src="brew-card-light.png" width="720">
 </picture>
 
 - [Resource](#resource)

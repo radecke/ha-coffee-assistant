@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="custom_components/coffee_assistant/brand/dark_logo@2x.png">
-    <img alt="Coffee Assistant" src="custom_components/coffee_assistant/brand/logo@2x.png" width="412">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/custom_components/coffee_assistant/brand/dark_logo@2x.png">
+    <img alt="Coffee Assistant" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/custom_components/coffee_assistant/brand/logo@2x.png" width="412">
   </picture>
 </p>
 
@@ -129,10 +129,10 @@ The integration ships a Lovelace card and registers it as a dashboard resource a
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-dark.png">
-  <img alt="Brew card showing a real espresso: 16.0 g dose, 43.2 g yield (target 43.2 g), ratio 1:2.70, 24.9 s shot time, with bean, pump profile Standard, shot metrics and the smoothed flow line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
+  <img alt="Brew card showing a real espresso: 16.0 g dose, 48.5 g yield (target 48.0 g from the profile), ratio 1:3.03, 17.7 s shot time, with the recipe chip, the Start brew button, bean, grind setting, pump profile Turbo, shot metrics and the smoothed flow line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
 </picture>
 
-<sub>A real brew recorded by the integration with the auto-stop: 16.0 g dose, 43.2 g yield, 24.9 s shot time (pump on to off).</sub>
+<sub>A real brew recorded by the integration with the auto-stop: 16.0 g dose, 48.5 g yield (target 48.0 g from the profile), 17.7 s shot time (pump on to off).</sub>
 
 ```yaml
 type: custom:coffee-assistant-brew-card
