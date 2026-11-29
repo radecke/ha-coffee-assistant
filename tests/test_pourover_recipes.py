@@ -276,7 +276,7 @@ async def test_choosing_a_pourover_recipe_leaves_the_espresso_settings(
     assert autostop.recipes.grind is None
     assert _attrs(hass, recipe)["modified"] is False
     assert _attrs(hass, recipe)["options"] == [
-        "none", "One and Done", "Two and Done", "Morgen-Espresso", "Allongé El Pital",
+        "none", "Morgen-Espresso", "Allongé El Pital", "One and Done", "Two and Done",
     ]
     # The target ratio set by hand is the espresso one (a bean's memory),
     # not a live value of the pour-over recipe.

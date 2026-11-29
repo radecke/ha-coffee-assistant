@@ -628,9 +628,9 @@ class RecipeManager:
 
     @property
     def select_order(self) -> list[dict[str, Any]]:
-        """The recipes in the order the select offers them: the built-in
-        ones first (D59), then the stored ones."""
-        return [*BUILTIN_RECIPES, *self.recipes]
+        """The recipes in the order the select offers them: the stored
+        ones first, the built-in pour-over recipes at the end (D121)."""
+        return [*self.recipes, *BUILTIN_RECIPES]
 
     @property
     def active(self) -> dict[str, Any] | None:

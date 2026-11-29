@@ -47,7 +47,14 @@ from .const import (
     SIGNAL_LIVE,
 )
 from .live import LIVE_IDLE, LiveBrew, end_message, pour_message, ready_message
-from .pourover import END_FINISH, END_SWITCH, PHASE_DONE, PHASE_IDLE, PourSession
+from .pourover import (
+    END_FINISH,
+    END_SWITCH,
+    PHASE_DONE,
+    PHASE_IDLE,
+    PHASE_RUNNING,
+    PourSession,
+)
 from .pourover_recipes import is_pourover
 from .source import ScaleSource
 
@@ -135,6 +142,7 @@ class Station:
         self.pour = PourSession()
         self._cancel_pour_tick: CALLBACK_TYPE | None = None
         self._pour_sent: dict[str, Any] | None = None
+        self._pour_basic_down = False
         self._pour_meta: dict[str, Any] | None = None
         self._pour_brew_id: str | None = None
         self.autostop.recipes.async_add_listener(self._refresh_pour_config)
@@ -900,9 +908,17 @@ class Station:
         ):
             self._pour_sent = state
             return  # nothing was shown, nothing to clear
-        self._pour_sent = state
+        before, self._pour_sent = self._pour_sent, state
         brew_id = self._pour_brew_id if state["phase"] == PHASE_DONE else None
-        self._send_live(pour_message(state, brew_id))
+        message = pour_message(state, brew_id)
+        if state["phase"] == PHASE_RUNNING and (
+            before is None or before["phase"] != PHASE_RUNNING
+        ):
+            # The run was recognised ~2.5 s after the first pour: its first
+            # message carries the curve since t0 (the back-dated points).
+            if (profile := self.pour.profile_points()) is not None:
+                message["profile"] = profile
+        self._send_live(message)
 
     @callback
     def _async_pour_tick(self, _now: datetime) -> None:
@@ -910,11 +926,33 @@ class Station:
         if self._unloading:
             return
         now = self._now()
+        self._pour_link(now)
         self.pour.tick(now)
         self._pour_after(now)
         state = self._pour_state(now)
         if state != self._pour_sent:
             self._push_pour(state)
+
+    @callback
+    def _pour_link(self, now: float) -> None:
+        """Which silence of the scale means a lost link. A provider sends
+        frames all the time (a minute without one = lost, the session's own
+        backstop). The basic mode's entity only writes when the weight
+        changes: there the weight entity's availability decides - a weight
+        that is ``unavailable`` / ``unknown`` / no number is a link that is
+        gone, a number again is the link back (decision D130)."""
+        basic = self.source.is_basic
+        self.pour.frames_expected = not basic
+        if not basic or not self.pour.running:
+            self._pour_basic_down = False
+            return
+        if not self.source.basic_weight_available:
+            if not self.pour.link_lost:
+                self.pour.connection(now, False)
+            self._pour_basic_down = True
+        elif self._pour_basic_down:
+            self._pour_basic_down = False
+            self.pour.connection(now, True)
 
     @callback
     def _stop_pour_tick(self) -> None:
@@ -973,6 +1011,8 @@ class Station:
             return
         self.brew_ready = ready
         _LOGGER.debug("%s: brew ready %s", self.address, ready)
+        # The pour-over start from a tared scale needs it (decision D120).
+        self.pour.set_prepared(ready)
         self._ready_dose = self.ready_dose() if ready else None
         self._ready_target = (
             self.autostop.target_for_dose(self._ready_dose) if ready else None

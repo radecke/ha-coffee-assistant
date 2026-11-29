@@ -97,7 +97,10 @@ async def test_station_messages_carry_point_bean_and_the_snapshot_the_curve(
     assert ready and running
     for m in messages:
         assert {"bean", "grind", "grind_step"} <= set(m)
-        assert "profile" not in m  # the curve goes with the snapshot only
+    # The curve goes with the snapshot and, once, with the first running
+    # message (the curve since t0); never with the later ones.
+    assert "profile" in running[0]
+    assert all("profile" not in m for m in messages if m is not running[0])
     assert all("point" not in m for m in ready)
     assert all(len(m["point"]) == 3 for m in running)
     assert [m["point"][0] for m in running] == sorted(m["point"][0] for m in running)

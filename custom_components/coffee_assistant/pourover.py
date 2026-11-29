@@ -25,7 +25,11 @@ beforehand / the scale was tared after filling: a stable weight around 0 g
 the tare (kept for ``DOSE_MEMORY``), else the recipe's reference dose
 (``dose_known`` false, like the manual start). A tare (the weight drops from
 a known dose to about 0 g) keeps the dose; a weight that goes clearly below 0
-(dripper lifted), a plateau out of range or a long wait forgets it.
+(dripper lifted), a plateau out of range or a long wait forgets it. Without
+a dose seen before, the zero plateau starts a run only while "Prepare brew"
+is on (``set_prepared``, decision D120): a tared cup that is only being
+filled must not start one. Then a stable weight that falls to about 0 g at
+once (a tare) is the start point immediately.
 
 Start (decision D58). A *pour* is a rise that goes on: the weight leaves the
 plateau by more than ``ONSET_BAND``, is ``START_RISE`` above it after at
@@ -105,6 +109,9 @@ RISE_MAX = 30.0  # s, a rise that never becomes a pour or a stand starts again
 # Start from a zero plateau (decision D57): stable within ZERO_BAND of 0 g.
 ZERO_BAND = 1.0  # g
 DOSE_MEMORY = 300.0  # s, a dose seen before a tare is remembered this long
+# "Prepare brew" on (decision D120): a stable weight that falls to about 0 g
+# within TARE_WINDOW s of being steady is a tare - the start point at once.
+TARE_WINDOW = 1.0  # s
 DOSE_LOST_DROP = 3.0  # g below the plateau: it was taken away
 TARE_DROP = 5.0  # g in one frame: the scale was tared (or lifted)
 RESET_DROP = 5.0  # g below the final weight: the result is cleared
@@ -276,6 +283,16 @@ class PourSession:
         self._notice: str | None = None
         self._manual = False
         self._done_config: dict[str, Any] | None = None
+        # "Prepare brew" (decision D120): the station sets it. Without it a
+        # start from the zero plateau needs a dose seen before.
+        self._prepared = False
+        # The newest stable weight above the dose-less zero band and when
+        # the weight was last near it (a tare drops from there).
+        self._still: tuple[float, float] | None = None
+        # False for a source that only writes when the weight changes (the
+        # basic mode's entity): no frame for PARK_SECONDS is no lost link
+        # there, the station reports the entity's availability instead.
+        self.frames_expected = True
 
     # ----------------------------------------------------------- properties
 
@@ -294,6 +311,29 @@ class PourSession:
     def running(self) -> bool:
         """A run is going on (the Brew switch shows it)."""
         return self.phase == PHASE_RUNNING
+
+    @property
+    def link_lost(self) -> bool:
+        """The running pour has no link to the scale (``connection``)."""
+        run = self._run
+        return run is not None and run.lost_since is not None
+
+    def set_prepared(self, prepared: bool) -> None:
+        """"Prepare brew" is on / off (decision D120). On: a start from the
+        zero plateau needs no dose seen before, and a tare from a stable
+        weight is the start point at once. Off: that start needs a dose
+        (measured in the filter, or seen before a tare)."""
+        prepared = bool(prepared)
+        if prepared == self._prepared:
+            return
+        self._prepared = prepared
+        self._still = None
+        self._cancel_rise()  # a start counts from after the switch
+
+    def _may_start(self) -> bool:
+        """The plateau the water counts from can start a run (D120): a
+        dose is known, the plateau is no zero one, or "Prepare brew" is on."""
+        return not self._zero or self._dose is not None or self._prepared
 
     @property
     def manual(self) -> bool:
@@ -354,6 +394,7 @@ class PourSession:
     def _forget_all(self) -> None:
         self._forget_base()
         self._mem = None
+        self._still = None
 
     def _clear_detection(self) -> None:
         self._frames.clear()
@@ -428,9 +469,13 @@ class PourSession:
         level, span = self._trailing()
         if span >= PLATEAU_SECONDS:
             self._plateau(level, t)
+        still = self._still
+        if still is not None and abs(w - still[0]) <= PLATEAU_RANGE:
+            self._still = (still[0], t)
         base = self._base
         if base is None:
             self._cancel_rise()
+            self._tared_from_still(w, t)
             return
         if w < base - DOSE_LOST_DROP:
             self._dropped(w, t)
@@ -453,6 +498,7 @@ class PourSession:
             over < START_RISE
             or t - self._onset < START_SUSTAIN
             or not self._still_rising(t)
+            or not self._may_start()
         ):
             return
         rise, onset = self._rise, self._onset
@@ -492,6 +538,28 @@ class PourSession:
             self._forget_all()
             self._hint = "out_of_range" if level >= 1.0 else None
             self.phase = PHASE_READY
+            if level > ZERO_BAND + DOSE_LOST_DROP:
+                self._still = (level, t)
+
+    def _tared_from_still(self, w: float, t: float) -> None:
+        """"Prepare brew" is on and a stable weight that is no dose (the
+        dripper untared) fell to about 0 g at once: the scale was tared,
+        this is the start point - no zero plateau to wait for (D120)."""
+        still = self._still
+        if (
+            not self._prepared
+            or still is None
+            or abs(w) > ZERO_BAND
+            or still[0] - w <= DOSE_LOST_DROP
+            or t - still[1] > TARE_WINDOW
+        ):
+            return
+        self._still = None
+        self._base = round(w, 2)
+        self._zero = True
+        self._dose = self._mem
+        self._hint = None
+        self.phase = PHASE_DOSE if self._dose is not None else PHASE_READY
 
     def _dropped(self, w: float, t: float) -> None:
         """The weight fell below the plateau. Down to about 0 g from a known
@@ -630,7 +698,11 @@ class PourSession:
         if t - run.t0 >= MAX_RUN:
             self._finish(t, END_TIMEOUT)
             return
-        if run.lost_since is None and t - run.seen >= PARK_SECONDS:
+        if (
+            self.frames_expected
+            and run.lost_since is None
+            and t - run.seen >= PARK_SECONDS
+        ):
             # The link says it is there but no frame came (a hung
             # connection, a silent entity): the same as a lost link.
             self._finish(run.last_t, END_LOST)
@@ -774,7 +846,8 @@ class PourSession:
         ``ref_dose``, ``dose`` (measured or, after a tare, remembered; else
         None), ``dose_source`` (``measured`` / ``remembered`` / None),
         ``armed`` (a start plateau is known: the next sustained rise starts
-        the run, with the reference dose when ``dose`` is None), ``dose_hint``
+        the run, with the reference dose when ``dose`` is None - from the
+        zero plateau without a dose only while "Prepare brew" is on), ``dose_hint``
         (``out_of_range`` for a stable weight that is no dose), ``total``
         (the final target, g), ``steps`` (each pour: ``n``, ``start``,
         ``target`` (scaled, g), ``flow_min``, ``flow_max``, ``last``,
@@ -820,7 +893,7 @@ class PourSession:
                 dose_source=(
                     None if dose is None else "remembered" if self._zero else "measured"
                 ),
-                armed=self._base is not None,
+                armed=self._base is not None and self._may_start(),
                 dose_hint=self._hint,
                 total=plan[-1]["target"],
                 steps=[{**p, "state": "pending"} for p in plan],
@@ -943,6 +1016,7 @@ class PourSession:
             "idx": run.idx,
             "records": run.records,
             "profile": run.profile,
+            "profile_step": run.profile_step,
             "tares": run.tares,
             "manual": self._manual,
             "timer_on": self._timer_on,
@@ -979,6 +1053,9 @@ class PourSession:
             if any(len(p) != 3 or not all(math.isfinite(v) for v in p) for p in profile):
                 return False
             run.profile = profile[-PROFILE_RUN_POINTS:]
+            step = _finite(data.get("profile_step"))
+            if step is not None and PROFILE_STEP <= step <= 3600.0:
+                run.profile_step = step  # an older export: the default step
             run.tares = int(data.get("tares", 0))
             run.lost_since = float(data["exported"])
             run.seen = t

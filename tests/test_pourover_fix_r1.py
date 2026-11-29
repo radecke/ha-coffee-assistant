@@ -148,13 +148,17 @@ async def test_a_pour_over_dose_is_no_stepper_dose(
 # ---------------------------------------------------------- recipes (D59, F13)
 
 
-async def test_select_lists_the_built_in_recipes_first(
+async def test_select_lists_the_own_recipes_first_and_the_built_in_ones_last(
     hass: HomeAssistant, hass_storage, entry, clock
 ) -> None:
+    """D121 (replaces the D59 order: built-in recipes first)."""
     autostop = await _setup_old(hass, hass_storage, entry)
     options = hass.states.get(_eid(hass, "select", "recipe")).attributes["options"]
-    assert options[:3] == ["none", "One and Done", "Two and Done"]
-    assert options[3:] == [r["name"] for r in autostop.recipes.recipes]
+    own = [r["name"] for r in autostop.recipes.recipes]
+    assert own
+    assert options[0] == "none"
+    assert options[1:-2] == own
+    assert options[-2:] == ["One and Done", "Two and Done"]
 
 
 async def test_saving_a_pour_over_recipe_without_a_bean_does_not_attach_the_active_bean(
@@ -268,6 +272,7 @@ async def test_pre_weighed_start_from_zero_uses_the_reference_dose(
 ) -> None:
     station = await _setup_station(hass, entry)
     pour = Pour(Scale(station, clock), clock, station)
+    station.async_set_brew_ready(True)  # D120: "Prepare brew" starts from 0 g
     pour.hold(3.0, 0.0)  # coffee weighed beforehand, the scale at 0
     pour.pour(45, 7.5)
     state = station.pour.state(clock.t)

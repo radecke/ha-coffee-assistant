@@ -380,7 +380,7 @@ async def test_startup_sequence_with_live_stores(
     recipe = _eid(hass, "select", "recipe")
     state = hass.states.get(recipe)
     assert state.state == "Morgen-Espresso"
-    assert state.attributes["options"] == ["none", *BUILTIN_OPTIONS, "Morgen-Espresso", "Allongé El Pital"]
+    assert state.attributes["options"] == ["none", "Morgen-Espresso", "Allongé El Pital", *BUILTIN_OPTIONS]
     assert state.attributes["modified"] is False
     assert state.attributes["modified_fields"] == []
     assert state.attributes["recipe_id"] == R_ESPRESSO["id"]
@@ -502,7 +502,7 @@ async def test_modified_save_discard_rename_delete(
     assert [r["name"] for r in stored["recipes"]] == ["Morgen-Espresso"]
     await _restart(hass, entry)
     assert entry.runtime_data.autostop.recipes.recipes == stored["recipes"]
-    assert _attrs(hass, recipe)["options"] == ["none", *BUILTIN_OPTIONS, "Morgen-Espresso"]
+    assert _attrs(hass, recipe)["options"] == ["none", "Morgen-Espresso", *BUILTIN_OPTIONS]
     # "none" chosen by hand: no recipe, nothing applied.
     await _select(hass, recipe, "Morgen-Espresso")
     await _select(hass, recipe, "none")
@@ -668,8 +668,8 @@ async def test_two_scales_have_their_own_recipes(
     await _call(hass, "save_recipe", {"name": "Nur B", "config_entry_id": other.entry_id})
     mine = _eid(hass, "select", "recipe")
     theirs = _eid(hass, "select", "recipe", other.entry_id)
-    assert _attrs(hass, mine)["options"] == ["none", *BUILTIN_OPTIONS, "Morgen-Espresso"]
-    assert _attrs(hass, theirs)["options"] == ["none", *BUILTIN_OPTIONS, "Nur B"]
+    assert _attrs(hass, mine)["options"] == ["none", "Morgen-Espresso", *BUILTIN_OPTIONS]
+    assert _attrs(hass, theirs)["options"] == ["none", "Nur B", *BUILTIN_OPTIONS]
     assert _state(hass, theirs) == "Nur B"
     # The other scale has no beans: its recipe has none, and is not modified.
     assert other.runtime_data.autostop.recipes.find("Nur B")["bean"] is None

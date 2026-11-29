@@ -156,7 +156,10 @@ def test_a_tare_after_the_dose_keeps_it_but_a_lifted_dripper_forgets_it() -> Non
     assert state["phase"] == "ready" and state["dose"] is None and state["armed"] is False
     s.hold(2.5, 0.0)  # put the empty scale back to 0: no dose remembered
     state = s.state()
-    assert state["phase"] == "ready" and state["dose"] is None and state["armed"] is True
+    assert state["phase"] == "ready" and state["dose"] is None
+    assert state["armed"] is False  # D120: not without "Prepare brew"
+    s.session.set_prepared(True)
+    assert s.state()["armed"] is True
 
 
 def test_a_remembered_dose_is_forgotten_after_a_long_wait() -> None:
@@ -253,6 +256,7 @@ def test_a_slow_gentle_pour_starts_and_a_stall_before_the_wait_does_not() -> Non
 def test_pouring_from_a_zero_plateau_uses_the_reference_dose() -> None:
     """D57: coffee weighed beforehand / the scale tared after filling."""
     s = Stream()
+    s.session.set_prepared(True)  # D120: "Prepare brew"
     s.hold(2.5, 0.0)
     state = s.state()
     assert state["phase"] == "ready" and state["armed"] is True and state["dose"] is None
