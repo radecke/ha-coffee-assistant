@@ -272,3 +272,19 @@ def test_card_pourover() -> None:
         timeout=60,
     )
     assert "14 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_pourover_editor() -> None:
+    """1.1.0: the pour-over recipe editor card (built-ins read-only, edit
+    with the exact payload, new, pours add/remove/move, every check at its
+    field, the server's errors at the field, delete only after the
+    confirmation, German, theme tokens)."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_pourover_editor_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "12 scenarios OK" in out.stdout

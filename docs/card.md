@@ -18,6 +18,7 @@ Reference for [Coffee Assistant for Home Assistant](../README.md). The card plot
 - [Profile preview (tile feature)](#profile-preview-tile-feature)
 - [Recipe select (tile feature)](#recipe-select-tile-feature)
 - [Profile editor (card)](#profile-editor-card)
+- [Pour-over editor (card)](#pour-over-editor-card)
 
 ## Resource
 
@@ -236,3 +237,16 @@ Values can be typed (comma or point as the decimal sign) or changed with − and
 
 On a phone the form uses one column, the transition is a dropdown and the switch is labelled *Recipe*; buttons and fields are sized for touch. All colours come from the theme: fields and surfaces are mixed from the text and card colours, selection from the primary colour, problems in the error colour, the curve in the pump colour (`coffee-assistant-pump-color`). Texts follow Home Assistant's language (English or German).
 
+## Pour-over editor (card)
+
+A card of its own to create and change pour-over recipes. Part of the card's resource, no extra setup.
+
+```yaml
+type: custom:coffee-assistant-pourover-editor
+entity: select.<your scale>_recipe   # optional with a single scale (any entity of the scale)
+recipe: Morning V60                  # optional: the recipe shown first (id or name)
+```
+
+- **Recipe:** your own pour-over recipes, then the built-in ones, and *New recipe*. A built-in recipe is read-only: only **Save as new** (a copy named "… (copy)"). Your own recipe has **Save**, **Save as new** and **Delete**; deleting asks once.
+- **Fields:** name, bean, reference dose, ratio, temperature and the target time window (`m:ss` or seconds). Each pour has a start, a target weight (the last pour has none: its end is dose × ratio) and an optional pace band. Pours can be added, removed and moved up or down (start and target stay with the position, the pace band moves).
+- Every value is checked as the integration checks it; the message appears at the field. A refusal from the integration (for example a name already taken) appears at its field too.

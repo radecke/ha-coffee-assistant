@@ -8550,6 +8550,1218 @@ CoffeeAssistantProfileEditor.styles = `
 
 CoffeeAssistantProfileEditor.math = { draftFromDefinition, definitionFromDraft, editorMove, editorDropIndex, editorPhaseHits, editorPumpMode, ownParamLabel };
 
+// ===================================================================
+// Pour-over recipe editor (1.1.0, decision 0061): its own card, like the
+// profile editor but for pour-over recipes (no pump terms). The recipes
+// come from `coffee_assistant/recipes` (method "pourover", `pourover`,
+// `pourover_limits`); saving is `coffee_assistant/recipe/save_pourover`,
+// deleting the service `delete_recipe`. The checks are the server's
+// (recipes.py / pourover_recipes.py), drawn at the field; the server's
+// errors (`code` = translation key plus placeholders) land at the field
+// too. Theme tokens only (no card-mod, no literal colours).
+// ===================================================================
+
+const POUR_NEW = "__new__";
+const POUR_NARROW = 600; // px: below, the phone layout
+const POUR_LIMITS = {
+  dose: { min: 5, max: 100 },
+  ratio: { min: 10, max: 20, step: 0.5 },
+  temperature: { min: 70, max: 100, step: 1 },
+  time: { min: 10, max: 1800 },
+  pours: { min: 1, max: 10 },
+  flow_max: 50,
+};
+const POUR_NAME_MAX = 60;
+const POUR_SUGGEST_GAP = 30; // s between the start of a new pour and the one before
+
+const POUR_STRINGS = {
+  en: {
+    picker_name: "Coffee Assistant pour-over editor",
+    picker_desc: "Edit pour-over recipes: dose, ratio, temperature, time window and the list of pours.",
+    recipe: "Recipe",
+    group_own: "Own recipes",
+    group_builtin: "Built-in recipes",
+    new: "New recipe",
+    new_label: "New pour-over recipe",
+    new_unsaved: "not saved yet",
+    builtin: "built-in",
+    modified: "modified",
+    save: "Save",
+    saving: "Saving…",
+    saved: "Saved",
+    save_new: "Save as new",
+    saved_new: "Saved as a new recipe",
+    delete: "Delete recipe",
+    delete_title: "Delete recipe",
+    delete_text: "Delete “{name}”? This cannot be undone.",
+    delete_ok: "Delete",
+    cancel: "Cancel",
+    no_scale: "No Coffee Assistant scale found.",
+    load_failed: "The recipes could not be loaded.",
+    loading: "Loading…",
+    failed: "Not saved",
+    fix_fields: "Fix the marked fields first.",
+    readonly: "A built-in recipe cannot be changed. Save it as a new recipe to adjust it.",
+    copy_suffix: "copy",
+    name: "Name",
+    bean: "Bean",
+    bean_none: "No bean",
+    bean_unknown: "Unknown bean",
+    dose: "Reference dose",
+    ratio: "Ratio (1 : x)",
+    temperature: "Temperature",
+    window: "Target time",
+    window_min: "from",
+    window_max: "to",
+    window_hint: "m:ss or seconds",
+    pours: "Pours",
+    pour_n: "Pour {n}",
+    start: "Start",
+    target: "Target weight",
+    end_target: "End = dose × ratio = {total}",
+    end_target_open: "End = dose × ratio",
+    flow: "Pace",
+    flow_min: "slowest (optional)",
+    flow_max: "fastest (optional)",
+    add_pour: "Add pour",
+    remove: "Remove pour",
+    up: "Move up",
+    down: "Move down",
+    f_name: "Name",
+    f_dose: "Reference dose",
+    f_ratio: "Ratio",
+    f_temperature: "Temperature",
+    f_time_min: "Target time from",
+    f_time_max: "Target time to",
+    f_grind: "Grind setting",
+    f_start: "Pour {n} · start",
+    f_target: "Pour {n} · target weight",
+    f_flow_min: "Pour {n} · slowest pace",
+    f_flow_max: "Pour {n} · fastest pace",
+    recipe_name_empty: "Enter a name for the recipe.",
+    recipe_name_too_long: "The recipe name is longer than {max} characters.",
+    recipe_name_reserved: "“{name}” is not allowed as a recipe name.",
+    recipe_name_taken: "A recipe “{name}” already exists.",
+    recipe_bean_unknown: "There is no such bean any more.",
+    recipe_unknown: "This recipe no longer exists.",
+    recipe_builtin: "A built-in recipe cannot be changed.",
+    recipe_not_pourover: "This is not a pour-over recipe.",
+    recipe_pour_number: "“{field}” must be a number.",
+    recipe_pour_range: "“{field}” must be between {min} and {max}.",
+    recipe_pour_count: "A pour-over recipe has {min} to {max} pours.",
+    recipe_pour_first_start: "The first pour starts at 0:00.",
+    recipe_pour_start_order: "Pour {n} must start later than the pour before it.",
+    recipe_pour_target_missing: "Pour {n} needs a target weight (only the last pour has none).",
+    recipe_pour_target_last: "The last pour has no target weight: it is always dose × ratio.",
+    recipe_pour_target_order: "The target weight of pour {n} must be above that of the pour before it.",
+    recipe_pour_target_total: "The target weight of pour {n} must be below the final water weight ({total} g).",
+    recipe_pour_flow: "The pace of pour {n} is invalid: the slowest must be above 0, below the fastest and at most {max} g/s.",
+    recipe_pour_window: "The target time must start before it ends.",
+    recipe_pour_unknown_field: "“{field}” is not a field of a pour.",
+  },
+  de: {
+    picker_name: "Coffee-Assistant-Pourover-Editor",
+    picker_desc: "Pourover-Rezepte bearbeiten: Dosis, Ratio, Temperatur, Zielzeit und die Liste der Aufgüsse.",
+    recipe: "Rezept",
+    group_own: "Eigene Rezepte",
+    group_builtin: "Eingebaute Rezepte",
+    new: "Neues Rezept",
+    new_label: "Neues Pourover-Rezept",
+    new_unsaved: "noch nicht gespeichert",
+    builtin: "eingebaut",
+    modified: "geändert",
+    save: "Speichern",
+    saving: "Speichere…",
+    saved: "Gespeichert",
+    save_new: "Als neu speichern",
+    saved_new: "Als neues Rezept gespeichert",
+    delete: "Rezept löschen",
+    delete_title: "Rezept löschen",
+    delete_text: "„{name}“ löschen? Das lässt sich nicht rückgängig machen.",
+    delete_ok: "Löschen",
+    cancel: "Abbrechen",
+    no_scale: "Keine Coffee-Assistant-Waage gefunden.",
+    load_failed: "Die Rezepte konnten nicht geladen werden.",
+    loading: "Lade…",
+    failed: "Nicht gespeichert",
+    fix_fields: "Bitte zuerst die markierten Felder korrigieren.",
+    readonly: "Ein eingebautes Rezept lässt sich nicht ändern. Speichere es als neues Rezept, um es anzupassen.",
+    copy_suffix: "Kopie",
+    name: "Name",
+    bean: "Bohne",
+    bean_none: "Keine Bohne",
+    bean_unknown: "Unbekannte Bohne",
+    dose: "Referenzdosis",
+    ratio: "Ratio (1 : x)",
+    temperature: "Temperatur",
+    window: "Zielzeit",
+    window_min: "von",
+    window_max: "bis",
+    window_hint: "m:ss oder Sekunden",
+    pours: "Aufgüsse",
+    pour_n: "Aufguss {n}",
+    start: "Start",
+    target: "Zielgewicht",
+    end_target: "Ende = Dosis × Ratio = {total}",
+    end_target_open: "Ende = Dosis × Ratio",
+    flow: "Tempo",
+    flow_min: "langsamstes (optional)",
+    flow_max: "schnellstes (optional)",
+    add_pour: "Aufguss hinzufügen",
+    remove: "Aufguss entfernen",
+    up: "Nach oben",
+    down: "Nach unten",
+    f_name: "Name",
+    f_dose: "Referenzdosis",
+    f_ratio: "Ratio",
+    f_temperature: "Temperatur",
+    f_time_min: "Zielzeit von",
+    f_time_max: "Zielzeit bis",
+    f_grind: "Mahlgrad",
+    f_start: "Aufguss {n} · Start",
+    f_target: "Aufguss {n} · Zielgewicht",
+    f_flow_min: "Aufguss {n} · langsamstes Tempo",
+    f_flow_max: "Aufguss {n} · schnellstes Tempo",
+    recipe_name_empty: "Gib dem Rezept einen Namen.",
+    recipe_name_too_long: "Der Rezeptname ist länger als {max} Zeichen.",
+    recipe_name_reserved: "„{name}“ ist als Rezeptname nicht erlaubt.",
+    recipe_name_taken: "Ein Rezept „{name}“ gibt es schon.",
+    recipe_bean_unknown: "Diese Bohne gibt es nicht mehr.",
+    recipe_unknown: "Dieses Rezept gibt es nicht mehr.",
+    recipe_builtin: "Ein eingebautes Rezept lässt sich nicht ändern.",
+    recipe_not_pourover: "Das ist kein Pourover-Rezept.",
+    recipe_pour_number: "„{field}“ muss eine Zahl sein.",
+    recipe_pour_range: "„{field}“ muss zwischen {min} und {max} liegen.",
+    recipe_pour_count: "Ein Pourover-Rezept hat {min} bis {max} Aufgüsse.",
+    recipe_pour_first_start: "Der erste Aufguss beginnt bei 0:00.",
+    recipe_pour_start_order: "Aufguss {n} muss später beginnen als der davor.",
+    recipe_pour_target_missing: "Aufguss {n} braucht ein Zielgewicht (nur der letzte hat keines).",
+    recipe_pour_target_last: "Der letzte Aufguss hat kein Zielgewicht: es ist immer Dosis × Ratio.",
+    recipe_pour_target_order: "Das Zielgewicht von Aufguss {n} muss über dem des vorigen liegen.",
+    recipe_pour_target_total: "Das Zielgewicht von Aufguss {n} muss unter dem Endgewicht ({total} g) liegen.",
+    recipe_pour_flow: "Das Tempo von Aufguss {n} passt nicht: das langsamste muss über 0, unter dem schnellsten und höchstens bei {max} g/s liegen.",
+    recipe_pour_window: "Die Zielzeit muss beginnen, bevor sie endet.",
+    recipe_pour_unknown_field: "„{field}“ ist kein Feld eines Aufgusses.",
+  },
+};
+
+// A number typed by a person ("15", "15,5", " 93 "), else null.
+function pourNum(text) {
+  if (typeof text === "number") return Number.isFinite(text) ? text : null;
+  const s = String(text ?? "").trim().replace(",", ".");
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(s)) return null;
+  const v = Number(s);
+  return Number.isFinite(v) ? v : null;
+}
+
+// Seconds from "m:ss" ("2:30", "0:05.5") or plain seconds ("150"), else null.
+function pourTime(text) {
+  if (typeof text === "number") return Number.isFinite(text) ? text : null;
+  const s = String(text ?? "").trim();
+  const m = /^(\d+):(\d{1,2}(?:[.,]\d+)?)$/.exec(s);
+  if (m) {
+    const sec = pourNum(m[2]);
+    if (sec == null || sec >= 60) return null;
+    return Number(m[1]) * 60 + sec;
+  }
+  return pourNum(s);
+}
+
+const pourRound = (v) => Math.round(Number(v) * 100) / 100 + 0;
+
+// Seconds as "m:ss" (a fraction of a second after the point).
+function pourFmtTime(sec) {
+  const s = Number(sec);
+  if (!Number.isFinite(s)) return "";
+  const m = Math.floor(s / 60);
+  const r = pourRound(s - m * 60);
+  return `${m}:${r < 10 ? "0" : ""}${r}`;
+}
+
+// The draft (strings, as typed) of a recipe entry of the `recipes` answer.
+let pourUid = 0;
+function pourDraftOf(entry, fmtNum) {
+  const p = entry.pourover;
+  return {
+    name: entry.name,
+    bean: entry.bean || "",
+    grind: entry.grind ?? null, // no field of the editor: kept as it is
+    dose: fmtNum(p.dose),
+    ratio: fmtNum(p.ratio),
+    temperature: fmtNum(p.temperature),
+    tmin: pourFmtTime(p.time_min),
+    tmax: pourFmtTime(p.time_max),
+    pours: (p.pours || []).map((x) => ({
+      uid: `u${++pourUid}`,
+      start: pourFmtTime(x.start),
+      target: x.target == null ? "" : fmtNum(x.target),
+      fmin: x.flow_min == null ? "" : fmtNum(x.flow_min),
+      fmax: x.flow_max == null ? "" : fmtNum(x.flow_max),
+    })),
+  };
+}
+
+// The checks of the server for a draft, as {key: {code, vars}} (the first
+// problem of a field). Keys: name, dose, ratio, temperature, time_min,
+// time_max, pours, and `<uid>:start|target|flow` per pour.
+function pourValidate(draft, limits) {
+  const L = { ...POUR_LIMITS, ...(limits || {}) };
+  const errors = {};
+  const put = (key, code, vars = {}) => {
+    if (!errors[key]) errors[key] = { code, vars };
+  };
+  const name = String(draft.name ?? "").trim();
+  if (!name) put("name", "recipe_name_empty");
+  else if (name.length > POUR_NAME_MAX) put("name", "recipe_name_too_long", { max: POUR_NAME_MAX });
+  const num = (key, text, low, high) => {
+    const v = pourNum(text);
+    if (v == null) {
+      put(key, "recipe_pour_number", { field: key });
+      return null;
+    }
+    const r = pourRound(v);
+    if (r < low || r > high) {
+      put(key, "recipe_pour_range", { field: key, min: low, max: high });
+      return null;
+    }
+    return r;
+  };
+  const dose = num("dose", draft.dose, L.dose.min, L.dose.max);
+  const ratio = num("ratio", draft.ratio, L.ratio.min, L.ratio.max);
+  num("temperature", draft.temperature, L.temperature.min, L.temperature.max);
+  const timeNum = (key, text) => {
+    const v = pourTime(text);
+    if (v == null) {
+      put(key, "recipe_pour_number", { field: key });
+      return null;
+    }
+    const r = pourRound(v);
+    if (r < L.time.min || r > L.time.max) {
+      put(key, "recipe_pour_range", { field: key, min: pourFmtTime(L.time.min), max: pourFmtTime(L.time.max) });
+      return null;
+    }
+    return r;
+  };
+  const tmin = timeNum("time_min", draft.tmin);
+  const tmax = timeNum("time_max", draft.tmax);
+  if (tmin != null && tmax != null && tmin >= tmax) put("time_max", "recipe_pour_window");
+  const pours = draft.pours || [];
+  if (pours.length < L.pours.min || pours.length > L.pours.max) {
+    put("pours", "recipe_pour_count", { min: L.pours.min, max: L.pours.max });
+  }
+  const total = dose != null && ratio != null ? pourRound(dose * ratio) : null;
+  let prevStart = null;
+  let prevTarget = 0;
+  pours.forEach((p, i) => {
+    const n = i + 1;
+    const last = i === pours.length - 1;
+    const sKey = `${p.uid}:start`;
+    const start = pourTime(p.start);
+    if (start == null) {
+      put(sKey, "recipe_pour_number", { field: `pours[${n}].start` });
+    } else {
+      const s = pourRound(start);
+      if (s < 0 || s > L.time.max) {
+        put(sKey, "recipe_pour_range", { field: `pours[${n}].start`, min: pourFmtTime(0), max: pourFmtTime(L.time.max) });
+      } else if (n === 1 && s !== 0) {
+        put(sKey, "recipe_pour_first_start");
+      } else if (prevStart != null && s <= prevStart) {
+        put(sKey, "recipe_pour_start_order", { n });
+      }
+      prevStart = s;
+    }
+    const tKey = `${p.uid}:target`;
+    if (!last) {
+      if (String(p.target ?? "").trim() === "") {
+        put(tKey, "recipe_pour_target_missing", { n });
+      } else {
+        const t = pourNum(p.target);
+        if (t == null) {
+          put(tKey, "recipe_pour_number", { field: `pours[${n}].target` });
+        } else {
+          const r = pourRound(t);
+          if (r <= 0 || r <= prevTarget) put(tKey, "recipe_pour_target_order", { n });
+          else if (total != null && r >= total) put(tKey, "recipe_pour_target_total", { n, total });
+          prevTarget = r;
+        }
+      }
+    }
+    const fKey = `${p.uid}:flow`;
+    const band = {};
+    for (const [prop, text] of [["flow_min", p.fmin], ["flow_max", p.fmax]]) {
+      if (String(text ?? "").trim() === "") continue;
+      const v = pourNum(text);
+      if (v == null) {
+        put(fKey, "recipe_pour_number", { field: `pours[${n}].${prop}` });
+        continue;
+      }
+      const r = pourRound(v);
+      if (!(r > 0 && r <= L.flow_max)) put(fKey, "recipe_pour_flow", { n, max: L.flow_max });
+      band[prop] = r;
+    }
+    if (band.flow_min != null && band.flow_max != null && band.flow_min >= band.flow_max) {
+      put(fKey, "recipe_pour_flow", { n, max: L.flow_max });
+    }
+  });
+  return errors;
+}
+
+// Where a server error belongs: the field key of `pourValidate`, or null
+// (shown on top). `uids`: the pours' ids in order.
+function pourErrorKey(code, vars, uids) {
+  const v = vars || {};
+  const uid = (n) => uids[Number(n) - 1];
+  if (String(code).startsWith("recipe_name_")) return "name";
+  switch (code) {
+    case "recipe_bean_unknown": return "bean";
+    case "recipe_pour_count": return "pours";
+    case "recipe_pour_window": return "time_max";
+    case "recipe_pour_first_start": return uids[0] ? `${uids[0]}:start` : null;
+    case "recipe_pour_start_order": return uid(v.n) ? `${uid(v.n)}:start` : null;
+    case "recipe_pour_target_missing":
+    case "recipe_pour_target_order":
+    case "recipe_pour_target_total":
+      return uid(v.n) ? `${uid(v.n)}:target` : null;
+    case "recipe_pour_flow": return uid(v.n) ? `${uid(v.n)}:flow` : null;
+    case "recipe_pour_number":
+    case "recipe_pour_range": {
+      const f = String(v.field ?? "");
+      if (["dose", "ratio", "temperature", "time_min", "time_max"].includes(f)) return f;
+      const m = /^pours\[(\d+)\]\.(start|target|flow_min|flow_max)$/.exec(f);
+      if (m && uid(m[1])) return `${uid(m[1])}:${m[2].startsWith("flow") ? "flow" : m[2]}`;
+      return null;
+    }
+    default: return null;
+  }
+}
+
+class CoffeeAssistantPouroverEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = null;
+    this._hass = null;
+    this._width = 0;
+    this._list = null; // the `recipes` answer
+    this._selected = null; // recipe id, POUR_NEW for a new one
+    this._loaded = null; // the recipe entry shown (null: new)
+    this._draft = null;
+    this._baseline = "";
+    this._server = null; // {key, text}: the server's error of the last save, at its field
+    this._state = "idle"; // idle | loading | error | noscale
+    this._busy = false;
+    this._message = null; // {kind: "error" | "info", text}
+    this._confirm = false;
+    this._down = false;
+    this._deferred = false;
+    this._html = null;
+    this._optionsKey = null;
+    this._selectCache = null;
+    const root = this.shadowRoot;
+    if (root && root.addEventListener) {
+      root.addEventListener("click", (ev) => this._onEvent(ev, "click"));
+      root.addEventListener("change", (ev) => this._onEvent(ev, "change"));
+      root.addEventListener("input", (ev) => this._onEvent(ev, "input"));
+      root.addEventListener("pointerdown", () => this._pointerStart(), true);
+    }
+  }
+
+  static getStubConfig() {
+    return { type: "custom:coffee-assistant-pourover-editor" };
+  }
+
+  setConfig(config) {
+    if (!config) throw new Error("Invalid configuration");
+    this._config = config;
+    this._start();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) this._start();
+    else this._watchOptions();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  getCardSize() {
+    return 9;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6 };
+  }
+
+  connectedCallback() {
+    if (!this._resize && typeof ResizeObserver !== "undefined") {
+      this._resize = new ResizeObserver((entries) => {
+        const w = Math.round(entries[0].contentRect.width);
+        if (w && w !== this._width) {
+          this._width = w;
+          this._render();
+        }
+      });
+      this._resize.observe(this);
+    }
+  }
+
+  disconnectedCallback() {
+    this._endTap();
+    clearTimeout(this._soon);
+    this._soon = null;
+    if (this._resize) this._resize.disconnect();
+    this._resize = null;
+  }
+
+  // ------------------------------------------------------------ helpers
+
+  _lang() {
+    return lang(this._hass);
+  }
+
+  _t(key, vars) {
+    const l = this._lang();
+    let text = POUR_STRINGS[l][key] ?? POUR_STRINGS.en[key] ?? key;
+    if (vars) for (const [k, v] of Object.entries(vars)) text = text.split(`{${k}}`).join(String(v));
+    return text;
+  }
+
+  _language() {
+    const h = this._hass;
+    return (h && ((h.locale && h.locale.language) || h.language)) || undefined;
+  }
+
+  _fmtNum(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "";
+    return n.toLocaleString(this._lang(), { minimumFractionDigits: 0, maximumFractionDigits: 2, useGrouping: false });
+  }
+
+  get _narrow() {
+    return this._width > 0 && this._width < POUR_NARROW;
+  }
+
+  get _limits() {
+    return { ...POUR_LIMITS, ...((this._list && this._list.pourover_limits) || {}) };
+  }
+
+  get _isNew() {
+    return !this._loaded;
+  }
+
+  get _readOnly() {
+    return !!this._loaded && !!this._loaded.builtin;
+  }
+
+  get _dirty() {
+    return !!this._draft && this._snapshot() !== this._baseline;
+  }
+
+  _snapshot() {
+    const d = this._draft;
+    return JSON.stringify({ ...d, pours: d.pours.map(({ uid: _u, ...rest }) => rest) });
+  }
+
+  _target() {
+    const c = this._config || {};
+    const t = {};
+    if (c.entity) t.entity_id = c.entity;
+    if (c.device_id) t.device_id = c.device_id;
+    if (c.entry_id) t.entry_id = c.entry_id;
+    return t;
+  }
+
+  _ws(type, extra = {}) {
+    return this._hass.callWS({ type: `${DOMAIN}/${type}`, ...this._target(), language: this._language(), ...extra });
+  }
+
+  // The scale's recipe select (from the registry; cached per registry
+  // object): the configured entity's device, the configured device, else
+  // the only scale's.
+  _recipeSelect() {
+    const h = this._hass;
+    const ents = (h && h.entities) || null;
+    if (!ents) return null;
+    if (this._selectCache && this._selectCache.ents === ents) return this._selectCache.id;
+    const c = this._config || {};
+    const ours = Object.keys(ents).filter((id) => ents[id] && ents[id].platform === DOMAIN && ents[id].translation_key === "recipe");
+    let device = c.device_id || null;
+    if (!device && c.entity && ents[c.entity]) device = ents[c.entity].device_id || null;
+    const id = device ? ours.find((e) => ents[e].device_id === device) || null : ours.length === 1 ? ours[0] : null;
+    this._selectCache = { ents, id };
+    return id;
+  }
+
+  // The recipe list follows what happens elsewhere (the recipe select's
+  // options): reloaded unless there are unsaved changes.
+  _watchOptions() {
+    const id = this._recipeSelect();
+    const st = id && this._hass.states ? this._hass.states[id] : null;
+    const opts = st && st.attributes && Array.isArray(st.attributes.options) ? st.attributes.options.join("\u0001") : null;
+    if (opts !== this._optionsKey) {
+      const had = this._optionsKey !== null;
+      this._optionsKey = opts;
+      if (had && opts !== null && this._list && !this._busy && !this._dirty) this._reload(this._selected, false);
+    }
+  }
+
+  // The recipes the editor offers: own first, then the built-in ones.
+  _recipes() {
+    const all = ((this._list && this._list.recipes) || []).filter((r) => r.method === "pourover" && r.pourover);
+    return [...all.filter((r) => !r.builtin), ...all.filter((r) => r.builtin)];
+  }
+
+  // The beans to choose from: the answer's `beans` (id, name) if it has
+  // them, else those the answer names (recipes' beans, the current one).
+  _beans() {
+    const out = new Map();
+    const add = (id, name) => {
+      if (id && name && !out.has(id)) out.set(id, name);
+    };
+    const l = this._list || {};
+    if (Array.isArray(l.beans)) for (const b of l.beans) add(b && b.id, b && b.name);
+    for (const r of l.recipes || []) add(r.bean, r.bean_name);
+    if (l.current) add(l.current.bean, l.current.bean_name);
+    return [...out].map(([id, name]) => ({ id, name }));
+  }
+
+  _takenNames() {
+    return new Set(((this._list && this._list.recipes) || []).map((r) => String(r.name).trim().toLocaleLowerCase()));
+  }
+
+  // A free name: "<name> (copy)", "<name> (copy 2)", ... (case-insensitive).
+  _copyName(name) {
+    const taken = this._takenNames();
+    const base = String(name).trim().slice(0, POUR_NAME_MAX - 12);
+    for (let n = 1; ; n++) {
+      const label = `${base} (${this._t("copy_suffix")}${n === 1 ? "" : ` ${n}`})`;
+      if (!taken.has(label.toLocaleLowerCase())) return label;
+    }
+  }
+
+  _newName() {
+    const taken = this._takenNames();
+    const base = this._t("new_label");
+    for (let n = 1; ; n++) {
+      const label = n === 1 ? base : `${base} ${n}`;
+      if (!taken.has(label.toLocaleLowerCase())) return label;
+    }
+  }
+
+  _newDraft() {
+    const f = this._fmtNum.bind(this);
+    return {
+      name: this._newName(),
+      bean: "",
+      grind: null,
+      dose: f(15),
+      ratio: f(15),
+      temperature: f(93),
+      tmin: pourFmtTime(120),
+      tmax: pourFmtTime(150),
+      pours: [
+        { uid: `u${++pourUid}`, start: pourFmtTime(0), target: f(45), fmin: "", fmax: "" },
+        { uid: `u${++pourUid}`, start: pourFmtTime(30), target: "", fmin: "", fmax: "" },
+      ],
+    };
+  }
+
+  // The checks of the draft (field key -> {code, vars, text}).
+  _errors() {
+    if (!this._draft) return {};
+    const errors = pourValidate(this._draft, this._limits);
+    for (const e of Object.values(errors)) e.text = this._errText(e.code, e.vars);
+    return errors;
+  }
+
+  _fieldLabel(field) {
+    const f = String(field ?? "");
+    const m = /^pours\[(\d+)\]\.(start|target|flow_min|flow_max)$/.exec(f);
+    if (m) return this._t(`f_${m[2]}`, { n: m[1] });
+    return POUR_STRINGS.en[`f_${f}`] !== undefined ? this._t(`f_${f}`) : f;
+  }
+
+  // The text of an error code in the UI language, null for an unknown one.
+  _errText(code, vars) {
+    if (POUR_STRINGS.en[code] === undefined || !String(code).startsWith("recipe_")) return null;
+    const v = { ...(vars || {}) };
+    if (v.field !== undefined) v.field = this._fieldLabel(v.field);
+    return this._t(code, v);
+  }
+
+  // ------------------------------------------------------------ loading
+
+  async _start() {
+    if (!this._hass || !this._config || this._started) {
+      this._render();
+      return;
+    }
+    this._started = true;
+    this._watchOptions();
+    this._state = "loading";
+    this._render();
+    await this._reload(null, true);
+  }
+
+  // Fetches the list and shows `want` (else, at the start, the configured
+  // recipe, else the first one, else a new recipe); a new recipe in the
+  // making (`want` = POUR_NEW, not at the start) stays.
+  async _reload(want, start) {
+    let list;
+    try {
+      list = await this._ws("recipes");
+    } catch (err) {
+      if (!this._list) this._state = err && err.code === "not_found" ? "noscale" : "error";
+      this._render();
+      return;
+    }
+    this._list = list;
+    this._state = "idle";
+    if (!start && want === POUR_NEW && this._draft) {
+      this._render(true);
+      return;
+    }
+    const recipes = this._recipes();
+    let pick = want ? recipes.find((r) => r.id === want) : null;
+    if (!pick && start) {
+      const c = this._config && this._config.recipe;
+      pick = c ? recipes.find((r) => r.id === c || String(r.name).toLocaleLowerCase() === String(c).toLocaleLowerCase()) : null;
+    }
+    this._show(pick || recipes[0] || null);
+  }
+
+  _show(recipe) {
+    this._message = null;
+    this._server = null;
+    this._confirm = false;
+    if (!recipe) {
+      this._selected = POUR_NEW;
+      this._loaded = null;
+      this._draft = this._newDraft();
+    } else {
+      this._selected = recipe.id;
+      this._loaded = recipe;
+      this._draft = pourDraftOf(recipe, this._fmtNum.bind(this));
+    }
+    this._baseline = this._snapshot();
+    this._render(true);
+  }
+
+  // ------------------------------------------------------------ actions
+
+  _act(action, data = {}, value) {
+    switch (action) {
+      case "choose": return this._choose(value);
+      case "set": return this._set(data, value);
+      case "bean":
+        if (!this._readOnly && this._draft) {
+          this._draft.bean = String(value ?? "");
+          this._touch();
+        }
+        return undefined;
+      case "add": return this._addPour();
+      case "remove": return this._removePour(data.uid);
+      case "up": return this._move(data.uid, -1);
+      case "down": return this._move(data.uid, 1);
+      case "save": return this._save(false);
+      case "save-new": return this._save(true);
+      case "delete":
+        if (this._loaded && !this._readOnly) {
+          this._confirm = true;
+          this._render(true);
+        }
+        return undefined;
+      case "delete-cancel": this._confirm = false; this._render(true); return undefined;
+      case "delete-ok": return this._delete();
+      default: return undefined;
+    }
+  }
+
+  _choose(value) {
+    if (this._busy) return;
+    if (value === POUR_NEW) {
+      this._show(null);
+      return;
+    }
+    const r = this._recipes().find((x) => x.id === value);
+    if (r) this._show(r);
+  }
+
+  // A field changed (typing: no redraw, the field keeps its focus).
+  _set(data, value, redraw = true) {
+    if (this._readOnly || !this._draft) return;
+    const d = this._draft;
+    const f = data.field;
+    if (data.uid) {
+      const p = d.pours.find((x) => x.uid === data.uid);
+      if (p && ["start", "target", "fmin", "fmax"].includes(f)) p[f] = String(value ?? "");
+    } else if (["name", "dose", "ratio", "temperature", "tmin", "tmax"].includes(f)) {
+      d[f] = String(value ?? "");
+    }
+    if (redraw) this._touch();
+  }
+
+  _touch() {
+    this._message = null;
+    this._server = null;
+    this._renderSoon();
+  }
+
+  // A target for the pour that stops being the last: halfway between the
+  // one before it and the final weight, in 5 g steps ("" if none fits).
+  _suggestTarget(index) {
+    const d = this._draft;
+    const dose = pourNum(d.dose);
+    const ratio = pourNum(d.ratio);
+    if (dose == null || ratio == null) return "";
+    const total = dose * ratio;
+    let before = 0;
+    for (let i = 0; i < index; i++) {
+      const t = pourNum(d.pours[i].target);
+      if (t != null) before = t;
+    }
+    const mid = Math.round((before + (total - before) / 2) / 5) * 5;
+    return mid > before && mid < total ? this._fmtNum(mid) : "";
+  }
+
+  _addPour() {
+    if (this._readOnly || !this._draft) return;
+    const d = this._draft;
+    if (d.pours.length >= this._limits.pours.max) return;
+    const prev = d.pours[d.pours.length - 1];
+    const start = prev ? pourTime(prev.start) : 0;
+    if (prev && String(prev.target).trim() === "") prev.target = this._suggestTarget(d.pours.length - 1);
+    d.pours.push({
+      uid: `u${++pourUid}`,
+      start: start == null ? "" : pourFmtTime(start + POUR_SUGGEST_GAP),
+      target: "",
+      fmin: "",
+      fmax: "",
+    });
+    this._message = null;
+    this._server = null;
+    this._render(true);
+  }
+
+  _removePour(uid) {
+    if (this._readOnly || !this._draft) return;
+    const d = this._draft;
+    const i = d.pours.findIndex((p) => p.uid === uid);
+    if (i < 0) return;
+    d.pours.splice(i, 1);
+    // The last pour has no target; the first starts at 0:00.
+    if (d.pours.length) {
+      d.pours[d.pours.length - 1].target = "";
+      d.pours[0].start = pourFmtTime(0);
+    }
+    this._message = null;
+    this._server = null;
+    this._render(true);
+  }
+
+  // Start and target belong to the position (they only ever rise, the
+  // last pour has no target); a move swaps the pace bands of two pours.
+  _move(uid, delta) {
+    if (this._readOnly || !this._draft) return;
+    const d = this._draft;
+    const i = d.pours.findIndex((p) => p.uid === uid);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= d.pours.length) return;
+    const a = d.pours[i];
+    const b = d.pours[j];
+    [a.fmin, b.fmin] = [b.fmin, a.fmin];
+    [a.fmax, b.fmax] = [b.fmax, a.fmax];
+    this._message = null;
+    this._server = null;
+    this._render(true);
+  }
+
+  _payload() {
+    const d = this._draft;
+    const p = {
+      name: String(d.name).trim(),
+      bean: d.bean || null,
+      dose: pourRound(pourNum(d.dose)),
+      ratio: pourRound(pourNum(d.ratio)),
+      temperature: pourRound(pourNum(d.temperature)),
+      time_min: pourRound(pourTime(d.tmin)),
+      time_max: pourRound(pourTime(d.tmax)),
+      pours: d.pours.map((x, i) => {
+        const o = { start: pourRound(pourTime(x.start)) };
+        if (i < d.pours.length - 1) o.target = pourRound(pourNum(x.target));
+        if (String(x.fmin).trim() !== "") o.flow_min = pourRound(pourNum(x.fmin));
+        if (String(x.fmax).trim() !== "") o.flow_max = pourRound(pourNum(x.fmax));
+        return o;
+      }),
+    };
+    if (d.grind != null) p.grind = d.grind;
+    return p;
+  }
+
+  async _save(asNew) {
+    if (this._busy || !this._draft || !this._hass) return;
+    if (!asNew && this._readOnly) return;
+    if (Object.keys(this._errors()).length) {
+      this._message = { kind: "error", text: this._t("fix_fields") };
+      this._render(true);
+      return;
+    }
+    const copying = asNew && !this._isNew;
+    const payload = this._payload();
+    // A copy needs a name of its own: an unchanged one gets "(copy)".
+    if (copying && (this._readOnly || payload.name.toLocaleLowerCase() === String(this._loaded.name).toLocaleLowerCase())) {
+      payload.name = this._copyName(payload.name);
+    }
+    const extra = !asNew && !this._isNew ? { recipe_id: this._loaded.id } : {};
+    this._busy = true;
+    this._message = null;
+    this._server = null;
+    this._render(true);
+    let res;
+    try {
+      res = await this._ws("recipe/save_pourover", { ...payload, ...extra });
+    } catch (err) {
+      this._busy = false;
+      this._fail(err);
+      return;
+    }
+    this._busy = false;
+    await this._reload(res && res.recipe && res.recipe.id, false);
+    this._message = { kind: "info", text: this._t(res && res.created ? "saved_new" : "saved") };
+    this._render(true);
+  }
+
+  // A server error: at its field, else on top.
+  _fail(err) {
+    const code = err && err.code;
+    const vars = (err && err.translation_placeholders) || {};
+    const text = this._errText(code, vars);
+    const key = text ? pourErrorKey(code, vars, this._draft.pours.map((p) => p.uid)) : null;
+    if (key) {
+      this._server = { key, text };
+      this._message = null;
+    } else {
+      this._server = null;
+      this._message = { kind: "error", text: text || `${this._t("failed")}${err && err.message ? `: ${err.message}` : ""}` };
+    }
+    this._render(true);
+  }
+
+  async _delete() {
+    if (this._busy || !this._loaded || this._readOnly) return;
+    this._busy = true;
+    this._render(true);
+    try {
+      await this._hass.callService(DOMAIN, "delete_recipe", {
+        config_entry_id: this._list && this._list.entry_id,
+        recipe: this._loaded.id,
+      });
+    } catch (err) {
+      this._busy = false;
+      this._confirm = false;
+      const text = this._errText(err && err.code, (err && err.translation_placeholders) || {}) || (err && err.message) || this._t("failed");
+      this._message = { kind: "error", text };
+      this._render(true);
+      return;
+    }
+    this._busy = false;
+    await this._reload(null, false);
+  }
+
+  // ---------------------------------------------------------- events
+
+  _onEvent(ev, kind) {
+    const el = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
+    if (!el) return;
+    const action = el.dataset.action;
+    const text = action === "set";
+    const select = action === "choose" || action === "bean";
+    if (kind === "input") {
+      // Typing: the draft follows, nothing is redrawn.
+      if (text) this._set({ ...el.dataset }, el.value, false);
+      return;
+    }
+    if (kind === "change") {
+      if (text) this._set({ ...el.dataset }, el.value);
+      else if (select) this._act(action, { ...el.dataset }, el.value);
+      return;
+    }
+    if (text || select) return;
+    ev.stopPropagation();
+    this._act(action, { ...el.dataset });
+  }
+
+  // ---------------------------------------------------------- render
+
+  // A tap under way (its field's change fires as the finger goes down):
+  // nothing is rebuilt until its click is through.
+  _pointerStart() {
+    if (this._tap) return;
+    this._down = true;
+    const tap = { timer: null };
+    const finish = () => {
+      this._endTap();
+      requestAnimationFrame(() => {
+        if (this._deferred) {
+          this._deferred = false;
+          this._render();
+        }
+      });
+    };
+    const up = () => {
+      clearTimeout(tap.timer);
+      tap.timer = setTimeout(finish, 300);
+    };
+    tap.off = () => {
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("click", finish, true);
+      window.removeEventListener("pointercancel", finish, true);
+      clearTimeout(tap.timer);
+    };
+    this._tap = tap;
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("click", finish, true);
+    window.addEventListener("pointercancel", finish, true);
+  }
+
+  _endTap() {
+    if (this._tap) this._tap.off();
+    this._tap = null;
+    this._down = false;
+  }
+
+  // After a field's change: one tick later, so the focus has moved on (Tab)
+  // and is the field to keep.
+  _renderSoon() {
+    clearTimeout(this._soon);
+    this._soon = setTimeout(() => this._render(), 0);
+  }
+
+  _render(force = false) {
+    const root = this.shadowRoot;
+    if (!root) return;
+    if (this._down && !force) {
+      this._deferred = true;
+      return;
+    }
+    const html = `<style>${CoffeeAssistantPouroverEditor.styles}</style><ha-card>${this._bodyHtml()}</ha-card>`;
+    if (html === this._html) return;
+    this._html = html;
+    const active = root.activeElement;
+    const key = active && active.dataset ? active.dataset.f : null;
+    const sel = key && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
+    root.innerHTML = html;
+    if (key && root.querySelector) {
+      const el = root.querySelector(`[data-f="${key}"]`);
+      if (el && el.focus) {
+        el.focus();
+        if (sel && el.setSelectionRange) {
+          try { el.setSelectionRange(sel[0], sel[1]); } catch (_e) { /* not a text field */ }
+        }
+      }
+    }
+  }
+
+  _icon(path) {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"></path></svg>`;
+  }
+
+  _bodyHtml() {
+    if (!this._hass || !this._config) return "";
+    if (this._state === "noscale") return `<div class="state">${escapeHtml(this._t("no_scale"))}</div>`;
+    if (this._state === "error") return `<div class="state">${escapeHtml(this._t("load_failed"))}</div>`;
+    if (!this._list || !this._draft) return `<div class="state">${escapeHtml(this._t("loading"))}</div>`;
+    const errors = this._errors();
+    if (this._server) errors[this._server.key] = { text: this._server.text };
+    return [
+      this._headHtml(),
+      this._message ? this._messageHtml() : "",
+      this._readOnly ? `<p class="hint" data-role="readonly">${escapeHtml(this._t("readonly"))}</p>` : "",
+      this._formHtml(errors),
+      this._poursHtml(errors),
+      this._confirm ? this._confirmHtml() : "",
+    ].join("");
+  }
+
+  _messageHtml() {
+    const m = this._message;
+    return `<p class="msg ${m.kind}" role="${m.kind === "error" ? "alert" : "status"}" data-role="message">${this._icon(ICON_ALERT)}<span>${escapeHtml(m.text)}</span></p>`;
+  }
+
+  _headHtml() {
+    const ro = this._readOnly;
+    const recipes = this._recipes();
+    const opt = (r) => `<option value="${escapeHtml(r.id)}"${r.id === this._selected ? " selected" : ""}>${escapeHtml(r.name)}</option>`;
+    const own = recipes.filter((r) => !r.builtin).map(opt).join("");
+    const fresh = this._isNew
+      ? `<option value="${POUR_NEW}" selected>${escapeHtml(`${this._draft.name || this._t("new_label")} (${this._t("new_unsaved")})`)}</option>`
+      : `<option value="${POUR_NEW}">${escapeHtml(this._t("new"))}</option>`;
+    const builtin = recipes.filter((r) => r.builtin).map(opt).join("");
+    const badges = [
+      ro ? `<span class="badge" data-role="badge-builtin">${escapeHtml(this._t("builtin"))}</span>` : "",
+      !ro && !this._isNew && this._dirty ? `<span class="badge mod" data-role="badge-modified">${escapeHtml(this._t("modified"))}</span>` : "",
+    ].join("");
+    const dis = this._busy ? " disabled" : "";
+    const save = !ro
+      ? `<button class="btn primary" type="button" data-action="save"${dis}>${escapeHtml(this._busy ? this._t("saving") : this._t("save"))}</button>`
+      : "";
+    const saveNew = !this._isNew
+      ? `<button class="btn" type="button" data-action="save-new"${dis}>${this._icon(ICON_COPY)}<span>${escapeHtml(this._t("save_new"))}</span></button>`
+      : "";
+    const del = !ro && !this._isNew
+      ? `<button class="btn icon danger" type="button" data-action="delete" aria-label="${escapeHtml(this._t("delete"))}" title="${escapeHtml(this._t("delete"))}"${dis}>${this._icon(ICON_DELETE)}</button>`
+      : "";
+    return `<div class="head${this._narrow ? " narrow" : ""}">
+      <label class="chooser"><span class="lbl">${escapeHtml(this._t("recipe"))}</span>
+        <select data-action="choose" data-f="choose"${dis}>
+          <optgroup label="${escapeHtml(this._t("group_own"))}">${own}${fresh}</optgroup>
+          ${builtin ? `<optgroup label="${escapeHtml(this._t("group_builtin"))}">${builtin}</optgroup>` : ""}
+        </select></label>
+      <div class="badges">${badges}</div>
+      <div class="actions">${save}${saveNew}${del}</div>
+    </div>`;
+  }
+
+  // One input with its label, unit and error message.
+  _input(fkey, label, value, { field, uid, unit = "", error = null, hint = "", decimal = false, errKey = fkey, quiet = false } = {}) {
+    const ro = this._readOnly;
+    const id = `e-${errKey.replace(/[^a-z0-9]/gi, "-")}`;
+    const msg = error && !quiet ? `<span class="err" id="${id}" role="alert" data-error="${escapeHtml(errKey)}">${this._icon(ICON_ALERT)}<span>${escapeHtml(error.text)}</span></span>` : "";
+    return `<label class="fld${error ? " bad" : ""}"><span class="lbl">${escapeHtml(label)}</span>
+      <span class="in"><input class="text${error ? " invalid" : ""}" type="text" inputmode="${decimal ? "decimal" : "text"}" autocomplete="off" data-action="set" data-field="${field}"${uid ? ` data-uid="${uid}"` : ""} data-f="${escapeHtml(fkey)}" value="${escapeHtml(value)}"${ro ? " readonly" : ""}${error ? ` aria-invalid="true" aria-describedby="${id}"` : ""} placeholder="${escapeHtml(hint)}">${unit ? `<span class="unit">${escapeHtml(unit)}</span>` : ""}</span>
+      ${msg}</label>`;
+  }
+
+  _formHtml(errors) {
+    const d = this._draft;
+    const ro = this._readOnly;
+    const beans = this._beans();
+    const known = beans.some((b) => b.id === d.bean);
+    const options = [
+      `<option value=""${d.bean ? "" : " selected"}>${escapeHtml(this._t("bean_none"))}</option>`,
+      ...beans.map((b) => `<option value="${escapeHtml(b.id)}"${b.id === d.bean ? " selected" : ""}>${escapeHtml(b.name)}</option>`),
+      d.bean && !known ? `<option value="${escapeHtml(d.bean)}" selected>${escapeHtml(this._t("bean_unknown"))}</option>` : "",
+    ].join("");
+    const berr = errors.bean;
+    const bean = `<label class="fld${berr ? " bad" : ""}"><span class="lbl">${escapeHtml(this._t("bean"))}</span>
+      <select data-action="bean" data-f="bean"${ro ? " disabled" : ""}${berr ? ' aria-invalid="true"' : ""}>${options}</select>
+      ${berr ? `<span class="err" role="alert" data-error="bean">${this._icon(ICON_ALERT)}<span>${escapeHtml(berr.text)}</span></span>` : ""}</label>`;
+    const t = (k) => this._t(k);
+    return `<div class="form">
+      <div class="wide">${this._input("name", t("name"), d.name, { field: "name", error: errors.name })}</div>
+      ${bean}
+      ${this._input("dose", t("dose"), d.dose, { field: "dose", unit: "g", decimal: true, error: errors.dose })}
+      ${this._input("ratio", t("ratio"), d.ratio, { field: "ratio", decimal: true, error: errors.ratio })}
+      ${this._input("temperature", t("temperature"), d.temperature, { field: "temperature", unit: "°C", decimal: true, error: errors.temperature })}
+      ${this._input("time_min", `${t("window")} ${t("window_min")}`, d.tmin, { field: "tmin", unit: "m:ss", hint: t("window_hint"), error: errors.time_min })}
+      ${this._input("time_max", `${t("window")} ${t("window_max")}`, d.tmax, { field: "tmax", unit: "m:ss", hint: t("window_hint"), error: errors.time_max })}
+    </div>`;
+  }
+
+  _poursHtml(errors) {
+    const d = this._draft;
+    const ro = this._readOnly;
+    const L = this._limits;
+    const dose = pourNum(d.dose);
+    const ratio = pourNum(d.ratio);
+    const total = dose != null && ratio != null ? pourRound(dose * ratio) : null;
+    const last = d.pours.length - 1;
+    const items = d.pours.map((p, i) => {
+      const n = i + 1;
+      const move = (act, label, path, off) =>
+        `<button class="btn icon" type="button" data-action="${act}" data-uid="${p.uid}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"${ro || off ? " disabled" : ""}>${this._icon(path)}</button>`;
+      const target = i === last
+        ? `<div class="fld end" data-role="end-target"><span class="lbl">${escapeHtml(this._t("target"))}</span><span class="endv">${escapeHtml(total != null ? this._t("end_target", { total: `${this._fmtNum(total)} g` }) : this._t("end_target_open"))}</span></div>`
+        : this._input(`${p.uid}:target`, this._t("target"), p.target, { field: "target", uid: p.uid, unit: "g", decimal: true, error: errors[`${p.uid}:target`] });
+      const bad = ["start", "target", "flow"].some((k) => errors[`${p.uid}:${k}`]);
+      return `<li class="pour${bad ? " bad" : ""}" data-role="pour" data-uid="${p.uid}">
+        <div class="phead"><span class="pn">${escapeHtml(this._t("pour_n", { n }))}</span>
+          <span class="pbtn">${move("up", this._t("up"), ICON_UP, i === 0)}${move("down", this._t("down"), ICON_DOWN, i === last)}
+          <button class="btn icon danger" type="button" data-action="remove" data-uid="${p.uid}" aria-label="${escapeHtml(this._t("remove"))}" title="${escapeHtml(this._t("remove"))}"${ro ? " disabled" : ""}>${this._icon(ICON_CLOSE)}</button></span></div>
+        <div class="pfields">
+          ${this._input(`${p.uid}:start`, this._t("start"), p.start, { field: "start", uid: p.uid, unit: "m:ss", error: errors[`${p.uid}:start`] })}
+          ${target}
+          ${this._input(`${p.uid}:fmin`, `${this._t("flow")} ${this._t("flow_min")}`, p.fmin, { field: "fmin", uid: p.uid, unit: "g/s", decimal: true, error: errors[`${p.uid}:flow`], errKey: `${p.uid}:flow` })}
+          ${this._input(`${p.uid}:fmax`, `${this._t("flow")} ${this._t("flow_max")}`, p.fmax, { field: "fmax", uid: p.uid, unit: "g/s", decimal: true, error: errors[`${p.uid}:flow`], errKey: `${p.uid}:flow`, quiet: true })}
+        </div></li>`;
+    }).join("");
+    const cerr = errors.pours;
+    return `<div class="pours">
+      <div class="phead"><span class="title">${escapeHtml(this._t("pours"))}</span></div>
+      ${cerr ? `<p class="err" role="alert" data-error="pours">${this._icon(ICON_ALERT)}<span>${escapeHtml(cerr.text)}</span></p>` : ""}
+      <ol class="plist">${items}</ol>
+      <button class="btn wide" type="button" data-action="add"${ro || d.pours.length >= L.pours.max ? " disabled" : ""}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_pour"))}</span></button>
+    </div>`;
+  }
+
+  _confirmHtml() {
+    return `<div class="confirm" role="alertdialog" aria-modal="true" data-role="confirm"><div class="box">
+      <p class="title">${escapeHtml(this._t("delete_title"))}</p>
+      <p>${escapeHtml(this._t("delete_text", { name: this._loaded ? this._loaded.name : "" }))}</p>
+      <div class="row"><button class="btn" type="button" data-action="delete-cancel">${escapeHtml(this._t("cancel"))}</button>
+      <button class="btn danger-fill" type="button" data-action="delete-ok"${this._busy ? " disabled" : ""}>${escapeHtml(this._t("delete_ok"))}</button></div></div></div>`;
+  }
+}
+
+CoffeeAssistantPouroverEditor.styles = `
+  :host { display: block; }
+  ha-card { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 16px; box-sizing: border-box; color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); }
+  svg { fill: currentColor; }
+  button svg { width: 20px; height: 20px; flex: none; }
+  .state { padding: 8px 0; color: var(--secondary-text-color); }
+  .lbl { font-size: 12px; color: var(--secondary-text-color); letter-spacing: 0.2px; }
+  .head { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+  .chooser { display: flex; flex-direction: column; gap: 4px; flex: 1 1 220px; min-width: 0; }
+  select, input.text { height: 44px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--primary-text-color) 18%, transparent); border-radius: 12px; padding: 0 12px; background: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, transparent)); color: var(--primary-text-color); font: inherit; font-size: 16px; min-width: 0; width: 100%; }
+  select option, select optgroup { background: var(--card-background-color); color: var(--primary-text-color); }
+  input.text.invalid, .fld.bad select { border-color: var(--error-color); }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+  .badges { display: flex; gap: 6px; align-items: center; min-height: 44px; }
+  .badge { padding: 2px 8px; border-radius: 10px; font-size: 11px; line-height: 1.5; color: var(--secondary-text-color); background: color-mix(in srgb, var(--primary-text-color) 9%, transparent); white-space: nowrap; }
+  .badge.mod { color: var(--primary-text-color); background: color-mix(in srgb, var(--warning-color) 22%, transparent); border: 1px solid var(--warning-color); }
+  .actions { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+  .head.narrow .actions { margin-left: 0; width: 100%; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; height: 44px; padding: 0 14px; border: none; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); color: var(--primary-text-color); font: inherit; font-size: 14px; cursor: pointer; box-sizing: border-box; }
+  .btn.icon { width: 44px; padding: 0; }
+  .btn.primary { background: var(--primary-color); color: var(--text-primary-color); }
+  .btn.danger { color: var(--error-color); }
+  .btn.danger-fill { background: var(--error-color); color: var(--text-primary-color); }
+  .btn.wide { align-self: flex-start; }
+  .btn[disabled] { opacity: 0.45; cursor: not-allowed; }
+  .hint { margin: 0; font-size: 13px; color: var(--secondary-text-color); }
+  .msg { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .msg.error { color: var(--error-color); }
+  .msg.info { color: var(--secondary-text-color); }
+  .msg svg, .err svg { width: 16px; height: 16px; flex: none; }
+  .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .form .wide { grid-column: 1 / -1; }
+  .fld { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .in { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .unit { min-width: 28px; font-size: 13px; color: var(--secondary-text-color); white-space: nowrap; }
+  .err { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 12px; color: var(--error-color); }
+  .err svg { margin-top: 1px; }
+  .pours { display: flex; flex-direction: column; gap: 8px; }
+  .title { font-weight: var(--ha-font-weight-medium, 500); }
+  .phead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .plist { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+  .pour { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 5%, var(--card-background-color, transparent)); border: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
+  .pour.bad { border-color: var(--error-color); }
+  .pn { font-size: 14px; font-weight: var(--ha-font-weight-medium, 500); }
+  .pbtn { display: flex; gap: 4px; }
+  .pfields { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .fld.end { justify-content: center; }
+  .endv { font-size: 14px; color: var(--primary-text-color); min-height: 44px; display: flex; align-items: center; }
+  .confirm { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; border-radius: inherit; background: color-mix(in srgb, var(--card-background-color) 85%, transparent); }
+  .confirm .box { max-width: 360px; padding: 16px; border-radius: 12px; background: var(--card-background-color); box-shadow: 0 4px 16px color-mix(in srgb, var(--primary-text-color) 25%, transparent); }
+  .confirm .title { font-weight: var(--ha-font-weight-medium, 500); margin-top: 0; }
+  .confirm .row { display: flex; justify-content: flex-end; gap: 8px; }
+`;
+
+CoffeeAssistantPouroverEditor.math = { pourNum, pourTime, pourFmtTime, pourValidate, pourErrorKey, pourDraftOf };
+
 // Pure helpers, for tests (tests/card_flow_test.mjs).
 CoffeeAssistantBrewCard.math = { observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, orderRecipeOptions, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems };
 
@@ -8571,6 +9783,9 @@ if (!customElements.get("coffee-assistant-recipe-select")) {
 }
 if (!customElements.get("coffee-assistant-profile-editor")) {
   customElements.define("coffee-assistant-profile-editor", CoffeeAssistantProfileEditor);
+}
+if (!customElements.get("coffee-assistant-pourover-editor")) {
+  customElements.define("coffee-assistant-pourover-editor", CoffeeAssistantPouroverEditor);
 }
 // Tile feature (1.0.0b7): the grind setting, last in the recipe tile.
 if (!customElements.get("coffee-assistant-grind-select")) {
@@ -8596,6 +9811,18 @@ if (!window.customCards.some((c) => c.type === "coffee-assistant-profile-editor"
     type: "coffee-assistant-profile-editor",
     name: EDITOR_STRINGS[l].picker_name,
     description: EDITOR_STRINGS[l].picker_desc,
+    preview: false,
+    documentationURL: "https://github.com/radecke/ha-coffee-assistant",
+  });
+}
+
+// Card (1.1.0): the pour-over recipe editor.
+if (!window.customCards.some((c) => c.type === "coffee-assistant-pourover-editor")) {
+  const l = (navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en";
+  window.customCards.push({
+    type: "coffee-assistant-pourover-editor",
+    name: POUR_STRINGS[l].picker_name,
+    description: POUR_STRINGS[l].picker_desc,
     preview: false,
     documentationURL: "https://github.com/radecke/ha-coffee-assistant",
   });
