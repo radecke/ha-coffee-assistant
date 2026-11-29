@@ -99,6 +99,22 @@ from .const import (
     RECIPES_STORAGE_KEY,
     RECIPES_STORAGE_VERSION,
 )
+from .pourover_recipes import (
+    BUILTIN_IDS,
+    BUILTIN_RECIPES,
+    METHOD_ESPRESSO,
+    METHOD_POUROVER,
+    POUR_VALUE_KEYS,
+    RECIPE_METHOD,
+    PourError,
+    copy_fields,
+    is_builtin,
+    is_pourover,
+    parse_stored,
+    targets_fit,
+    validate_pourover,
+    validate_value,
+)
 from .profiles import (
     OWN_PARAM_RE,
     PARAM_TARGET_TIME,
@@ -151,6 +167,12 @@ ERR_PARAM_PROFILE = "recipe_param_profile"
 ERR_PARAM_UNKNOWN = "recipe_param_unknown"
 ERR_PARAM_VALUE = "recipe_param_value"
 ERR_PARAM_RANGE = "recipe_param_range"
+# Pour-over recipes (1.1.0).
+ERR_BUILTIN = "recipe_builtin"
+ERR_BEAN_UNKNOWN = "recipe_bean_unknown"
+ERR_PARAM_TARGETS = "recipe_param_targets"
+ERR_PARAM_STEP = "recipe_param_step"
+ERR_NOT_POUROVER = "recipe_not_pourover"
 
 # Options flow errors for the grind range (1.0.0b5).
 ERR_GRIND_RANGE = "grind_range"  # min >= max
@@ -250,6 +272,21 @@ def parse_recipe(raw: Any) -> dict[str, Any] | None:
     ratio = _number(raw.get(RECIPE_RATIO))
     if not (isinstance(rid, str) and rid and isinstance(name, str) and name.strip()):
         return None
+    method = raw.get(RECIPE_METHOD)
+    if method == METHOD_POUROVER:
+        # 1.1.0: no profile, no parameters; a recipe that no longer
+        # validates is skipped.
+        fields = parse_stored(raw)
+        if fields is None:
+            return None
+        return {
+            RECIPE_ID: rid,
+            RECIPE_NAME: name.strip()[:NAME_MAX],
+            RECIPE_METHOD: METHOD_POUROVER,
+            **fields,
+        }
+    if method not in (None, METHOD_ESPRESSO):
+        return None  # a method this version does not know
     if not (isinstance(profile, str) and profile.strip()):
         return None
     if raw.get(RECIPE_RATIO) is not None and (ratio is None or not 0 <= ratio <= RATIO_MAX):
@@ -300,7 +337,7 @@ def parse_recipes(data: Any) -> tuple[list[dict[str, Any]], str | None]:
         names.add(key)
         recipes.append(recipe)
     active = data.get("active")
-    if not isinstance(active, str) or active not in ids:
+    if not isinstance(active, str) or not (active in ids or active in BUILTIN_IDS):
         active = None
     return recipes, active
 
@@ -332,7 +369,7 @@ def name_error(
         return ERR_NAME_TOO_LONG
     if name.casefold() in RESERVED_NAMES:
         return ERR_NAME_RESERVED
-    taken = any(
+    taken = any(r[RECIPE_NAME].casefold() == name.casefold() for r in BUILTIN_RECIPES) or any(
         r[RECIPE_NAME].casefold() == name.casefold() and r[RECIPE_ID] != own_id
         for r in recipes
     )
@@ -447,6 +484,18 @@ def _same(a: Any, b: Any) -> bool:
     return isinstance(a, str) and isinstance(b, str) and a.casefold() == b.casefold()
 
 
+def _param_error(err: PourError, key: str) -> tuple[str, dict[str, str]]:
+    """A pour-over value error as the ``set_param`` error keys (the same
+    ones the espresso values use, plus the step)."""
+    ph = {k: v for k, v in err.placeholders.items() if k != "field"}
+    mapped = {
+        "recipe_pour_number": ERR_PARAM_VALUE,
+        "recipe_pour_range": ERR_PARAM_RANGE,
+        "recipe_pour_step": ERR_PARAM_STEP,
+    }[err.key]
+    return mapped, {"param": key, **ph}
+
+
 def _own_of(recipe: Mapping[str, Any]) -> dict[str, float]:
     """A recipe's values for own profile parameters (not global settings)."""
     return {
@@ -468,6 +517,10 @@ class RecipeManager:
         # The chosen recipe's values for its own profile's parameters
         # (1.0.0): over the definition's while it stays chosen.
         self.overrides: dict[str, float] = {}
+        # The chosen pour-over recipe's ratio / temperature set by hand
+        # (1.1.0, decision 0061; like ``overrides``: over the recipe's
+        # value while it stays chosen, shown as modified).
+        self.pour_overrides: dict[str, float] = {}
         # The current grind setting (1.0.0b5; None: not set).
         self.grind: float | None = None
         # The current dose (1.0.0b8; None: not set): the dose a brew gets
@@ -488,7 +541,9 @@ class RecipeManager:
         """Load the recipes and the chosen one."""
         data = await self._store.async_load()
         self.recipes, self.active_id = parse_recipes(data)
+        self._rename_builtin_clashes()
         self.overrides = {}
+        self.pour_overrides = {}
         grind = _number(data.get(RECIPE_GRIND)) if isinstance(data, Mapping) else None
         self.grind = round_grind(grind) if grind is not None else None
         dose = _number(data.get(RECIPE_DOSE)) if isinstance(data, Mapping) else None
@@ -499,6 +554,40 @@ class RecipeManager:
                 value = _number(value)
                 if isinstance(key, str) and OWN_PARAM_RE.match(key) and value is not None:
                     self.overrides[key] = _round(value)
+        stored = data.get("pour_overrides") if isinstance(data, Mapping) else None
+        active = self.active
+        if active is not None and is_pourover(active) and isinstance(stored, Mapping):
+            for key in POUR_VALUE_KEYS:
+                try:
+                    self.pour_overrides[key] = validate_value(key, stored[key])
+                except (KeyError, PourError):
+                    continue  # absent or no longer valid: the recipe's value
+
+    def _rename_builtin_clashes(self) -> None:
+        """A recipe of your own called like a built-in one (older stores)
+        gets " (own)" appended (and a number if needed), so the select has
+        no two options with one name; the built-in keeps its name."""
+        clashing = [
+            r for r in self.recipes
+            if r[RECIPE_NAME].casefold() in {b[RECIPE_NAME].casefold() for b in BUILTIN_RECIPES}
+        ]
+        for recipe in clashing:
+            name = f"{recipe[RECIPE_NAME]} (own)"[:NAME_MAX]
+            n = 1
+            while name_error(self.recipes, name, recipe[RECIPE_ID]) == ERR_NAME_TAKEN:
+                n += 1
+                name = f"{recipe[RECIPE_NAME]} (own {n})"[:NAME_MAX]
+            _LOGGER.warning(
+                "Recipe %s has the name of a built-in recipe; renamed to %s",
+                recipe[RECIPE_NAME], name,
+            )
+            self.recipes = [
+                {**r, RECIPE_NAME: name} if r[RECIPE_ID] == recipe[RECIPE_ID] else r
+                for r in self.recipes
+            ]
+        if clashing:
+            self._dirty = True
+            self._store.async_delay_save(self._data_to_save, 1)
 
     def _data_to_save(self) -> dict[str, Any]:
         self._dirty = False
@@ -506,6 +595,7 @@ class RecipeManager:
             "recipes": self.recipes,
             "active": self.active_id,
             "overrides": dict(self.overrides),
+            "pour_overrides": dict(self.pour_overrides),
             RECIPE_GRIND: self.grind,
             RECIPE_DOSE: self.dose,
         }
@@ -531,13 +621,36 @@ class RecipeManager:
     # ------------------------------------------------------------ state
 
     @property
+    def all(self) -> list[dict[str, Any]]:
+        """Every recipe the select offers: the stored ones, then the
+        built-in pour-over recipes (1.1.0, read only, not stored)."""
+        return [*self.recipes, *BUILTIN_RECIPES]
+
+    @property
     def active(self) -> dict[str, Any] | None:
         """The chosen recipe (None: none)."""
-        return find_recipe(self.recipes, self.active_id) if self.active_id else None
+        return find_recipe(self.all, self.active_id) if self.active_id else None
+
+    @property
+    def active_espresso(self) -> dict[str, Any] | None:
+        """The chosen recipe when it is an espresso recipe. Everything that
+        reads "a recipe is chosen" as "bean, pump profile, ratio and target
+        shot time come from a recipe" asks this one: a pour-over recipe
+        leaves those alone (decision 0061)."""
+        recipe = self.active
+        return recipe if recipe is not None and not is_pourover(recipe) else None
 
     def find(self, ref: str | None) -> dict[str, Any] | None:
         """A recipe by id or name."""
-        return find_recipe(self.recipes, ref)
+        return find_recipe(self.all, ref)
+
+    def pour_values(self) -> dict[str, float]:
+        """The chosen pour-over recipe's ratio and temperature as they run
+        (set by hand, else the recipe's); {} without one."""
+        recipe = self.active
+        if recipe is None or not is_pourover(recipe):
+            return {}
+        return {k: self.pour_overrides.get(k, recipe[k]) for k in POUR_VALUE_KEYS}
 
     def current(self) -> dict[str, Any]:
         """The current settings as a recipe would store them: bean id,
@@ -587,6 +700,8 @@ class RecipeManager:
         recipe = self.active
         if recipe is None:
             return []
+        if is_pourover(recipe):
+            return self._pour_modified(recipe)
         profile = self._profile_of(recipe)
         keys = profile.x_params if profile is not None else ()
         current = self.current()
@@ -611,6 +726,26 @@ class RecipeManager:
                     and have is not None and _round(have) != _round(definition[param.key])
                 ):
                     fields.append(param.key)
+        return fields
+
+    def _pour_modified(self, recipe: Mapping[str, Any]) -> list[str]:
+        """Where the settings differ from the chosen pour-over recipe: the
+        bean (when it names one), the grind setting (as for espresso) and
+        ratio / temperature set by hand."""
+        fields: list[str] = []
+        if recipe.get(RECIPE_BEAN) and recipe[RECIPE_BEAN] != self.autostop.bean_id:
+            fields.append(FIELD_BEAN)
+        want = _number(recipe.get(RECIPE_GRIND))
+        if want is None or self.grind is None:
+            differs = (want is None) != (self.grind is None)
+        else:
+            differs = round_grind(self.grind) != round_grind(want)
+        if differs:
+            fields.append(FIELD_GRIND)
+        fields.extend(
+            key for key, value in self.pour_values().items()
+            if _round(value) != _round(recipe[key])
+        )
         return fields
 
     @callback
@@ -665,6 +800,8 @@ class RecipeManager:
         recipe = self.active
         if recipe is None:
             raise RecipeError(ERR_PARAM_NO_RECIPE)
+        if is_pourover(recipe):
+            return self._set_pour_value(recipe, key, value)
         profile = self.autostop.throttle.profiles.active
         if not _same(recipe.get(RECIPE_PROFILE), profile.id):
             raise RecipeError(ERR_PARAM_PROFILE, recipe=recipe[RECIPE_NAME])
@@ -680,6 +817,25 @@ class RecipeManager:
             raise RecipeError(ERR_PARAM_RANGE, param=key, min=f"{low:g}", max=f"{high:g}")
         if self.overrides.get(key) != number:
             self.overrides = {**self.overrides, key: number}
+            self._changed()
+        return number
+
+    def _set_pour_value(self, recipe: Mapping[str, Any], key: str, value: Any) -> float:
+        """``set_param`` for a chosen pour-over recipe (1.1.0, decision
+        0061): ``ratio`` (1:10 to 1:20, step 0.5) or ``temperature`` (70 to
+        100 degC, step 1); a ratio that would put an intermediate target at
+        or above dose x ratio is refused."""
+        if key not in POUR_VALUE_KEYS:
+            raise RecipeError(ERR_PARAM_UNKNOWN, param=str(key))
+        try:
+            number = validate_value(key, value)
+        except PourError as err:
+            code, placeholders = _param_error(err, key)
+            raise RecipeError(code, **placeholders) from err
+        if key == "ratio" and not targets_fit(recipe["pours"], recipe["dose"], number):
+            raise RecipeError(ERR_PARAM_TARGETS, param=key)
+        if self.pour_overrides.get(key) != number:
+            self.pour_overrides = {**self.pour_overrides, key: number}
             self._changed()
         return number
 
@@ -705,11 +861,23 @@ class RecipeManager:
             if self.active_id is not None:
                 self.active_id = None
                 self.overrides = {}
+                self.pour_overrides = {}
                 self._changed()
             return None
         recipe = self.find(ref)
         if recipe is None:
             raise RecipeError(ERR_UNKNOWN, recipe=ref)
+        if is_pourover(recipe):
+            self.applying = True
+            try:
+                self._apply_pourover(recipe)
+            finally:
+                self.applying = False
+            self.active_id = recipe[RECIPE_ID]
+            self.overrides = {}
+            self.pour_overrides = {}
+            self._changed()
+            return recipe
         # Chosen once it is applied; a failure in between leaves the choice
         # as it was (what was already set stays set).
         self.applying = True
@@ -719,8 +887,29 @@ class RecipeManager:
             self.applying = False
         self.active_id = recipe[RECIPE_ID]
         self.overrides = own
+        self.pour_overrides = {}
         self._changed()
         return recipe
+
+    def _apply_pourover(self, recipe: Mapping[str, Any]) -> None:
+        """Apply a pour-over recipe (1.1.0, decision 0061): its bean (the
+        bean alone: not the bean's pump profile or ratio) and its grind
+        setting (none: not set, as for espresso). Pump profile, target
+        ratio, target shot time, standard power and the dose number stay as
+        they are: the recipe's dose is the reference dose of its pours, not
+        the fallback dose of an espresso."""
+        autostop = self.autostop
+        bean_id = recipe.get(RECIPE_BEAN)
+        if bean_id:
+            if autostop.bean_by_id(bean_id) is None:
+                _LOGGER.warning(
+                    "%s: recipe %s: its bean is gone; the active bean stays",
+                    autostop.station.address, recipe[RECIPE_NAME],
+                )
+            else:
+                autostop.select_bean_only(bean_id)
+        grind = recipe.get(RECIPE_GRIND)
+        self.grind = round_grind(grind) if grind is not None else None
 
     def _apply(self, recipe: Mapping[str, Any]) -> dict[str, float]:
         """Apply ``recipe``; returns its values for its own profile's
@@ -774,6 +963,9 @@ class RecipeManager:
         """Store the current settings: as the chosen recipe (``name``
         None: overwrite it) or as a new recipe called ``name``, which is
         then the chosen one. Returns (recipe, created)."""
+        chosen = self.active
+        if chosen is not None and is_pourover(chosen):
+            return self._save_pourover_current(chosen, name)
         current = self.current()
         if not current[RECIPE_PROFILE]:
             raise RecipeError(ERR_NO_PROFILE)
@@ -792,7 +984,7 @@ class RecipeManager:
             self._changed()
             return new, False
         name = name.strip()
-        if error := name_error(self.recipes, name):
+        if error := name_error(self.all, name):
             raise RecipeError(error, name=name, max=str(NAME_MAX))
         new = make_recipe(
             ulid_now(), name, current[RECIPE_BEAN], current[RECIPE_PROFILE],
@@ -805,6 +997,95 @@ class RecipeManager:
         self._keep_target_time(new)
         self._changed()
         return new, True
+
+    def _save_pourover_current(
+        self, chosen: dict[str, Any], name: str | None
+    ) -> tuple[dict[str, Any], bool]:
+        """``save`` with a pour-over recipe chosen: its bean, grind setting,
+        ratio and temperature as they are now (``name`` None: overwrite it,
+        refused for a built-in one; else a copy under ``name``, chosen)."""
+        fields = {
+            **copy_fields(chosen),
+            "bean": self.autostop.bean_id,
+            "grind": self.grind,
+            **self.pour_values(),
+        }
+        if name is None:
+            if is_builtin(chosen):
+                raise RecipeError(ERR_BUILTIN, recipe=chosen[RECIPE_NAME])
+            new = {
+                RECIPE_ID: chosen[RECIPE_ID], RECIPE_NAME: chosen[RECIPE_NAME],
+                RECIPE_METHOD: METHOD_POUROVER, **self._valid_pourover(fields),
+            }
+            self.recipes = [new if r[RECIPE_ID] == new[RECIPE_ID] else r for r in self.recipes]
+            self.pour_overrides = {}
+            self._changed()
+            return new, False
+        name = name.strip()
+        if error := name_error(self.all, name):
+            raise RecipeError(error, name=name, max=str(NAME_MAX))
+        new = {
+            RECIPE_ID: ulid_now(), RECIPE_NAME: name, RECIPE_METHOD: METHOD_POUROVER,
+            **self._valid_pourover(fields),
+        }
+        self.recipes = [*self.recipes, new]
+        self.active_id = new[RECIPE_ID]
+        self.overrides = {}
+        self.pour_overrides = {}
+        self._changed()
+        return new, True
+
+    def _valid_pourover(self, fields: Mapping[str, Any]) -> dict[str, Any]:
+        """``validate_pourover`` with the errors as ``RecipeError`` and the
+        bean checked: a bean that does not exist is refused."""
+        try:
+            valid = validate_pourover(fields)
+        except PourError as err:
+            raise RecipeError(err.key, **err.placeholders) from err
+        bean = valid.get(RECIPE_BEAN)
+        if bean and self.autostop.bean_by_id(bean) is None:
+            raise RecipeError(ERR_BEAN_UNKNOWN, bean=str(bean))
+        return valid
+
+    @callback
+    def save_pourover(
+        self, fields: Mapping[str, Any], recipe_id: str | None = None
+    ) -> tuple[dict[str, Any], bool]:
+        """Create (``recipe_id`` None) or change a pour-over recipe from the
+        editor (1.1.0): ``fields`` are ``name`` and the pour-over fields.
+        A built-in recipe cannot be changed and an espresso recipe is no
+        pour-over recipe. Creating does not choose it; changing the chosen
+        one drops what was set by hand (ratio, temperature) and leaves the
+        bean and grind setting as they are (the recipe then shows modified
+        where they differ). Returns (recipe, created)."""
+        name = str(fields.get("name") or "").strip()
+        existing = None
+        if recipe_id is not None:
+            existing = self.find(recipe_id)
+            if existing is None:
+                raise RecipeError(ERR_UNKNOWN, recipe=recipe_id)
+            if is_builtin(existing):
+                raise RecipeError(ERR_BUILTIN, recipe=existing[RECIPE_NAME])
+            if not is_pourover(existing):
+                raise RecipeError(ERR_NOT_POUROVER, recipe=existing[RECIPE_NAME])
+            name = name or existing[RECIPE_NAME]
+        if error := name_error(self.all, name, existing[RECIPE_ID] if existing else None):
+            raise RecipeError(error, name=name, max=str(NAME_MAX))
+        valid = self._valid_pourover(fields)
+        new = {
+            RECIPE_ID: existing[RECIPE_ID] if existing else ulid_now(),
+            RECIPE_NAME: name,
+            RECIPE_METHOD: METHOD_POUROVER,
+            **valid,
+        }
+        if existing is None:
+            self.recipes = [*self.recipes, new]
+        else:
+            self.recipes = [new if r[RECIPE_ID] == new[RECIPE_ID] else r for r in self.recipes]
+            if self.active_id == new[RECIPE_ID]:
+                self.pour_overrides = {}
+        self._changed()
+        return new, existing is None
 
     def _keep_target_time(self, recipe: Mapping[str, Any]) -> None:
         """A saved recipe stores the target shot time the next shot gets
@@ -821,8 +1102,10 @@ class RecipeManager:
         recipe = self.find(ref)
         if recipe is None:
             raise RecipeError(ERR_UNKNOWN, recipe=ref)
+        if is_builtin(recipe):
+            raise RecipeError(ERR_BUILTIN, recipe=recipe[RECIPE_NAME])
         name = (name or "").strip()
-        if error := name_error(self.recipes, name, recipe[RECIPE_ID]):
+        if error := name_error(self.all, name, recipe[RECIPE_ID]):
             raise RecipeError(error, name=name, max=str(NAME_MAX))
         new = {**recipe, RECIPE_NAME: name}
         self.recipes = [new if r[RECIPE_ID] == new[RECIPE_ID] else r for r in self.recipes]
@@ -836,10 +1119,13 @@ class RecipeManager:
         recipe = self.find(ref)
         if recipe is None:
             raise RecipeError(ERR_UNKNOWN, recipe=ref)
+        if is_builtin(recipe):
+            raise RecipeError(ERR_BUILTIN, recipe=recipe[RECIPE_NAME])
         self.recipes = [r for r in self.recipes if r[RECIPE_ID] != recipe[RECIPE_ID]]
         if self.active_id == recipe[RECIPE_ID]:
             self.active_id = None
             self.overrides = {}
+            self.pour_overrides = {}
         self._changed()
         return recipe
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+
 from typing import Any
 
 import voluptuous as vol
@@ -14,6 +16,25 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from .brews import BrewHistory, brew_summary
 from .const import DOMAIN, SIGNAL_BREWS_UPDATED, SIGNAL_LIVE
 from .station import CoffeeConfigEntry
+from .pourover_recipes import (
+    METHOD_ESPRESSO,
+    METHOD_POUROVER,
+    POUR_DOSE_MAX,
+    POUR_DOSE_MIN,
+    POUR_FLOW_MAX,
+    POUR_RATIO_MAX,
+    POUR_RATIO_MIN,
+    POUR_RATIO_STEP,
+    POUR_TEMP_MAX,
+    POUR_TEMP_MIN,
+    POUR_TEMP_STEP,
+    POUR_TIME_MAX,
+    POUR_TIME_MIN,
+    POURS_MAX,
+    POURS_MIN,
+    is_builtin,
+    is_pourover,
+)
 from .recipes import RecipeError, dose_config, grind_config
 from .profiles import (
     PARAMS,
@@ -64,6 +85,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_profile)
     websocket_api.async_register_command(hass, ws_recipes)
     websocket_api.async_register_command(hass, ws_recipe_set_param)
+    websocket_api.async_register_command(hass, ws_recipe_save_pourover)
 
 
 @callback
@@ -452,6 +474,63 @@ def ws_profile(
     )
 
 
+def _recipe_values(
+    autostop: Any, library: Any, language: str, values: dict[str, Any]
+) -> dict[str, Any]:
+    """A recipe's (or the current settings') values as the ``recipes``
+    answer lists them: bean and profile with their names."""
+    bean = autostop.bean_by_id(values.get("bean"))
+    profile = library.get(values.get("profile"))
+    return {
+        "bean": values.get("bean"),
+        "bean_name": bean["name"] if bean else None,
+        "profile": values.get("profile"),
+        "profile_label": profile.label if profile else None,
+        "profile_name": display_name(profile.label, language) if profile else None,
+        "ratio": values.get("ratio"),
+        "params": dict(values.get("params") or {}),
+        # 1.0.0b5: None: not set (a recipe without one, or the number).
+        "grind": values.get("grind"),
+        # 1.0.0b8: None: not set (a recipe without one, or the number).
+        # A pour-over recipe's dose is its reference dose, in ``pourover``.
+        "dose": None if is_pourover(values) else values.get("dose"),
+    }
+
+
+def _recipe_entry(
+    autostop: Any, library: Any, language: str, recipe: dict[str, Any]
+) -> dict[str, Any]:
+    """One recipe of the ``recipes`` answer. 1.1.0 (decision 0061):
+    ``method`` ("espresso" | "pourover"), ``builtin`` (read only) and, for a
+    pour-over recipe, ``pourover``: dose (g), ratio, temperature (degC),
+    time_min / time_max (s) and pours (start, target, flow_min, flow_max)."""
+    entry = {
+        "id": recipe["id"],
+        "name": recipe["name"],
+        **_recipe_values(autostop, library, language, recipe),
+        "method": METHOD_POUROVER if is_pourover(recipe) else METHOD_ESPRESSO,
+        "builtin": is_builtin(recipe),
+    }
+    if is_pourover(recipe):
+        entry["pourover"] = {
+            key: copy.deepcopy(recipe[key])
+            for key in ("dose", "ratio", "temperature", "time_min", "time_max", "pours")
+        }
+    return entry
+
+
+def _pourover_limits() -> dict[str, Any]:
+    """What the pour-over tile and editor may offer."""
+    return {
+        "dose": {"min": POUR_DOSE_MIN, "max": POUR_DOSE_MAX},
+        "ratio": {"min": POUR_RATIO_MIN, "max": POUR_RATIO_MAX, "step": POUR_RATIO_STEP},
+        "temperature": {"min": POUR_TEMP_MIN, "max": POUR_TEMP_MAX, "step": POUR_TEMP_STEP},
+        "time": {"min": POUR_TIME_MIN, "max": POUR_TIME_MAX},
+        "pours": {"min": POURS_MIN, "max": POURS_MAX},
+        "flow_max": POUR_FLOW_MAX,
+    }
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/recipes",
@@ -483,31 +562,19 @@ def ws_recipes(
     language = msg.get("language") or hass.config.language
 
     def _named(values: dict[str, Any]) -> dict[str, Any]:
-        bean = autostop.bean_by_id(values.get("bean"))
-        profile = library.get(values.get("profile"))
-        return {
-            "bean": values.get("bean"),
-            "bean_name": bean["name"] if bean else None,
-            "profile": values.get("profile"),
-            "profile_label": profile.label if profile else None,
-            "profile_name": display_name(profile.label, language) if profile else None,
-            "ratio": values.get("ratio"),
-            "params": dict(values.get("params") or {}),
-            # 1.0.0b5: None: not set (a recipe without one, or the number).
-            "grind": values.get("grind"),
-            # 1.0.0b8: None: not set (a recipe without one, or the number).
-            "dose": values.get("dose"),
-        }
+        return _recipe_values(autostop, library, language, values)
 
     current = recipes.current()
     connection.send_result(
         msg["id"],
         {
             "entry_id": entry.entry_id,
-            "recipes": [
-                {"id": r["id"], "name": r["name"], **_named(r)} for r in recipes.recipes
-            ],
+            "recipes": [_recipe_entry(autostop, library, language, r) for r in recipes.all],
             "active": recipes.active_id,
+            # 1.1.0: the chosen pour-over recipe's ratio / temperature as
+            # they run (set by hand, else the recipe's); null otherwise.
+            "pourover_running": recipes.pour_values() or None,
+            "pourover_limits": _pourover_limits(),
             "modified_fields": recipes.modified_fields(),
             "current": _named(
                 {
@@ -588,5 +655,80 @@ def ws_recipe_set_param(
             "key": msg["key"],
             "value": value,
             "modified_fields": recipes.modified_fields(),
+        },
+    )
+
+
+def _send_recipe_error(connection: websocket_api.ActiveConnection, msg_id: int, err: RecipeError) -> None:
+    connection.send_error(
+        msg_id,
+        err.key,
+        err.key,
+        translation_key=err.key,
+        translation_domain=DOMAIN,
+        translation_placeholders=err.placeholders or None,
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/recipe/save_pourover",
+        vol.Optional("entity_id"): cv.entity_id,
+        vol.Optional("language"): str,
+        # Without ``recipe_id`` a new recipe is made, else that one is
+        # changed. Values are ``object``: one that is no number is an error
+        # of its own (``recipe_pour_number``), not a schema error.
+        vol.Optional("recipe_id"): str,
+        vol.Optional("name"): vol.Any(str, None),
+        vol.Optional("bean"): vol.Any(str, None),
+        vol.Optional("grind"): object,
+        vol.Optional("dose"): object,
+        vol.Optional("ratio"): object,
+        vol.Optional("temperature"): object,
+        vol.Optional("time_min"): object,
+        vol.Optional("time_max"): object,
+        vol.Optional("pours"): object,
+        **_TARGET,
+    }
+)
+@callback
+def ws_recipe_save_pourover(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Create or change a pour-over recipe (1.1.0, decision 0061; the
+    editor). Result: ``entry_id``, ``created`` and ``recipe`` (as in the
+    ``recipes`` answer). Creating does not choose the recipe. Errors (the
+    code and the message are the translation key; the client translates it
+    with ``translation_key`` / ``translation_placeholders``):
+    ``recipe_unknown``, ``recipe_builtin``, ``recipe_not_pourover``,
+    ``recipe_name_*``, ``recipe_bean_unknown`` and ``recipe_pour_*``
+    (number, range, count, first_start, start_order, target_missing,
+    target_last, target_order, target_total, flow, window, unknown_field);
+    nothing is stored on an error."""
+    entry = _entry_of(hass, msg)
+    if entry is None:
+        _not_found(connection, msg["id"])
+        return
+    autostop = entry.runtime_data.autostop
+    fields = {
+        k: v for k, v in msg.items()
+        if k in ("name", "bean", "grind", "dose", "ratio", "temperature", "time_min", "time_max", "pours")
+    }
+    try:
+        recipe, created = autostop.recipes.save_pourover(fields, msg.get("recipe_id"))
+    except RecipeError as err:
+        _send_recipe_error(connection, msg["id"], err)
+        return
+    language = msg.get("language") or hass.config.language
+    connection.send_result(
+        msg["id"],
+        {
+            "entry_id": entry.entry_id,
+            "created": created,
+            "recipe": _recipe_entry(
+                autostop, autostop.throttle.profiles.library, language, recipe
+            ),
         },
     )

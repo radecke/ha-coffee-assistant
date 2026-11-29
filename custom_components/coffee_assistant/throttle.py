@@ -433,7 +433,7 @@ class ThrottleControl:
         ``effective_target_time`` as before."""
         value = min(TARGET_TIME_MAX, max(TARGET_TIME_MIN, _finite(value)))
         autostop = self.autostop
-        recipe = autostop.recipes.active
+        recipe = autostop.recipes.active_espresso
         if recipe is not None:
             if PARAM_TARGET_TIME in (recipe.get("params") or {}):
                 # The recipe's value applies through the global setting:
@@ -555,7 +555,7 @@ class ThrottleControl:
         one: the recipe set it; likewise with any recipe after the number
         was set by hand (1.0.0b9, ``target_time_live``)."""
         recipes = getattr(self.autostop, "recipes", None)
-        recipe = recipes.active if recipes is not None else None
+        recipe = recipes.active_espresso if recipes is not None else None
         if recipe is not None and PARAM_TARGET_TIME in (recipe.get("params") or {}):
             return self.target_time
         if recipe is not None and self.target_time_live is not None:

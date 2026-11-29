@@ -783,7 +783,7 @@ class AutoStop:
         # setting, the ratio set by hand is live only and shows the recipe
         # as modified; "Save" takes it over, choosing the recipe again
         # discards it. The bean memory stays as it is.
-        recipe_chosen = self.recipes.active is not None
+        recipe_chosen = self.recipes.active_espresso is not None
         if self._brew_running():
             bean = find_bean(self.beans, self._brew_bean_id)
             label = self._brew_profile or label
@@ -1045,6 +1045,20 @@ class AutoStop:
         else:
             self._bean_ratio_applied = None
         self._ensure_active_bean()
+        self._async_changed()
+
+    def select_bean_only(self, bean_id: str | None) -> None:
+        """Make a bean active without taking over its pump profile or its
+        ratio (1.1.0: a pour-over recipe names a bean; the machine settings
+        stay as they are). What the bean has for the active profile counts
+        as applied, so a later options save moves nothing."""
+        bean = find_bean(self.beans, bean_id)
+        if bean is None:
+            return
+        self.bean_id = bean["id"]
+        self._bean_ratio_applied = round(
+            self._bean_ratio(bean, self._active_profile_label())[0], 2
+        )
         self._async_changed()
 
     def _select_bean_profile(self, bean: dict[str, Any]) -> None:
@@ -2961,7 +2975,7 @@ class AutoStop:
                 if bean
                 else None
             )
-            recipe = self.recipes.active
+            recipe = self.recipes.active_espresso
             waiting = settings.get(SETTING_DEFERRED_VALUE)
             if (
                 not isinstance(waiting, (int, float))

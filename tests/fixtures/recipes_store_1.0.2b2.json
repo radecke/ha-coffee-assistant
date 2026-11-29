@@ -1,0 +1,31 @@
+{
+  "_source": "Shape written by RecipeManager._data_to_save at 3d36c19 (1.0.2b2): recipes as make_recipe stores them (no 'method'), active, overrides, grind, dose. Bean ids from live_recipes_2026-11-27.json, ids/names invented.",
+  "recipes": [
+    {
+      "id": "01KRECIPE00000000000000011",
+      "name": "Morgen-Espresso",
+      "bean": "01KBEAN0000000000000000002",
+      "profile": "target_time",
+      "ratio": 2.8,
+      "params": {
+        "target_shot_time": 30.0
+      },
+      "grind": 21.5,
+      "dose": 16.0
+    },
+    {
+      "id": "01KRECIPE00000000000000012",
+      "name": "Allongé El Pital",
+      "bean": "01KBEAN0000000000000000001",
+      "profile": "allonge",
+      "ratio": 4.8,
+      "params": {
+        "allonge_flow": 3.8
+      }
+    }
+  ],
+  "active": "01KRECIPE00000000000000011",
+  "overrides": {},
+  "grind": 21.5,
+  "dose": 16.0
+}

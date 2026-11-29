@@ -50,6 +50,8 @@ from custom_components.coffee_assistant.recipes import (
 FIXTURE = json.loads(
     (Path(__file__).parent / "fixtures" / "live_recipes_2026-11-27.json").read_text()
 )
+# 1.1.0: the built-in pour-over recipes follow the stored ones in the select.
+BUILTIN_OPTIONS = ["One and Done", "Two and Done"]
 B_PITAL, B_CAICEDONIA, B_POTROS = (b["id"] for b in FIXTURE["options"]["beans"])
 
 MINE = {
@@ -378,7 +380,7 @@ async def test_startup_sequence_with_live_stores(
     recipe = _eid(hass, "select", "recipe")
     state = hass.states.get(recipe)
     assert state.state == "Morgen-Espresso"
-    assert state.attributes["options"] == ["none", "Morgen-Espresso", "Allongé El Pital"]
+    assert state.attributes["options"] == ["none", "Morgen-Espresso", "Allongé El Pital", *BUILTIN_OPTIONS]
     assert state.attributes["modified"] is False
     assert state.attributes["modified_fields"] == []
     assert state.attributes["recipe_id"] == R_ESPRESSO["id"]
@@ -500,7 +502,7 @@ async def test_modified_save_discard_rename_delete(
     assert [r["name"] for r in stored["recipes"]] == ["Morgen-Espresso"]
     await _restart(hass, entry)
     assert entry.runtime_data.autostop.recipes.recipes == stored["recipes"]
-    assert _attrs(hass, recipe)["options"] == ["none", "Morgen-Espresso"]
+    assert _attrs(hass, recipe)["options"] == ["none", "Morgen-Espresso", *BUILTIN_OPTIONS]
     # "none" chosen by hand: no recipe, nothing applied.
     await _select(hass, recipe, "Morgen-Espresso")
     await _select(hass, recipe, "none")
@@ -666,8 +668,8 @@ async def test_two_scales_have_their_own_recipes(
     await _call(hass, "save_recipe", {"name": "Nur B", "config_entry_id": other.entry_id})
     mine = _eid(hass, "select", "recipe")
     theirs = _eid(hass, "select", "recipe", other.entry_id)
-    assert _attrs(hass, mine)["options"] == ["none", "Morgen-Espresso"]
-    assert _attrs(hass, theirs)["options"] == ["none", "Nur B"]
+    assert _attrs(hass, mine)["options"] == ["none", "Morgen-Espresso", *BUILTIN_OPTIONS]
+    assert _attrs(hass, theirs)["options"] == ["none", "Nur B", *BUILTIN_OPTIONS]
     assert _state(hass, theirs) == "Nur B"
     # The other scale has no beans: its recipe has none, and is not modified.
     assert other.runtime_data.autostop.recipes.find("Nur B")["bean"] is None
@@ -685,7 +687,7 @@ async def test_without_recipes_nothing_changes(
     await _setup(hass, entry)
     recipe = _eid(hass, "select", "recipe")
     assert _state(hass, recipe) == "none"
-    assert _attrs(hass, recipe)["options"] == ["none"]
+    assert _attrs(hass, recipe)["options"] == ["none", *BUILTIN_OPTIONS]
     assert _attrs(hass, recipe)["modified"] is False
     station = entry.runtime_data
     assert station.autostop.throttle.effective_target_time() == station.autostop.throttle.target_time
@@ -851,7 +853,9 @@ async def test_websocket_list_and_diagnostics(
     assert result["entry_id"] == entry.entry_id
     assert result["active"] == R_ESPRESSO["id"]
     assert result["modified_fields"] == ["target_shot_time"]
-    assert [r["name"] for r in result["recipes"]] == ["Morgen-Espresso", "Allongé El Pital"]
+    assert [r["name"] for r in result["recipes"]] == [
+        "Morgen-Espresso", "Allongé El Pital", *BUILTIN_OPTIONS,
+    ]
     assert result["recipes"][0]["bean_name"] == "Pacandé Caicedonia"
     assert result["recipes"][0]["profile_name"] == "Zielzeit"
     assert result["current"] == {
