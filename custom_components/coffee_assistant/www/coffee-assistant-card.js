@@ -175,6 +175,14 @@ const STRINGS = {
     preview_target_weight: "Target weight",
     preview_label_stop: "Target",
     preview_from_profile: "(from profile)",
+    param_field_power: "Pump power",
+    param_field_flow: "Flow",
+    param_field_duration: "Duration",
+    param_field_volumetric: "Exit weight",
+    param_field_target_flow: "Exit flow",
+    param_field_ratio: "Exit ratio",
+    param_dec: "Decrease {name}",
+    param_inc: "Increase {name}",
     preview_manual: "Manual",
     preview_or: "or",
     target_from_profile: "profile",
@@ -300,6 +308,14 @@ const STRINGS = {
     preview_target_weight: "Zielgewicht",
     preview_label_stop: "Ziel",
     preview_from_profile: "(aus Profil)",
+    param_field_power: "Pumpenleistung",
+    param_field_flow: "Fluss",
+    param_field_duration: "Dauer",
+    param_field_volumetric: "Ausstieg Gewicht",
+    param_field_target_flow: "Ausstieg Fluss",
+    param_field_ratio: "Ausstieg Ratio",
+    param_dec: "{name} verringern",
+    param_inc: "{name} erhöhen",
     preview_manual: "Manuell",
     preview_or: "oder",
     target_from_profile: "Profil",
@@ -3463,6 +3479,8 @@ const PREVIEW_RATIO_W = 156; // px, a compact − value + input
 const PREVIEW_ROW_H = 32; // px, a labelled input row
 const PREVIEW_TOP = 4; // px over the tile's feature gap (12): room under the dropdown
 const PREVIEW_BLOCK_GAP = 16; // px between the graph (or the main row) and the ratio row
+const PREVIEW_PARAM_GAP = 8; // px between the rows of the profile's adjustable values
+const PARAM_DEBOUNCE_MS = 400; // a tapped value is sent when the taps pause
 const PREVIEW_RETRY_MS = 10000; // first retry after a failed fetch
 const PAUSE_MIN_W = 6; // px, the narrowest drawn pause
 const PREVIEW_RETRY_MAX_MS = 300000; // longest pause between retries
@@ -4141,12 +4159,17 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     this._failures = 0;
     this._retryAt = null; // a failed fetch: retry from this time (ms)
     this._html = null;
+    // 1.0.2b2: the adjustable profile values being tapped, by key:
+    // {wanted, timer, inflight, server, own: [values we sent]}.
+    this._pv = {};
     if (this.shadowRoot && this.shadowRoot.addEventListener) {
       this.shadowRoot.addEventListener("click", (ev) => {
         const btn = ev.target && ev.target.closest ? ev.target.closest("[data-step]") : null;
         if (btn) {
           ev.stopPropagation();
-          this._step(Number(btn.dataset.step), btn.dataset.target || "main");
+          const target = btn.dataset.target || "main";
+          if (target.startsWith("param:")) this._stepParam(Number(btn.dataset.step), target.slice(6));
+          else this._step(Number(btn.dataset.step), target);
         }
       });
     }
@@ -4222,8 +4245,16 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     const minId = this._pumpMinEntity;
     const pumpMin = minId && this._hass.states[minId] ? this._hass.states[minId].state : "";
     const options = a.options || [];
+    // 1.0.2b2: the chosen recipe and where it differs (the adjustable
+    // values come with the definition).
+    const rid = findRecipeSelect(this._hass, this._context);
+    const rst = rid ? this._hass.states[rid] : null;
+    const ra = (rst && rst.attributes) || {};
+    const recipeKey = rst
+      ? [rst.state, ra.recipe_id ?? "", (ra.modified_fields || []).join("\u0001")].join("\u0002")
+      : "";
     // The language too: the phase names come translated (0.7.0b5).
-    return [id, st.state, a.profile_revision ?? "", options.join("\u0001"), pumpMin, this._language() || ""]
+    return [id, st.state, a.profile_revision ?? "", options.join("\u0001"), pumpMin, this._language() || "", recipeKey]
       .join("\u0000");
   }
 
@@ -4289,6 +4320,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     } else {
       this._failures = 0;
       this._def = def;
+      this._reconcileParams(def);
       if (def && def.pump_min_entity !== this._pumpMinEntity) {
         // The pump minimum entity is known now: key it in (no refetch).
         this._pumpMinEntity = def.pump_min_entity;
@@ -4330,6 +4362,14 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     if (def.profile.manual_stop) view.manual = true;
     else if (stop.length) view.stop = stop;
     else if (ratio) view.ratio = { entity: def.ratio_entity, state: ratio };
+    // 1.0.2b2: the profile's adjustable values, one row each; when they
+    // cover every stop exit, the "Target" rows replace the read-only one.
+    const details = Array.isArray(def.param_details) ? def.param_details : [];
+    const stopRows = details.filter((d) => d.stop);
+    const covered = !!view.stop && stopRows.length === view.stop.length;
+    view.params = details.filter((d) => !(covered && d.stop));
+    view.stopParams = covered ? stopRows : [];
+    if (covered) delete view.stop;
     return view;
   }
 
@@ -4372,7 +4412,8 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
         : view.ratio
           ? this._rowHtml("ratio", view.ratio.state, { kind: "ratio", modified: mod.has("ratio") })
           : "";
-      html = `<div class="mode-${view.mode}">${main}${ratio}</div>`;
+      const params = this._paramsHtml(view, mod);
+      html = `<div class="mode-${view.mode}">${main}${params}${ratio}</div>`;
     } else if (this._loading && this._html) {
       // Same height as before while the next definition loads.
       html = `<div class="placeholder" data-role="loading" style="height: ${Math.max(0, (this._lastHeight || 46) - PREVIEW_TOP)}px"></div>`;
@@ -4394,7 +4435,152 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
       ? PREVIEW_CHIP_H + 4 + PREVIEW_GRAPH_H + PREVIEW_NAMES_H
       : view.mode === "none" ? 0 : PREVIEW_ROW_H;
     const row = view.ratio || view.stop || view.manual;
-    return PREVIEW_TOP + main + (row ? (main ? PREVIEW_BLOCK_GAP : 0) + PREVIEW_ROW_H : 0);
+    const n = (view.params || []).length + (view.stopParams || []).length;
+    let h = PREVIEW_TOP + main;
+    if (n) h += (main ? PREVIEW_BLOCK_GAP : 0) + n * PREVIEW_ROW_H + (n - 1) * PREVIEW_PARAM_GAP;
+    if (row) h += (main || n ? PREVIEW_BLOCK_GAP : 0) + PREVIEW_ROW_H;
+    return h;
+  }
+
+  // ---- 1.0.2b2: the profile's adjustable values (decision 0060) ----
+
+  // A number as text with the decimals its step has (at least those it
+  // needs, up to two).
+  _paramNum(v, step) {
+    const dec = (x) => (Number.isInteger(x) ? 0 : Number.isInteger(Math.round(x * 100) / 10) ? 1 : 2);
+    const stepDec = Math.min(2, String(step).split(".")[1]?.length || 0);
+    return this._fmt(v, Math.max(stepDec, dec(Math.round(v * 100) / 100)));
+  }
+
+  _paramText(d, v) {
+    const n = this._paramNum(v, d.step);
+    if (d.target_type === "ratio") return `1 : ${n}`;
+    return d.unit ? `${n} ${d.unit}` : n;
+  }
+
+  _paramLabel(d) {
+    if (d.field === "target") {
+      return this._t(d.target_type === "flow" ? "param_field_target_flow" : d.target_type === "ratio" ? "param_field_ratio" : "param_field_volumetric");
+    }
+    return this._t(`param_field_${d.field}`);
+  }
+
+  // The value shown: a tapped one until the server has it, else the
+  // server's last answer, else the definition's.
+  _paramValue(d) {
+    const p = this._pv[d.key];
+    if (p && p.wanted != null) return p.wanted;
+    if (p && p.server != null) return p.server;
+    return Number(d.value);
+  }
+
+  // One − value + row (a recipe is chosen) or a read-only one.
+  _paramRowHtml(d, view, mod, stop) {
+    const editable = !!(this._def && this._def.recipe);
+    const label = stop ? this._t("preview_label_stop") : `${d.phase_name || d.phase_key} · ${this._paramLabel(d)}`;
+    const value = this._paramValue(d);
+    const rid = findRecipeSelect(this._hass, this._context);
+    const modified = editable && (rid ? mod.has(d.key) : !!d.modified);
+    const mark = modified ? ` data-modified="true" title="${escapeHtml(this._t("recipe_modified_hint"))}"` : "";
+    const cls = `row param${modified ? " modified" : ""}${!editable && stop ? " stop" : ""}`;
+    let body;
+    if (!editable) {
+      body = `<span class="stop-value" data-role="param-value">${escapeHtml(this._paramText(d, value))}</span>`
+        + (stop ? `<span class="stop-from">${escapeHtml(this._t("preview_from_profile"))}</span>` : "");
+    } else {
+      const step = Number(d.step) || 1;
+      const icon = (p) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"></path></svg>`;
+      const dis = (c) => (c ? ' disabled aria-disabled="true"' : "");
+      body = `<div class="number compact" data-role="param">
+          <button class="button minus" data-step="-1" data-target="param:${escapeHtml(d.key)}" aria-label="${escapeHtml(this._t("param_dec").replace("{name}", label))}"${dis(value <= Number(d.min) + 1e-9)}>${icon(ICON_MINUS)}</button>
+          <span class="value" data-role="param-value">${escapeHtml(this._paramText(d, value))}</span>
+          <button class="button plus" data-step="1" data-target="param:${escapeHtml(d.key)}" aria-label="${escapeHtml(this._t("param_inc").replace("{name}", label))}"${dis(value >= Number(d.max) - 1e-9)}>${icon(ICON_PLUS)}</button>
+        </div>`;
+    }
+    return `
+      <div class="${cls}" data-role="param-row" data-key="${escapeHtml(d.key)}"${mark}>
+        <span class="row-label">${escapeHtml(label)}</span>
+        ${body}
+      </div>`;
+  }
+
+  _paramsHtml(view, mod) {
+    const rows = [
+      ...(view.params || []).map((d) => this._paramRowHtml(d, view, mod, false)),
+      ...(view.stopParams || []).map((d) => this._paramRowHtml(d, view, mod, true)),
+    ];
+    return rows.length ? `<div class="params" data-role="params">${rows.join("")}</div>` : "";
+  }
+
+  _paramDetail(key) {
+    const list = (this._def && this._def.param_details) || [];
+    return list.find((d) => d.key === key) || null;
+  }
+
+  // − / + of one adjustable value: shown at once, sent once the taps pause
+  // (the tapped value is the one that counts; the answer or the next
+  // definition brings the server's value).
+  _stepParam(dir, key) {
+    const d = this._paramDetail(key);
+    if (!d || !this._hass || !(this._def && this._def.recipe)) return;
+    const step = Number(d.step) || 1;
+    const base = this._paramValue(d);
+    let next = Math.round((base + dir * step) / step) * step;
+    next = Math.min(Number(d.max), Math.max(Number(d.min), next));
+    next = Math.round(next * 100) / 100;
+    if (Math.abs(next - base) < 1e-9) return;
+    const p = this._pv[key] || (this._pv[key] = { wanted: null, timer: null, inflight: 0, server: null, own: [] });
+    p.wanted = next;
+    if (p.timer) clearTimeout(p.timer);
+    p.timer = setTimeout(() => this._sendParam(key), CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS);
+    this._render();
+  }
+
+  _sendParam(key) {
+    const p = this._pv[key];
+    if (!p) return;
+    p.timer = null;
+    const value = p.wanted;
+    if (value == null || !this._hass) return;
+    p.inflight++;
+    p.own.push(value);
+    const done = (fn) => {
+      p.inflight--;
+      fn();
+      // Nothing more tapped or open: the row follows the server again.
+      if (!p.timer && !p.inflight) p.wanted = null;
+      this._render();
+    };
+    Promise.resolve(this._hass.callWS({
+      type: `${DOMAIN}/recipe/set_param`, entity_id: this._entityId(), key, value,
+    })).then(
+      (res) => done(() => {
+        if (res && res.value != null) {
+          p.server = Number(res.value);
+          p.own.push(p.server);
+        }
+      }),
+      // Refused: back to the server's value, no dialog.
+      () => done(() => {}),
+    );
+  }
+
+  // A fresh definition: its values win, except those of our own taps
+  // still on their way.
+  _reconcileParams(def) {
+    const list = (def && def.param_details) || [];
+    for (const key of Object.keys(this._pv)) {
+      const p = this._pv[key];
+      const d = list.find((x) => x.key === key);
+      const ours = d && (p.own.some((v) => Math.abs(v - Number(d.value)) < 1e-9)
+        || (p.wanted != null && Math.abs(p.wanted - Number(d.value)) < 1e-9));
+      if ((p.timer || p.inflight) && ours) {
+        p.server = null;
+        continue;
+      }
+      if (p.timer) clearTimeout(p.timer);
+      delete this._pv[key];
+    }
   }
 
   // The profile's own target (1.0.0b3), read-only: "Target 1 : 2.7 (from
@@ -4634,7 +4820,12 @@ CoffeeAssistantProfilePreview.styles = `
   .row.modified .row-label { color: var(--warning-color); }
   .row.modified .row-label::after { content: " ●"; }
   .row.modified .number { outline: 1px solid var(--warning-color); outline-offset: -1px; }
+  .params { display: flex; flex-direction: column; gap: ${PREVIEW_PARAM_GAP}px; min-width: 0; }
+  .graph + .params, .params + .row { margin-top: ${PREVIEW_BLOCK_GAP}px; }
+  .params .row + .row { margin-top: 0; }
+  .params .row-label { flex: 1 1 auto; text-align: right; }
 `;
+CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS = PARAM_DEBOUNCE_MS;
 
 const ICON_COFFEE = "M2,21V19H20V21H2M20,8V5H18V8H20M20,3A2,2 0 0,1 22,5V8A2,2 0 0,1 20,10H18V13A4,4 0 0,1 14,17H8A4,4 0 0,1 4,13V3H20M16,5H6V13A2,2 0 0,0 8,15H14A2,2 0 0,0 16,13V5Z";
 const NATIVE_SELECT = "hui-select-options-card-feature";

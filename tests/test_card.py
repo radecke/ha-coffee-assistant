@@ -121,6 +121,21 @@ def test_card_profile_preview() -> None:
 
 
 @pytest.mark.usefixtures("_need_node")
+def test_card_profile_params() -> None:
+    """1.0.2b2: the profile's adjustable values as rows in the recipe tile
+    (each field kind, read-only without a recipe, debounced - / + through
+    recipe/set_param, a value from outside wins, limits, "modified")."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_profile_params_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "12 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
 def test_card_bean_select() -> None:
     """0.8.0b1: bean select tile feature (the same scale's bean found by
     device and translation key or set explicitly, HA's select-options
