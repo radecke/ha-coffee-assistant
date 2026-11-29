@@ -1454,6 +1454,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     e.brewSwitchText.textContent = label;
     // Narrow cards show the short word; the full text stays for assistive tech and the tooltip.
     e.brewSwitchShort.textContent = this._t(on ? "brew_stop_short" : "brew_start_short");
+    // Very narrow cards show a play / stop symbol instead (same label).
+    if (e.brewSwitchIcon) e.brewSwitchIcon.setAttribute("d", on ? ICON_STOP : ICON_PLAY);
     e.brewSwitch.title = label;
     e.brewSwitch.setAttribute("aria-label", label);
   }
@@ -2480,10 +2482,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .detail-lead { display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; }
         .detail-lead .brew-bean, .detail .brew-profile { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .detail-lead .brew-bean { min-width: 6ch; }
+        .detail-lead .brew-profile { min-width: 6ch; }
         .detail .brew-grind, .detail .sep { flex: none; white-space: pre; }
         .detail-metrics { display: flex; flex: none; white-space: pre; }
         .invisible { visibility: hidden; }
-        .brew-switch .brew-switch-short { display: none; }
+        .brew-switch .brew-switch-short, .brew-switch .brew-switch-icon { display: none; }
         /* Narrow card (width of the card, not of the screen): the detail line
            takes two rows (bean, grind, profile / measurements) and the brew
            switch shrinks to a dot and a short word. The heights are fixed so
@@ -2491,14 +2494,21 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         @container (max-width: 528px) {
           .detail { flex-direction: column; height: 2.6em; min-height: 2.6em; }
           .detail-metrics > .sep:first-child { display: none; }
-          .brew-switch { padding: 0 8px; gap: 5px; }
+          .head-row .brew-switch { padding: 0 8px; gap: 5px; }
           .brew-switch .brew-switch-text { display: none; }
           .brew-switch .brew-switch-short { display: inline; }
+          /* The recipe chip would be squeezed to a cut icon next to the
+             switch: it gives way (the recipe stays in the tile and the
+             detail of the brew). */
+          .head-row:has(.brew-switch:not(.hidden)) .recipe-chip { display: none; }
         }
         @container (max-width: 340px) {
           .detail { font-size: 0.68rem; }
-          .brew-switch .brew-switch-short { display: none; }
-          .brew-switch { padding: 0 10px; }
+          /* Very narrow: a round play / stop button instead of the dot and word. */
+          .brew-switch .brew-switch-short, .brew-switch .brew-switch-dot { display: none; }
+          .brew-switch .brew-switch-icon { display: block; width: 20px; height: 20px; fill: currentColor; }
+          .brew-switch.on .brew-switch-icon { color: var(--primary-color); }
+          .head-row .brew-switch { width: 32px; padding: 0; gap: 0; }
         }
         .nav { display: flex; align-items: center; gap: 2px; color: var(--secondary-text-color); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
         button { all: unset; cursor: pointer; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--primary-text-color); }
@@ -2574,7 +2584,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         <div class="head">
           <div class="head-row">
             <div class="title"><span class="title-text"></span><span class="recipe-chip hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_RECIPE}"></path></svg><span class="recipe-chip-text"></span></span><span class="badge hidden"><span class="dot"></span><span class="badge-text"></span></span></div>
-            <button class="brew-switch hidden" aria-pressed="false"><span class="brew-switch-dot"></span><span class="brew-switch-text"></span><span class="brew-switch-short"></span></button>
+            <button class="brew-switch hidden" aria-pressed="false"><span class="brew-switch-dot"></span><svg class="brew-switch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_PLAY}"></path></svg><span class="brew-switch-text"></span><span class="brew-switch-short"></span></button>
             <div class="nav">
               <button class="delete"><svg viewBox="0 0 24 24"><path d="${ICON_DELETE}"></path></svg></button>
               <button class="replay"><svg viewBox="0 0 24 24"><path d="${ICON_PLAY}"></path></svg></button>
@@ -2615,6 +2625,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       brewSwitch: $(".brew-switch"),
       brewSwitchText: $(".brew-switch-text"),
       brewSwitchShort: $(".brew-switch-short"),
+      brewSwitchIcon: $(".brew-switch-icon path"),
       when: $(".when"),
       detail: $(".detail"),
       nav: $(".nav"),
