@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.0.1";
 const DOMAIN = "coffee_assistant";
 
 const STRINGS = {
