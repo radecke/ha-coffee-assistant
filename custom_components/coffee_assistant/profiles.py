@@ -121,6 +121,7 @@ plausible, for "no coffee -> abort" automations (see the property).
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 import copy
 import logging
 import dataclasses
@@ -1671,6 +1672,12 @@ class ProfileLibrary:
         # An invalid ``x_params`` (stored before 1.0.0) was dropped at the
         # last ``load``.
         self.params_dropped = False
+        # The pour-over profiles (1.1.0b2, decision 0062) as (id, name)
+        # pairs, set by the auto-stop: the profile select lists both kinds,
+        # so a name or an id cannot be both (checked for new and renamed
+        # profiles, not for stored ones at load).
+        self.foreign: Callable[[], Iterable[tuple[str, str]]] = lambda: ()
+        self._loading = False
         # A profile stored before 1.0.0b2 (no format marker) was converted
         # to the current format at the last ``load`` (numeric 0 -> pause):
         # the store should be written once.
@@ -1737,7 +1744,14 @@ class ProfileLibrary:
             if was_active:
                 self.active_label = profile.label
             return True
-        taken = {p.id for p in self.user} | {p.id for p in BUILTINS}
+        if not self._loading and any(
+            label_key(name) == profile.key for _, name in self.foreign()
+        ):
+            raise LibraryError(ERR_EXISTS, profile.label)
+        taken = (
+            {p.id for p in self.user} | {p.id for p in BUILTINS}
+            | {i for i, _ in self.foreign()}
+        )
         pid = profile.id if profile.id and profile.id not in taken else (
             profile_id_for(profile.label, taken)
         )
@@ -1758,19 +1772,30 @@ class ProfileLibrary:
         if any(p.key == profile.key and p.id != pid for p in self.user):
             raise LibraryError(ERR_EXISTS, profile.label)
         old = self.user[index]
+        if old.key != profile.key and any(
+            label_key(name) == profile.key for _, name in self.foreign()
+        ):
+            raise LibraryError(ERR_EXISTS, profile.label)
         new = dataclasses.replace(profile, id=pid, builtin=False)
         self.user[index] = new
         if label_key(self.active_label) == old.key:
             self.active_label = new.label
         return new
 
-    def label_taken(self, label: str, own_id: str | None = None) -> str | None:
+    def label_taken(
+        self, label: str, own_id: str | None = None, foreign: bool = True
+    ) -> str | None:
         """Why ``label`` cannot name a user profile (``ERR_BUILTIN``: a
-        built-in's name; ``ERR_EXISTS``: another user profile's), or None."""
+        built-in's name; ``ERR_EXISTS``: another user profile's or, with
+        ``foreign``, a pour-over profile's), or None."""
         if reserved_label(label):
             return ERR_BUILTIN
         key = label_key(label)
         if any(p.key == key and p.id != own_id for p in self.user):
+            return ERR_EXISTS
+        if foreign and not self._loading and any(
+            label_key(name) == key for _, name in self.foreign()
+        ):
             return ERR_EXISTS
         return None
 
@@ -1797,7 +1822,15 @@ class ProfileLibrary:
 
     def load(self, data: Any, default_active: str = PROFILE_STANDARD) -> int:
         """Restore; returns the number of stored profiles that are invalid
-        now (skipped)."""
+        now (skipped). Stored profiles are not checked against the pour-over
+        profiles' names (``foreign``): none is dropped for that."""
+        self._loading = True
+        try:
+            return self._load(data, default_active)
+        finally:
+            self._loading = False
+
+    def _load(self, data: Any, default_active: str) -> int:
         self.user = []
         self.ids_added = False
         self.params_dropped = False

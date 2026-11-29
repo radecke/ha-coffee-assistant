@@ -99,13 +99,22 @@ class StationThrottleModeSelect(StationThrottleEntity, SelectEntity):
 
 
 class StationPumpProfileSelect(StationThrottleEntity, SelectEntity):
-    """Active pump profile (0.7.0): built-ins and imported profiles by
-    label; integration state (stop store), takes effect at the next relay
-    start."""
+    """The brew profile (0.7.0, 1.1.0b2): the pump profiles (built-ins and
+    imported ones, by label) and the pour-over profiles (by name; decision
+    0062); integration state (stop store, recipe store), takes effect at the
+    next relay start. The entity keeps its id and unique id from 0.7.0.
+
+    Options: the pump profiles first (as before), then the built-in and
+    own pour-over profiles. Attribute ``method``: ``espresso`` or
+    ``pourover`` (what the chosen profile is). Choosing a pour-over profile
+    leaves the machine, the pump, the auto-stop, the global ratio and the
+    target time alone."""
 
     async def async_added_to_hass(self) -> None:
         """Also follow the auto-stop (``auto_stop_target``: machine switch,
-        target ratio or yield)."""
+        target ratio or yield); the recipes' changes (the chosen pour-over
+        profile, the pour-over profile list) reach it through the throttle
+        listener (``RecipeManager._changed``)."""
         await super().async_added_to_hass()
         self.async_on_remove(
             self.station.autostop.async_add_listener(self.async_write_ha_state)
@@ -113,25 +122,41 @@ class StationPumpProfileSelect(StationThrottleEntity, SelectEntity):
 
     @property
     def options(self) -> list[str]:
-        """All profile labels (built-ins first)."""
-        return self.station.autostop.throttle.profiles.library.labels
+        """All profile names: pump profiles (built-ins first), then the
+        pour-over profiles."""
+        return self.station.autostop.recipes.profile_options
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """``first_drop_deadline`` (s after relay on, for "no coffee ->
-        abort" automations), the running shot's phase and deadline, the
-        last relay start's outcome (applied / observed / not_prepared)."""
-        return self.station.autostop.throttle.profiles.attributes()
+        """``method``; ``first_drop_deadline`` (s after relay on, for "no
+        coffee -> abort" automations), the running shot's phase and
+        deadline, the last relay start's outcome (applied / observed /
+        not_prepared), all of the active pump profile."""
+        return {
+            **self.station.autostop.throttle.profiles.attributes(),
+            "method": self.station.autostop.recipes.method,
+        }
 
     @property
     def current_option(self) -> str:
-        """The active profile's label."""
-        return self.station.autostop.throttle.profiles.active.label
+        """The brew profile's name (label for a pump profile)."""
+        return self.station.autostop.recipes.profile_option
 
     async def async_select_option(self, option: str) -> None:
-        """Make a profile active."""
+        """Make a profile the brew profile."""
+        autostop = self.station.autostop
         try:
-            self.station.autostop.throttle.select_profile(option)
+            pour_id = autostop.recipes.pour_option_id(option)
+            if pour_id is not None:
+                autostop.recipes.choose_pour_profile(pour_id)
+            else:
+                autostop.throttle.select_profile(option)
+        except RecipeError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key=err.key,
+                translation_placeholders=err.placeholders or None,
+            ) from err
         except LibraryError as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -146,8 +171,10 @@ class StationRecipeSelect(StationThrottleEntity, SelectEntity):
     parameters); choosing the chosen one again discards changes by hand.
 
     Attributes: ``modified`` (the settings differ from the chosen recipe),
-    ``modified_fields`` (which: "bean", "profile", "ratio" or a parameter
-    key such as "target_shot_time"), ``recipe_id``."""
+    ``modified_fields`` (which: "bean", "profile", "ratio", "temperature"
+    or a parameter key such as "target_shot_time"), ``recipe_id``,
+    ``method`` (``espresso`` / ``pourover``: the chosen recipe's brew
+    method; None while no recipe is chosen)."""
 
     _unrecorded_attributes = frozenset({"modified_fields", "recipe_id"})
 
@@ -172,6 +199,7 @@ class StationRecipeSelect(StationThrottleEntity, SelectEntity):
             tuple(self.options),
             self.current_option,
             tuple(recipes.modified_fields()),
+            recipes.method_of(recipes.active),
         )
 
     @callback
@@ -190,7 +218,7 @@ class StationRecipeSelect(StationThrottleEntity, SelectEntity):
     @property
     def options(self) -> list[str]:
         """"none" and the recipe names."""
-        return [RECIPE_NONE, *(r["name"] for r in self.station.autostop.recipes.select_order)]
+        return [RECIPE_NONE, *(r["name"] for r in self.station.autostop.recipes.all)]
 
     @property
     def current_option(self) -> str:
@@ -208,6 +236,7 @@ class StationRecipeSelect(StationThrottleEntity, SelectEntity):
             "modified": bool(fields),
             "modified_fields": fields,
             "recipe_id": recipe["id"] if recipe else None,
+            "method": recipes.method_of(recipe),
         }
 
     async def async_select_option(self, option: str) -> None:

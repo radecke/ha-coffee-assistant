@@ -1,8 +1,7 @@
 """Pour-over fix round 1 (backend): "Prepare brew" ends with the run and the
 backstop leaves a run alone, the Brew switch never takes the espresso start
 path with a pour-over recipe chosen, a stored pour-over brew gets no espresso
-metrics and its dose is no stepper dose, a recipe without a bean stays
-without one when saved, the select lists the built-in recipes first, the
+metrics and its dose is no stepper dose, the
 session survives a damaged store, a run does not grow without bound and ends
 when no frame comes for a minute, and both dosing ways (D57) work in the
 station."""
@@ -23,7 +22,6 @@ from test_brew_switch import mock_machine, press, shown  # noqa: E402
 from test_integration import mock_plug  # noqa: E402
 from test_pourover_brew import BREW, Pour, _setup_station  # noqa: E402
 from test_pourover_flow import ONE, Stream  # noqa: E402
-from test_pourover_recipes import GOOD, _setup_old  # noqa: E402
 from test_recipes import _eid, _select  # noqa: E402
 
 from custom_components.coffee_assistant.recipes import dose_config  # noqa: E402
@@ -92,7 +90,7 @@ async def test_brew_switch_in_the_espresso_tail_with_a_pour_over_recipe_switches
         clock.t = round(clock.t + 0.1, 3)
     scale.status(DeviceState.TIMER_PAUSE)
     assert station.brew_tracker.active  # the tail of the espresso brew
-    await _select(hass, _eid(hass, "select", "recipe"), "One and Done")
+    await _select(hass, _eid(hass, "select", "pump_profile"), "One and Done")
     assert station.pour.engaged and not station._pour_owns()  # noqa: SLF001
     machine_on.clear()
     plug_calls.clear()
@@ -143,38 +141,6 @@ async def test_a_pour_over_dose_is_no_stepper_dose(
     # No espresso brew: the stepper starts at the minimum, not at 25 g (the
     # 30 g of the pour-over, held to the maximum).
     assert steps[0] == dose_config(entry.options)[0]
-
-
-# ---------------------------------------------------------- recipes (D59, F13)
-
-
-async def test_select_lists_the_own_recipes_first_and_the_built_in_ones_last(
-    hass: HomeAssistant, hass_storage, entry, clock
-) -> None:
-    """D121 (replaces the D59 order: built-in recipes first)."""
-    autostop = await _setup_old(hass, hass_storage, entry)
-    options = hass.states.get(_eid(hass, "select", "recipe")).attributes["options"]
-    own = [r["name"] for r in autostop.recipes.recipes]
-    assert own
-    assert options[0] == "none"
-    assert options[1:-2] == own
-    assert options[-2:] == ["One and Done", "Two and Done"]
-
-
-async def test_saving_a_pour_over_recipe_without_a_bean_does_not_attach_the_active_bean(
-    hass: HomeAssistant, hass_storage, entry, clock
-) -> None:
-    autostop = await _setup_old(hass, hass_storage, entry)
-    recipes = autostop.recipes
-    recipe, _ = recipes.save_pourover({**GOOD, "bean": None})
-    await hass.async_block_till_done()
-    await _select(hass, _eid(hass, "select", "recipe"), "My V60")
-    await _select(hass, _eid(hass, "select", "bean"), "Pacandé Caicedonia")
-    assert autostop.bean_id is not None
-    saved, created = recipes.save()
-    assert not created and saved["bean"] is None
-    copy_, created = recipes.save("My V60 copy")
-    assert created and copy_["bean"] is None
 
 
 def test_select_bean_only_is_a_callback(hass: HomeAssistant) -> None:
@@ -267,10 +233,17 @@ def test_the_profile_of_a_long_run_is_bounded_while_it_runs() -> None:
 # ------------------------------------------------ dosing ways in the station
 
 
-async def test_pre_weighed_start_from_zero_uses_the_reference_dose(
+async def test_pre_weighed_start_from_zero_uses_the_dose_number_as_reference_dose(
     hass: HomeAssistant, entry, clock
 ) -> None:
+    """1.1.0b2: the profile has no dose; the reference dose is the dose
+    number's (a recipe stores it), the middle of the options' dose range
+    while it is not set (T3 settles what a dose-less run uses)."""
     station = await _setup_station(hass, entry)
+    low, high, _ = dose_config(entry.options)
+    assert station.pour_config()["dose"] == round((low + high) / 2, 1)
+    station.autostop.recipes.set_dose(15.0)
+    assert station.pour_config()["dose"] == 15.0
     pour = Pour(Scale(station, clock), clock, station)
     station.async_set_brew_ready(True)  # D120: "Prepare brew" starts from 0 g
     pour.hold(3.0, 0.0)  # coffee weighed beforehand, the scale at 0

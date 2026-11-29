@@ -57,7 +57,7 @@ from .pourover import (
     PHASE_RUNNING,
     PourSession,
 )
-from .pourover_recipes import is_pourover
+from .recipes import dose_config
 from .source import ScaleSource
 
 _LOGGER = logging.getLogger(__name__)
@@ -799,22 +799,14 @@ class Station:
         return self.pour.engaged and not self.brew_tracker.active
 
     def pour_config(self) -> dict[str, Any] | None:
-        """The chosen pour-over recipe as it runs (ratio and temperature as
-        set), None when no pour-over recipe is chosen."""
-        recipes = self.autostop.recipes
-        recipe = recipes.active
-        if recipe is None or not is_pourover(recipe):
-            return None
-        values = recipes.pour_values()
-        return {
-            "name": recipe["name"],
-            "dose": recipe["dose"],
-            "ratio": values["ratio"],
-            "temperature": values["temperature"],
-            "time_min": recipe["time_min"],
-            "time_max": recipe["time_max"],
-            "pours": recipe["pours"],
-        }
+        """The chosen pour-over profile as it runs (``pourover_profiles.
+        run_config``: the chosen recipe's name or None, the profile, ratio
+        and temperature as they run, the pours at the reference dose), None
+        while a pump profile is the brew profile. The reference dose is the
+        dose number's; without one the middle of the dose range of the
+        options."""
+        low, high, _ = dose_config(self.config_entry.options)
+        return self.autostop.recipes.pour_config(round((low + high) / 2, 1))
 
     @callback
     def _refresh_pour_config(self) -> None:

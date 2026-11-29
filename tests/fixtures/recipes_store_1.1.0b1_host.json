@@ -1,0 +1,88 @@
+{
+ "_source": "Shape written by RecipeManager._data_to_save of 1.1.0b1 (commit 9371e97): recipes as make_recipe stores them (no 'method' for espresso), active (a built-in pour-over recipe id), overrides, pour_overrides, grind, dose. Derived from the store code and the live fixtures (live_recipe_store_2026-11-27.json, bean ids of live_recipes_2026-11-27.json); the host store of 2026-11-29 (7 espresso recipes, active builtin_one_and_done, pour_overrides empty; ADR 0062) was not read again, names/ratios/params of recipes 4-7 invented.",
+ "recipes": [
+  {
+   "id": "01KHOST0000000000000000001",
+   "name": "Pacandé Caicedonia 2.8",
+   "bean": "01KBEAN0000000000000000002",
+   "profile": "standard",
+   "ratio": 2.8,
+   "params": {
+    "standard_pump_power": 100.0
+   },
+   "grind": 21.0,
+   "dose": 16.0
+  },
+  {
+   "id": "01KHOST0000000000000000002",
+   "name": "Pacandé El Pital 2.7",
+   "bean": "01KBEAN0000000000000000001",
+   "profile": "standard",
+   "ratio": 2.7,
+   "params": {
+    "standard_pump_power": 100.0
+   },
+   "grind": 22.0,
+   "dose": 16.0
+  },
+  {
+   "id": "01KHOST0000000000000000003",
+   "name": "19grams Tres Potros 2.8",
+   "bean": "01KBEAN0000000000000000003",
+   "profile": "standard",
+   "ratio": 2.8,
+   "params": {
+    "standard_pump_power": 100.0
+   },
+   "grind": 20.5,
+   "dose": 18.0
+  },
+  {
+   "id": "01KHOST0000000000000000004",
+   "name": "Caicedonia Zielzeit",
+   "bean": "01KBEAN0000000000000000002",
+   "profile": "target_time",
+   "ratio": 2.8,
+   "params": {
+    "target_shot_time": 30.0
+   },
+   "grind": 21.0,
+   "dose": 16.0
+  },
+  {
+   "id": "01KHOST0000000000000000005",
+   "name": "El Pital Allongé",
+   "bean": "01KBEAN0000000000000000001",
+   "profile": "allonge",
+   "ratio": 4.8,
+   "params": {
+    "allonge_flow": 3.8
+   },
+   "grind": 24.0,
+   "dose": 16.0
+  },
+  {
+   "id": "01KHOST0000000000000000006",
+   "name": "Tres Potros Blooming",
+   "bean": "01KBEAN0000000000000000003",
+   "profile": "blooming",
+   "ratio": 2.8,
+   "params": {},
+   "grind": 20.0,
+   "dose": 18.0
+  },
+  {
+   "id": "01KHOST0000000000000000007",
+   "name": "Lever Test",
+   "bean": "01KBEAN0000000000000000002",
+   "profile": "lever",
+   "ratio": 2.8,
+   "params": {}
+  }
+ ],
+ "active": "builtin_one_and_done",
+ "overrides": {},
+ "pour_overrides": {},
+ "grind": 21.0,
+ "dose": 16.0
+}

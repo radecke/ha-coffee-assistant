@@ -33,7 +33,7 @@ from .throttle import (
     TARGET_TIME_MIN,
 )
 from .profiles import ALLONGE_FLOW_MAX, ALLONGE_FLOW_MIN
-from .pourover_recipes import METHOD_POUROVER
+from .pourover_profiles import METHOD_POUROVER
 from .recipes import decimals_of, dose_config, grind_config
 from .throttle_model import POWER_MAX
 

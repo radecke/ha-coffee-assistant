@@ -177,53 +177,8 @@
     "recipe_param_step": {
       "message": "Der Wert für „{param}“ muss in Schritten von {step} liegen."
     },
-    "recipe_param_targets": {
-      "message": "Mit so einer Ratio läge das Zielgewicht eines Aufgusses bei oder über dem Endgewicht; erst die Aufgüsse ändern."
-    },
-    "recipe_builtin": {
-      "message": "„{recipe}“ ist ein eingebautes Rezept und lässt sich nicht ändern, umbenennen oder löschen; unter anderem Namen speichern ergibt eine eigene Kopie."
-    },
-    "recipe_not_pourover": {
-      "message": "„{recipe}“ ist kein Pourover-Rezept."
-    },
-    "recipe_bean_unknown": {
-      "message": "Es gibt keine Bohne mit der ID „{bean}“."
-    },
-    "recipe_pour_number": {
-      "message": "„{field}“ muss eine Zahl sein."
-    },
-    "recipe_pour_range": {
-      "message": "„{field}“ muss zwischen {min} und {max} liegen."
-    },
-    "recipe_pour_count": {
-      "message": "Ein Pourover-Rezept hat {min} bis {max} Aufgüsse."
-    },
-    "recipe_pour_first_start": {
-      "message": "Der erste Aufguss beginnt bei 0 s."
-    },
-    "recipe_pour_start_order": {
-      "message": "Aufguss {n} muss später beginnen als der Aufguss davor."
-    },
-    "recipe_pour_target_missing": {
-      "message": "Aufguss {n} braucht ein Zielgewicht (nur der letzte hat keins)."
-    },
-    "recipe_pour_target_last": {
-      "message": "Der letzte Aufguss hat kein Zielgewicht: sein Ziel ist immer Dosis × Ratio (Aufguss {n})."
-    },
-    "recipe_pour_target_order": {
-      "message": "Das Zielgewicht von Aufguss {n} muss über dem des Aufgusses davor liegen."
-    },
-    "recipe_pour_target_total": {
-      "message": "Das Zielgewicht von Aufguss {n} muss unter dem Endgewicht ({total} g) liegen."
-    },
-    "recipe_pour_flow": {
-      "message": "Der Flussbereich von Aufguss {n} ist ungültig: der untere Wert muss über 0 und unter dem oberen liegen."
-    },
-    "recipe_pour_window": {
-      "message": "Das Zielfenster der Gesamtzeit muss vor seinem Ende beginnen."
-    },
-    "recipe_pour_unknown_field": {
-      "message": "„{field}“ ist kein Feld eines Aufgusses."
+    "recipe_profile_unknown": {
+      "message": "Es gibt kein Pourover-Profil „{profile}“."
     },
     "profile_in_recipe": {
       "message": "Das Brühprofil „{label}“ wird von den Rezepten {recipes} verwendet; lösche oder ändere sie zuerst."

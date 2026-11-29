@@ -30,7 +30,7 @@ from .const import (
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
 )
-from .pourover_recipes import METHOD_ESPRESSO, METHOD_POUROVER
+from .pourover_profiles import METHOD_ESPRESSO, METHOD_POUROVER
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -152,7 +152,9 @@ async def test_services_accept_ids_and_old_labels(
         "select", "select_option", {"entity_id": SELECT, "option": "lever"}, blocking=True
     )
     assert _state(hass, SELECT) == "lever"
-    assert hass.states.get(SELECT).attributes["options"] == IDS
+    # 1.1.0b2: the pour-over profiles follow the pump profiles.
+    assert hass.states.get(SELECT).attributes["options"] == [
+        *IDS, "One and Done", "Two and Done"]
 
 
 

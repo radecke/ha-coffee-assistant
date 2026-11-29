@@ -1825,6 +1825,11 @@ class ThrottleControl:
         profile a bean selection sets."""
         profile = self.profiles.library.select(label)
         if chosen:
+            # A pump profile chosen by hand is the brew profile again (a
+            # pour-over profile was, 1.1.0b2).
+            recipes = getattr(self.autostop, "recipes", None)
+            if recipes is not None:
+                recipes.leave_pour_profile()
             self.autostop.profile_chosen(profile.id)
         self._changed()
 

@@ -29,6 +29,9 @@ import json
 import math
 from typing import Any
 
+METHOD_ESPRESSO = "espresso"
+METHOD_POUROVER = "pourover"
+
 POUR_RATIO_MIN = 10.0
 POUR_RATIO_MAX = 20.0
 POUR_RATIO_STEP = 0.5
@@ -45,6 +48,9 @@ SHARE_DECIMALS = 6  # 155/450 is stored as 0.344444 (within 0.001 g at 450 g)
 
 # Names that would look like a select's "no choice" or an unknown state.
 RESERVED_NAMES = frozenset({"none", "—", "-", "keine", "kein", "unknown", "unavailable"})
+
+# The values a recipe may override for the chosen pour-over profile.
+POUR_VALUE_KEYS = ("ratio", "temperature")
 
 # The fields of a profile besides ``id``.
 FIELDS = ("name", "pours", "ratio", "temperature", "time_min", "time_max")
@@ -203,6 +209,54 @@ def validate_profile(data: Mapping[str, Any]) -> dict[str, Any]:
     return {"name": normalize_name(data.get("name")), **validate_values(data)}
 
 
+def validate_value(key: str, value: Any) -> float:
+    """A value a recipe sets for its pour-over profile (``ratio``: 10 to 20
+    in steps of 0.5, ``temperature``: 70 to 100 in steps of 1; the profile's
+    own grid, decision D9). Raises ``PourProfileError``
+    (``pour_profile_number`` / ``_range`` / ``_step``)."""
+    if key == "ratio":
+        return _required({key: value}, key, POUR_RATIO_MIN, POUR_RATIO_MAX, POUR_RATIO_STEP)
+    return _required({key: value}, key, POUR_TEMP_MIN, POUR_TEMP_MAX, POUR_TEMP_STEP)
+
+
+def run_config(
+    profile: Mapping[str, Any],
+    dose: float,
+    ratio: float | None = None,
+    temperature: float | None = None,
+    recipe: str | None = None,
+) -> dict[str, Any]:
+    """The profile as the pour-over flow (``pourover.py``) runs it, for the
+    reference ``dose`` (g): ``name`` is the recipe's (None: no recipe),
+    ``profile`` the profile's name and ``profile_id`` its id; ``ratio`` and
+    ``temperature`` override the profile's; ``pours`` carry the cumulative
+    ``target`` in g at ``dose`` (share x dose x ratio; none for the last
+    pour, whose target is always dose x ratio) next to ``start`` and the
+    flow band."""
+    total = dose * (profile["ratio"] if ratio is None else ratio)
+    pours: list[dict[str, Any]] = []
+    last = len(profile["pours"]) - 1
+    for n, pour in enumerate(profile["pours"]):
+        item: dict[str, Any] = {"start": pour["start"]}
+        if n != last:
+            item["target"] = _round(pour["share"] * total)
+        for key in ("flow_min", "flow_max"):
+            if key in pour:
+                item[key] = pour[key]
+        pours.append(item)
+    return {
+        "name": recipe,
+        "profile": profile["name"],
+        "profile_id": profile["id"],
+        "dose": dose,
+        "ratio": profile["ratio"] if ratio is None else ratio,
+        "temperature": profile["temperature"] if temperature is None else temperature,
+        "time_min": profile["time_min"],
+        "time_max": profile["time_max"],
+        "pours": pours,
+    }
+
+
 def revision(profile: Mapping[str, Any]) -> str:
     """Short hash of a profile's definition (``FIELDS``): changes when it
     is saved with other values (the editor's conflict check)."""
@@ -216,6 +270,48 @@ def targets(profile: Mapping[str, Any], dose: float, ratio: float | None = None)
     water; ``ratio`` None: the profile's)."""
     total = dose * (profile["ratio"] if ratio is None else ratio)
     return [_round(p["share"] * total) for p in profile["pours"]]
+
+
+def profile_from_v1_recipe(raw: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The profile fields (``ratio``, ``temperature``, ``time_min``,
+    ``time_max``, ``pours``; no name) of a pour-over recipe as 1.1.0b1
+    stored it (reference ``dose``, cumulative ``target`` in g per pour):
+    each target becomes the share of dose x ratio. None when the recipe
+    does not validate as a profile (the migration drops it, with a warning)."""
+    dose, ratio = number(raw.get("dose")), number(raw.get("ratio"))
+    raw_pours = raw.get("pours")
+    if dose is None or ratio is None or dose <= 0 or ratio <= 0:
+        return None
+    if not isinstance(raw_pours, (list, tuple)) or not raw_pours:
+        return None
+    total = dose * ratio
+    pours: list[dict[str, Any]] = []
+    for n, item in enumerate(raw_pours):
+        if not isinstance(item, Mapping):
+            return None
+        target = number(item.get("target"))
+        last = n == len(raw_pours) - 1
+        if not last and target is None:
+            return None
+        pour: dict[str, Any] = {
+            "start": item.get("start"),
+            "share": 1.0 if last else _round(target / total, SHARE_DECIMALS),
+        }
+        for key in ("flow_min", "flow_max"):
+            if item.get(key) is not None:
+                pour[key] = item[key]
+        pours.append(pour)
+    fields = {
+        "ratio": ratio,
+        "temperature": raw.get("temperature"),
+        "time_min": raw.get("time_min"),
+        "time_max": raw.get("time_max"),
+        "pours": pours,
+    }
+    try:
+        return validate_values(fields)
+    except PourProfileError:
+        return None
 
 
 def copy_fields(profile: Mapping[str, Any]) -> dict[str, Any]:

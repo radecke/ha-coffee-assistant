@@ -177,7 +177,7 @@ async def test_basic_mode_run_survives_a_silent_entity_and_ends_when_it_is_gone(
     entry = basic_entry(stop_switch=PLUG)
     await _setup_basic(hass, entry)
     station = entry.runtime_data
-    await _select(hass, _eid(hass, "select", "recipe"), "One and Done")
+    await _select(hass, _eid(hass, "select", "pump_profile"), "One and Done")
     bench = Bench(hass, clock, station)
     await bench.hold(2, 0.0)
     for i in range(1, 11):

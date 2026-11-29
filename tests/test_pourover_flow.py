@@ -11,9 +11,13 @@ import copy
 import pytest
 
 from custom_components.coffee_assistant import pourover as pv
-from custom_components.coffee_assistant.pourover_recipes import BUILTIN_RECIPES
+from custom_components.coffee_assistant.pourover_profiles import BUILTIN_PROFILES, run_config
 
-ONE, TWO = BUILTIN_RECIPES
+# The built-in profiles as the flow runs them (1.1.0b2): One and Done with
+# a 15 g reference dose, Two and Done with 30 g (the 1.1.0b1 built-in
+# recipes' doses and targets; the shares give the same grams).
+ONE = run_config(BUILTIN_PROFILES[0], 15.0, recipe="One and Done")
+TWO = run_config(BUILTIN_PROFILES[1], 30.0, recipe="Two and Done")
 
 
 def config(recipe=ONE, **changes):

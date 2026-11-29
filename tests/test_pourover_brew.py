@@ -100,13 +100,13 @@ def _service_calls(hass: HomeAssistant) -> list[tuple[str, str]]:
 
 
 async def _setup_station(hass: HomeAssistant, entry, recipe: str | None = "One and Done"):
-    """A station on the fake provider with a machine switch; the recipe is
-    chosen."""
+    """A station on the fake provider with a machine switch; the pour-over
+    profile ``recipe`` is chosen (1.1.0b2: a brew profile, no recipe)."""
     hass.states.async_set(PLUG, "on", PLUG_ATTRS)
     hass.config_entries.async_update_entry(entry, options=dict(OPTIONS, stop_switch=PLUG))
     await _setup(hass, entry)
     if recipe is not None:
-        await _select(hass, _eid(hass, "select", "recipe"), recipe)
+        await _select(hass, _eid(hass, "select", "pump_profile"), recipe)
     return entry.runtime_data
 
 
@@ -149,7 +149,9 @@ async def test_pour_over_run_is_stored_counted_and_switches_nothing(
     history = station.brews
     assert history.brew_count == 1 and len(history.brews) == 1
     brew = history.brews[0]
-    assert brew["method"] == "pourover" and brew["recipe"] == "One and Done"
+    # 1.1.0b2: "One and Done" is a profile; ``recipe`` is the chosen recipe's
+    # name (none here). The profile in the record comes with T3.
+    assert brew["method"] == "pourover" and brew["recipe"] is None
     assert brew["dose"] == 15.0 and brew["dose_source"] == "auto"
     assert brew["yield"] == pytest.approx(225.0, abs=0.6)
     assert brew["ratio"] == pytest.approx(15.0, abs=0.05)
@@ -169,7 +171,7 @@ async def test_pour_over_run_is_stored_counted_and_switches_nothing(
     # The event: the existing fields and the new ones.
     assert len(events) == 1
     event = events[0]
-    assert event["method"] == "pourover" and event["recipe"] == "One and Done"
+    assert event["method"] == "pourover" and event["recipe"] is None
     assert event["temperature"] == 93.0 and event["time_window"] == {"min": 120.0, "max": 150.0}
     assert event["pours"] == brew["pours"]
     assert event["dose"] == 15.0 and event["ratio"] == brew["ratio"]
@@ -265,7 +267,6 @@ async def test_finish_command_and_live_snapshot(
     station = await _setup_station(hass, entry)
     scale = Scale(station, clock)
     pour = Pour(scale, clock, station)
-    select = _eid(hass, "select", "recipe")
     ws = await hass_ws_client(hass)
 
     async def send(i: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -291,7 +292,7 @@ async def test_finish_command_and_live_snapshot(
         kinds.append(event["type"])
     assert kinds == ["live_idle", "live_ready", "live_pour"]
     assert event["phase"] == "running" and event["water"] == pytest.approx(60.0, abs=0.5)
-    assert event["steps"][0]["state"] == "current" and event["recipe"] == "One and Done"
+    assert event["steps"][0]["state"] == "current" and event["recipe"] is None
 
     msg = await send(3, {"type": f"{DOMAIN}/pourover/finish"})
     assert msg["success"], msg
@@ -310,7 +311,7 @@ async def test_finish_command_and_live_snapshot(
     assert msg["result"]["brew"]["profile"]
 
     # A too short run through the command is not kept: brew_id null.
-    await _select(hass, select, "Two and Done")
+    await _select(hass, _eid(hass, "select", "pump_profile"), "Two and Done")
     pour.hold(1, 0.0)
     pour.weigh(30.0)
     await press(hass, BREW, True)
@@ -318,7 +319,7 @@ async def test_finish_command_and_live_snapshot(
     assert msg["success"] and msg["result"]["brew_id"] is None
 
 
-async def test_choosing_another_recipe_clears_the_view_once(
+async def test_choosing_a_pump_profile_clears_the_view_once(
     hass: HomeAssistant, entry, clock
 ) -> None:
     station = await _setup_station(hass, entry)
@@ -326,8 +327,8 @@ async def test_choosing_another_recipe_clears_the_view_once(
     scale = Scale(station, clock)
     pour = Pour(scale, clock, station)
     pour.weigh()
-    select = _eid(hass, "select", "recipe")
-    await _select(hass, select, "none")
+    select = _eid(hass, "select", "pump_profile")
+    await _select(hass, select, "standard")
     assert not station.pour.engaged and station.pour_snapshot() is None
     assert [m["phase"] for m in live if m["type"] == "live_pour"][-1] == "idle"
     n = len(live)
@@ -402,7 +403,7 @@ async def test_a_reload_hands_the_run_to_the_next_instance(
     assert state["steps"][0]["state"] == "current"
     await station.async_finish_pour()
     brew = station.brews.brews[0]
-    assert brew["recipe"] == "One and Done" and brew["method"] == "pourover"
+    assert brew["recipe"] is None and brew["method"] == "pourover"
     assert station.brews.brew_count == 1
 
 
@@ -418,7 +419,7 @@ async def test_basic_mode_without_a_flow_sensor(hass: HomeAssistant, clock) -> N
     await _setup_basic(hass, entry)
     machine_on, machine_off = mock_machine(hass)
     station = entry.runtime_data
-    await _select(hass, _eid(hass, "select", "recipe"), "One and Done")
+    await _select(hass, _eid(hass, "select", "pump_profile"), "One and Done")
     bench = Bench(hass, clock, station)
     events = _events(hass)
 

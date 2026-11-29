@@ -77,7 +77,9 @@ class PourProfileStore:
             problem = None
             if profile is None:
                 problem = "it is invalid"
-            elif self.get_any_id(profile["id"]) is not None:
+            elif self.get_any_id(profile["id"]) is not None or any(
+                p.id == profile["id"] for p in self._pump_library().profiles
+            ):
                 problem = "its id is taken"
             else:
                 try:
@@ -152,7 +154,7 @@ class PourProfileStore:
         key = text.casefold()
         if any(p["name"].casefold() == key and p["id"] != own_id for p in self.all):
             raise PourProfileError(ERR_NAME_TAKEN, name=text)
-        if self._pump_library().label_taken(text) is not None:
+        if self._pump_library().label_taken(text, foreign=False) is not None:
             raise PourProfileError(ERR_NAME_TAKEN, name=text)
         return text
 

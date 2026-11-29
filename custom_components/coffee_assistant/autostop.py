@@ -676,6 +676,13 @@ class AutoStop:
         self.pourover_profiles = PourProfileStore(
             hass, entry_id, lambda: self.throttle.profiles.library
         )
+        # A profile a recipe uses cannot be deleted; names and ids are
+        # unique across the pump and the pour-over profiles (the profile
+        # select lists both).
+        self.pourover_profiles.users_of = self.recipes.using_profile
+        self.throttle.profiles.library.foreign = lambda: [
+            (p["id"], p["name"]) for p in self.pourover_profiles.all
+        ]
         # Recipe of the running brew (name, modified), taken at its start.
         self._brew_recipe: dict[str, Any] | None = None
         # Grind setting at the brew's start and the step of the range then

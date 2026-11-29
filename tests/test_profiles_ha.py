@@ -104,13 +104,18 @@ async def test_select_options_default_and_persistence(
     assert state is not None and state.state == "standard"  # a new store
     assert state.attributes["options"] == [
         "standard", "soft_preinfusion", "blooming", "allonge", "lever", "target_time",
+        # 1.1.0b2: the pour-over profiles follow the pump profiles.
+        "One and Done", "Two and Done",
     ]
     await hass.services.async_call(
         "select", "select_option", {"entity_id": SELECT, "option": "blooming"}, blocking=True
     )
     assert _state(hass, SELECT) == "blooming"
     await _call(hass, "import_profile", {"profile": MINE}, response=False)
-    assert hass.states.get(SELECT).attributes["options"][-1] == "Mein Profil"
+    # An imported pump profile comes after the pump profiles, before the
+    # pour-over ones.
+    assert hass.states.get(SELECT).attributes["options"][-3:] == [
+        "Mein Profil", "One and Done", "Two and Done"]
     await hass.services.async_call(
         "select", "select_option", {"entity_id": SELECT, "option": "Mein Profil"}, blocking=True
     )

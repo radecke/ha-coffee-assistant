@@ -2,7 +2,7 @@
 
 Pure module (no Home Assistant imports, no clock of its own: every call
 carries the time ``t`` in seconds). A ``PourSession`` follows one hand pour
-of a pour-over recipe (``pourover_recipes``) on a scale that is fed weight
+of a pour-over recipe (``pourover_profiles``) on a scale that is fed weight
 frames ``(t, weight, flow)``; the flow is optional (without it the flow is
 derived from the weight). It never switches or stops anything: it only
 measures and reports.
