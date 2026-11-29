@@ -275,7 +275,7 @@ def test_card_pourover() -> None:
         text=True,
         timeout=60,
     )
-    assert "17 scenarios OK" in out.stdout
+    assert "18 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -311,4 +311,4 @@ def test_card_pour_live() -> None:
         text=True,
         timeout=60,
     )
-    assert "35 scenarios OK" in out.stdout
+    assert "36 scenarios OK" in out.stdout

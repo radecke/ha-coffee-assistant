@@ -1244,6 +1244,32 @@ let scenarios = 0;
   scenarios++;
 }
 
+// F1-2 (D131): the reference dose is named by its source: a recipe's ("recipe
+// dose"), the dose setting, the middle of the range; without a source field
+// and without a recipe the neutral "reference dose" (never "recipe dose").
+{
+  const card = makeCard();
+  arm(card);
+  card._onLive(ready({ recipe: null }));
+  assert.match(stats(card), /Dose 15[.,]0 g reference dose/);
+  assert.doesNotMatch(stats(card), /recipe dose/);
+  assert.match(text(card._els.detail.innerHTML), /Dose 15[.,]0 g \(reference dose\)/);
+  card._onLive(ready({ recipe: null, dose_hint: "out_of_range", weight: 90 }));
+  assert.match(card._els.note.textContent, /not a dose for this profile \(about 15 g expected\)\. Check the coffee, or tare and start pouring to use the reference dose/);
+  assert.doesNotMatch(card._els.note.textContent, /recipe/);
+  // With the source named by the integration.
+  card._onLive(ready({ recipe: null, ref_dose_source: "setting" }));
+  assert.match(stats(card), /Dose 15[.,]0 g dose setting/);
+  card._onLive(ready({ recipe: null, ref_dose_source: "range_middle", dose_hint: "out_of_range", weight: 90 }));
+  assert.match(stats(card), /range middle/);
+  assert.match(card._els.note.textContent, /to use the range middle/);
+  // A recipe: as before.
+  card._onLive(ready({ ref_dose_source: "recipe", dose_hint: "out_of_range", weight: 90 }));
+  assert.match(stats(card), /recipe dose/);
+  assert.match(card._els.note.textContent, /not a dose for this recipe/);
+  scenarios++;
+}
+
 // ---- Fix round 2 (card): F2-3 ... T2-7, D120, D122. Run against another card
 // file with CARD_JS=... and RED=1 to list which of these fail there.
 const failedR2 = [];

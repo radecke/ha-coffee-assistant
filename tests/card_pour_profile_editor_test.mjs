@@ -387,7 +387,7 @@ const value = (html, key) => new RegExp(`data-focus="f:${key.replace(/[.*+?^${}(
 
 // 6. Pours: add (the former last becomes halfway to 100 %, the new last 30 s
 // later and locked), remove (the last stays 100 %, the first starts at 0:00),
-// move swaps the paces only (start and share belong to the position), the
+// no move buttons (F1-8), the
 // limits (1 to 10) lock the buttons.
 {
   const { el, html, open } = await make();
@@ -402,16 +402,14 @@ const value = (html, key) => new RegExp(`data-focus="f:${key.replace(/[.*+?^${}(
   assert.equal(d[3].share, "100.00");
   assert.match(html(), /Pour 4 · end/);
   assert.equal(el._pErrors()[`${d[3].uid}:start`], undefined);
-  // Move the pace of pour 1 down: it swaps with pour 2.
-  el._pour.draft.pours[0].fmin = "1";
-  el._pour.draft.pours[0].fmax = "2";
+  // F1-8 (D132): no move buttons at a pour-over profile (they only swapped
+  // the pace band; start and share belong to the position), no handler.
+  assert.doesNotMatch(html(), /data-action="p-(up|down)"/);
+  assert.doesNotMatch(html(), /Move up|Move down/);
+  assert.equal(typeof el._pMove, "undefined");
+  const before = JSON.stringify(el._pour.draft.pours.map((x) => [x.fmin, x.fmax]));
   el._act("p-down", { uid: d[0].uid });
-  assert.deepEqual([d[1].fmin, d[1].fmax], ["1", "2"]);
-  assert.deepEqual([d[0].fmin, d[0].fmax], ["3", "6"]);
-  assert.equal(d[0].start, "0:00", "start belongs to the position");
-  // Neither the last nor the one before can move down; the first not up.
-  assert.match(html(), new RegExp(`data-action="p-up" data-uid="${d[0].uid}"[^>]*disabled`));
-  assert.match(html(), new RegExp(`data-action="p-down" data-uid="${d[2].uid}"[^>]*disabled`));
+  assert.equal(JSON.stringify(el._pour.draft.pours.map((x) => [x.fmin, x.fmax])), before, "p-down does nothing");
   // Remove pour 2: the last stays 100 %, numbering follows.
   el._act("p-remove", { uid: d[1].uid });
   d = el._pour.draft.pours;

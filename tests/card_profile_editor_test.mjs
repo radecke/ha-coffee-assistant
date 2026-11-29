@@ -368,6 +368,9 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
 {
   const { el, html } = await makeEditor();
   const [a, b, c] = el._draft.phases.map((p) => p.uid);
+  // F1-8: the pump editor keeps its move buttons (the pour-over one lost them).
+  assert.match(html(), /data-action="move-up"/);
+  assert.match(html(), /data-action="move-down"/);
   el._act("move-down", { uid: a });
   assert.deepEqual(el._draft.phases.map((p) => p.uid), [b, a, c]);
   let def = M.definitionFromDraft(el._draft);

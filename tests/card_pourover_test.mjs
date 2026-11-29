@@ -273,7 +273,9 @@ const hint = (el) => ((/data-role="pour-hint">([^<]*)</.exec(el._grindEl ? el._g
   await ed._action("save_new");
   await flush();
   const dd = ed._dlg.innerHTML;
-  assert.match(dd, /Pourover-Profil<\/span><span class="v">Mein V60/);
+  // F1-9 (D134): the same row name as for an espresso recipe.
+  assert.match(dd, /Brühprofil<\/span><span class="v">Mein V60/);
+  assert.doesNotMatch(dd, /Pourover-Profil</);
   assert.match(dd, /Temperatur<\/span><span class="v">94 °C/);
   // An espresso profile still shows the pump values.
   const he = setup({ profile: null, recipe: ESP });
@@ -311,7 +313,7 @@ const hint = (el) => ((/data-role="pour-hint">([^<]*)</.exec(el._grindEl ? el._g
   const e3 = await mount(h3);
   assert.deepEqual(chips(e3), ["90 g", "155 g", "205 g", "450 g"].filter((c) => chips(e3).includes(c)));
   assert.ok(chips(e3).includes("450 g"));
-  assert.equal(rowOf(e3, "temperature").text, "Temperature 87 °C");
+  assert.equal(rowOf(e3, "temperature").text, "Temperature 87 °C (from profile)", "no recipe: the profile's standard, read-only (F1-1)");
   // Without a dose: the share in percent.
   const h4 = setup({ dose: "unknown" });
   const e4 = await mount(h4);
@@ -463,8 +465,8 @@ const hint = (el) => ((/data-role="pour-hint">([^<]*)</.exec(el._grindEl ? el._g
   await sleep(60);
   await flush();
   assert.equal(sets(h).length, 0);
-  assert.equal(rowOf(el, "ratio").text, "Ratio 1 : 15");
-  assert.equal(rowOf(el, "temperature").text, "Temperature 87 °C", "the new profile's standard");
+  assert.equal(rowOf(el, "ratio").text, "Ratio 1 : 15 (from profile)");
+  assert.equal(rowOf(el, "temperature").text, "Temperature 87 °C (from profile)", "the new profile's standard");
   tap(el, "ratio", 1);
   choose(h, null, { recipe: ESP });
   el.hass = { ...h };
@@ -483,7 +485,7 @@ const hint = (el) => ((/data-role="pour-hint">([^<]*)</.exec(el._grindEl ? el._g
   const el = await mount(h);
   const grind = await mount(h, Grind);
   h.callWS = (msg) => { h.ws.push(msg); return new Promise(() => {}); };
-  choose(h, TWO, { recipe: null });
+  choose(h, TWO, { recipe: R_ONE });
   h.list = { ...h.list, current: { ...h.list.current, profile: ONE.id, profile_label: ONE.name } };
   el.hass = { ...h };
   grind.hass = { ...h };
@@ -560,6 +562,84 @@ const hint = (el) => ((/data-role="pour-hint">([^<]*)</.exec(el._grindEl ? el._g
   const el = await mount(setup());
   assert.doesNotMatch(html(el), /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
   assert.match(html(el), /var\(--primary-color\)/);
+  scenarios++;
+}
+
+// 16. F1-1 (D130): ratio and temperature are set by hand only while a recipe
+//     for THIS pour-over profile is chosen. Without a recipe, or with an
+//     espresso recipe, or with a recipe for another profile they are the
+//     profile's standard: a read-only line, no - / +, no call; a refusal by
+//     the integration is said in a message instead of a silent jump back.
+{
+  const keys = ["ratio", "temperature"];
+  const check = (el, readonly, why) => {
+    for (const k of keys) {
+      const r = rowOf(el, k);
+      assert.ok(r, `${why}: row ${k}`);
+      assert.equal(/data-readonly="true"/.test(html(el).match(new RegExp(`<div[^>]*data-key="pour:${k}"[^>]*>`))[0]), readonly, `${why}: ${k} read-only`);
+      assert.equal(/<button/.test(r.html), !readonly, `${why}: ${k} buttons`);
+      if (readonly) assert.match(r.text, /\(from profile\)/, why);
+    }
+  };
+  // No recipe.
+  const none = setup({ recipe: null });
+  const en = await mount(none);
+  check(en, true, "no recipe");
+  tap(en, "ratio", 1);
+  tap(en, "temperature", -1);
+  await sleep(60);
+  assert.equal(sets(none).length, 0, "no recipe: nothing is sent");
+  assert.equal(rowOf(en, "ratio").text, "Ratio 1 : 15 (from profile)");
+  // An espresso recipe with a pour-over profile.
+  const esp = setup({ recipe: ESP });
+  const ee = await mount(esp);
+  check(ee, true, "espresso recipe");
+  tap(ee, "ratio", 1);
+  await sleep(60);
+  assert.equal(sets(esp).length, 0);
+  // A recipe for another pour-over profile.
+  const other = setup({ profile: TWO, recipe: R_ONE });
+  const eo = await mount(other);
+  check(eo, true, "other profile's recipe");
+  tap(eo, "temperature", 1);
+  await sleep(60);
+  assert.equal(sets(other).length, 0);
+  // A recipe for this profile: - / + as before.
+  const mine = setup({ profile: ONE, recipe: R_ONE });
+  const em = await mount(mine);
+  check(em, false, "own recipe");
+  tap(em, "ratio", 1);
+  await sleep(60);
+  assert.equal(sets(mine).length, 1);
+  // German: the standard line.
+  const de = await mount(setup({ recipe: null, lang: "de" }));
+  assert.match(rowOf(de, "ratio").text, /Ratio 1 : 15 \(aus Profil\)/);
+  // The recipe is chosen later: the buttons come.
+  choose(none, ONE, { recipe: R_ONE });
+  en.hass = { ...none };
+  await flush();
+  check(en, false, "recipe chosen later");
+  // A refusal: a message (the integration's own text, else ours), the value
+  // back at the server's.
+  const refuse = setup({ profile: ONE, recipe: R_ONE });
+  refuse.setResult = () => { throw { message: "That recipe is for another profile" }; };
+  const er = await mount(refuse);
+  const toasts = [];
+  er.dispatchEvent = (ev) => { toasts.push(ev.detail && ev.detail.message); return true; };
+  tap(er, "ratio", 1);
+  await sleep(60);
+  await flush();
+  assert.deepEqual(toasts, ["That recipe is for another profile"]);
+  assert.equal(rowOf(er, "ratio").text, "Ratio 1 : 15");
+  const silent = setup({ profile: ONE, recipe: R_ONE });
+  silent.setResult = () => { throw {}; };
+  const es = await mount(silent);
+  const t2 = [];
+  es.dispatchEvent = (ev) => { t2.push(ev.detail && ev.detail.message); return true; };
+  tap(es, "temperature", 1);
+  await sleep(60);
+  await flush();
+  assert.deepEqual(t2, ["That value could not be set"]);
   scenarios++;
 }
 
