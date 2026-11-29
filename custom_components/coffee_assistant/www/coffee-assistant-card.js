@@ -2488,23 +2488,28 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .invisible { visibility: hidden; }
         .brew-switch .brew-switch-short, .brew-switch .brew-switch-icon { display: none; }
         /* Narrow card (width of the card, not of the screen): the detail line
-           takes two rows (bean, grind, profile / measurements) and the brew
-           switch shrinks to a dot and a short word. The heights are fixed so
+           takes two rows (bean, grind, profile / measurements) and the buttons
+           move to their own row below the title. The heights are fixed so
            the header does not jump between live, stored and replay. */
         @container (max-width: 528px) {
           .detail { flex-direction: column; height: 2.6em; min-height: 2.6em; }
           .detail-metrics > .sep:first-child { display: none; }
+          /* Three tiers: the title with the recipe chip on a row of its own,
+             the buttons (brew switch left, delete / replay / browse right) on
+             the row below, then the rest of the header. */
+          .head-row { flex-wrap: wrap; row-gap: 4px; min-height: 0; }
+          .head-row .title { flex: 1 1 100%; }
+          .head-row .nav { margin-left: auto; }
+        }
+        /* Narrower still: the switch shortens to a dot and a short word ... */
+        @container (max-width: 320px) {
+          .detail { font-size: 0.68rem; }
           .head-row .brew-switch { padding: 0 8px; gap: 5px; }
           .brew-switch .brew-switch-text { display: none; }
           .brew-switch .brew-switch-short { display: inline; }
-          /* The recipe chip would be squeezed to a cut icon next to the
-             switch: it gives way (the recipe stays in the tile and the
-             detail of the brew). */
-          .head-row:has(.brew-switch:not(.hidden)) .recipe-chip { display: none; }
         }
-        @container (max-width: 340px) {
-          .detail { font-size: 0.68rem; }
-          /* Very narrow: a round play / stop button instead of the dot and word. */
+        /* ... and when even that does not fit its row, to a round play / stop button. */
+        @container (max-width: 220px) {
           .brew-switch .brew-switch-short, .brew-switch .brew-switch-dot { display: none; }
           .brew-switch .brew-switch-icon { display: block; width: 20px; height: 20px; fill: currentColor; }
           .brew-switch.on .brew-switch-icon { color: var(--primary-color); }

@@ -160,8 +160,12 @@ assert.ok(q, "a narrow-card container rule exists");
 assert.ok(Number(q[1]) >= 500 && Number(q[1]) <= 600, "threshold near 560 px card width");
 assert.match(q[2], /\.detail \{[^}]*flex-direction:\s*column[^}]*height:\s*2\.6em[^}]*min-height:\s*2\.6em/);
 assert.match(q[2], /\.detail-metrics > \.sep:first-child \{[^}]*display:\s*none/);
-assert.match(q[2], /\.brew-switch-text \{[^}]*display:\s*none/);
-assert.match(q[2], /\.brew-switch-short \{[^}]*display:\s*inline/);
+// Three tiers (N5): the title row wraps, the title takes a full row and the
+// buttons follow on the row below; the switch text only shortens further down.
+assert.match(q[2], /\.head-row \{[^}]*flex-wrap:\s*wrap/);
+assert.match(q[2], /\.head-row \.title \{[^}]*flex:\s*1 1 100%/);
+assert.match(q[2], /\.head-row \.nav \{[^}]*margin-left:\s*auto/);
+assert.doesNotMatch(q[2], /\.brew-switch-text \{[^}]*display:\s*none/);
 // Wide: the short word is hidden. The title text keeps a minimum width.
 assert.match(style, /\.brew-switch \.brew-switch-short, \.brew-switch \.brew-switch-icon \{ display: none; \}/);
 assert.match(rule(".title-text"), /min-width:\s*[1-9]/);
@@ -219,14 +223,18 @@ for (const [lng, key, full, word] of [
 }
 assert.match(markup, /<span class="brew-switch-text"><\/span><span class="brew-switch-short"><\/span>/);
 
-// ---------------------- very narrow card: play / stop symbol (T3 N1)
-const q2 = style.match(/@container \(max-width:\s*(\d+)px\)\s*\{([\s\S]*?)\n        \}/g).map((b) => b);
-const veryNarrow = q2.find((b) => /max-width:\s*340px/.test(b));
+// ---------------------- very narrow card: short word, then symbol (N1/N5)
+const blocks = style.match(/@container \(max-width:\s*(\d+)px\)\s*\{([\s\S]*?)\n        \}/g);
+const short = blocks.find((b) => /max-width:\s*320px/.test(b));
+assert.ok(short, "a short-word container rule exists");
+assert.match(short, /\.brew-switch-text \{[^}]*display:\s*none/);
+assert.match(short, /\.brew-switch-short \{[^}]*display:\s*inline/);
+const veryNarrow = blocks.find((b) => /max-width:\s*220px/.test(b));
 assert.ok(veryNarrow, "a very-narrow container rule exists");
 assert.match(veryNarrow, /\.brew-switch \.brew-switch-icon \{[^}]*display:\s*block/);
 assert.match(veryNarrow, /\.brew-switch-dot \{ display: none; \}/);
 assert.match(style, /\.brew-switch \.brew-switch-short, \.brew-switch \.brew-switch-icon \{ display: none; \}/);
-assert.doesNotMatch(veryNarrow, /#[0-9a-f]{3,8}\b|rgb\(/i);
+for (const b of [short, veryNarrow]) assert.doesNotMatch(b, /#[0-9a-f]{3,8}\b|rgb\(/i);
 assert.match(markup, /<svg class="brew-switch-icon"[^>]*><path d="[^"]+"><\/path><\/svg>/);
 // The icon follows the switch state; the full text stays aria-label and title.
 {
@@ -259,12 +267,10 @@ assert.match(markup, /<svg class="brew-switch-icon"[^>]*><path d="[^"]+"><\/path
 // ------------------- profile name keeps a minimum width, like the bean (N2)
 assert.match(style, /\.detail-lead \.brew-profile \{[^}]*min-width:\s*[1-9]/);
 
-// ------------------ recipe chip hides on narrow cards with a switch (N4)
-// Not clipped: in the narrow container rule it is removed while the brew
-// switch is shown; wide cards keep it.
-assert.match(q[2], /\.head-row:has\(\.brew-switch:not\(\.hidden\)\) \.recipe-chip \{[^}]*display:\s*none/);
-assert.doesNotMatch(style.replace(q[0], ""), /:has\(\.brew-switch[^)]*\)\s*\.recipe-chip/);
-// The narrow-card padding of the switch wins over the base rule (specificity).
-assert.match(q[2], /\.head-row \.brew-switch \{[^}]*padding:/);
+// ------------- recipe chip stays visible in the title row (N5, replaces N4)
+// The buttons moved to their own row, so nothing hides the chip any more.
+assert.doesNotMatch(style, /\.recipe-chip \{[^}]*display:\s*none/);
+assert.doesNotMatch(style, /:has\(\.brew-switch[^)]*\)\s*\.recipe-chip/);
+assert.match(rule(".recipe-chip"), /min-width:\s*0/);
 
 console.log("8 scenarios OK");
