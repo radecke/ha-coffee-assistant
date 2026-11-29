@@ -11,23 +11,30 @@ exit as the last phase's stop exit). Same harness as ``test_stop_exits``.
 from __future__ import annotations
 
 import copy
+import json
+import math
 from typing import Any
 
 import pytest
 
 pytest.importorskip("pytest_homeassistant_custom_component")
 
+from homeassistant.config_entries import ConfigEntryState  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
 
-from test_integration import Scale, mock_plug  # noqa: E402
+from test_integration import (  # noqa: E402
+    PLUG, Scale, _finish_brew, _setup_autostop, _start_brew, mock_plug,
+)
+from test_stop_exits import BLOOMING_RATIO, _import, _ratio  # noqa: E402
 import test_profiles_ha  # noqa: E402
 from test_profiles_ha import _setup_profiles, _tare  # noqa: E402
 from test_throttle_ha import _relay  # noqa: E402
 
 from custom_components.coffee_assistant.const import DOMAIN  # noqa: E402
 from custom_components.coffee_assistant.profiles import (  # noqa: E402
-    parse_profile,
+    own_param_range,
     own_param_spec,
+    parse_profile,
 )
 from custom_components.coffee_assistant.recipes import RecipeError  # noqa: E402
 
@@ -134,7 +141,7 @@ async def test_set_param_each_kind_rounds_and_marks_modified(
     # Boundaries are valid.
     for key, low, high in (
         ("p_hold_power", 0, 100), ("p_hold_exit1", 0, 500), ("p_hold_exit2", 0, 20),
-        ("p_fill_duration", 0.1, 600),
+        ("p_fill_duration", 0.5, 600),
     ):
         assert recipes.set_param(key, low) == low
         assert recipes.set_param(key, high) == high
@@ -414,7 +421,7 @@ async def test_ws_profile_param_details(
         "value": 60.0, "definition_value": 60.0, "recipe_value": None,
         "stop": False, "modified": False,
     }
-    assert by["p_fill_duration"]["unit"] == "s" and by["p_fill_duration"]["min"] == 0.1
+    assert by["p_fill_duration"]["unit"] == "s" and by["p_fill_duration"]["min"] == 0.5
     assert by["p_fill_duration"]["max"] == 600.0 and by["p_fill_duration"]["step"] == 0.5
     assert (by["p_hold_exit1"]["field"], by["p_hold_exit1"]["target_type"],
             by["p_hold_exit1"]["target_index"], by["p_hold_exit1"]["unit"]) == (
@@ -462,3 +469,103 @@ async def test_own_param_spec_covers_every_field_kind() -> None:
     assert specs["p_hold_exit2"]["order"] == 3
     flow = parse_profile(FLOW)
     assert {own_param_spec(flow, p)["field"] for p in flow.own_params} == {"flow", "target"}
+
+
+# ------------------------------------------------ fix round 1 (backend)
+
+
+async def test_set_param_negative_zero_is_stored_as_zero(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    recipes = await _two_recipes(hass, entry)
+    recipes.select("Rp")
+    for raw in (-0.004, -0.0):
+        result = recipes.set_param("p_hold_power", raw)
+        assert result == 0.0 and math.copysign(1.0, result) == 1.0
+        stored = recipes.overrides["p_hold_power"]
+        assert math.copysign(1.0, stored) == 1.0
+        assert json.dumps(stored) == "0.0"
+
+
+async def test_duration_is_not_set_below_the_editor_minimum(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """The tile steps a duration with the profile editor's minimum (0.5 s),
+    not the brew's clamp (0.1 s): one source for what ``param_details`` shows
+    and ``set_param`` accepts."""
+    recipes = await _two_recipes(hass, entry)
+    recipes.select("Rp")
+    profile = _eid_profile(entry, "Pump")
+    param = next(p for p in profile.own_params if p.key == "p_fill_duration")
+    assert own_param_spec(profile, param)["min"] == 0.5
+    assert own_param_range(profile, param)[0] == 0.1  # the run's clamp is unchanged
+    before = dict(recipes.overrides)
+    with pytest.raises(RecipeError) as err:
+        recipes.set_param("p_fill_duration", 0.3)
+    assert err.value.key == "recipe_param_range"
+    assert err.value.placeholders == {"param": "p_fill_duration", "min": "0.5", "max": "600"}
+    assert recipes.overrides == before
+    assert recipes.set_param("p_fill_duration", 0.5) == 0.5
+
+
+async def test_stop_target_set_mid_brew_applies_to_the_next_brew(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    """A ratio exit set while a brew runs leaves that brew's auto-stop target
+    as it started; the next brew uses the new value."""
+    calls = await _setup_autostop(hass, entry, PLUG, 30.0)
+    await _ratio(hass, 2.8)
+    await _import(hass, BLOOMING_RATIO)
+    station = entry.runtime_data
+    autostop = station.autostop
+    recipes = autostop.recipes
+    recipes.save("R")
+    await hass.async_block_till_done()
+    scale = Scale(station, clock)
+    scale.calls = calls
+    _start_brew(scale, clock)
+    await hass.async_block_till_done()
+    assert autostop.effective_target()[:2] == (48.6, "profile")
+    assert recipes.set_param("p_flow_exit1", 3.5) == 3.5
+    await hass.async_block_till_done()
+    assert autostop.effective_target()[:2] == (48.6, "profile")
+    _finish_brew(scale)
+    await hass.async_block_till_done()
+    brew = station.brews.last
+    assert (brew["target"], brew["target_source"]) == (48.6, "profile")
+    assert autostop.target_for_dose(18.0) == {"target": 63.0, "target_source": "profile"}
+
+
+async def test_ws_set_param_by_entry_id_hits_only_that_station(
+    hass: HomeAssistant, entry, tclock, hass_ws_client
+) -> None:
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    recipes = await _two_recipes(hass, entry)
+    recipes.select("Rp")
+    other = MockConfigEntry(
+        domain=DOMAIN, title="Second", options=dict(entry.options), unique_id="second-station"
+    )
+    other.add_to_hass(hass)
+    await hass.config_entries.async_setup(other.entry_id)
+    await hass.async_block_till_done()
+    assert other.state is ConfigEntryState.LOADED
+    before = dict(recipes.overrides)
+    other_recipes = other.runtime_data.autostop.recipes
+    ws = await hass_ws_client(hass)
+    await ws.send_json({
+        "id": 1, "type": f"{DOMAIN}/recipe/set_param", "entry_id": entry.entry_id,
+        "key": "p_hold_power", "value": 70,
+    })
+    assert (await ws.receive_json())["success"]
+    assert recipes.overrides == {**before, "p_hold_power": 70.0}
+    assert other_recipes.overrides == {}
+    # The other station has no recipe chosen: its own error, nothing changed.
+    await ws.send_json({
+        "id": 2, "type": f"{DOMAIN}/recipe/set_param", "entry_id": other.entry_id,
+        "key": "p_hold_power", "value": 10,
+    })
+    res = await ws.receive_json()
+    assert res["success"] is False and res["error"]["code"] == "recipe_param_no_recipe"
+    assert recipes.overrides == {**before, "p_hold_power": 70.0}
+    assert other_recipes.overrides == {}

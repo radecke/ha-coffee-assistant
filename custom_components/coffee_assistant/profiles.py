@@ -189,6 +189,7 @@ LABEL_MAX = 60
 PHASES_MAX = 20
 TARGETS_MAX = 8
 DURATION_MAX = 600.0  # s
+DURATION_EDITOR_MIN = 0.5  # s: the profile editor's minimum for a duration
 FLOW_TARGET_MAX = 10.0  # g/s, no espresso pours more
 WEIGHT_TARGET_MAX = 500.0  # g
 RATIO_TARGET_MAX = 20.0
@@ -1280,6 +1281,17 @@ def own_param_range(profile: Profile, param: OwnParam) -> tuple[float, float]:
     return (0.0, TARGET_MAX[target.type] if target else 0.0)
 
 
+def own_param_setting_range(profile: Profile, param: OwnParam) -> tuple[float, float]:
+    """The range a value may be *set* in (the recipe tile, ``set_param``):
+    ``own_param_range`` (what a brew clamps to), but not below what the
+    profile editor allows for the field - a duration is at least 0.5 s there,
+    so the tile's "-" never goes below the editor's minimum."""
+    low, high = own_param_range(profile, param)
+    if param.field == PARAM_FIELD_DURATION:
+        low = max(low, DURATION_EDITOR_MIN)
+    return (low, high)
+
+
 # What a card needs to show and step an own parameter (1.0.2b2): the
 # unit, the step (as the profile editor steps the same field) and the
 # order within a phase (the pump value, the duration, then the exits).
@@ -1305,10 +1317,10 @@ def own_param_spec(profile: Profile, param: OwnParam) -> dict[str, Any]:
     """How an own parameter is shown and set (1.0.2b2): ``field`` ("power",
     "flow", "duration" or "target"), for an exit its ``target_type`` and
     ``target_index``, the ``unit`` (None: a ratio has none), ``min`` and
-    ``max`` (``own_param_range``: the range a value runs in, and the one a
-    value set for a recipe must lie in), the ``step`` the profile editor
+    ``max`` (``own_param_setting_range``: the range a value set for a recipe
+    must lie in; a brew clamps to the wider ``own_param_range``), the ``step`` the profile editor
     uses for the field and ``order`` (position within its phase)."""
-    low, high = own_param_range(profile, param)
+    low, high = own_param_setting_range(profile, param)
     match = _TARGET_FIELD_RE.match(param.field)
     spec: dict[str, Any] = {"field": param.field}
     kind = param.field

@@ -104,7 +104,7 @@ from .profiles import (
     PARAM_TARGET_TIME,
     PARAMS,
     Profile,
-    own_param_range,
+    own_param_setting_range,
     own_param_values,
 )
 
@@ -658,7 +658,7 @@ class RecipeManager:
         discards it). Only with a recipe chosen that is for the active
         profile, for a key of that profile's own parameters; the value is
         rounded to two decimals (as a recipe stores it) and must lie in
-        the range the profile's field runs in (``own_param_range``).
+        the range the profile's field runs in (``own_param_setting_range``).
         Nothing else is applied, and a brew that runs keeps the values it
         started with. Returns the value set."""
         recipe = self.active
@@ -673,8 +673,8 @@ class RecipeManager:
         number = _number(value)
         if number is None:
             raise RecipeError(ERR_PARAM_VALUE, param=key)
-        number = _round(number)
-        low, high = own_param_range(profile, param)
+        number = _round(number) + 0.0  # "-0.004" rounds to -0.0: store 0.0
+        low, high = own_param_setting_range(profile, param)
         if not low <= number <= high:
             raise RecipeError(ERR_PARAM_RANGE, param=key, min=f"{low:g}", max=f"{high:g}")
         if self.overrides.get(key) != number:

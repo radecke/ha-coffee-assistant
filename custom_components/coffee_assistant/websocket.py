@@ -374,7 +374,10 @@ def ws_profile(
     ``entity_id`` (an entity of this integration, e.g. the profile select)
     or entry_id / device_id. With the pump minimum (1.0.0b2: phase powers
     are profile % scaled onto [pump_min, 100]; the preview's y axis is
-    profile %) and the target shot time number of the same entry."""
+    profile %) and the target shot time number of the same entry. ``recipe``
+    is not null when the chosen recipe belongs to the requested profile; its
+    values can be set (``recipe/set_param``) only if that profile is also
+    the active one."""
     registry = er.async_get(hass)
     entry = _entry_of(hass, msg)
     if entry is None:
@@ -558,8 +561,9 @@ def ws_recipe_set_param(
     next brew; "save recipe" stores it. The scale is found by ``entity_id``
     or entry_id / device_id. Errors: ``recipe_param_no_recipe``,
     ``recipe_param_profile``, ``recipe_param_unknown``,
-    ``recipe_param_value``, ``recipe_param_range`` (the code is the
-    translation key; the message is translated into the user's language)."""
+    ``recipe_param_value``, ``recipe_param_range`` (the code and the
+    message are the translation key; the client translates it with
+    ``translation_key`` / ``translation_placeholders``)."""
     entry = _entry_of(hass, msg)
     if entry is None:
         _not_found(connection, msg["id"])
