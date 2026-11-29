@@ -1,0 +1,609 @@
+"""Pour-over flow (1.1.0, decision 0061): the pure state machine
+(``pourover.py``) on synthetic scale streams: bloom, pauses, pouring over,
+too slow / too fast, a kettle set down (a short spike), the scale tared
+during the run, a lost link, a dose outside the options' range, no flow
+sensor, both built-in recipes scaled to another dose."""
+
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from custom_components.coffee_assistant import pourover as pv
+from custom_components.coffee_assistant.pourover_recipes import BUILTIN_RECIPES
+
+ONE, TWO = BUILTIN_RECIPES
+
+
+def config(recipe=ONE, **changes):
+    values = {
+        "name": recipe["name"],
+        "dose": recipe["dose"],
+        "ratio": recipe["ratio"],
+        "temperature": recipe["temperature"],
+        "time_min": recipe["time_min"],
+        "time_max": recipe["time_max"],
+        "pours": copy.deepcopy(recipe["pours"]),
+    }
+    values.update(changes)
+    return values
+
+
+class Stream:
+    """A scale at 10 Hz (0.1 g steps like the DiFluid protocol); ``flow``
+    False: the scale sends no flow (None)."""
+
+    def __init__(self, recipe=ONE, flow=True, t=1000.0, **changes):
+        self.session = pv.PourSession()
+        self.session.configure(config(recipe, **changes))
+        self.t = t
+        self.w = 0.0
+        self.flow = flow
+        self.t_pour: float | None = None
+
+    def frame(self, flow=0.0):
+        value = None if not self.flow else round(flow, 1)
+        self.session.feed(self.t, round(self.w, 1), value)
+        self.t = round(self.t + 0.1, 3)
+        if round(self.t * 10) % 3 == 0:
+            self.session.tick(self.t)
+
+    def hold(self, seconds, weight=None):
+        if weight is not None:
+            self.w = weight
+        for _ in range(round(seconds * 10)):
+            self.frame(0.0)
+
+    def pour(self, grams, rate):
+        """Pour ``grams`` at ``rate`` g/s (the first frame is the first rise)."""
+        if self.t_pour is None:
+            self.t_pour = self.t
+        step = rate / 10
+        for _ in range(round(grams / step)):
+            self.w += step
+            self.frame(rate)
+
+    def weigh(self, dose=15.0):
+        self.hold(2.0, 0.0)
+        for i in range(1, 11):  # beans poured into the cup in a second
+            self.w = dose * i / 10
+            self.frame()
+        self.hold(3.0)
+
+    def state(self):
+        return self.session.state(self.t)
+
+
+def one_and_done(s: Stream, *, end=True):
+    """The recipe as it is meant: 45 g (7 g/s), 30 s: to 90 g, 60 s: to 225 g."""
+    s.weigh()
+    s.pour(45, 7.5)
+    s.hold(max(0.0, 30 - (s.t - s.t_pour)))
+    s.pour(45, 7.5)
+    s.hold(max(0.0, 60 - (s.t - s.t_pour)))
+    s.pour(135, 9.5)
+    s.hold(30)
+    if end:
+        s.session.finish(s.t)
+
+
+# --------------------------------------------------------------- dose
+
+
+def test_dose_is_a_plateau_not_a_ramp() -> None:
+    s = Stream()
+    assert s.state()["phase"] == "ready" and s.state()["dose"] is None
+    s.hold(2.0, 0.0)
+    for i in range(1, 11):
+        s.w = 1.5 * i
+        s.frame()
+        assert s.state()["phase"] == "ready", "a weight that still rises is no dose"
+    s.hold(1.5)
+    assert s.state()["phase"] == "ready"
+    s.hold(1.0)
+    state = s.state()
+    assert state["phase"] == "dose" and state["dose"] == 15.0
+    assert state["dose_hint"] is None
+    # The recipe is shown for this dose: 15 g = the reference, no scaling.
+    assert [step["target"] for step in state["steps"]] == [45.0, 90.0, 225.0]
+
+
+def test_dose_range_follows_the_recipe_not_the_options() -> None:
+    """Two and Done: 30 g is no espresso dose (12-25 g) but a dose here."""
+    s = Stream(TWO)
+    s.weigh(30.0)
+    assert s.state()["phase"] == "dose" and s.state()["dose"] == 30.0
+    s = Stream(TWO)
+    s.weigh(14.0)  # below half the reference
+    state = s.state()
+    assert state["phase"] == "ready" and state["dose"] is None
+    assert state["dose_hint"] == "out_of_range"
+    s = Stream(TWO)
+    s.weigh(61.0)  # above twice
+    assert s.state()["phase"] == "ready" and s.state()["dose_hint"] == "out_of_range"
+    s = Stream(ONE)
+    s.weigh(7.5)  # exactly half is still a dose
+    assert s.state()["phase"] == "dose"
+
+
+def test_dose_outside_the_range_never_starts_a_run() -> None:
+    s = Stream(ONE)
+    s.weigh(3.0)
+    s.pour(100, 8.0)
+    assert s.state()["phase"] == "ready"  # no dose, no start
+    s = Stream(ONE)
+    s.weigh(40.0)
+    s.pour(100, 8.0)
+    assert s.state()["phase"] == "ready"
+
+
+def test_a_removed_dose_is_forgotten() -> None:
+    s = Stream()
+    s.weigh()
+    assert s.state()["phase"] == "dose"
+    s.hold(0.5, 0.0)  # taken off
+    assert s.state()["phase"] == "ready" and s.state()["dose"] is None
+
+
+def test_unavailable_is_no_zero() -> None:
+    s = Stream()
+    s.weigh()
+    for _ in range(30):
+        s.session.feed(s.t, None, None)
+        s.t += 0.1
+    state = s.state()
+    assert state["phase"] == "dose" and state["dose"] == 15.0
+    assert state["signal"] is False  # nothing arrived for the 3 s
+
+
+# -------------------------------------------------------------- start
+
+
+def test_start_is_the_first_rise_and_the_hold_only_delays_the_detection() -> None:
+    s = Stream()
+    s.weigh()
+    onset = s.t
+    s.w = 15.0
+    # Frames up to the hold: the run is not recognised yet ...
+    for i in range(1, 4):
+        s.w += 1.0
+        s.frame(7.0)
+        assert s.state()["phase"] == "dose", i
+    # ... and is, once the weight stayed 3 g above for 0.5 s.
+    for _ in range(5):
+        s.w += 1.0
+        s.frame(7.0)
+    state = s.state()
+    assert state["phase"] == "running"
+    # t0 is the first frame that left the plateau, not the detection.
+    assert s.session._run.t0 == pytest.approx(onset)  # noqa: SLF001
+    assert state["elapsed"] == pytest.approx(s.t - onset, abs=0.05)
+    # The frames since the onset are part of the run (nothing was lost).
+    assert state["water"] == pytest.approx(s.w - 15.0, abs=0.01)
+
+
+def test_a_kettle_set_down_is_no_start() -> None:
+    s = Stream()
+    s.weigh()
+    s.w = 15.0 + 40.0  # the kettle touches the scale
+    s.hold(0.3)
+    s.hold(2.5, 15.0)
+    assert s.state()["phase"] == "dose" and s.state()["dose"] == 15.0
+    # A bump below the rise.
+    s.hold(0.4, 17.0)
+    s.hold(2.5, 15.0)
+    assert s.state()["phase"] == "dose"
+    s.pour(45, 7.5)
+    assert s.state()["phase"] == "running"
+
+
+def test_a_few_beans_added_is_no_start() -> None:
+    s = Stream()
+    s.weigh(14.5)
+    s.hold(2.5, 15.1)  # 0.6 g more, stable
+    state = s.state()
+    assert state["phase"] == "dose" and state["dose"] == 15.1
+
+
+# ---------------------------------------------------- guidance while running
+
+
+def test_one_and_done_as_meant() -> None:
+    s = Stream()
+    s.weigh()
+    s.pour(45, 7.5)
+    start = s.t_pour
+    s.hold(10)
+    state = s.state()
+    assert state["phase"] == "running" and state["pour"] == 1 and state["pours"] == 3
+    assert state["target"] == 45.0 and state["water"] == pytest.approx(45.0, abs=0.2)
+    assert state["deviation"] == pytest.approx(0.0, abs=0.2)
+    assert state["next_in"] == pytest.approx(30 - (s.t - start), abs=0.2)
+    assert state["pour_start"] == 0.0 and state["flow_state"] is None  # not pouring
+    assert [step["state"] for step in state["steps"]] == ["current", "pending", "pending"]
+    # Second pour at 30 s by the clock, not by the weight.
+    s.hold(30 - (s.t - start) + 0.2)
+    state = s.state()
+    assert state["pour"] == 2 and state["target"] == 90.0
+    assert state["steps"][0]["state"] == "done"
+    assert state["steps"][0]["end_weight"] == pytest.approx(45.0, abs=0.2)
+    s.pour(45, 7.5)
+    s.hold(60 - (s.t - start) + 0.2)
+    state = s.state()
+    assert state["pour"] == 3 and state["target"] == 225.0 and state["next_in"] is None
+    s.pour(135, 9.5)
+    state = s.state()
+    assert state["water"] == pytest.approx(225.0, abs=0.5)
+    assert state["flow_state"] == "ok"
+    s.hold(50)
+    assert s.state()["elapsed"] > 120
+    s.session.finish(s.t)
+    done = s.state()
+    assert done["phase"] == "done" and done["end_reason"] == "finish"
+    assert done["window_state"] in ("within", "over")
+    ended = s.session.take_ended()
+    assert ended["dose"] == 15.0 and ended["water"] == pytest.approx(225.0, abs=0.5)
+    assert ended["ratio"] == pytest.approx(15.0, abs=0.05)
+    assert ended["duration"] == pytest.approx(done["elapsed"], abs=0.01)
+    assert ended["time_window"] == {"min": 120.0, "max": 150.0}
+    assert [p["n"] for p in ended["pours"]] == [1, 2, 3]
+    assert [p["start"] for p in ended["pours"]] == [0.0, 30.0, 60.0]
+    assert [p["target"] for p in ended["pours"]] == [45.0, 90.0, 225.0]
+    # Actual starts: the first rise of each pour (the clock was at once; the
+    # second and third pours were poured right at their time).
+    assert ended["pours"][0]["actual_start"] == 0.0
+    assert ended["pours"][1]["actual_start"] == pytest.approx(30.0, abs=1.0)
+    assert ended["pours"][2]["actual_start"] == pytest.approx(60.0, abs=1.0)
+    assert [p["end_weight"] for p in ended["pours"]][:2] == pytest.approx([45.0, 90.0], abs=0.5)
+    assert ended["pours"][0]["flow_mean"] == pytest.approx(7.5, abs=0.3)
+    assert ended["pours"][2]["flow_mean"] == pytest.approx(9.5, abs=0.3)
+    assert s.session.take_ended() is None  # once
+    assert 0 < len(ended["profile"]) <= pv.PROFILE_MAX_POINTS
+    assert ended["profile"][0][0] <= 0.5 and ended["profile"][-1][1] == pytest.approx(225, abs=0.5)
+
+
+def test_bloom_and_long_pauses_change_the_pour_by_time_only() -> None:
+    """A bloom (the first pour stops far below its target and waits), the
+    second pour comes at 30 s whatever the weight is."""
+    s = Stream()
+    s.weigh()
+    s.pour(30, 7.5)  # short of 45 g
+    start = s.t_pour
+    s.hold(35 - (s.t - start))
+    state = s.state()
+    assert state["pour"] == 2 and state["target"] == 90.0
+    assert state["deviation"] == pytest.approx(30 - 90, abs=0.3)
+    assert state["steps"][0]["end_weight"] == pytest.approx(30.0, abs=0.3)
+    # A pause of a minute inside the last pour: it still is the last pour.
+    s.hold(60 - (s.t - start) + 0.1)
+    s.pour(40, 9.5)
+    s.hold(60)
+    state = s.state()
+    assert state["pour"] == 3 and state["phase"] == "running"
+
+
+def test_pouring_over_shows_the_deviation_and_keeps_the_targets() -> None:
+    s = Stream()
+    s.weigh()
+    s.pour(52, 8.0)
+    s.hold(2)
+    state = s.state()
+    assert state["target"] == 45.0
+    assert state["deviation"] == pytest.approx(7.0, abs=0.3)
+    assert state["progress"] == 1.0
+    assert state["total"] == 225.0 and [x["target"] for x in state["steps"]] == [45.0, 90.0, 225.0]
+    # The next pour keeps its target; the final target stays fixed.
+    s.hold(30 - (s.t - s.t_pour) + 0.2)
+    state = s.state()
+    assert state["pour"] == 2 and state["target"] == 90.0
+    assert state["deviation"] == pytest.approx(52 - 90, abs=0.3)
+    s.pour(60, 8.0)
+    assert s.state()["deviation"] == pytest.approx(112 - 90, abs=0.5)  # over, shown
+    s.hold(30)
+    assert s.state()["steps"][-1]["target"] == 225.0
+
+
+def test_flow_too_slow_ok_and_too_fast() -> None:
+    def rating(rate: float, recipe=ONE, grams=20, **kw) -> str | None:
+        s = Stream(recipe, **kw)
+        s.weigh(recipe["dose"])
+        s.pour(grams, rate)
+        return s.state()["flow_state"]
+
+    assert rating(3.0) == "slow"  # the band is 5-10 g/s
+    assert rating(7.0) == "ok"
+    assert rating(12.0) == "fast"
+    assert rating(5.0) == "ok" and rating(10.0) == "ok"  # the band's ends are in
+    # Not yet rated in the first moment of a pour (ramp-up).
+    s = Stream()
+    s.weigh()
+    s.pour(15, 12.0)
+    assert s.state()["phase"] == "running" and s.state()["flow_state"] is None
+    # The last pour of One and Done: 9-10 g/s.
+    s = Stream()
+    s.weigh()
+    s.pour(45, 7.5)
+    s.hold(60 - (s.t - s.t_pour) + 0.1)
+    s.pour(40, 6.0)
+    assert s.state()["flow_state"] == "slow"
+    # A pour without a band (Two and Done's second pour): no rating.
+    s = Stream(TWO)
+    s.weigh(30.0)
+    s.pour(90, 5.0)
+    s.hold(21 - (s.t - s.t_pour))
+    s.pour(20, 3.0)
+    assert s.state()["pour"] == 2 and s.state()["flow_state"] is None
+    # Once the water is at the target nothing is rated (the pour is done).
+    s = Stream()
+    s.weigh()
+    s.pour(50, 6.0)
+    assert s.state()["flow_state"] is None
+
+
+def test_without_a_flow_sensor_the_flow_comes_from_the_weight() -> None:
+    s = Stream(flow=False)
+    s.weigh()
+    s.pour(20, 7.0)
+    state = s.state()
+    assert state["flow"] == pytest.approx(7.0, abs=0.7)
+    assert state["flow_state"] == "ok"
+    s = Stream(flow=False)
+    s.weigh()
+    s.pour(20, 3.0)
+    assert s.state()["flow_state"] == "slow"
+    # Standing still: a flow of 0 (derived), no rating.
+    s.hold(3)
+    assert s.state()["flow"] == pytest.approx(0.0, abs=0.3) and s.state()["flow_state"] is None
+    s = Stream(flow=False)
+    s.weigh()
+    s.pour(40, 12.0)
+    assert s.state()["flow_state"] == "fast"
+
+
+def test_no_flow_at_all_is_no_rating() -> None:
+    """One frame (or frames too close) give nothing to derive a flow from."""
+    session = pv.PourSession()
+    session.configure(config())
+    session.start_manual(1000.0, 15.0)
+    session.feed(1000.1, 15.5, None)
+    state = session.state(1000.2)
+    assert state["phase"] == "running" and state["flow"] is None
+    assert state["flow_state"] is None
+
+
+# ---------------------------------------------------- the scale misbehaves
+
+
+def test_scale_tared_during_the_run_keeps_the_water() -> None:
+    s = Stream()
+    s.weigh()
+    s.pour(45, 7.5)
+    s.hold(5)
+    before = s.state()["water"]
+    s.w = 0.0  # tare: the scale shows 0 with the dripper and the water on it
+    s.hold(0.1)
+    assert s.state()["water"] == pytest.approx(before, abs=0.2)
+    s.hold(30 - (s.t - s.t_pour) + 0.5)
+    s.pour(45, 7.5)
+    s.hold(1)
+    state = s.state()
+    assert state["water"] == pytest.approx(90.0, abs=0.5), "water goes on from where it was"
+    assert state["pour"] == 2 and state["phase"] == "running"
+    s.session.finish(s.t)
+    assert s.session.take_ended()["tares"] == 1
+
+
+def test_lost_link_mid_run_goes_on_by_the_clock_and_resumes() -> None:
+    s = Stream()
+    s.weigh()
+    s.pour(45, 7.5)
+    s.session.connection(s.t, False)
+    state = s.state()
+    assert state["phase"] == "running" and state["signal"] is False
+    start = s.t_pour
+    # 40 s without the scale: the clock ran, the second pour is current.
+    s.t += 40
+    s.session.tick(s.t)
+    state = s.state()
+    assert state["pour"] == 2 and state["flow"] is None and state["flow_state"] is None
+    assert state["elapsed"] == pytest.approx(s.t - start, abs=0.2)
+    # Back: the weight is read again, the run is the same.
+    s.session.connection(s.t, True)
+    s.w = 15.0 + 60.0
+    s.hold(1.0)
+    state = s.state()
+    assert state["phase"] == "running" and state["signal"] and state["water"] == pytest.approx(60.0, abs=0.1)
+    assert s.session.take_ended() is None
+
+
+def test_lost_link_for_good_ends_the_run_with_what_there_is() -> None:
+    s = Stream()
+    s.weigh()
+    s.pour(45, 7.5)
+    s.hold(5)
+    last = s.t
+    s.session.connection(s.t, False)
+    s.t += pv.PARK_SECONDS - 1
+    s.session.tick(s.t)
+    assert s.state()["phase"] == "running"
+    s.t += 2
+    s.session.tick(s.t)
+    state = s.state()
+    assert state["phase"] == "done" and state["end_reason"] == "lost"
+    ended = s.session.take_ended()
+    assert ended["end_reason"] == "lost" and "discard" not in ended
+    assert ended["water"] == pytest.approx(45.0, abs=0.3)
+    assert ended["duration"] == pytest.approx(last - s.t_pour, abs=0.2)
+
+
+def test_timer_stop_ends_only_a_timer_that_ran() -> None:
+    s = Stream()
+    s.weigh()
+    s.pour(45, 7.5)
+    s.session.timer(s.t, False)  # a stop with no run of the timer before
+    assert s.state()["phase"] == "running"
+    s.session.timer(s.t, True)
+    s.hold(8)
+    s.session.timer(s.t, False)
+    state = s.state()
+    assert state["phase"] == "done" and state["end_reason"] == "timer"
+    # The scale's timer reset clears the shown result.
+    s.session.timer(s.t, False, reset=True)
+    assert s.state()["phase"] == "ready"
+
+
+def test_a_short_run_is_not_kept() -> None:
+    s = Stream()
+    s.weigh()
+    s.pour(10, 8.0)
+    s.hold(1)
+    s.session.finish(s.t)
+    ended = s.session.take_ended()
+    assert ended["discard"] == "too_short"
+    state = s.state()
+    assert state["phase"] == "ready" and state["discarded"] == "too_short"
+    # Enough time but hardly any water.
+    s = Stream()
+    s.weigh()
+    s.session.start_manual(s.t, s.w)
+    s.pour(4, 2.0)  # 4 g < the 5 g minimum
+    s.hold(8)
+    s.session.finish(s.t)
+    assert s.session.take_ended()["discard"] == "low_yield"
+
+
+def test_a_forgotten_run_ends() -> None:
+    s = Stream()
+    s.weigh()
+    s.pour(45, 7.5)
+    s.t += pv.MAX_RUN
+    s.session.tick(s.t)
+    assert s.state()["end_reason"] == "timeout"
+
+
+# ------------------------------------------------------ the Brew switch
+
+
+def test_manual_start_with_and_without_a_dose() -> None:
+    s = Stream()
+    s.weigh()
+    assert s.session.start_manual(s.t, 15.0) is True
+    state = s.state()
+    assert state["phase"] == "running" and state["dose_known"] is True and state["water"] == 0.0
+    assert s.session.manual is True
+    assert s.session.start_manual(s.t, 15.0) is False  # runs already
+    s = Stream()  # no dose weighed: the reference dose, water from the weight now
+    s.hold(2, 250.0)  # an unusual cup
+    s.session.start_manual(s.t, s.w)
+    s.pour(30, 6.0)
+    state = s.state()
+    assert state["dose_known"] is False and state["dose"] == 15.0
+    assert state["water"] == pytest.approx(30.0, abs=0.3)
+    s.hold(1)
+    s.session.finish(s.t, pv.END_SWITCH)
+    ended = s.session.take_ended()
+    assert ended["dose_known"] is False and ended["end_reason"] == "switch"
+
+
+def test_not_a_pour_over_session_is_idle() -> None:
+    session = pv.PourSession()
+    assert session.state(0.0) == {"phase": "idle"} and not session.engaged
+    session.feed(0.0, 15.0, None)  # nothing happens
+    assert session.start_manual(0.0, 15.0) is False
+    session.configure(config())
+    assert session.engaged
+    session.configure(None)
+    assert session.state(1.0) == {"phase": "idle"}
+
+
+# ------------------------------------------------------------ scaling
+
+
+@pytest.mark.parametrize("recipe, dose, targets", [
+    (ONE, 16.0, [48.0, 96.0, 240.0]),
+    (ONE, 12.0, [36.0, 72.0, 180.0]),
+    (TWO, 32.0, [96.0, 165.3, 218.7, 480.0]),
+    (TWO, 28.0, [84.0, 144.7, 191.3, 420.0]),
+])
+def test_both_built_in_recipes_scale_with_the_measured_dose(recipe, dose, targets) -> None:
+    s = Stream(recipe)
+    s.weigh(dose)
+    state = s.state()
+    assert state["phase"] == "dose" and state["dose"] == dose
+    assert [step["target"] for step in state["steps"]] == pytest.approx(targets, abs=0.06)
+    assert state["total"] == pytest.approx(dose * 15.0)
+    s.pour(10, 7.0)
+    state = s.state()
+    assert state["phase"] == "running" and state["target"] == pytest.approx(targets[0], abs=0.06)
+    # Times do not scale.
+    assert [step["start"] for step in state["steps"]] == [p["start"] for p in recipe["pours"]]
+
+
+def test_ratio_override_sets_the_final_target() -> None:
+    s = Stream(ONE, ratio=16.5)
+    s.weigh()
+    assert s.state()["total"] == pytest.approx(247.5)
+    assert s.state()["steps"][-1]["target"] == pytest.approx(247.5)
+    s.pour(10, 7.0)
+    # A running pour keeps the recipe it began with: a new one waits.
+    s.session.configure(config(ONE, ratio=14.0))
+    assert s.state()["total"] == pytest.approx(247.5)
+    s.pour(10, 7.0)
+    s.session.finish(s.t + 5)
+    assert s.session.take_ended()["total"] == pytest.approx(247.5)
+    # ... and applies after it.
+    s.session.reset()
+    s.weigh()
+    assert s.state()["total"] == pytest.approx(210.0)
+
+
+# --------------------------------------------------------- after the end
+
+
+def test_the_result_stays_until_the_cup_is_lifted() -> None:
+    s = Stream()
+    one_and_done(s)
+    assert s.state()["phase"] == "done"
+    s.hold(5)  # nothing changes it
+    assert s.state()["phase"] == "done"
+    s.hold(1, 0.0)  # lifted
+    assert s.state()["phase"] == "ready"
+    # Another recipe clears it too.
+    s = Stream()
+    one_and_done(s)
+    s.session.configure(config(TWO))
+    assert s.state()["phase"] == "ready" and s.state()["recipe"] == "Two and Done"
+
+
+def test_a_run_survives_a_reload() -> None:
+    s = Stream()
+    s.weigh()
+    s.pour(45, 7.5)
+    s.hold(10)
+    exported = s.session.export(s.t)
+    assert exported is not None
+    import json
+    exported = json.loads(json.dumps(exported))
+    other = pv.PourSession()
+    assert other.restore(exported, s.t) is True
+    other.configure(config())
+    assert other.running
+    other.connection(s.t + 1, True)
+    other.feed(s.t + 1, s.w + 7.5, 7.5)
+    state = other.state(s.t + 1)
+    assert state["phase"] == "running" and state["water"] == pytest.approx(52.5, abs=0.3)
+    assert state["elapsed"] == pytest.approx(s.t + 1 - s.t_pour, abs=0.2)
+    assert pv.PourSession().restore({"x": 1}, 0.0) is False
+
+
+def test_the_profile_is_bounded() -> None:
+    s = Stream()
+    s.weigh()
+    s.pour(45, 7.5)
+    for _ in range(25):  # 25 minutes at 10 Hz
+        s.hold(60)
+    s.session.finish(s.t)
+    ended = s.session.take_ended()
+    assert len(ended["profile"]) <= pv.PROFILE_MAX_POINTS
+    assert ended["profile"][-1][0] >= ended["duration"] - 10

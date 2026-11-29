@@ -288,6 +288,9 @@
     "brew_start_no_weight": {
       "message": "Die Waage liefert kein Gewicht, daher wurde der Bezug nicht gestartet und die Maschine nicht eingeschaltet. Prüfen, ob die Waage wach ist und ein Gewicht meldet (eine Waage mit pausiertem Timer sendet kein Gewicht: den Timer der Waage zurücksetzen), dann erneut versuchen."
     },
+    "pour_not_running": {
+      "message": "Es läuft kein Pour-over, daher gibt es nichts zu beenden."
+    },
     "tare_not_supported": {
       "message": "Die Waage lässt sich von hier aus nicht tarieren (kein Tara-Befehl verfügbar)."
     },

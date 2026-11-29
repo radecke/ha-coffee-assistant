@@ -30,6 +30,7 @@ from .const import (
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
 )
+from .pourover_recipes import METHOD_ESPRESSO, METHOD_POUROVER
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -150,6 +151,8 @@ class BrewHistory:
         self._dirty = False
         # A brew in progress handed over across an unload/reload.
         self._active: dict[str, Any] | None = None
+        # 1.1.0: a pour-over run in progress handed over the same way.
+        self._pour_active: dict[str, Any] | None = None
         # Basic mode: the station ended a brew while the timer entity was still
         # counting; that run is no new brew until the entity was off once.
         self.timer_run_ended = False
@@ -189,6 +192,8 @@ class BrewHistory:
         self.brew_count = int(data.get("brew_count", len(self.brews)))
         self.coffee_total = float(data.get("coffee_total", 0.0))
         self._active = data.get("active")
+        pour_active = data.get("pour_active")
+        self._pour_active = pour_active if isinstance(pour_active, dict) else None
         self.timer_run_ended = bool(data.get("timer_run_ended"))
 
     @callback
@@ -208,6 +213,20 @@ class BrewHistory:
             self._dirty = True
             self._store.async_delay_save(self._data_to_save, 1)
         return active
+
+    def take_pour_active(self) -> dict[str, Any] | None:
+        """The pour-over run in progress saved on the last unload (once)."""
+        active, self._pour_active = self._pour_active, None
+        if active is not None:
+            self._dirty = True
+            self._store.async_delay_save(self._data_to_save, 1)
+        return active
+
+    def set_pour_active(self, active: dict[str, Any] | None) -> None:
+        """Hand a pour-over run in progress to the next instance."""
+        if active is not None or self._pour_active is not None:
+            self._dirty = True
+        self._pour_active = active
 
     def set_active(self, active: dict[str, Any] | None) -> None:
         """Hand a brew in progress to the next instance (saved on flush)."""
@@ -266,6 +285,8 @@ class BrewHistory:
         }
         if self._active is not None:
             data["active"] = self._active
+        if self._pour_active is not None:
+            data["pour_active"] = self._pour_active
         if self.timer_run_ended:
             data["timer_run_ended"] = True
         return data
@@ -376,6 +397,64 @@ class BrewHistory:
         self.brew_count += 1
         if dose is not None:
             self.coffee_total += dose - already
+        self._async_completed(brew, updated=False)
+        return brew
+
+    @callback
+    def async_add_pourover(
+        self,
+        ended: dict[str, Any],
+        bean: str | None = None,
+        recipe: dict[str, Any] | None = None,
+        grind: float | None = None,
+        grind_step: float | None = None,
+    ) -> dict[str, Any]:
+        """Store a finished pour-over run (1.1.0, decision 0061), update the
+        totals like an espresso brew (count and coffee), fire the event.
+
+        ``ended`` is ``PourSession.take_ended()``. The brew has the common
+        fields (``dose``, ``yield`` = the water poured, ``ratio`` = water /
+        dose, ``duration`` = the total time to the end, ``profile`` = [t,
+        water, flow] points) and, only for pour-over, ``method`` ("pourover"),
+        ``temperature``, ``time_window`` ({min, max}) and ``pours`` (each
+        ``n``, ``start`` and ``target`` as planned (scaled to the dose),
+        ``actual_start``, ``end_weight``, ``flow_mean``). A dose that was
+        not weighed is the recipe's reference dose (``dose_source: "set"``).
+        """
+        dose = ended["dose"]
+        brew: dict[str, Any] = {
+            "id": ulid_now(),
+            "start": datetime.fromtimestamp(ended["start"], UTC).isoformat(),
+            "duration": ended["duration"],
+            "dose": dose,
+            "dose_source": DOSE_AUTO if ended.get("dose_known") else DOSE_SET,
+            "yield": ended["water"],
+            "ratio": compute_ratio(dose, ended["water"]),
+            "counted_dose": dose or 0.0,
+            "bean": bean,
+            "recipe": recipe.get("name") if recipe else ended.get("recipe"),
+            "target": None,
+            "target_source": None,
+            "switch_latency": None,
+            "profile": [list(p) for p in ended["profile"]],
+            "method": METHOD_POUROVER,
+            "temperature": ended.get("temperature"),
+            "time_window": dict(ended["time_window"]),
+            "pours": [dict(p) for p in ended["pours"]],
+        }
+        if recipe and recipe.get("modified"):
+            brew["recipe_modified"] = True
+        if grind is not None:
+            brew["grind"] = grind
+            if grind_step is not None:
+                brew["grind_step"] = grind_step
+        apply_relay(brew, None)
+        brew["throttle"] = None
+        self.brews.append(brew)
+        del self.brews[:-MAX_STORED_BREWS]
+        self.brew_count += 1
+        if dose is not None:
+            self.coffee_total += dose
         self._async_completed(brew, updated=False)
         return brew
 
@@ -491,6 +570,10 @@ class BrewHistory:
                 "shot_time": brew.get("shot_time"),
                 "since_last_relay_off": brew.get("since_last_relay_off"),
                 "throttle": brew.get("throttle"),
+                "method": brew.get("method") or METHOD_ESPRESSO,
+                "temperature": brew.get("temperature"),
+                "time_window": brew.get("time_window"),
+                "pours": brew.get("pours"),
                 "updated": updated,
             },
         )

@@ -46,7 +46,9 @@ from .const import (
     SCALE_SOURCE_KEYS,
     SIGNAL_LIVE,
 )
-from .live import LIVE_IDLE, LiveBrew, end_message, ready_message
+from .live import LIVE_IDLE, LiveBrew, end_message, pour_message, ready_message
+from .pourover import END_FINISH, END_SWITCH, PHASE_DONE, PHASE_IDLE, PourSession
+from .pourover_recipes import is_pourover
 from .source import ScaleSource
 
 _LOGGER = logging.getLogger(__name__)
@@ -128,6 +130,14 @@ class Station:
         # Brew clock (audit A8): wall time for stored starts, but durations
         # inside a brew follow the monotonic clock (see ``_now``).
         self._clock_anchor: tuple[float, float] | None = None
+        # Pour-over flow (1.1.0, decision 0061): follows the weight while a
+        # pour-over recipe is chosen; the espresso logic does not see it then.
+        self.pour = PourSession()
+        self._cancel_pour_tick: CALLBACK_TYPE | None = None
+        self._pour_sent: dict[str, Any] | None = None
+        self._pour_meta: dict[str, Any] | None = None
+        self._pour_brew_id: str | None = None
+        self.autostop.recipes.async_add_listener(self._refresh_pour_config)
         # Throttled error logging per handler (_guarded).
         self._error_logged: dict[str, float] = {}
         self._error_repeats: dict[str, int] = {}
@@ -200,6 +210,14 @@ class Station:
             return
         self._unit_warned = False
         self._last_frame_at = time.monotonic()
+        if self._pour_owns():
+            # A pour-over recipe is chosen: no brew tracker, no auto-stop,
+            # no pump logic; the flow follows the weight (a provider
+            # without flow sends none: the flow is derived from the weight).
+            now = self._now()
+            self._guarded("pour-over", self._pour_frame, now, weight_g, flow_g_s)
+            self._check_scale_settings()
+            return
         caps = self.source.capabilities
         # Without the capability there is no scale clock: no count, so the
         # tracker's backlog and stall correction is cleanly off.
@@ -258,7 +276,10 @@ class Station:
             return
         self._timer_running = running
         self._timer_event.set()
-        self._guarded("brew tracker", self._feed_timer_state, running, reset)
+        if self._pour_owns():
+            self._guarded("pour-over", self._pour_timer, running, reset)
+        else:
+            self._guarded("brew tracker", self._feed_timer_state, running, reset)
         self._check_scale_settings()
 
     @callback
@@ -273,6 +294,8 @@ class Station:
         if self._unloading:
             return
         self.connected = connected
+        if self.pour.engaged:
+            self._guarded("pour-over", self._pour_connection, connected)
         if not connected:
             self._scale_lost()
         self.async_update_listeners()
@@ -405,6 +428,11 @@ class Station:
         # Basic mode: a timer run that belongs to a brew the station ended.
         self.source.timer_run_ended = self.brews.timer_run_ended
         self.source.on_timer_run_ended = self.brews.set_timer_run_ended
+        pour = self.brews.take_pour_active()
+        if pour is not None and self.pour.restore(pour.get("session") or {}, self._now()):
+            self._pour_meta = pour.get("meta")
+            _LOGGER.debug("%s: pour-over run in progress restored", self.address)
+        self._refresh_pour_config()
         if (active := self.brews.take_active()) is None:
             return
         if self.brew_tracker.restore_active(active):
@@ -426,6 +454,11 @@ class Station:
         self.autostop.async_stop_watching()
         await self.autostop.throttle.async_shutdown()
         self.brews.set_active(self.brew_tracker.export_active(self._now()))
+        self._stop_pour_tick()
+        exported = self.pour.export(self._now())
+        self.brews.set_pour_active(
+            {"session": exported, "meta": self._pour_meta} if exported else None
+        )
         if self._live is not None:
             self._live = None
             self._send_live(end_message(reason="unloaded"))
@@ -474,7 +507,7 @@ class Station:
         clock again. Stored values keep their format (epoch seconds)."""
         wall, mono = time.time(), time.monotonic()
         anchor = self._clock_anchor
-        if anchor is not None and self.brew_tracker.active:
+        if anchor is not None and (self.brew_tracker.active or self.pour.running):
             expected = anchor[0] + (mono - anchor[1])
             if abs(wall - expected) > CLOCK_STEP:
                 return expected
@@ -580,11 +613,15 @@ class Station:
     def brew_running(self) -> bool:
         """A brew runs (the Brew switch is on): brewing, or parked by a gap
         in the scale data. Off from its stop (the capture tail follows)."""
-        return self.brew_tracker.running
+        return self.brew_tracker.running or self.pour.running
 
     @property
     def brew_start_source(self) -> str | None:
-        """``switch`` or ``timer`` while a brew is active, else None."""
+        """``switch`` or ``timer`` while a brew is active, else None. A
+        pour-over run: ``switch`` (the Brew switch) or ``weight`` (the first
+        pour was recognised)."""
+        if self.pour.running and not self.brew_tracker.active:
+            return "switch" if self.pour.manual else "weight"
         return self.brew_tracker.start_source
 
     @callback
@@ -637,10 +674,15 @@ class Station:
         the machine switch cannot be turned on the brew is ended again (a
         short run is discarded), the machine switch is told to go off again
         in case the call did get through, and an error is raised."""
-        if self._unloading or self.brew_tracker.running:
+        if self._unloading or self.brew_tracker.running or self.pour.running:
             return
         if (error := self._brew_start_error()) is not None:
             raise error
+        if self._pour_owns():
+            # Pour-over: the switch only starts the flow (no machine switch,
+            # no pump, no auto-stop).
+            self._guarded("pour-over", self._pour_start_manual)
+            return
         self._guarded(
             "brew tracker",
             lambda: self._handle_brew_result(
@@ -688,7 +730,12 @@ class Station:
     def async_stop_brew(self) -> None:
         """Brew switch off: the machine switch off like at a cut (first,
         it is the safety path), then the brew ends with its capture tail."""
-        if self._unloading or not self.brew_tracker.running:
+        if self._unloading:
+            return
+        if self.pour.running:
+            self._guarded("pour-over", self._pour_finish, END_SWITCH)
+            return
+        if not self.brew_tracker.running:
             return
         self._guarded("auto-stop", self.autostop.hand_stop)
         self.end_brew(tail=True)
@@ -729,6 +776,154 @@ class Station:
         if self._live is None:
             return {"type": LIVE_IDLE}
         return self._live.snapshot(self.brew_tracker, self._now())
+
+    # ------------------------------------------------------------ pour-over
+
+    def _pour_owns(self) -> bool:
+        """The pour-over flow takes the scale's frames and timer events: a
+        pour-over recipe is chosen (or its run is shown) and no espresso
+        brew is pending."""
+        return self.pour.engaged and not self.brew_tracker.active
+
+    def pour_config(self) -> dict[str, Any] | None:
+        """The chosen pour-over recipe as it runs (ratio and temperature as
+        set), None when no pour-over recipe is chosen."""
+        recipes = self.autostop.recipes
+        recipe = recipes.active
+        if recipe is None or not is_pourover(recipe):
+            return None
+        values = recipes.pour_values()
+        return {
+            "name": recipe["name"],
+            "dose": recipe["dose"],
+            "ratio": values["ratio"],
+            "temperature": values["temperature"],
+            "time_min": recipe["time_min"],
+            "time_max": recipe["time_max"],
+            "pours": recipe["pours"],
+        }
+
+    @callback
+    def _refresh_pour_config(self) -> None:
+        """The chosen recipe (or its ratio / temperature) changed."""
+        if self._unloading:
+            return
+        self.pour.configure(self.pour_config())
+        self._pour_after(self._now())
+
+    def _pour_frame(self, now: float, weight_g: float, flow_g_s: float | None) -> None:
+        self.pour.feed(now, weight_g, flow_g_s)
+        self._pour_after(now)
+
+    def _pour_timer(self, running: bool, reset: bool) -> None:
+        now = self._now()
+        self.pour.timer(now, running, reset)
+        self._pour_after(now)
+
+    def _pour_connection(self, connected: bool) -> None:
+        now = self._now()
+        self.pour.connection(now, connected)
+        self._pour_after(now)
+
+    def _pour_start_manual(self) -> None:
+        now = self._now()
+        if self.pour.start_manual(now, self.pour.weight):
+            self._pour_after(now)
+
+    def _pour_finish(self, reason: str) -> None:
+        now = self._now()
+        self.pour.finish(now, reason)
+        self._pour_after(now)
+
+    async def async_finish_pour(self) -> str | None:
+        """End the running pour-over run now ("Done" in the card, the
+        websocket command ``coffee_assistant/pourover/finish``). Returns the
+        id of the stored brew (None: the run was too short or too light to
+        keep). Raises ``HomeAssistantError`` (``pour_not_running``) when no
+        pour-over run is going on. It never switches the machine or the pump."""
+        if self._unloading or not self.pour.running:
+            raise self._scale_error("pour_not_running")
+        self._pour_brew_id = None
+        self._pour_finish(END_FINISH)
+        return self._pour_brew_id
+
+    @callback
+    def _pour_after(self, now: float) -> None:
+        """After anything that may have changed the pour-over flow: keep the
+        meta of the run, store an ended run, the Brew switch, the tick and
+        the live push (at once on a phase change)."""
+        if self.pour.running and self._pour_meta is None:
+            self._pour_meta = self.autostop.pour_context()
+            self._pour_brew_id = None
+        if (ended := self.pour.take_ended()) is not None:
+            self._store_pour(ended)
+        if self.pour.engaged and self._cancel_pour_tick is None:
+            self._cancel_pour_tick = async_track_time_interval(
+                self.hass, self._async_pour_tick, BREW_TICK_INTERVAL
+            )
+        elif not self.pour.engaged:
+            self._stop_pour_tick()
+        self._notify_brew_switch()
+        state = self.pour.state(now)
+        shown = self._pour_sent
+        if shown is None or shown["phase"] != state["phase"]:
+            self._push_pour(state)
+
+    @callback
+    def _store_pour(self, ended: dict[str, Any]) -> None:
+        meta, self._pour_meta = self._pour_meta or {}, None
+        if ended.get("discard"):
+            _LOGGER.debug(
+                "%s: pour-over run discarded (%s)", self.address, ended["discard"]
+            )
+            return
+        brew = self.brews.async_add_pourover(
+            ended,
+            bean=meta.get("bean"),
+            recipe=meta.get("recipe"),
+            grind=meta.get("grind"),
+            grind_step=meta.get("grind_step"),
+        )
+        self._pour_brew_id = brew["id"]
+
+    @callback
+    def _push_pour(self, state: dict[str, Any]) -> None:
+        if state["phase"] == PHASE_IDLE and (
+            self._pour_sent is None or self._pour_sent["phase"] == PHASE_IDLE
+        ):
+            self._pour_sent = state
+            return  # nothing was shown, nothing to clear
+        self._pour_sent = state
+        brew_id = self._pour_brew_id if state["phase"] == PHASE_DONE else None
+        self._send_live(pour_message(state, brew_id))
+
+    @callback
+    def _async_pour_tick(self, _now: datetime) -> None:
+        """Pour changes by time, backstops; the changed state goes out."""
+        if self._unloading:
+            return
+        now = self._now()
+        self.pour.tick(now)
+        self._pour_after(now)
+        state = self.pour.state(now)
+        if state != self._pour_sent:
+            self._push_pour(state)
+
+    @callback
+    def _stop_pour_tick(self) -> None:
+        if self._cancel_pour_tick is not None:
+            self._cancel_pour_tick()
+            self._cancel_pour_tick = None
+
+    @callback
+    def pour_snapshot(self) -> dict[str, Any] | None:
+        """``live_pour`` for a new subscriber (None: no pour-over recipe
+        chosen, nothing to show)."""
+        if not self.pour.engaged:
+            return None
+        state = self.pour.state(self._now())
+        brew_id = self._pour_brew_id if state["phase"] == PHASE_DONE else None
+        return pour_message(state, brew_id)
 
     # ---------------------------------------------------------- brew ready
 

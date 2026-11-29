@@ -10,6 +10,7 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
@@ -86,6 +87,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_recipes)
     websocket_api.async_register_command(hass, ws_recipe_set_param)
     websocket_api.async_register_command(hass, ws_recipe_save_pourover)
+    websocket_api.async_register_command(hass, ws_pourover_finish)
 
 
 @callback
@@ -257,6 +259,8 @@ def ws_subscribe_live(
     station = entry.runtime_data
     _forward(station.live_snapshot())
     _forward(station.ready_snapshot())
+    if (pour := station.pour_snapshot()) is not None:
+        _forward(pour)
 
 
 def _entry_of(hass: HomeAssistant, msg: dict[str, Any]) -> CoffeeConfigEntry | None:
@@ -732,3 +736,40 @@ def ws_recipe_save_pourover(
             ),
         },
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/pourover/finish",
+        vol.Optional("entity_id"): cv.entity_id,
+        **_TARGET,
+    }
+)
+@websocket_api.async_response
+async def ws_pourover_finish(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """End the running pour-over run ("Done" in the card, 1.1.0, decision
+    0061). The scale is found by ``entity_id`` or entry_id / device_id.
+    Result: ``entry_id`` and ``brew_id`` (the stored brew; null when the run
+    was too short or too light to keep). It switches nothing. Error
+    ``pour_not_running`` (the code and the message are the translation key)
+    when no pour-over run is going on."""
+    entry = _entry_of(hass, msg)
+    if entry is None:
+        _not_found(connection, msg["id"])
+        return
+    try:
+        brew_id = await entry.runtime_data.async_finish_pour()
+    except HomeAssistantError as err:
+        connection.send_error(
+            msg["id"],
+            err.translation_key or "pour_not_running",
+            err.translation_key or "pour_not_running",
+            translation_key=err.translation_key,
+            translation_domain=DOMAIN,
+        )
+        return
+    connection.send_result(msg["id"], {"entry_id": entry.entry_id, "brew_id": brew_id})

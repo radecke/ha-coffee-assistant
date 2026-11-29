@@ -26,6 +26,16 @@ Messages (sent as events of ``coffee_assistant/subscribe_live``):
   ``live_end``. ``basic_mode`` (bool): the station's scale is made of plain
   entities (no scale timer): the auto-stop is less precise, the card says so.
 
+- ``live_pour`` (1.1.0, additive): the pour-over flow's whole state while a
+  pour-over recipe is chosen (``pourover.PourSession.state``: ``phase``
+  ``ready`` / ``dose`` / ``running`` / ``done``, the steps, target, flow ...),
+  plus ``brew_id`` once the run was stored. Sent on subscribe (after
+  ``live_ready``) when a pour-over recipe is chosen, on every phase change
+  and, while the state changes, at the brew tick (0.25 s). ``phase: "idle"``
+  (once) when the recipe is no pour-over recipe any more. A pour-over run
+  sends no ``live_start`` / ``live_points`` / ``live_end``: the card builds
+  its view from ``live_pour`` alone.
+
 Current values: ``weight``, ``flow``, ``timer`` (scale), ``elapsed`` (s since
 start; frozen at the stop once the timer stopped), ``phase`` (``brewing`` /
 ``tail`` / ``parked``), ``stop`` (s since start of the timer stop, or null).
@@ -44,6 +54,7 @@ LIVE_POINTS = "live_points"
 LIVE_END = "live_end"
 LIVE_IDLE = "live_idle"
 LIVE_READY = "live_ready"
+LIVE_POUR = "live_pour"
 
 
 class LiveBrew:
@@ -209,3 +220,9 @@ def ready_message(
         "target": target["target"] if target else None,
         "target_source": target["target_source"] if target else None,
     }
+
+
+def pour_message(state: dict[str, Any], brew_id: str | None = None) -> dict[str, Any]:
+    """``live_pour``: the pour-over state (``PourSession.state``) and the id
+    of the stored brew once the run ended and was stored."""
+    return {"type": LIVE_POUR, **state, "brew_id": brew_id}

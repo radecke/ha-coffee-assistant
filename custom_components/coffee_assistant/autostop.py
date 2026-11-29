@@ -1163,6 +1163,28 @@ class AutoStop:
         return self._brew_bean
 
     @callback
+    def pour_context(self) -> dict[str, Any]:
+        """What a pour-over brew stores of the settings at its start
+        (1.1.0): ``bean`` (name), ``recipe`` ({"name", "modified"}),
+        ``grind`` and ``grind_step`` (None: no grind setting)."""
+        recipe = self.recipes.active
+        grind = self.recipes.grind
+        return {
+            "bean": self.active_bean_name,
+            "recipe": (
+                {"name": recipe["name"], "modified": bool(self.recipes.modified_fields())}
+                if recipe is not None
+                else None
+            ),
+            "grind": grind,
+            "grind_step": (
+                grind_config(self.station.config_entry.options)[2]
+                if grind is not None
+                else None
+            ),
+        }
+
+    @callback
     def brew_recipe(self, start: float | None) -> dict[str, Any] | None:
         """Recipe chosen at the start of the brew that started at ``start``
         (0.9.0): {"name", "modified"} or None (none chosen). Taken with the

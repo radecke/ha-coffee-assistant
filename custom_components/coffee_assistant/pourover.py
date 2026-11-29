@@ -1,0 +1,836 @@
+"""Pour-over brew flow (1.1.0, decision 0061): frames in, guidance state out.
+
+Pure module (no Home Assistant imports, no clock of its own: every call
+carries the time ``t`` in seconds). A ``PourSession`` follows one hand pour
+of a pour-over recipe (``pourover_recipes``) on a scale that is fed weight
+frames ``(t, weight, flow)``; the flow is optional (without it the flow is
+derived from the weight). It never switches or stops anything: it only
+measures and reports.
+
+Phases (``state()["phase"]``):
+
+- ``idle``: no pour-over recipe is chosen (nothing is followed);
+- ``ready``: waiting for the dose (no stable weight in the dose range);
+- ``dose``: the dose is known (a stable weight within 0.5 to 2 times the
+  recipe's reference dose, so Two and Done's 30 g works with a 12-25 g
+  espresso dose range in the options);
+- ``running``: the first pour started, the clock runs;
+- ``done``: ended; the result stays until the weight is lifted or the scale
+  timer is reset, a new run is started or another recipe is chosen.
+
+Start. The first rise above the dose plateau: the weight leaves the plateau
+by more than ``ONSET_BAND``, reaches ``START_RISE`` above it and stays there
+for ``START_HOLD``. The hold only delays the *recognition* (a kettle bumped
+against the scale, a short spike, never holds and is not a start): the clock
+``t0`` is the moment the weight first left the plateau. Water poured =
+weight - dose plateau (the coffee stays on the scale). A sudden drop of
+``TARE_DROP`` g in one frame (the scale was tared) is not water: the
+weight is carried on.
+
+Targets. The intermediate targets of the recipe scale with
+``dose / reference dose``; the final target is always ``dose x ratio``. A
+pour change goes by time (the next pour's ``start``), never by weight; a
+pour poured over keeps its target, only the deviation shows.
+
+End. ``finish`` (the card's "Done", the Brew switch off, the scale timer
+stopped, the link lost for ``PARK_SECONDS``, ``MAX_RUN``). Nothing ends it
+by weight.
+
+Flow rating. ``flow_state`` is ``slow`` / ``ok`` / ``fast`` against the
+pour's band while water is poured towards its target and the pour has been
+going for ``FLOW_SETTLE`` s, else None.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+import copy
+import math
+from typing import Any
+
+PHASE_IDLE = "idle"
+PHASE_READY = "ready"
+PHASE_DOSE = "dose"
+PHASE_RUNNING = "running"
+PHASE_DONE = "done"
+
+FLOW_SLOW = "slow"
+FLOW_OK = "ok"
+FLOW_FAST = "fast"
+
+END_TIMER = "timer"  # the scale's timer was stopped
+END_FINISH = "finish"  # "Done" (card / command)
+END_SWITCH = "switch"  # the Brew switch went off
+END_LOST = "lost"  # the scale link was gone for PARK_SECONDS
+END_TIMEOUT = "timeout"  # MAX_RUN
+
+DISCARD_SHORT = "too_short"
+DISCARD_LOW = "low_yield"
+
+WINDOW_UNDER = "under"
+WINDOW_WITHIN = "within"
+WINDOW_OVER = "over"
+
+# Dose plateau: within DOSE_FACTOR_MIN..MAX times the reference dose, stable
+# within PLATEAU_RANGE g for PLATEAU_SECONDS (a plateau out of that range is
+# no dose; decision D10).
+DOSE_FACTOR_MIN = 0.5
+DOSE_FACTOR_MAX = 2.0
+PLATEAU_RANGE = 0.5  # g, max - min of the frames of a plateau
+PLATEAU_SECONDS = 2.0
+# Start: leave the plateau by ONSET_BAND (the clock starts there), reach
+# START_RISE and stay for START_HOLD (decision D11).
+ONSET_BAND = 0.5  # g
+START_RISE = 3.0  # g
+START_HOLD = 0.5  # s
+DOSE_LOST_DROP = 3.0  # g below the dose: it was taken away
+TARE_DROP = 5.0  # g in one frame: the scale was tared (or lifted)
+RESET_DROP = 5.0  # g below the final weight: the result is cleared
+
+FLOW_ACTIVE = 0.5  # g/s: water is being poured
+FLOW_WINDOW = 1.0  # s, the flow shown is the mean of this much
+DERIVED_WINDOW = 1.5  # s, the flow derived from the weight
+FLOW_SETTLE = 1.5  # s of pouring before the rating starts (ramp-up)
+FLOW_QUIET = 0.5  # s without flow that ends a pour for the rating
+ACTUAL_START_RISE = 1.0  # g above the level at the pour's start
+
+GAP_SECONDS = 3.0  # no frame for this long: no signal
+PARK_SECONDS = 60.0  # link lost this long: the run ends (nothing is lost)
+MAX_RUN = 3600.0  # s, a forgotten run ends
+MIN_DURATION = 5.0  # s, a shorter run is not stored
+MIN_WATER = 5.0  # g, less water is not stored
+
+PROFILE_STEP = 0.5  # s per stored point
+PROFILE_MAX_POINTS = 400
+
+
+def _r1(value: float) -> float:
+    return round(float(value), 1) + 0.0
+
+
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def scaled_pours(config: dict[str, Any], dose: float | None) -> list[dict[str, Any]]:
+    """The recipe's pours for ``dose`` (None: the reference dose): each
+    ``n`` (from 1), ``start`` (s), ``target`` (g, cumulative; the last
+    pour's is ``dose x ratio``), ``flow_min`` / ``flow_max`` (g/s or None)
+    and ``last``."""
+    reference = float(config["dose"])
+    used = reference if dose is None else float(dose)
+    scale = used / reference
+    pours = config["pours"]
+    out = []
+    for n, pour in enumerate(pours, start=1):
+        last = n == len(pours)
+        target = used * float(config["ratio"]) if last else pour["target"] * scale
+        out.append(
+            {
+                "n": n,
+                "start": float(pour["start"]),
+                "target": _r1(target),
+                "flow_min": pour.get("flow_min"),
+                "flow_max": pour.get("flow_max"),
+                "last": last,
+            }
+        )
+    return out
+
+
+def flow_rating(flow: float | None, pour: dict[str, Any]) -> str | None:
+    """``slow`` / ``ok`` / ``fast`` of ``flow`` against the pour's band, None
+    without a flow or a band."""
+    low, high = pour.get("flow_min"), pour.get("flow_max")
+    if flow is None or (low is None and high is None):
+        return None
+    if low is not None and flow < low:
+        return FLOW_SLOW
+    if high is not None and flow > high:
+        return FLOW_FAST
+    return FLOW_OK
+
+
+def window_state(duration: float, config: dict[str, Any]) -> str:
+    """The total time against the recipe's target window."""
+    if duration < config["time_min"]:
+        return WINDOW_UNDER
+    if duration > config["time_max"]:
+        return WINDOW_OVER
+    return WINDOW_WITHIN
+
+
+class _Run:
+    """The running (or just ended) pour."""
+
+    def __init__(self, config: dict[str, Any], t0: float, baseline: float,
+                 dose: float, dose_known: bool) -> None:
+        self.config = copy.deepcopy(config)
+        self.t0 = t0
+        self.baseline = baseline
+        self.dose = dose
+        self.dose_known = dose_known
+        self.offset = 0.0
+        self.water = 0.0
+        self.last_raw: float | None = None
+        self.last_t = t0
+        self.idx = 0
+        self.plan = scaled_pours(self.config, dose)
+        self.records = [self._record(p) for p in self.plan]
+        self.records[0]["water_at_start"] = 0.0
+        self.records[0]["actual_start"] = 0.0
+        self.flows: deque[tuple[float, float]] = deque()
+        self.weights: deque[tuple[float, float]] = deque()
+        self.flow: float | None = None
+        self.rating_flow: float | None = None
+        self.pour_since: float | None = None
+        self.quiet_since: float | None = None
+        self.profile: list[list[float]] = []
+        self.lost_since: float | None = None
+        self.tares = 0
+
+    @staticmethod
+    def _record(plan: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "start": plan["start"],
+            "target": plan["target"],
+            "actual_start": None,
+            "end_weight": None,
+            "flow_sum": 0.0,
+            "flow_n": 0,
+            "water_at_start": None,
+        }
+
+
+class PourSession:
+    """One station's pour-over flow. ``configure`` it with the chosen
+    recipe, feed frames and timer events, read ``state``."""
+
+    def __init__(self) -> None:
+        """Initialize (idle)."""
+        self.config: dict[str, Any] | None = None
+        self.phase = PHASE_IDLE
+        self.connected: bool | None = None
+        self._frames: deque[tuple[float, float]] = deque()
+        self._dose: float | None = None
+        self._hint: str | None = None
+        self._raw: float | None = None
+        self._last_frame: float | None = None
+        self._onset: float | None = None
+        self._hold_since: float | None = None
+        self._rise: list[tuple[float, float, float | None]] = []
+        self._run: _Run | None = None
+        self._pending: dict[str, Any] | None = None
+        self._has_pending = False
+        self._timer_on = False
+        self._final_raw: float | None = None
+        self._result: dict[str, Any] | None = None
+        self._ended: dict[str, Any] | None = None
+        self._notice: str | None = None
+        self._manual = False
+        self._done_config: dict[str, Any] | None = None
+
+    # ----------------------------------------------------------- properties
+
+    @property
+    def engaged(self) -> bool:
+        """A pour-over recipe is chosen, or a run is going on / shown: the
+        station feeds this session instead of the espresso brew logic."""
+        return self.phase != PHASE_IDLE
+
+    @property
+    def weight(self) -> float | None:
+        """The newest weight frame (g), None before any."""
+        return self._raw
+
+    @property
+    def running(self) -> bool:
+        """A run is going on (the Brew switch shows it)."""
+        return self.phase == PHASE_RUNNING
+
+    @property
+    def manual(self) -> bool:
+        """The running pour was started by hand (the Brew switch)."""
+        return self._run is not None and self._manual
+
+    # ------------------------------------------------------------ configure
+
+    def configure(self, config: dict[str, Any] | None) -> None:
+        """The chosen pour-over recipe as it runs (``name``, ``dose``,
+        ``ratio``, ``temperature``, ``time_min``, ``time_max``, ``pours``),
+        None when none is chosen. A running pour keeps the recipe it began
+        with; the new one applies once it ended."""
+        if self.phase == PHASE_RUNNING:
+            self._pending, self._has_pending = config, True
+            return
+        self._has_pending = False
+        self._pending = None
+        if config == self.config and self.phase != PHASE_IDLE or (
+            config is None and self.phase == PHASE_IDLE
+        ):
+            return
+        if self.phase == PHASE_DONE:
+            self._result = None
+            self._done_config = None
+            self._final_raw = None
+        self.config = copy.deepcopy(config) if config is not None else None
+        if config is None:
+            self._clear_detection()
+            self.phase = PHASE_IDLE
+            return
+        if self.phase in (PHASE_IDLE, PHASE_DONE):
+            self._clear_detection()
+            self.phase = PHASE_READY
+        elif self._dose is not None and not self._in_range(self._dose):
+            self._dose = None
+            self.phase = PHASE_READY
+        elif self._dose is not None:
+            self.phase = PHASE_DOSE
+
+    def _in_range(self, level: float) -> bool:
+        reference = float(self.config["dose"])
+        return DOSE_FACTOR_MIN * reference <= level <= DOSE_FACTOR_MAX * reference
+
+    def _clear_detection(self) -> None:
+        self._frames.clear()
+        self._dose = None
+        self._hint = None
+        self._cancel_rise()
+        self._notice = None
+
+    def _cancel_rise(self) -> None:
+        self._onset = None
+        self._hold_since = None
+        self._rise = []
+
+    def reset(self) -> None:
+        """Back to waiting for a dose (a shown result is cleared)."""
+        if self.phase == PHASE_RUNNING:
+            return
+        self._result = None
+        self._done_config = None
+        self._final_raw = None
+        self._clear_detection()
+        self.phase = PHASE_READY if self.config is not None else PHASE_IDLE
+
+    # ------------------------------------------------------------- frames
+
+    def feed(self, t: float, weight: float | None, flow: float | None = None) -> None:
+        """One frame. A weight that is no number (unavailable, unknown) is
+        no frame: it is not a 0."""
+        weight = _finite(weight)
+        if weight is None or self.phase == PHASE_IDLE:
+            return
+        flow = _finite(flow)
+        self._last_frame = t
+        self._raw = weight
+        if self.phase == PHASE_RUNNING:
+            self._run_frame(t, weight, flow)
+            return
+        if self.phase == PHASE_DONE:
+            if self._final_raw is not None and weight <= self._final_raw - RESET_DROP:
+                self.reset()
+            else:
+                return
+        self._detect(t, weight, flow)
+
+    def _trailing(self) -> tuple[float, float]:
+        """Mean weight and span (s) of the newest frames that stay within
+        ``PLATEAU_RANGE``."""
+        frames = self._frames
+        low = high = frames[-1][1]
+        total, count, oldest = 0.0, 0, frames[-1][0]
+        for t, w in reversed(frames):
+            low, high = min(low, w), max(high, w)
+            if high - low > PLATEAU_RANGE:
+                break
+            total += w
+            count += 1
+            oldest = t
+        return total / count, frames[-1][0] - oldest
+
+    def _detect(self, t: float, w: float, flow: float | None) -> None:
+        frames = self._frames
+        if frames and t - frames[-1][0] > GAP_SECONDS:
+            frames.clear()  # a gap: the plateau starts again
+        frames.append((t, w))
+        while frames and t - frames[0][0] > 4 * PLATEAU_SECONDS:
+            frames.popleft()
+        level, span = self._trailing()
+        if span >= PLATEAU_SECONDS:
+            if self._in_range(level):
+                self._dose = round(level, 2)
+                self._hint = None
+                self.phase = PHASE_DOSE
+            else:
+                self._dose = None
+                self._hint = "out_of_range" if level >= 1.0 else None
+                self.phase = PHASE_READY
+        dose = self._dose
+        if dose is None:
+            self._cancel_rise()
+            return
+        if w < dose - DOSE_LOST_DROP:
+            self._dose = None
+            self.phase = PHASE_READY
+            self._cancel_rise()
+            return
+        over = w - dose
+        if over <= ONSET_BAND:
+            self._cancel_rise()
+            return
+        if self._onset is None:
+            self._onset = t
+            self._rise = []
+        self._rise.append((t, w, flow))
+        if over < START_RISE:
+            self._hold_since = None
+            return
+        if self._hold_since is None:
+            self._hold_since = t
+        if t - self._hold_since >= START_HOLD:
+            rise, onset = self._rise, self._onset
+            self._begin(onset, dose, dose, True, manual=False)
+            for ft, fw, ff in rise:
+                self._run_frame(ft, fw, ff)
+
+    def _begin(self, t0: float, baseline: float, dose: float, known: bool,
+               manual: bool) -> None:
+        assert self.config is not None
+        self._run = _Run(self.config, t0, baseline, dose, known)
+        self._manual = manual
+        self.phase = PHASE_RUNNING
+        self._result = None
+        self._final_raw = None
+        self._notice = None
+        self._cancel_rise()
+        self._frames.clear()
+
+    def start_manual(self, t: float, weight: float | None) -> bool:
+        """The Brew switch: the clock starts now. With a dose known the
+        water is counted from it, else from the weight now and the dose is
+        the recipe's reference dose (``dose_known`` false). False when a
+        run is going on or no pour-over recipe is chosen."""
+        if self.phase in (PHASE_IDLE, PHASE_RUNNING) or self.config is None:
+            return False
+        weight = _finite(weight)
+        if weight is None:
+            weight = self._raw if self._raw is not None else 0.0
+        if self.phase == PHASE_DONE:
+            self.reset()
+        known = self._dose is not None
+        reference = float(self.config["dose"])
+        dose = self._dose if known else reference
+        baseline = self._dose if known else weight
+        self._begin(t, float(baseline), float(dose), known, manual=True)
+        assert self._run is not None
+        self._run.last_raw = weight
+        return True
+
+    # ------------------------------------------------------------- running
+
+    def _run_frame(self, t: float, w: float, flow: float | None) -> None:
+        run = self._run
+        assert run is not None
+        if run.last_raw is not None and run.last_raw - w >= TARE_DROP:
+            run.offset += run.last_raw - w  # tared (or lifted): not water
+            run.tares += 1
+        run.last_raw = w
+        run.water = w - run.baseline + run.offset
+        run.last_t = max(run.last_t, t)
+        run.lost_since = None
+        elapsed = max(0.0, t - run.t0)
+        self._advance(t)
+        record = run.records[run.idx]
+        # Flow: the scale's, else derived from the weight.
+        run.weights.append((t, run.water))
+        while run.weights and t - run.weights[0][0] > DERIVED_WINDOW:
+            run.weights.popleft()
+        if flow is None:
+            flow = self._derived_flow(run)
+        if flow is not None:
+            run.flows.append((t, flow))
+        while run.flows and t - run.flows[0][0] > FLOW_WINDOW:
+            run.flows.popleft()
+        values = [f for _, f in run.flows]
+        run.flow = sum(values) / len(values) if values else None
+        active = [f for f in values if f >= FLOW_ACTIVE]
+        run.rating_flow = sum(active) / len(active) if len(active) >= 3 else None
+        if flow is not None and flow >= FLOW_ACTIVE:
+            run.quiet_since = None
+            if run.pour_since is None:
+                run.pour_since = t
+            record["flow_sum"] += flow
+            record["flow_n"] += 1
+        elif run.quiet_since is None:
+            run.quiet_since = t
+        elif t - run.quiet_since >= FLOW_QUIET:
+            run.pour_since = None
+        if (
+            record["actual_start"] is None
+            and record["water_at_start"] is not None
+            and run.water >= record["water_at_start"] + ACTUAL_START_RISE
+        ):
+            record["actual_start"] = _r1(elapsed)
+        run.profile.append([round(elapsed, 2), round(run.water, 1),
+                            round(run.flow or 0.0, 1)])
+
+    @staticmethod
+    def _derived_flow(run: _Run) -> float | None:
+        weights = run.weights
+        if len(weights) < 2:
+            return None
+        (t1, w1), (t2, w2) = weights[0], weights[-1]
+        if t2 - t1 < DERIVED_WINDOW / 2:
+            return None
+        return (w2 - w1) / (t2 - t1)
+
+    def _advance(self, t: float) -> None:
+        """Pour changes by time: the weight so far closes the pour before."""
+        run = self._run
+        assert run is not None
+        elapsed = t - run.t0
+        while run.idx + 1 < len(run.plan) and elapsed >= run.plan[run.idx + 1]["start"]:
+            run.records[run.idx]["end_weight"] = _r1(run.water)
+            run.idx += 1
+            run.records[run.idx]["water_at_start"] = run.water
+            run.pour_since = None
+
+    def tick(self, t: float) -> None:
+        """Time passes (the pour changes, the link-lost and forgotten-run
+        backstops)."""
+        if self.phase != PHASE_RUNNING:
+            return
+        run = self._run
+        assert run is not None
+        if run.lost_since is not None and t - run.lost_since >= PARK_SECONDS:
+            self._finish(run.last_t, END_LOST)
+            return
+        if t - run.t0 >= MAX_RUN:
+            self._finish(t, END_TIMEOUT)
+            return
+        self._advance(t)
+
+    def connection(self, t: float, connected: bool) -> None:
+        """The scale (dis)connected. A running pour goes on by the clock
+        (the hand pours on); the weight is unknown meanwhile."""
+        self.connected = connected
+        run = self._run
+        if self.phase != PHASE_RUNNING or run is None:
+            return
+        if connected:
+            run.lost_since = None
+        else:
+            run.lost_since = t
+            run.flows.clear()
+            run.weights.clear()
+            run.flow = run.rating_flow = None
+            run.pour_since = run.quiet_since = None
+
+    def timer(self, t: float, running: bool, reset: bool = False) -> None:
+        """The scale's timer started / stopped. Stopping it ends a pour
+        (only a timer that was running)."""
+        was_on, self._timer_on = self._timer_on, running
+        if self.phase == PHASE_RUNNING and was_on and not running:
+            self._finish(t, END_TIMER)
+        elif self.phase == PHASE_DONE and reset:
+            self.reset()
+
+    def finish(self, t: float, reason: str = END_FINISH) -> bool:
+        """End the running pour now. False when none runs."""
+        if self.phase != PHASE_RUNNING:
+            return False
+        self._finish(t, reason)
+        return True
+
+    def _finish(self, t: float, reason: str) -> None:
+        run = self._run
+        assert run is not None
+        if reason != END_LOST:
+            self._advance(t)
+        duration = max(0.0, t - run.t0)
+        run.records[run.idx]["end_weight"] = _r1(run.water)
+        discard = None
+        if duration < MIN_DURATION:
+            discard = DISCARD_SHORT
+        elif run.water < MIN_WATER:
+            discard = DISCARD_LOW
+        result = self._result_of(run, duration, reason)
+        self._final_raw = run.last_raw
+        self._done_config = run.config
+        if discard is not None:
+            result["discard"] = discard
+            self._notice = discard
+            self._result = None
+            self._dose = None
+            self._frames.clear()
+            self.phase = PHASE_READY
+        else:
+            self._result = result
+            self.phase = PHASE_DONE
+        self._ended = result
+        self._run = None
+        if self._has_pending:
+            self.config, self._pending, self._has_pending = self._pending, None, False
+            if self.config is None:
+                self.phase = PHASE_IDLE
+                self._result = None
+
+    def take_ended(self) -> dict[str, Any] | None:
+        """The result of a pour that ended since the last call (once); a
+        ``discard`` key says it is not to be stored."""
+        ended, self._ended = self._ended, None
+        return ended
+
+    def _result_of(self, run: _Run, duration: float, reason: str) -> dict[str, Any]:
+        config = run.config
+        pours = []
+        for plan, rec in zip(run.plan, run.records):
+            pours.append(
+                {
+                    "n": plan["n"],
+                    "start": plan["start"],
+                    "target": plan["target"],
+                    "actual_start": rec["actual_start"],
+                    "end_weight": rec["end_weight"],
+                    "flow_mean": _r1(rec["flow_sum"] / rec["flow_n"])
+                    if rec["flow_n"]
+                    else None,
+                }
+            )
+        water = _r1(run.water)
+        return {
+            "recipe": config.get("name"),
+            "start": run.t0,
+            "duration": _r1(duration),
+            "dose": _r1(run.dose),
+            "dose_known": run.dose_known,
+            "water": water,
+            "ratio": round(water / run.dose, 2) if run.dose > 0 else None,
+            "total": run.plan[-1]["target"],
+            "temperature": config.get("temperature"),
+            "time_window": {"min": config["time_min"], "max": config["time_max"]},
+            "window_state": window_state(duration, config),
+            "pours": pours,
+            "profile": self._profile(run.profile, duration),
+            "end_reason": reason,
+            "tares": run.tares,
+        }
+
+    @staticmethod
+    def _profile(points: list[list[float]], duration: float) -> list[list[float]]:
+        """The frames at most every ``PROFILE_STEP`` s, at most
+        ``PROFILE_MAX_POINTS`` points (the last of each step)."""
+        kept: list[list[float]] = []
+        last_key = -1
+        for point in points:
+            if point[0] > duration + PROFILE_STEP:
+                break
+            key = int(point[0] / PROFILE_STEP)
+            if key == last_key:
+                kept[-1] = point
+            else:
+                kept.append(point)
+                last_key = key
+        if len(kept) > PROFILE_MAX_POINTS:
+            stride = math.ceil(len(kept) / PROFILE_MAX_POINTS)
+            kept = kept[::stride] + ([kept[-1]] if (len(kept) - 1) % stride else [])
+        return kept
+
+    # -------------------------------------------------------------- state
+
+    def state(self, t: float) -> dict[str, Any]:
+        """Everything a client shows (JSON-safe). Keys (always): ``phase``,
+        ``recipe``, ``temperature``, ``ratio``, ``time_window`` ({min, max}),
+        ``ref_dose``, ``dose`` (measured, or None), ``dose_hint``
+        (``out_of_range`` for a stable weight that is no dose), ``total``
+        (the final target, g), ``steps`` (each pour: ``n``, ``start``,
+        ``target`` (scaled, g), ``flow_min``, ``flow_max``, ``last``,
+        ``state`` ``pending`` / ``current`` / ``done`` and, once
+        started, ``actual_start``, ``end_weight``, ``flow_mean``),
+        ``weight`` (the scale's, g, or None), ``signal`` (frames arrive).
+        While ``running`` / ``done`` also: ``elapsed`` (s), ``water`` (g
+        poured), ``pour`` (the current one, from 1), ``pours`` (their number),
+        ``target`` (the current pour's, g), ``deviation`` (water - target,
+        g, + = over), ``progress`` (water / target, 0 to 1), ``pour_start``
+        (s), ``next_in`` (s to the next pour, None in the last),
+        ``flow`` (g/s), ``flow_state`` (``slow`` / ``ok`` / ``fast`` / None),
+        ``flow_min``, ``flow_max``, ``dose_known``; and ``done``:
+        ``end_reason``, ``window_state`` (``under`` / ``within`` / ``over``).
+        ``discarded`` (a reason) once after a run that was not kept."""
+        if self.phase == PHASE_IDLE:
+            return {"phase": PHASE_IDLE}
+        run = self._run
+        if run is not None:
+            config = run.config
+        elif self.phase == PHASE_DONE and self._done_config is not None:
+            config = self._done_config
+        else:
+            config = self.config or {}
+        signal = self._signal(t, run)
+        out: dict[str, Any] = {
+            "phase": self.phase,
+            "recipe": config.get("name"),
+            "temperature": config.get("temperature"),
+            "ratio": config.get("ratio"),
+            "time_window": {"min": config["time_min"], "max": config["time_max"]},
+            "ref_dose": config["dose"],
+            "weight": None if self._raw is None else _r1(self._raw),
+            "signal": signal,
+            "discarded": self._notice,
+        }
+        if self.phase in (PHASE_READY, PHASE_DOSE):
+            dose = self._dose
+            plan = scaled_pours(config, dose)
+            out.update(
+                dose=None if dose is None else _r1(dose),
+                dose_hint=self._hint,
+                total=plan[-1]["target"],
+                steps=[{**p, "state": "pending"} for p in plan],
+            )
+            return out
+        if run is not None:
+            return self._running_state(out, run, t, signal)
+        return self._done_state(out, config)
+
+    def _signal(self, t: float, run: _Run | None) -> bool:
+        if self._last_frame is None or t - self._last_frame > GAP_SECONDS:
+            return False
+        return run is None or run.lost_since is None
+
+    def _running_state(self, out: dict[str, Any], run: _Run, t: float,
+                       signal: bool) -> dict[str, Any]:
+        elapsed = max(0.0, t - run.t0)
+        current = run.plan[run.idx]
+        water = run.water
+        target = current["target"]
+        nxt = run.plan[run.idx + 1] if run.idx + 1 < len(run.plan) else None
+        flow = run.flow if signal else None
+        state = None
+        if (
+            signal
+            and run.rating_flow is not None
+            and run.pour_since is not None
+            and t - run.pour_since >= FLOW_SETTLE
+            and water < target
+        ):
+            state = flow_rating(run.rating_flow, current)
+        steps = []
+        for plan, rec in zip(run.plan, run.records):
+            step = {**plan, "state": "pending"}
+            if plan["n"] < current["n"]:
+                step["state"] = "done"
+            elif plan["n"] == current["n"]:
+                step["state"] = "current"
+            step.update(
+                actual_start=rec["actual_start"],
+                end_weight=rec["end_weight"],
+                flow_mean=_r1(rec["flow_sum"] / rec["flow_n"]) if rec["flow_n"] else None,
+            )
+            steps.append(step)
+        out.update(
+            dose=_r1(run.dose),
+            dose_known=run.dose_known,
+            dose_hint=None,
+            total=run.plan[-1]["target"],
+            steps=steps,
+            elapsed=_r1(elapsed),
+            water=_r1(water),
+            pour=current["n"],
+            pours=len(run.plan),
+            target=target,
+            deviation=_r1(water - target),
+            progress=round(max(0.0, min(1.0, water / target)), 3) if target > 0 else 0.0,
+            pour_start=current["start"],
+            next_in=None if nxt is None else _r1(max(0.0, nxt["start"] - elapsed)),
+            flow=None if flow is None else _r1(flow),
+            flow_state=state,
+            flow_min=current["flow_min"],
+            flow_max=current["flow_max"],
+        )
+        return out
+
+    def _done_state(self, out: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+        result = self._result or {}
+        pours = result.get("pours", [])
+        steps = [
+            {**p, "state": "done", "flow_min": cp.get("flow_min"),
+             "flow_max": cp.get("flow_max"), "last": p["n"] == len(pours)}
+            for p, cp in zip(pours, config.get("pours", []))
+        ]
+        out.update(
+            dose=result.get("dose"),
+            dose_known=result.get("dose_known"),
+            dose_hint=None,
+            total=result.get("total"),
+            steps=steps,
+            elapsed=result.get("duration"),
+            water=result.get("water"),
+            pours=len(pours),
+            end_reason=result.get("end_reason"),
+            window_state=result.get("window_state"),
+            flow_state=None,
+            flow=None,
+        )
+        return out
+
+    # ------------------------------------------------------- store (reload)
+
+    def export(self, t: float) -> dict[str, Any] | None:
+        """The running pour for the next instance (a reload); None when none
+        runs. JSON-safe."""
+        run = self._run
+        if self.phase != PHASE_RUNNING or run is None:
+            return None
+        return {
+            "config": run.config,
+            "t0": run.t0,
+            "baseline": run.baseline,
+            "dose": run.dose,
+            "dose_known": run.dose_known,
+            "offset": run.offset,
+            "water": run.water,
+            "last_raw": run.last_raw,
+            "last_t": run.last_t,
+            "idx": run.idx,
+            "records": run.records,
+            "profile": run.profile,
+            "tares": run.tares,
+            "manual": self._manual,
+            "timer_on": self._timer_on,
+            "exported": t,
+        }
+
+    def restore(self, data: dict[str, Any], t: float) -> bool:
+        """Take over an exported pour. It continues by the clock; the link
+        counts as lost since it was exported (it ends after ``PARK_SECONDS``
+        without frames). False for data that does not fit."""
+        try:
+            run = _Run(data["config"], float(data["t0"]), float(data["baseline"]),
+                       float(data["dose"]), bool(data["dose_known"]))
+            run.offset = float(data["offset"])
+            run.water = float(data["water"])
+            run.last_raw = None if data["last_raw"] is None else float(data["last_raw"])
+            run.last_t = float(data["last_t"])
+            run.idx = int(data["idx"])
+            records = data["records"]
+            if len(records) != len(run.plan) or not 0 <= run.idx < len(records):
+                return False
+            run.records = records
+            run.profile = [list(p) for p in data["profile"]]
+            run.tares = int(data.get("tares", 0))
+            run.lost_since = float(data["exported"])
+            manual = bool(data.get("manual"))
+            timer_on = bool(data.get("timer_on"))
+        except (KeyError, TypeError, ValueError):
+            return False
+        self.config = copy.deepcopy(run.config)
+        self._run = run
+        self._manual = manual
+        self._timer_on = timer_on
+        self.phase = PHASE_RUNNING
+        self._clear_detection()
+        return True

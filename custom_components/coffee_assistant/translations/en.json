@@ -288,6 +288,9 @@
     "brew_start_no_weight": {
       "message": "The scale does not deliver a weight, so the brew was not started and the machine was not switched on. Check that the scale is awake and reports a weight (a scale whose timer is paused sends no weight: reset the scale's timer), then try again."
     },
+    "pour_not_running": {
+      "message": "No pour-over is running, so there is nothing to finish."
+    },
     "tare_not_supported": {
       "message": "The scale cannot be tared from here (no tare command available)."
     },
