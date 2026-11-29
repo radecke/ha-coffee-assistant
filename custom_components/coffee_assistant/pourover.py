@@ -115,6 +115,10 @@ DOSE_MEMORY = 300.0  # s, a dose seen before a tare is remembered this long
 TARE_WINDOW = 1.0  # s
 DOSE_LOST_DROP = 3.0  # g below the plateau: it was taken away
 TARE_DROP = 5.0  # g in one frame: the scale was tared (or lifted)
+TARE_CONFIRM = 1.0  # s a drop must last before it counts (a frame that springs
+# back at once is a glitch of the reading, neither a tare nor water)
+TARE_LAND = 0.25  # a tare lands below this share of the weight it fell from
+# (or within ZERO_BAND): the scale zeroes, a few g of water may come in first
 RESET_DROP = 5.0  # g below the final weight: the result is cleared
 
 FLOW_ACTIVE = 0.5  # g/s: water is being poured
@@ -122,6 +126,8 @@ FLOW_WINDOW = 1.0  # s, the flow shown is the mean of this much
 DERIVED_WINDOW = 1.5  # s, the flow derived from the weight
 FLOW_SETTLE = 1.5  # s of pouring before the rating starts (ramp-up)
 FLOW_QUIET = 0.5  # s without flow that ends a pour for the rating
+POUR_END_QUIET = 1.0  # s without flow in the last pour: the pouring has ended
+POUR_END_TOLERANCE = 3.0  # g under the final target that still counts (D123)
 ACTUAL_START_RISE = 1.0  # g above the level at the pour's start
 
 GAP_SECONDS = 3.0  # no frame for this long: no signal
@@ -158,7 +164,13 @@ def scaled_pours(config: dict[str, Any], dose: float | None) -> list[dict[str, A
     out = []
     for n, pour in enumerate(pours, start=1):
         last = n == len(pours)
-        target = used * float(config["ratio"]) if last else pour["target"] * scale
+        if last:
+            target = used * float(config["ratio"])
+        elif pour.get("share") is not None:
+            # A pour-over profile (1.1.0b2): the share of the final water.
+            target = float(pour["share"]) * used * float(config["ratio"])
+        else:
+            target = pour["target"] * scale
         out.append(
             {
                 "n": n,
@@ -224,6 +236,10 @@ class _Run:
         self.lost_since: float | None = None
         self.seen = t0  # the last frame, the link coming back or the restore
         self.tares = 0
+        self.flow_t: float | None = None  # the last time water was flowing
+        # A frame that fell by TARE_DROP waits here (``t``, ``level`` it fell
+        # from, the ``frames`` since) until it is a tare or springs back.
+        self.pending: dict[str, Any] | None = None
 
     def add_point(self, point: list[float]) -> None:
         """Keep the newest point of each ``profile_step`` s; past
@@ -621,9 +637,44 @@ class PourSession:
     def _run_frame(self, t: float, w: float, flow: float | None) -> None:
         run = self._run
         assert run is not None
-        if run.last_raw is not None and run.last_raw - w >= TARE_DROP:
-            run.offset += run.last_raw - w  # tared (or lifted): not water
+        pending = run.pending
+        if pending is not None:
+            if w >= pending["level"] - TARE_DROP:
+                run.pending = None  # back at once: a glitch, not a tare
+            else:
+                pending["frames"].append((t, w, flow))
+                run.last_t = max(run.last_t, t)
+                run.lost_since = None
+                run.seen = t
+                if t - pending["t"] >= TARE_CONFIRM:
+                    self._settle(run)
+                return
+        elif run.last_raw is not None and run.last_raw - w >= TARE_DROP:
+            # Perhaps a tare, perhaps a glitch of one reading: it is neither
+            # counted nor shown until it lasts (``_settle``, ``tick``).
+            run.pending = {"t": t, "level": run.last_raw, "frames": [(t, w, flow)]}
+            run.last_t = max(run.last_t, t)
+            run.lost_since = None
+            run.seen = t
+            return
+        self._frame(run, t, w, flow)
+
+    def _settle(self, run: _Run) -> None:
+        """The drop lasted: the scale was tared (or the weight taken away).
+        Not water either way - the water goes on from the new level."""
+        pending, run.pending = run.pending, None
+        if pending is None:
+            return
+        (t, w, flow), rest = pending["frames"][0], pending["frames"][1:]
+        level = pending["level"]
+        run.offset += level - w
+        if w <= max(ZERO_BAND, TARE_LAND * level):
             run.tares += 1
+        self._frame(run, t, w, flow)
+        for frame in rest:
+            self._run_frame(*frame)
+
+    def _frame(self, run: _Run, t: float, w: float, flow: float | None) -> None:
         run.last_raw = w
         run.water = w - run.baseline + run.offset
         run.last_t = max(run.last_t, t)
@@ -648,6 +699,7 @@ class PourSession:
         run.rating_flow = sum(active) / len(active) if len(active) >= 3 else None
         if flow is not None and flow >= FLOW_ACTIVE:
             run.quiet_since = None
+            run.flow_t = t
             if run.pour_since is None:
                 run.pour_since = t
             record["flow_sum"] += flow
@@ -699,6 +751,8 @@ class PourSession:
         if t - run.t0 >= MAX_RUN:
             self._finish(t, END_TIMEOUT)
             return
+        if run.pending is not None and t - run.pending["t"] >= TARE_CONFIRM:
+            self._settle(run)
         if (
             self.frames_expected
             and run.lost_since is None
@@ -722,6 +776,7 @@ class PourSession:
             run.seen = t  # the wait for a frame starts now
         else:
             run.lost_since = t
+            run.pending = None
             run.flows.clear()
             run.weights.clear()
             run.flow = run.rating_flow = None
@@ -746,6 +801,10 @@ class PourSession:
     def _finish(self, t: float, reason: str) -> None:
         run = self._run
         assert run is not None
+        if run.pending is not None:
+            if t - run.pending["t"] >= TARE_CONFIRM:
+                self._settle(run)
+            run.pending = None
         if reason != END_LOST:
             self._advance(t)
         duration = max(0.0, t - run.t0)
@@ -803,6 +862,8 @@ class PourSession:
         water = _r1(run.water)
         return {
             "recipe": config.get("name"),
+            "profile_name": config.get("profile"),
+            "profile_id": config.get("profile_id"),
             "start": run.t0,
             "duration": _r1(duration),
             "dose": _r1(run.dose),
@@ -843,7 +904,9 @@ class PourSession:
 
     def state(self, t: float) -> dict[str, Any]:
         """Everything a client shows (JSON-safe). Keys (always): ``phase``,
-        ``recipe``, ``temperature``, ``ratio``, ``time_window`` ({min, max}),
+        ``recipe`` (the recipe's name or None), ``profile_name`` (the
+        brew profile's name; ``profile`` stays the curve of the first running
+        message) and ``profile_id``, ``temperature``, ``ratio``, ``time_window`` ({min, max}),
         ``ref_dose``, ``dose`` (measured or, after a tare, remembered; else
         None), ``dose_source`` (``measured`` / ``remembered`` / None),
         ``armed`` (a start plateau is known: the next sustained rise starts
@@ -860,7 +923,9 @@ class PourSession:
         ``target`` (the current pour's, g), ``deviation`` (water - target,
         g, + = over), ``progress`` (water / target, 0 to 1), ``pour_start``
         (s), ``next_in`` (s to the next pour, None in the last),
-        ``flow`` (g/s), ``flow_state`` (``slow`` / ``ok`` / ``fast`` / None),
+        ``flow`` (g/s), ``flow_state`` (``slow`` / ``ok`` / ``fast`` / None;
+        never ``slow`` once the pour's target is reached), ``pour_end`` (the
+        last pour has stopped within 3 g of the final target or above it),
         ``flow_min``, ``flow_max``, ``dose_known``, ``point`` (the newest
         ``[t, water, flow]`` of the curve, or None); and ``done``:
         ``end_reason``, ``window_state`` (``under`` / ``within`` / ``over``).
@@ -878,6 +943,8 @@ class PourSession:
         out: dict[str, Any] = {
             "phase": self.phase,
             "recipe": config.get("name"),
+            "profile_name": config.get("profile"),
+            "profile_id": config.get("profile_id"),
             "temperature": config.get("temperature"),
             "ratio": config.get("ratio"),
             "time_window": {"min": config["time_min"], "max": config["time_max"]},
@@ -925,6 +992,22 @@ class PourSession:
             and t - run.pour_since >= FLOW_SETTLE
         ):
             state = flow_rating(run.rating_flow, current)
+            if state == FLOW_SLOW and water >= target:
+                # The target is reached: the stream thinning out while the
+                # kettle is set down is no "too slow" (only "too fast" or
+                # nothing says anything about a pour that is already full).
+                state = None
+        # The pouring has ended (D123): the last pour, the water stopped for
+        # POUR_END_QUIET s after it flowed, and the final target is reached
+        # or missed by at most POUR_END_TOLERANCE g.
+        pour_end = (
+            nxt is None
+            and run.flow_t is not None
+            and run.flow_t >= run.t0 + current["start"]
+            and (signal or not self.frames_expected)
+            and t - run.flow_t >= POUR_END_QUIET
+            and water >= target - POUR_END_TOLERANCE
+        )
         steps = []
         for plan, rec in zip(run.plan, run.records):
             step = {**plan, "state": "pending"}
@@ -955,6 +1038,7 @@ class PourSession:
             next_in=None if nxt is None else _r1(max(0.0, nxt["start"] - elapsed)),
             flow=None if flow is None else _r1(flow),
             flow_state=state,
+            pour_end=pour_end,
             flow_min=current["flow_min"],
             flow_max=current["flow_max"],
             point=list(run.profile[-1]) if run.profile else None,

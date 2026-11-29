@@ -112,9 +112,9 @@ def test_run_config_gives_the_targets_the_flow_runs() -> None:
     assert (config["ratio"], config["temperature"], config["dose"]) == (15.0, 93.0, 15.0)
     assert (config["time_min"], config["time_max"]) == (120.0, 150.0)
     assert config["pours"] == [
-        {"start": 0.0, "target": 45.0, "flow_min": 5.0, "flow_max": 10.0},
-        {"start": 30.0, "target": 90.0, "flow_min": 5.0, "flow_max": 10.0},
-        {"start": 60.0, "flow_min": 9.0, "flow_max": 10.0},
+        {"start": 0.0, "share": 0.2, "target": 45.0, "flow_min": 5.0, "flow_max": 10.0},
+        {"start": 30.0, "share": 0.4, "target": 90.0, "flow_min": 5.0, "flow_max": 10.0},
+        {"start": 60.0, "share": 1.0, "flow_min": 9.0, "flow_max": 10.0},
     ]
     # Another dose and ratio: share x dose x ratio.
     config = run_config(two, 20.0, 16.0, 90.0)

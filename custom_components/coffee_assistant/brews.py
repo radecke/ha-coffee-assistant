@@ -418,7 +418,8 @@ class BrewHistory:
         fields (``dose``, ``yield`` = the water poured, ``ratio`` = water /
         dose, ``duration`` = the total time to the end, ``profile`` = [t,
         water, flow] points) and, only for pour-over, ``method`` ("pourover"),
-        ``temperature``, ``time_window`` ({min, max}) and ``pours`` (each
+        ``profile_name`` (the brew profile), ``temperature``, ``time_window``
+        ({min, max}) and ``pours`` (each
         ``n``, ``start`` and ``target`` as planned (scaled to the dose),
         ``actual_start``, ``end_weight``, ``flow_mean``). A dose that was
         not weighed is the recipe's reference dose (``dose_source: "set"``).
@@ -434,7 +435,11 @@ class BrewHistory:
             "ratio": compute_ratio(dose, ended["water"]),
             "counted_dose": dose or 0.0,
             "bean": bean,
-            "recipe": recipe.get("name") if recipe else ended.get("recipe"),
+            # The recipe the run was started with (None: only a brew profile
+            # was chosen); ``profile_name`` is that brew profile (``profile``
+            # is the curve in every record).
+            "recipe": ended.get("recipe"),
+            "profile_name": ended.get("profile_name"),
             "target": None,
             "target_source": None,
             "switch_latency": None,
@@ -562,6 +567,9 @@ class BrewHistory:
                 "bean": brew.get("bean"),
                 "recipe": brew.get("recipe"),
                 "recipe_modified": bool(brew.get("recipe_modified")),
+                # The brew profile of a pour-over brew (None: espresso, whose
+                # pump profile is not stored with the brew).
+                "profile": brew.get("profile_name"),
                 "grind": brew.get("grind"),
                 "grind_step": brew.get("grind_step"),
                 "target": brew.get("target"),

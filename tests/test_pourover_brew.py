@@ -150,8 +150,9 @@ async def test_pour_over_run_is_stored_counted_and_switches_nothing(
     assert history.brew_count == 1 and len(history.brews) == 1
     brew = history.brews[0]
     # 1.1.0b2: "One and Done" is a profile; ``recipe`` is the chosen recipe's
-    # name (none here). The profile in the record comes with T3.
+    # name (none here), ``profile_name`` the profile (``profile`` is the curve).
     assert brew["method"] == "pourover" and brew["recipe"] is None
+    assert brew["profile_name"] == "One and Done"
     assert brew["dose"] == 15.0 and brew["dose_source"] == "auto"
     assert brew["yield"] == pytest.approx(225.0, abs=0.6)
     assert brew["ratio"] == pytest.approx(15.0, abs=0.05)
@@ -172,6 +173,7 @@ async def test_pour_over_run_is_stored_counted_and_switches_nothing(
     assert len(events) == 1
     event = events[0]
     assert event["method"] == "pourover" and event["recipe"] is None
+    assert event["profile"] == "One and Done"
     assert event["temperature"] == 93.0 and event["time_window"] == {"min": 120.0, "max": 150.0}
     assert event["pours"] == brew["pours"]
     assert event["dose"] == 15.0 and event["ratio"] == brew["ratio"]
@@ -377,6 +379,40 @@ async def test_a_lost_link_mid_run_and_the_scale_back(
     assert station.brews.brew_count == 0
     await station.async_finish_pour()
     assert station.brews.brew_count == 1
+
+
+async def _run_one_and_done(clock, station) -> dict[str, Any]:
+    scale = Scale(station, clock)
+    pour = Pour(scale, clock, station)
+    pour.one_and_done()
+    await station.async_finish_pour()
+    await station.hass.async_block_till_done()
+    return station.brews.brews[-1]
+
+
+async def test_a_pour_over_recipe_names_recipe_and_profile_an_espresso_recipe_next_to_it_does_not(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _setup_station(hass, entry, recipe=None)
+    recipes = station.autostop.recipes
+    espresso, _ = recipes.save("Espresso A")
+    await _select(hass, _eid(hass, "select", "pump_profile"), "One and Done")
+    assert recipes.active is not None and not recipes.is_pour(recipes.active)
+    events = _events(hass)
+    brew = await _run_one_and_done(clock, station)
+    # An espresso recipe is no recipe of a pour-over brew.
+    assert brew["recipe"] is None and brew["profile_name"] == "One and Done"
+    assert "recipe_modified" not in brew
+    assert events[-1]["recipe"] is None and events[-1]["profile"] == "One and Done"
+    # A pour-over recipe: its name, and the profile it brews with.
+    saved, _ = recipes.save("Morning V60")
+    assert recipes.is_pour(saved)
+    recipes.select(saved["id"])
+    brew = await _run_one_and_done(clock, station)
+    assert brew["recipe"] == "Morning V60" and brew["profile_name"] == "One and Done"
+    assert events[-1]["recipe"] == "Morning V60" and events[-1]["profile"] == "One and Done"
+    assert events[-1]["method"] == "pourover"
+    assert espresso["name"] == "Espresso A"
 
 
 async def test_a_reload_hands_the_run_to_the_next_instance(

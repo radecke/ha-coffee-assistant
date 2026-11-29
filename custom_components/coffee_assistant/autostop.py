@@ -1179,9 +1179,13 @@ class AutoStop:
     @callback
     def pour_context(self) -> dict[str, Any]:
         """What a pour-over brew stores of the settings at its start
-        (1.1.0): ``bean`` (name), ``recipe`` ({"name", "modified"}),
-        ``grind`` and ``grind_step`` (None: no grind setting)."""
+        (1.1.0): ``bean`` (name), ``recipe`` ({"name", "modified"}; None
+        without a pour-over recipe - an espresso recipe chosen next to the
+        pour-over profile is no recipe of this brew), ``grind`` and
+        ``grind_step`` (None: no grind setting)."""
         recipe = self.recipes.active
+        if recipe is not None and not self.recipes.is_pour(recipe):
+            recipe = None
         grind = self.recipes.grind
         return {
             "bean": self.active_bean_name,

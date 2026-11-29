@@ -237,7 +237,9 @@ def run_config(
     pours: list[dict[str, Any]] = []
     last = len(profile["pours"]) - 1
     for n, pour in enumerate(profile["pours"]):
-        item: dict[str, Any] = {"start": pour["start"]}
+        # ``share`` rides along: the flow scales a measured dose from it
+        # (share x dose x ratio) instead of from the rounded target.
+        item: dict[str, Any] = {"start": pour["start"], "share": pour["share"]}
         if n != last:
             item["target"] = _round(pour["share"] * total)
         for key in ("flow_min", "flow_max"):
