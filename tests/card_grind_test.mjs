@@ -116,6 +116,9 @@ function grindState(state, attrs = {}) {
   };
 }
 
+// The service calls (the card's own list reads are not part of these).
+const svc = (h) => h.calls.filter((c) => c[0] !== "ws");
+
 function makeHass({ grind = grindState("unknown"), withGrind = true, modified = [], language = "en" } = {}) {
   const calls = [];
   const hass = {
@@ -256,13 +259,13 @@ const setState = (el, hass, st) => {
   assert.match(row(el), /data-action="grind-inc"[^>]* disabled/);
   assert.match(row(el), /class="number compact unavailable"/);
   tap(el, "grind-inc");
-  assert.equal(hass.calls.length, 0);
+  assert.equal(svc(hass).length, 0);
   setState(el, hass, grindState("unknown", { min: 10 }));
   assert.equal(shown(el), "—");
   tap(el, "grind-inc");
   assert.equal(shown(el), "10");
   await sleep(40);
-  assert.deepEqual(hass.calls, [["number", "set_value", { entity_id: GRIND, value: 10 }]]);
+  assert.deepEqual(svc(hass), [["number", "set_value", { entity_id: GRIND, value: 10 }]]);
   setState(el, hass, grindState("10", { min: 10 }));
   assert.equal(shown(el), "10");
   // − from "—" does nothing (fix round 2).
@@ -271,7 +274,7 @@ const setState = (el, hass, st) => {
   tap(el2, "grind-dec");
   assert.equal(shown(el2), "—");
   await sleep(40);
-  assert.equal(h2.calls.length, 0);
+  assert.equal(svc(h2).length, 0);
   assert.equal(el._ctrl.pending, null);
   scenarios++;
 }
@@ -284,11 +287,11 @@ const setState = (el, hass, st) => {
   assert.equal(shown(el), "14");
   for (let i = 0; i < 5; i++) tap(el, "grind-inc");
   assert.equal(shown(el), "19");
-  assert.equal(hass.calls.length, 0);
+  assert.equal(svc(hass).length, 0);
   setState(el, hass, grindState("14", { in_range: true, other: 1 })); // unrelated update
   assert.equal(shown(el), "19");
   await sleep(40);
-  assert.deepEqual(hass.calls, [["number", "set_value", { entity_id: GRIND, value: 19 }]]);
+  assert.deepEqual(svc(hass), [["number", "set_value", { entity_id: GRIND, value: 19 }]]);
   setState(el, hass, grindState("14", { other: 2 })); // still the old value
   assert.equal(shown(el), "19");
   setState(el, hass, grindState("19"));
@@ -299,7 +302,7 @@ const setState = (el, hass, st) => {
   await sleep(40);
   tap(el, "grind-dec");
   await sleep(40);
-  assert.deepEqual(hass.calls.slice(1).map((c) => c[2].value), [18, 17]);
+  assert.deepEqual(svc(hass).slice(1).map((c) => c[2].value), [18, 17]);
   // A failed call: back to the state, a toast.
   setState(el, hass, grindState("17"));
   hass.fail = "Nope";
@@ -313,10 +316,10 @@ const setState = (el, hass, st) => {
   hass.fail = null;
   // Moved away before the pause ends: sent at once, not lost.
   tap(el, "grind-inc");
-  const n = hass.calls.length;
+  const n = svc(hass).length;
   el.disconnectedCallback();
-  assert.equal(hass.calls.length, n + 1);
-  assert.equal(hass.calls.at(-1)[2].value, 18);
+  assert.equal(svc(hass).length, n + 1);
+  assert.equal(svc(hass).at(-1)[2].value, 18);
   scenarios++;
 }
 
@@ -330,13 +333,13 @@ const setState = (el, hass, st) => {
   assert.doesNotMatch(row(el), /data-action="grind-dec"[^>]* disabled/);
   tap(el, "grind-inc");
   await sleep(40);
-  assert.equal(hass.calls.length, 0);
+  assert.equal(svc(hass).length, 0);
   setState(el, hass, grindState("0"));
   assert.doesNotMatch(row(el), /data-action="grind-dec"[^>]* disabled/);
   tap(el, "grind-dec");
   assert.equal(shown(el), "—");
   await sleep(40);
-  assert.deepEqual(hass.calls, [["coffee_assistant", "clear_value", { entity_id: GRIND }]]);
+  assert.deepEqual(svc(hass), [["coffee_assistant", "clear_value", { entity_id: GRIND }]]);
   setState(el, hass, grindState("unknown"));
   assert.equal(shown(el), "—");
   assert.equal(el._ctrl.sent.length, 0);
@@ -358,7 +361,7 @@ const setState = (el, hass, st) => {
   tap(el, "grind-dec");
   assert.equal(shown(el), "40.0");
   await sleep(40);
-  assert.equal(hass.calls.at(-1)[2].value, 40);
+  assert.equal(svc(hass).at(-1)[2].value, 40);
   setState(el, hass, grindState("40.0", { max: 40, step: 0.5 }));
   assert.doesNotMatch(row(el), /value out/);
   tap(el, "grind-dec");
@@ -465,7 +468,7 @@ const setState = (el, hass, st) => {
   await el.recipe._action("save");
   const order = hass.calls.map((c) => `${c[0]}.${c[1]}`);
   assert.deepEqual(order.filter((c) => c !== "ws.coffee_assistant/recipes"), ["number.set_value", "coffee_assistant.save_recipe"]);
-  assert.equal(hass.calls[0][2].value, 16);
+  assert.equal(svc(hass)[0][2].value, 16);
   // Save as new: the dialog shows the tapped value.
   tap(el, "grind-inc");
   await el.recipe._action("save_new");
@@ -474,10 +477,10 @@ const setState = (el, hass, st) => {
   el.recipe._closeDialog();
   // Touching the dropdown: sent at once.
   tap(el, "grind-inc");
-  const n = hass.calls.length;
+  const n = svc(hass).length;
   el.recipe.shadowRoot.children[0].listeners.pointerdown[0]();
-  assert.equal(hass.calls.length, n + 1);
-  assert.equal(hass.calls.at(-1)[2].value, 18);
+  assert.equal(svc(hass).length, n + 1);
+  assert.equal(svc(hass).at(-1)[2].value, 18);
   scenarios++;
 }
 

@@ -191,6 +191,13 @@ const STRINGS = {
     param_field_ratio: "Exit ratio",
     param_dec: "Decrease {name}",
     param_inc: "Increase {name}",
+    pour_summary: "Dose {dose} · time {window}",
+    pour_col_start: "Start",
+    pour_col_water: "Water",
+    pour_col_pace: "Pace",
+    pour_end: "End = dose × ratio",
+    pour_ratio: "Ratio",
+    pour_temperature: "Temperature",
     preview_manual: "Manual",
     preview_or: "or",
     target_from_profile: "profile",
@@ -324,6 +331,13 @@ const STRINGS = {
     param_field_ratio: "Ausstieg Ratio",
     param_dec: "{name} verringern",
     param_inc: "{name} erhöhen",
+    pour_summary: "Dosis {dose} · Zeit {window}",
+    pour_col_start: "Start",
+    pour_col_water: "Wasser",
+    pour_col_pace: "Tempo",
+    pour_end: "Ende = Dosis × Ratio",
+    pour_ratio: "Ratio",
+    pour_temperature: "Temperatur",
     preview_manual: "Manuell",
     preview_or: "oder",
     target_from_profile: "Profil",
@@ -4064,6 +4078,88 @@ function recipeModified(hass, context) {
   return new Set(fields);
 }
 
+// 1.1.0 (decision 0061): a pour-over recipe is marked in the recipe select
+// (a text-style cup, no colour) and the built-in recipes come first.
+const POUR_MARK = "\u2615\uFE0E";
+
+// The recipe select's options as the select shows them: "none" (and
+// anything the recipe list does not know) first, then the built-in recipes,
+// then the own ones, each group in the order the integration lists them.
+// ``list``: the ``recipes`` answer (null: not loaded, nothing changes).
+function orderRecipeOptions(options, list) {
+  const opts = Array.isArray(options) ? options : [];
+  const recipes = list && Array.isArray(list.recipes) ? list.recipes : [];
+  const byName = new Map(recipes.map((r) => [r.name, r]));
+  const group = (o) => (byName.has(o) ? (byName.get(o).builtin ? 1 : 2) : 0);
+  return opts
+    .map((o, i) => [o, i, group(o)])
+    .sort((a, b) => a[2] - b[2] || a[1] - b[1])
+    .map((x) => x[0]);
+}
+
+// The names of the pour-over recipes of a ``recipes`` answer.
+function pourRecipeNames(list) {
+  const recipes = list && Array.isArray(list.recipes) ? list.recipes : [];
+  return new Set(recipes.filter((r) => r && r.method === "pourover").map((r) => r.name));
+}
+
+// The ``recipes`` answer of a scale for a tile feature, refetched when the
+// recipe select changes (chosen recipe, options, where it is modified).
+// unavailable / unknown fetch nothing and keep what is known. A failed
+// fetch is retried on a later sync with a growing pause.
+class RecipeListLoader {
+  constructor(onChange) {
+    this.data = null;
+    this.key = null;
+    this.rid = null;
+    this.token = 0;
+    this.failures = 0;
+    this.retryAt = null;
+    this.onChange = onChange;
+  }
+
+  sync(hass, rid, language, wanted = () => true) {
+    if (rid !== this.rid) {
+      this.rid = rid;
+      this.data = null;
+      this.key = null;
+      this.token++;
+    }
+    const st = rid && hass ? hass.states[rid] : null;
+    if (!st || !isKnownState(st) || !wanted(st)) return;
+    const a = st.attributes || {};
+    const key = [rid, st.state, a.recipe_id ?? "", (a.options || []).join("\u0001"),
+      (a.modified_fields || []).join("\u0001"), language || ""].join("\u0000");
+    if (key !== this.key) {
+      this.key = key;
+      this.failures = 0;
+      this._fetch(hass, rid, language, key);
+    } else if (this.retryAt != null && Date.now() >= this.retryAt) {
+      this._fetch(hass, rid, language, key);
+    }
+  }
+
+  async _fetch(hass, rid, language, key) {
+    const token = ++this.token;
+    this.retryAt = null;
+    let res = null;
+    try {
+      res = await hass.callWS({ type: `${DOMAIN}/recipes`, entity_id: rid, language });
+    } catch (_err) {
+      res = null;
+    }
+    if (token !== this.token || key !== this.key) return;
+    if (res && Array.isArray(res.recipes)) {
+      this.failures = 0;
+      this.data = res;
+      this.onChange(res);
+    } else {
+      this.failures++;
+      this.retryAt = Date.now() + Math.min(PREVIEW_RETRY_MAX_MS, PREVIEW_RETRY_MS * 2 ** (this.failures - 1));
+    }
+  }
+}
+
 // The first candidate with a state, or null.
 function pickBean(hass, candidates) {
   const states = hass && hass.states;
@@ -4213,6 +4309,9 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     // {wanted, timer, inflight, server, own: [values we sent]}.
     this._pv = {};
     this._identity = null; // profile + recipe the taps belong to
+    // 1.1.0: the scale's recipes (a pour-over recipe replaces the pump
+    // profile preview); its taps live in ``_pv`` under "pour:<key>".
+    this._rl = new RecipeListLoader(() => this._onRecipeList());
     if (this.shadowRoot && this.shadowRoot.addEventListener) {
       this.shadowRoot.addEventListener("click", (ev) => {
         const btn = ev.target && ev.target.closest ? ev.target.closest("[data-step]") : null;
@@ -4220,6 +4319,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
           ev.stopPropagation();
           const target = btn.dataset.target || "main";
           if (target.startsWith("param:")) this._stepParam(Number(btn.dataset.step), target.slice(6));
+          else if (target.startsWith("pour:")) this._stepPour(Number(btn.dataset.step), target.slice(5));
           else this._step(Number(btn.dataset.step), target);
         }
       });
@@ -4330,6 +4430,8 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     }
     const key = this._fetchKey();
     this._dropTapsOnSwitch();
+    // A chosen recipe may be a pour-over one: only the list tells.
+    this._rl.sync(this._hass, findRecipeSelect(this._hass, this._context), this._language(), (st) => st.state !== "none");
     if (key !== null && key !== this._key) {
       this._key = key;
       this._failures = 0;
@@ -4502,9 +4604,12 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   }
 
   _render() {
-    const view = this._view();
+    const pour = this._pourView();
+    const view = pour ? null : this._view();
     let html = "";
-    if (view) {
+    if (pour) {
+      html = this._pourHtml(pour);
+    } else if (view) {
       // 0.9.0: a control whose value differs from the chosen recipe is
       // marked (the recipe select's modified_fields).
       const mod = this._hass ? recipeModified(this._hass, this._context) : new Set();
@@ -4535,7 +4640,8 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     setFeatureHidden(this, !html);
     if (html === this._html) return;
     this._html = html;
-    if (view) this._lastHeight = this._heightOf(view);
+    if (pour) this._lastHeight = this._pourHeight(pour);
+    else if (view) this._lastHeight = this._heightOf(view);
     this.shadowRoot.innerHTML = html ? `<style>${CoffeeAssistantProfilePreview.styles}</style>${html}` : "";
   }
 
@@ -4679,7 +4785,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
       this._render();
     };
     Promise.resolve(this._hass.callWS({
-      type: `${DOMAIN}/recipe/set_param`, entity_id: this._entityId(), key, value,
+      type: `${DOMAIN}/recipe/set_param`, entity_id: this._entityId(), key: key.replace(/^pour:/, ""), value,
     })).then(
       (res) => done(() => {
         if (res && res.value != null) {
@@ -4698,20 +4804,176 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // the server value known so far (p.known).
   _reconcileParams(def) {
     const list = (def && def.param_details) || [];
-    for (const key of Object.keys(this._pv)) {
-      const p = this._pv[key];
+    this._reconcileTaps((key) => {
       const d = list.find((x) => x.key === key);
-      const ours = d && (p.own.some((v) => Math.abs(v - Number(d.value)) < 1e-9)
-        || (p.wanted != null && Math.abs(p.wanted - Number(d.value)) < 1e-9));
-      const unchanged = d && p.known != null && Math.abs(Number(d.value) - p.known) < 1e-9;
+      return d ? Number(d.value) : null;
+    }, (key) => !key.startsWith("pour:"));
+  }
+
+  // ``valueOf(key)``: the fresh server value of a tapped field (null:
+  // the field is gone); ``mine(key)``: which taps this answer concerns.
+  _reconcileTaps(valueOf, mine) {
+    for (const key of Object.keys(this._pv)) {
+      if (!mine(key)) continue;
+      const p = this._pv[key];
+      const v = valueOf(key);
+      const ours = v != null && (p.own.some((x) => Math.abs(x - v) < 1e-9)
+        || (p.wanted != null && Math.abs(p.wanted - v) < 1e-9));
+      const unchanged = v != null && p.known != null && Math.abs(v - p.known) < 1e-9;
       if ((p.timer || p.inflight) && (ours || unchanged)) {
         if (ours) p.server = null;
-        if (d) p.known = Number(d.value);
+        if (v != null) p.known = v;
         continue;
       }
       if (p.timer) clearTimeout(p.timer);
       delete this._pv[key];
     }
+  }
+
+  // ---- 1.1.0: a pour-over recipe (decision 0061) ----
+
+  // The recipe list arrived: a tap not yet sent survives like those of the
+  // profile values, anything else follows the server.
+  _onRecipeList() {
+    this._reconcileTaps((key) => this._pourServer(key.slice(5)), (key) => key.startsWith("pour:"));
+    this._render();
+  }
+
+  // The chosen recipe's id; unavailable / unknown is not knowing (the last
+  // known id stays), "none" is null.
+  _knownRecipeId() {
+    const rid = findRecipeSelect(this._hass, this._context);
+    const st = rid ? this._hass.states[rid] : null;
+    if (st && isKnownState(st)) {
+      this._curRecipeId = st.state === "none" ? null : (st.attributes || {}).recipe_id ?? null;
+    }
+    return this._curRecipeId;
+  }
+
+  // The chosen pour-over recipe and how its tile is drawn, or null (no
+  // list yet, no recipe chosen, an espresso recipe: the pump profile
+  // preview). ``stale``: the list is still the previous recipe's.
+  _pourView() {
+    const list = this._rl.data;
+    if (!this._hass || !list || !Array.isArray(list.recipes)) return null;
+    const id = this._knownRecipeId();
+    if (id == null) return null;
+    const entry = list.recipes.find((r) => String(r.id) === String(id));
+    if (!entry || entry.method !== "pourover" || !entry.pourover) return null;
+    return { entry, list, stale: String(list.active ?? "") !== String(id) };
+  }
+
+  // The server's value of ratio / temperature: as it runs (set by hand,
+  // else the recipe's), as of the list's own chosen recipe.
+  _pourServer(key) {
+    const view = this._pourView();
+    if (!view) return null;
+    const running = !view.stale && view.list.pourover_running;
+    const v = running && running[key] != null ? running[key] : view.entry.pourover[key];
+    return v == null ? null : Number(v);
+  }
+
+  _pourValue(view, key) {
+    const p = this._pv[`pour:${key}`];
+    if (p && p.wanted != null) return p.wanted;
+    if (p && p.server != null) return p.server;
+    return this._pourServer(key);
+  }
+
+  _pourLimits(view, key) {
+    const lim = (view.list.pourover_limits || {})[key] || {};
+    const dflt = key === "ratio" ? { min: 10, max: 20, step: 0.5 } : { min: 70, max: 100, step: 1 };
+    return { min: Number(lim.min ?? dflt.min), max: Number(lim.max ?? dflt.max), step: Number(lim.step ?? dflt.step) };
+  }
+
+  // Seconds as m:ss.
+  _clock(sec) {
+    const t = Math.max(0, Math.round(Number(sec) || 0));
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+  }
+
+  // The pace band of a pour: "5–10 g/s", "≥ 5 g/s", "≤ 10 g/s" or a dash.
+  _pourBand(pour) {
+    const lo = pour.flow_min;
+    const hi = pour.flow_max;
+    if (lo != null && hi != null) return `${this._paramNum(lo)}–${this._paramNum(hi)} g/s`;
+    if (lo != null) return `≥ ${this._paramNum(lo)} g/s`;
+    if (hi != null) return `≤ ${this._paramNum(hi)} g/s`;
+    return "–";
+  }
+
+  _pourHeight(view) {
+    const n = (view.entry.pourover.pours || []).length;
+    return PREVIEW_TOP + 16 + 4 + (n + 1) * 20 + 8 + PREVIEW_BLOCK_GAP + 2 * PREVIEW_ROW_H + PREVIEW_PARAM_GAP;
+  }
+
+  // The step list (start, water, pace; the last pour ends with dose x ratio)
+  // and the rows of ratio and temperature (− value +, like the profile
+  // values of decision 0060).
+  _pourHtml(view) {
+    const r = view.entry.pourover;
+    const pours = Array.isArray(r.pours) ? r.pours : [];
+    const ratio = this._pourValue(view, "ratio");
+    const total = Number(r.dose) * ratio;
+    const summary = this._t("pour_summary")
+      .replace("{dose}", `${this._paramNum(r.dose)} g`)
+      .replace("{window}", `${this._clock(r.time_min)}–${this._clock(r.time_max)}`);
+    const steps = pours.map((p, i) => {
+      const last = i === pours.length - 1;
+      const water = last
+        ? `${escapeHtml(this._t("pour_end"))}${Number.isFinite(total) ? ` <span class="ps-total">(${escapeHtml(this._paramNum(total))} g)</span>` : ""}`
+        : p.target != null ? escapeHtml(`${this._paramNum(p.target)} g`) : "–";
+      return `<div class="pour-step${last ? " last" : ""}" data-role="pour-step" role="listitem">`
+        + `<span class="ps-start">${escapeHtml(this._clock(p.start))}</span>`
+        + `<span class="ps-water">${water}</span>`
+        + `<span class="ps-pace">${escapeHtml(this._pourBand(p))}</span></div>`;
+    }).join("");
+    const mod = recipeModified(this._hass, this._context);
+    const row = (key, label, text) => {
+      const lim = this._pourLimits(view, key);
+      const value = this._pourValue(view, key);
+      const modified = mod.has(key);
+      const mark = modified ? ` data-modified="true" title="${escapeHtml(this._t("recipe_modified_hint"))}"` : "";
+      const dis = (c) => (c || view.stale ? ' disabled aria-disabled="true"' : "");
+      const icon = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"></path></svg>`;
+      return `
+      <div class="row param${modified ? " modified" : ""}" data-role="param-row" data-key="pour:${key}"${mark}>
+        <span class="row-label" title="${escapeHtml(label)}"><span class="field-name">${escapeHtml(label)}</span></span>
+        <div class="number compact" data-role="param">
+          <button class="button minus" data-step="-1" data-target="pour:${key}" aria-label="${escapeHtml(this._t("param_dec").replace("{name}", label))}"${dis(value <= lim.min + 1e-9)}>${icon(ICON_MINUS)}</button>
+          <span class="value" data-role="param-value">${escapeHtml(text(value))}</span>
+          <button class="button plus" data-step="1" data-target="pour:${key}" aria-label="${escapeHtml(this._t("param_inc").replace("{name}", label))}"${dis(value >= lim.max - 1e-9)}>${icon(ICON_PLUS)}</button>
+        </div>
+      </div>`;
+    };
+    return `<div class="pour" data-role="pour">
+      <div class="pour-sum" data-role="pour-summary">${escapeHtml(summary)}</div>
+      <div class="pour-steps" data-role="pour-steps" role="list">
+        <div class="pour-head" aria-hidden="true"><span>${escapeHtml(this._t("pour_col_start"))}</span><span>${escapeHtml(this._t("pour_col_water"))}</span><span class="ps-pace">${escapeHtml(this._t("pour_col_pace"))}</span></div>
+        ${steps}
+      </div>
+      <div class="params" data-role="params">${row("ratio", this._t("pour_ratio"), (v) => `1 : ${this._paramNum(v)}`)}${row("temperature", this._t("pour_temperature"), (v) => `${this._paramNum(v)} °C`)}</div>
+    </div>`;
+  }
+
+  // − / + of ratio or temperature: shown at once, sent when the taps pause
+  // (as _stepParam); locked while the list is the previous recipe's.
+  _stepPour(dir, key) {
+    const view = this._pourView();
+    if (!view || view.stale || !this._hass || (key !== "ratio" && key !== "temperature")) return;
+    const lim = this._pourLimits(view, key);
+    const base = this._pourValue(view, key);
+    if (!Number.isFinite(base)) return;
+    let next = Math.round((base + dir * lim.step) / lim.step) * lim.step;
+    next = Math.min(lim.max, Math.max(lim.min, next));
+    next = Math.round(next * 100) / 100;
+    if (Math.abs(next - base) < 1e-9) return;
+    const pk = `pour:${key}`;
+    const p = this._pv[pk] || (this._pv[pk] = { wanted: null, timer: null, inflight: 0, server: null, own: [], known: this._pourServer(key) });
+    p.wanted = next;
+    if (p.timer) clearTimeout(p.timer);
+    p.timer = setTimeout(() => this._sendParam(pk), CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS);
+    this._render();
   }
 
   // The profile's own target (1.0.0b3), read-only: "Target 1 : 2.7 (from
@@ -4959,6 +5221,17 @@ CoffeeAssistantProfilePreview.styles = `
   .row-label .phase-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
   .row-label .field-name { flex: none; white-space: nowrap; }
   .params .row.modified .row-label::after { flex: none; white-space: pre; }
+  .pour { display: flex; flex-direction: column; min-width: 0; }
+  .pour-sum { font-family: var(--ha-font-family-body, inherit); font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pour-steps { display: flex; flex-direction: column; padding: 2px 10px; border-radius: var(--feature-border-radius, 12px); background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
+  .pour-head, .pour-step { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; min-height: 20px; font-family: var(--ha-font-family-body, inherit); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .pour-head { min-height: 16px; font-size: 10px; color: var(--secondary-text-color); }
+  .pour-step { color: var(--primary-text-color); }
+  .pour-step + .pour-step { border-top: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
+  .pour-step span, .pour-head span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pour-head .ps-pace, .pour-step .ps-pace { text-align: right; color: var(--secondary-text-color); }
+  .pour-step .ps-total { color: var(--secondary-text-color); }
+  .pour .params { margin-top: ${PREVIEW_BLOCK_GAP}px; }
 `;
 CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS = PARAM_DEBOUNCE_MS;
 
@@ -5206,6 +5479,8 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     this._menuOpen = false;
     this._entryId = null; // from the websocket list (services need it)
     this._busy = false;
+    // 1.1.0: which recipes are built in / pour-over (marked, built-ins first).
+    this._rl = new RecipeListLoader(() => this._update());
     if (this.shadowRoot && this.shadowRoot.addEventListener) {
       this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
       this.shadowRoot.addEventListener("keydown", (ev) => {
@@ -5360,8 +5635,36 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
       this._entryId = null;
       inner.context = { entity_id: recipe };
     }
-    inner.hass = this._hass;
+    this._rl.sync(this._hass, recipe, this._language());
+    inner.hass = this._innerHass(recipe);
     this._renderBar();
+  }
+
+  // What Home Assistant's select feature gets to see: the recipe select
+  // with its options in the card's order (built-ins first, "none" on top)
+  // and a pour-over recipe's name marked where the feature formats it. Home
+  // Assistant's own hass object while there is nothing to change.
+  _innerHass(recipe) {
+    const hass = this._hass;
+    const st = hass.states[recipe];
+    const a = (st && st.attributes) || {};
+    const list = this._rl.data;
+    if (!st || !Array.isArray(a.options) || !list) return hass;
+    const options = orderRecipeOptions(a.options, list);
+    const marked = pourRecipeNames(list);
+    const moved = options.some((o, i) => o !== a.options[i]);
+    if (!moved && !marked.size) return hass;
+    const states = Object.create(hass.states);
+    states[recipe] = { ...st, attributes: { ...a, options } };
+    const wrapped = Object.create(hass);
+    wrapped.states = states;
+    const format = typeof hass.formatEntityState === "function" ? hass.formatEntityState.bind(hass) : null;
+    wrapped.formatEntityState = (stateObj, value) => {
+      const text = format ? format(stateObj, value) : (value ?? (stateObj && stateObj.state));
+      const shown = value ?? (stateObj && stateObj.state);
+      return stateObj && stateObj.entity_id === recipe && marked.has(shown) ? `${POUR_MARK} ${text}` : text;
+    };
+    return wrapped;
   }
 
   _renderBar() {
@@ -8248,7 +8551,7 @@ CoffeeAssistantProfileEditor.styles = `
 CoffeeAssistantProfileEditor.math = { draftFromDefinition, definitionFromDraft, editorMove, editorDropIndex, editorPhaseHits, editorPumpMode, ownParamLabel };
 
 // Pure helpers, for tests (tests/card_flow_test.mjs).
-CoffeeAssistantBrewCard.math = { observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems };
+CoffeeAssistantBrewCard.math = { observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, orderRecipeOptions, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems };
 
 if (!customElements.get("coffee-assistant-brew-card")) {
   customElements.define("coffee-assistant-brew-card", CoffeeAssistantBrewCard);
