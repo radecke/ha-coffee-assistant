@@ -12,6 +12,7 @@ Reference for [Coffee Assistant for Home Assistant](../README.md). The card plot
 - [Brew button](#brew-button)
 - [Live mode](#live-mode)
 - [Ready mode](#ready-mode)
+- [Pour-over guidance](#pour-over-guidance)
 - [Full screen while active](#full-screen-while-active)
 - [Stored brews](#stored-brews)
 - [Pump power band](#pump-power-band)
@@ -81,6 +82,18 @@ visibility:
         entity: switch.kitchen_prepare_brew
         state: "on"
 ```
+
+## Pour-over guidance
+
+With a [pour-over recipe](../README.md#pour-over) chosen, the card behaves as it does for espresso: normally it shows the stored brews, and it takes over for a brew.
+
+- **Ready.** While **Prepare brew** is on and no brew runs, the card shows the recipe's steps (start, target weight, pace band), the recipe's temperature and ratio, and waits for the dose. There is no history in this view. The steps show the recipe's values until a dose is recognised.
+- **Dose recognised.** The steps are scaled to the dose on the scale (see [Scaling to your dose](../README.md#how-a-pour-over-brew-goes)).
+- **Pouring.** From your first pour the card shows: the pour number out of the total ("2 / 3"; the last one is labelled "End"), the **target weight** in large figures with a progress bar and how far you are from it ("+7 g" over target, "−12 g" still to pour; "±0 g" when it rounds to zero), the **countdown** to the next pour (for the last pour: "Let it drain"), the **flow rate against the pace band** as a word (*Too slow*, *On pace*, *Too fast*; no word when the pour has no band or while the flow cannot be rated yet), and the total time. The figures are large enough to read from about 1.5 m away. There is no sound. The countdown and the total time run on in the browser between updates; the server's value wins at each update. Colours are the theme's, and the pace is always shown as a word, never by colour alone.
+- **Done.** The **Done** button ends the brew (no confirmation). If it had already ended, the card says "This pour has already ended"; any other failure shows "Could not finish the pour.". Turning the Brew switch off or stopping the scale's timer ends it just as well.
+- **After the end.** The card goes back to the history with the new brew on top, as after an espresso. A pour-over brew shows its **total time against the recipe's target window** (below, within or above it) and a list of the pours with the **planned and the actual** start and weight. A run that was not stored (too short, too little water) is noted once.
+
+The card shows only one brew view at a time: while an espresso brew runs, the espresso view has priority. The brew card needs no setting for pour-over.
 
 ## Full screen while active
 
