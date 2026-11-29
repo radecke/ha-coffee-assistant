@@ -1052,6 +1052,7 @@ class BrewTracker:
                 return None
         if self._guard_floor is not None and timer is not None:
             if self._guard_floor <= timer <= self._guard_floor + 1:
+                self._next_base = max(self._next_base, timer)
                 return None  # the last count step of the ended brew's timer
             self._guard_floor = None
         res = self._resume_candidate(t)
@@ -1085,6 +1086,8 @@ class BrewTracker:
         has not advanced for TIMER_STALL_SECONDS the guard is lifted."""
         if timer is None:
             return
+        # The count a continued timer (no reset) goes on from.
+        self._next_base = max(self._next_base, timer)
         if self._guard_timer is None:
             self._guard_timer = timer
         elif timer > self._guard_timer:
@@ -1537,6 +1540,9 @@ class BrewTracker:
             self._guard_t = self._last_sample_t or 0.0
             self._guard_counted = False
             self._guard_floor = None
+            # A timer continued without a reset counts on from here: the
+            # next shot starts at the count it was continued at.
+            self._next_base = self._last_timer or 0
         self.plateau.suppress()
         return result
 
