@@ -373,7 +373,7 @@ In the [profile editor](#profile-editor), switch on **adjustable in recipe** nex
 
 ## Pour-over
 
-A **pour-over recipe** guides a hand pour (V60 or similar) on the scale: it finds the dose (or starts from a scale at 0 g), starts the clock with your first pour, and for each pour shows the target weight, a countdown to the next pour and whether your pace is inside the recipe's band. When you are done, the brew is stored like any other. Pour-over recipes live in the same **Recipe** select as your espresso recipes.
+A **pour-over recipe** guides a hand pour (V60 or similar) on the scale: it finds the dose (or starts from a scale at 0 g), starts the clock with your first pour, and shows the weight poured against the plan, the next target, a countdown to the next pour and whether your pace is inside the recipe's range, with a chart of the target ramps. When you are done, the brew is stored like any other. Pour-over recipes live in the same **Recipe** select as your espresso recipes.
 
 **Pour-over never touches the machine.** No machine switch and no pump is ever switched, and there is no auto-stop: the integration guides and records, you decide when to stop. While a pour-over recipe is chosen, the espresso settings (target ratio, target shot time, pump profile, standard pump power, dose) behave as with no recipe.
 
@@ -398,7 +398,7 @@ The next pour is announced **by time**, not by weight: it is due at the start ti
 - Turning the **Brew** switch on starts the brew at once (the clock starts now) instead of waiting for the first pour; turning it off ends it. Neither touches the machine.
 - A brew also ends when the scale was out of reach for a minute, or after an hour (a forgotten run).
 - A run shorter than 5 seconds, or with less than 5 g of water, is not stored; the card says so once.
-- A stored pour-over brew counts in the brew count and in the coffee total like an espresso. Its *yield* is the water poured, its *ratio* water per gram of coffee and its *duration* the total time. The card shows the total time against the recipe's target window and, per pour, the planned and the actual start and weight. Fields: [Stored brew](docs/brews.md#stored-pour-over-brew).
+- A stored pour-over brew counts in the brew count and in the coffee total like an espresso. Its *yield* is the water poured, its *ratio* water per gram of coffee and its *duration* the total time. The card shows the total time against the recipe's target time and a chart with the curves, the target ramps and each pour's pace range. Fields: [Stored brew](docs/brews.md#stored-pour-over-brew).
 - Works in [basic mode](docs/brews.md#basic-mode) too. Without a flow sensor the flow is derived from the weight, and without a usable flow the pace is not rated.
 
 ### Built-in recipes

@@ -718,6 +718,8 @@ class PourSession:
                     "n": plan["n"],
                     "start": plan["start"],
                     "target": plan["target"],
+                    "flow_min": plan.get("flow_min"),
+                    "flow_max": plan.get("flow_max"),
                     "actual_start": rec["actual_start"],
                     "end_weight": rec["end_weight"],
                     "flow_mean": _r1(rec["flow_sum"] / rec["flow_n"])
@@ -785,7 +787,8 @@ class PourSession:
         g, + = over), ``progress`` (water / target, 0 to 1), ``pour_start``
         (s), ``next_in`` (s to the next pour, None in the last),
         ``flow`` (g/s), ``flow_state`` (``slow`` / ``ok`` / ``fast`` / None),
-        ``flow_min``, ``flow_max``, ``dose_known``; and ``done``:
+        ``flow_min``, ``flow_max``, ``dose_known``, ``point`` (the newest
+        ``[t, water, flow]`` of the curve, or None); and ``done``:
         ``end_reason``, ``window_state`` (``under`` / ``within`` / ``over``).
         ``discarded`` (a reason) once after a run that was not kept."""
         if self.phase == PHASE_IDLE:
@@ -881,8 +884,19 @@ class PourSession:
             flow_state=state,
             flow_min=current["flow_min"],
             flow_max=current["flow_max"],
+            point=list(run.profile[-1]) if run.profile else None,
         )
         return out
+
+    def profile_points(self) -> list[list[float]] | None:
+        """The running run's curve so far as ``[t, water, flow]`` points
+        (thinned like a stored profile; None while no run is going on). A
+        client that subscribes mid-run starts from this; the newest point
+        of every ``live_pour`` message (``point``) continues it."""
+        run = self._run
+        if run is None or self.phase != PHASE_RUNNING:
+            return None
+        return self._profile(run.profile, run.profile[-1][0] if run.profile else 0.0)
 
     def _done_state(self, out: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         result = self._result or {}

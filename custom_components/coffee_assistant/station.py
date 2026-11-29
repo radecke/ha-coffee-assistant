@@ -871,7 +871,7 @@ class Station:
         elif not self.pour.engaged:
             self._stop_pour_tick()
         self._notify_brew_switch()
-        state = self.pour.state(now)
+        state = self._pour_state(now)
         shown = self._pour_sent
         if shown is None or shown["phase"] != state["phase"]:
             self._push_pour(state)
@@ -912,7 +912,7 @@ class Station:
         now = self._now()
         self.pour.tick(now)
         self._pour_after(now)
-        state = self.pour.state(now)
+        state = self._pour_state(now)
         if state != self._pour_sent:
             self._push_pour(state)
 
@@ -928,9 +928,28 @@ class Station:
         chosen, nothing to show)."""
         if not self.pour.engaged:
             return None
-        state = self.pour.state(self._now())
+        now = self._now()
+        state = self._pour_state(now)
         brew_id = self._pour_brew_id if state["phase"] == PHASE_DONE else None
-        return pour_message(state, brew_id)
+        message = pour_message(state, brew_id)
+        # A subscriber that comes mid-run starts from the curve so far; the
+        # ``point`` of every later message continues it.
+        if (profile := self.pour.profile_points()) is not None:
+            message["profile"] = profile
+        return message
+
+    @callback
+    def _pour_state(self, now: float) -> dict[str, Any]:
+        """``PourSession.state`` plus what the guidance shows of the settings:
+        ``bean`` (name or None), ``grind`` and ``grind_step`` (None: no grind
+        setting) - those of the run's start while it runs."""
+        state = self.pour.state(now)
+        if state["phase"] != PHASE_IDLE:
+            meta = self._pour_meta or self.autostop.pour_context()
+            state["bean"] = meta.get("bean")
+            state["grind"] = meta.get("grind")
+            state["grind_step"] = meta.get("grind_step")
+        return state
 
     # ---------------------------------------------------------- brew ready
 
