@@ -437,6 +437,24 @@ const dialog = (el) => el._dlg.innerHTML;
   assert.equal(card._els.recipeChip.title, "Recipe of this brew: Morgen-Espresso");
   card._renderRecipeChip({ recipe: "Morgen-Espresso", recipe_modified: true });
   assert.match(card._els.recipeChip.title, /changed from the recipe/);
+  // F1-11 (D133): a pour-over brew without a recipe: the profile symbol and
+  // its own tooltip; with a recipe the recipe symbol and tooltip again.
+  const path = { d: "", setAttribute(k, v) { this.d = v; } };
+  card._els.recipeChipPath = path;
+  card._renderRecipeChip({ recipe: "Morgen-Espresso" });
+  const recipeIcon = path.d;
+  assert.ok(recipeIcon);
+  card._renderRecipeChip({ recipe: null, method: "pourover", profile_name: "One and Done" });
+  assert.equal(card._els.recipeChipText.textContent, "One and Done");
+  assert.equal(card._els.recipeChip.title, "Brew profile of this brew: One and Done");
+  assert.notEqual(path.d, recipeIcon, "the profile symbol");
+  card._hass = { language: "de" };
+  card._renderRecipeChip({ recipe: null, method: "pourover", profile_name: "One and Done" });
+  assert.equal(card._els.recipeChip.title, "Brühprofil dieses Bezugs: One and Done");
+  card._renderRecipeChip({ recipe: "Filter", method: "pourover", profile_name: "One and Done" });
+  assert.equal(card._els.recipeChip.title, "Rezept dieses Bezugs: Filter");
+  assert.equal(path.d, recipeIcon, "with a recipe: the recipe symbol");
+  card._hass = { language: "en" };
   card._renderRecipeChip({ recipe: null });
   assert.equal(card._els.recipeChip.classList.contains("hidden"), true);
   card._renderRecipeChip({});

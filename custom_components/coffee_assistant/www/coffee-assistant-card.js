@@ -206,6 +206,10 @@ const STRINGS = {
     pv_finish: "Done",
     pv_dose: "Dose",
     pv_dose_recipe_short: "recipe dose",
+    pv_dose_ref_short: "reference dose",
+    pv_dose_setting_short: "dose setting",
+    pv_dose_mid_short: "range middle",
+    pv_dose_range_ref: "That weight is not a dose for this profile (about {ref} g expected). Check the coffee, or tare and start pouring to use the {src}.",
     pv_pours_n: "{n} pours",
     pv_pours_one: "{n} pour",
     pv_dose_range: "That weight is not a dose for this recipe (about {ref} g expected). Check the coffee, or tare and start pouring to use the recipe dose.",
@@ -291,6 +295,7 @@ const STRINGS = {
     grind_select_name: "Coffee Assistant grind setting",
     recipe_modified: "modified",
     recipe_modified_hint: "The settings differ from this recipe",
+    param_refused: "That value could not be set",
     recipe_actions: "Recipe actions",
     recipe_save: "Save",
     recipe_save_new: "Save as new recipe…",
@@ -330,6 +335,7 @@ const STRINGS = {
     param_standard_pump_power: "Pump power",
     param_allonge_flow: "Flow target",
     recipe_chip_hint: "Recipe of this brew",
+    profile_chip_hint: "Brew profile of this brew",
     recipe_chip_modified: "changed from the recipe",
   },
   de: {
@@ -415,6 +421,10 @@ const STRINGS = {
     pv_finish: "Fertig",
     pv_dose: "Dosis",
     pv_dose_recipe_short: "Rezeptdosis",
+    pv_dose_ref_short: "Referenzdosis",
+    pv_dose_setting_short: "Dosis-Einstellung",
+    pv_dose_mid_short: "Bereichsmitte",
+    pv_dose_range_ref: "Dieses Gewicht passt nicht als Dosis für dieses Profil (erwartet etwa {ref} g). Kaffee prüfen, oder tarieren und losgießen, dann gilt die {src}.",
     pv_pours_n: "{n} Aufgüsse",
     pv_pours_one: "{n} Aufguss",
     pv_dose_range: "Dieses Gewicht passt nicht als Dosis für dieses Rezept (erwartet etwa {ref} g). Kaffee prüfen, oder tarieren und losgießen, dann gilt die Rezeptdosis.",
@@ -469,7 +479,7 @@ const STRINGS = {
     param_dec: "{name} verringern",
     param_inc: "{name} erhöhen",
     pour_n: "Aufguss {n}",
-    recipe_profile_pour: "Pourover-Profil",
+    recipe_profile_pour: "Brühprofil",
     pour_hint: "Endwasser {water} g · Zielzeit {window} · Standard 1 : {ratio} · {temp} °C",
     pour_hint_nodose: "Zielzeit {window} · Standard 1 : {ratio} · {temp} °C",
     pour_ratio: "Ratio",
@@ -500,6 +510,7 @@ const STRINGS = {
     grind_select_name: "Coffee Assistant Mahlgrad",
     recipe_modified: "geändert",
     recipe_modified_hint: "Die Einstellungen weichen von diesem Rezept ab",
+    param_refused: "Der Wert konnte nicht gesetzt werden",
     recipe_actions: "Rezept-Aktionen",
     recipe_save: "Speichern",
     recipe_save_new: "Als neues Rezept …",
@@ -539,6 +550,7 @@ const STRINGS = {
     param_standard_pump_power: "Pumpenleistung",
     param_allonge_flow: "Sollfluss",
     recipe_chip_hint: "Rezept dieses Bezugs",
+    profile_chip_hint: "Brühprofil dieses Bezugs",
     recipe_chip_modified: "vom Rezept abgewichen",
   },
 };
@@ -546,6 +558,8 @@ const STRINGS = {
 const ICON_LEFT = "M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z";
 // mdi:file-document-outline (a recipe)
 const ICON_RECIPE = "M6,2A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2H6M6,4H13V9H18V20H6V4M8,12V14H16V12H8M8,16V18H13V16H8Z";
+// F1-11 (D133): the chip of a brew without a recipe shows the profile (sliders).
+const ICON_PROFILE = "M3,17V19H9V17H3M3,5V7H13V5H3M13,21V19H21V17H13V15H11V21H13M7,9V11H3V13H7V15H9V9H7M21,13V11H11V13H21M15,9H17V7H21V5H17V3H15V9Z";
 const ICON_RIGHT = "M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z";
 const ICON_PLAY = "M8,5.14V19.14L19,12.14L8,5.14Z";
 const ICON_STOP = "M18,18H6V6H18V18Z";
@@ -2224,7 +2238,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         : {
             // The recipe-dose note gives way on a narrow card (the figure and its note carry it).
             html: `<span>${escapeHtml(`${t("pv_dose")} ${this._fmt(dose, 1)} g`)}${
-              p.dose == null || p.dose_known === false ? `<span class="dose-src"> (${escapeHtml(t("pv_dose_recipe_short"))})</span>` : ""
+              p.dose == null || p.dose_known === false ? `<span class="dose-src"> (${escapeHtml(this._pourRefShort(p))})</span>` : ""
             }</span>`,
           };
     const ratio = this._pourRatioText(p.ratio);
@@ -2242,7 +2256,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (this._pourNote) notes.push(this._pourNote);
     if (p.discarded) notes.push(t(`pv_discard_${p.discarded}`) || "");
     if (p.signal === false) notes.push(t("pv_no_signal"));
-    if (ready && p.dose_hint === "out_of_range") notes.push(t("pv_dose_range").replace("{ref}", this._g(p.ref_dose)));
+    if (ready && p.dose_hint === "out_of_range") notes.push(this._pourRefSource(p) === "recipe"
+      ? t("pv_dose_range").replace("{ref}", this._g(p.ref_dose))
+      : t("pv_dose_range_ref").replace("{ref}", this._g(p.ref_dose)).replace("{src}", this._pourRefShort(p)));
     const noteText = notes.filter(Boolean).join(" · ");
     e.note.textContent = noteText;
     e.note.classList.toggle("hidden", !noteText);
@@ -2276,6 +2292,22 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return `<span class="pv-cap">${this._t("pv_pour")}</span><span class="pv-segs" role="img" aria-label="${label}">${segs}</span>`;
   }
 
+  // F1-2 (D131): what the reference dose (the dose shown before one is
+  // weighed) is: a recipe's, the dose setting, the middle of the range. The
+  // integration's source field is ``ref_dose_source`` ("recipe" | "setting" |
+  // "range_middle"); without it: "recipe" only while a pour-over recipe is
+  // chosen, else neutral "reference".
+  _pourRefSource(p) {
+    const v = p.ref_dose_source;
+    if (v === "recipe" || v === "setting" || v === "range_middle") return v;
+    return p.recipe != null && p.recipe !== "" ? "recipe" : "reference";
+  }
+
+  _pourRefShort(p) {
+    const k = { recipe: "pv_dose_recipe_short", setting: "pv_dose_setting_short", range_middle: "pv_dose_mid_short" }[this._pourRefSource(p)] || "pv_dose_ref_short";
+    return this._t(k);
+  }
+
   // Ready ("Prepare brew" on, no dose yet): dose, final target, ratio,
   // target time.
   _pourReadyStatsHtml(p, plan) {
@@ -2284,7 +2316,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const total = p.total != null ? p.total : plan.length ? plan[plan.length - 1].target : null;
     const z = this._pourZeit(p.time_window);
     return (
-      this._pourStat("big", t("pv_dose"), this._fmt(dose, 1), dose == null ? "" : "g", p.dose == null ? t("pv_dose_recipe_short") : "") +
+      this._pourStat("big", t("pv_dose"), this._fmt(dose, 1), dose == null ? "" : "g", p.dose == null ? this._pourRefShort(p) : "") +
       this._pourStat("big", t("pv_target"), this._g(total), "g", plan.length ? t(plan.length === 1 ? "pv_pours_one" : "pv_pours_n").replace("{n}", String(plan.length)) : "") +
       this._pourStat("big", t("pv_ratio"), this._pourRatioText(p.ratio) || "–", "", "") +
       this._pourStat("big", t("pv_window"), z ? `${this._mmss(z[0])}–${this._mmss(z[1])}` : "–", "", "", "txt")
@@ -3754,6 +3786,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       title: $(".title-text"),
       recipeChip: $(".recipe-chip"),
       recipeChipText: $(".recipe-chip-text"),
+      recipeChipPath: $(".recipe-chip path"),
       badge: $(".badge"),
       badgeText: $(".badge-text"),
       note: $(".note"),
@@ -3997,21 +4030,26 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (!e.recipeChip) return; // test doubles without it
     let name = summary && summary.recipe != null ? String(summary.recipe).trim() : "";
     // 1.1.0b2: a pour-over brew may have no recipe (a profile alone): the
-    // profile's name then; a string ``profile`` is a name (the espresso
-    // ``profile`` of a stored brew is its curve).
+    // profile's name then, with the profile symbol and its own tooltip
+    // (F1-11); a string ``profile`` is a name (the espresso ``profile`` of a
+    // stored brew is its curve).
+    let profileOnly = false;
     if (!name && summary && summary.method === "pourover") {
       for (const k of ["profile_name", "profile"]) {
         if (typeof summary[k] === "string" && summary[k].trim()) {
           name = summary[k].trim();
+          profileOnly = true;
           break;
         }
       }
     }
     e.recipeChip.classList.toggle("hidden", !name);
     e.recipeChipText.textContent = name;
-    const hint = summary && summary.recipe_modified
-      ? `${this._t("recipe_chip_hint")}: ${name} (${this._t("recipe_chip_modified")})`
-      : `${this._t("recipe_chip_hint")}: ${name}`;
+    if (e.recipeChipPath && e.recipeChipPath.setAttribute) e.recipeChipPath.setAttribute("d", profileOnly ? ICON_PROFILE : ICON_RECIPE);
+    const base = this._t(profileOnly ? "profile_chip_hint" : "recipe_chip_hint");
+    const hint = summary && summary.recipe_modified && !profileOnly
+      ? `${base}: ${name} (${this._t("recipe_chip_modified")})`
+      : `${base}: ${name}`;
     e.recipeChip.title = name ? hint : "";
   }
 
@@ -5274,7 +5312,19 @@ function pourSelection(hass, context, list) {
   const profile = list.pourover_profiles.find((p) => String(p.id) === String(cur.profile));
   if (!profile) return null;
   const stale = cur.profile_label != null && String(cur.profile_label) !== String(st.state);
-  return { profile, list, stale };
+  return { profile, list, stale, fits: pourRecipeFits(list, profile) };
+}
+
+// F1-1 (D130): ratio and temperature can be set by hand only while a recipe
+// FOR THIS pour-over profile is chosen (the integration refuses otherwise:
+// ``recipe_param_no_recipe`` / ``recipe_param_profile``); else they are the
+// profile's standard and shown without − / +, like the espresso tile.
+function pourRecipeFits(list, profile) {
+  const recipes = list && Array.isArray(list.recipes) ? list.recipes : [];
+  const active = list ? list.active : null;
+  if (active == null || !profile) return false;
+  const r = recipes.find((x) => x && String(x.id) === String(active));
+  return !!r && r.method === "pourover" && String(r.profile) === String(profile.id);
 }
 
 // ratio / temperature as they run: set by hand, else the recipe's, else the
@@ -5898,6 +5948,13 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     return this._t(`param_field_${d.field}`);
   }
 
+  _toast(message) {
+    if (typeof this.dispatchEvent !== "function" || typeof CustomEvent === "undefined") return;
+    this.dispatchEvent(new CustomEvent("hass-notification", {
+      detail: { message }, bubbles: true, composed: true,
+    }));
+  }
+
   // The value shown: a tapped one until the server has it, else the
   // server's last answer, else the definition's.
   _paramValue(d) {
@@ -6000,8 +6057,8 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
           p.own.push(p.server);
         }
       }),
-      // Refused: back to the server's value, no dialog.
-      () => done(() => {}),
+      // Refused: back to the server's value and a readable message (F1-1).
+      (err) => done(() => this._toast((err && (err.message || (err.error && err.error.message))) || this._t("param_refused"))),
     );
   }
 
@@ -6112,6 +6169,13 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
       const value = this._pourValue(view, key);
       const modified = mod.has(key);
       const mark = modified ? ` data-modified="true" title="${escapeHtml(this._t("recipe_modified_hint"))}"` : "";
+      if (!view.fits) {
+        return `
+      <div class="row param stop" data-role="param-row" data-key="pour:${key}" data-readonly="true">
+        <span class="row-label" title="${escapeHtml(label)}"><span class="field-name">${escapeHtml(label)}</span></span>
+        <span class="stop-value" data-role="param-value">${escapeHtml(text(value))}</span><span class="stop-from">${escapeHtml(this._t("preview_from_profile"))}</span>
+      </div>`;
+      }
       const dis = (c) => (c || view.stale ? ' disabled aria-disabled="true"' : "");
       const icon = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"></path></svg>`;
       return `
@@ -6131,7 +6195,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // (as _stepParam); locked while the list is the previous recipe's.
   _stepPour(dir, key) {
     const view = this._pourView();
-    if (!view || view.stale || !this._hass || (key !== "ratio" && key !== "temperature")) return;
+    if (!view || view.stale || !view.fits || !this._hass || (key !== "ratio" && key !== "temperature")) return;
     const lim = this._pourLimits(view, key);
     const base = this._pourValue(view, key);
     if (!Number.isFinite(base)) return;
@@ -8010,9 +8074,6 @@ const EDITOR_STRINGS = {
     p_optional: "optional",
     p_add: "Add pour",
     p_remove: "Remove pour",
-    p_up: "Move up",
-    p_down: "Move down",
-    p_moved: "Pace moved to pour {n}",
     p_fix: "Fix the marked fields first.",
     p_deleted: "Profile deleted",
     pf_name: "Name",
@@ -8185,9 +8246,6 @@ const EDITOR_STRINGS = {
     p_optional: "optional",
     p_add: "Aufguss hinzufügen",
     p_remove: "Aufguss entfernen",
-    p_up: "Nach oben",
-    p_down: "Nach unten",
-    p_moved: "Tempo nach Aufguss {n} verschoben",
     p_fix: "Bitte zuerst die markierten Felder korrigieren.",
     p_deleted: "Profil gelöscht",
     pf_name: "Name",
@@ -9254,12 +9312,6 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         return;
       case "p-remove":
         this._pRemove(d.uid);
-        return;
-      case "p-up":
-        this._pMove(d.uid, -1);
-        return;
-      case "p-down":
-        this._pMove(d.uid, 1);
         return;
       case "expand":
         this._open = this._open === d.uid ? null : d.uid;
@@ -10520,25 +10572,6 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     this._render(true);
   }
 
-  // Start and share belong to the position (they only rise, the last pour is
-  // 100 %); a move swaps the pace bands of two pours.
-  _pMove(uid, delta) {
-    const p = this._pour;
-    if (!p || this._readOnly) return;
-    const d = p.draft;
-    const i = d.pours.findIndex((x) => x.uid === uid);
-    const j = i + delta;
-    if (i < 0 || j < 0 || j >= d.pours.length || i === d.pours.length - 1 || j === d.pours.length - 1) return;
-    const a = d.pours[i];
-    const b = d.pours[j];
-    [a.fmin, b.fmin] = [b.fmin, a.fmin];
-    [a.fmax, b.fmax] = [b.fmax, a.fmax];
-    p.server = null;
-    this._message = null;
-    this._announce = this._t("p_moved", { n: j + 1 });
-    this._render(true);
-  }
-
   async _pSave() {
     const p = this._pour;
     if (!p || this._busy || this._readOnly || !this._canSave) return;
@@ -10792,8 +10825,6 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       const g = h != null && t ? (h / 100) * t.total : null;
       const inc = g != null ? g - prevG : null;
       if (g != null) prevG = g;
-      const move = (act, label, path, off) =>
-        `<button class="btn icon" type="button" data-action="${act}" data-uid="${x.uid}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"${ro || off ? " disabled" : ""}>${this._icon(path)}</button>`;
       const share = isLast
         ? `<div class="fld ro" data-role="share-locked"><span class="lbl">${escapeHtml(this._t("p_share"))}</span><span class="endv"><b>${escapeHtml(this._pShare(100))} %</b><small>${escapeHtml(this._t("p_locked"))}</small></span></div>`
         : this._pInput(`${x.uid}:share`, this._t("p_share"), x.share, { field: "share", uid: x.uid, unit: "%", decimal: true, error: errors[`${x.uid}:share`], readonly: ro });
@@ -10803,8 +10834,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       const bad = ["start", "share", "flow"].some((k) => errors[`${x.uid}:${k}`]);
       return `<li class="pour${bad ? " bad" : ""}" data-role="pour" data-uid="${x.uid}">
         <div class="phead"><span class="pn">${escapeHtml(this._t(isLast ? "p_pour_end" : "p_pour_n", { n }))}</span>
-          <span class="pbtn">${move("p-up", this._t("p_up"), ICON_UP, i === 0 || isLast)}${move("p-down", this._t("p_down"), ICON_DOWN, i >= last - 1)}
-          <button class="btn icon danger" type="button" data-action="p-remove" data-uid="${x.uid}" aria-label="${escapeHtml(this._t("p_remove"))}" title="${escapeHtml(this._t("p_remove"))}"${ro || d.pours.length <= L.pours.min ? " disabled" : ""}>${this._icon(ICON_CLOSE)}</button></span></div>
+          <span class="pbtn"><button class="btn icon danger" type="button" data-action="p-remove" data-uid="${x.uid}" aria-label="${escapeHtml(this._t("p_remove"))}" title="${escapeHtml(this._t("p_remove"))}"${ro || d.pours.length <= L.pours.min ? " disabled" : ""}>${this._icon(ICON_CLOSE)}</button></span></div>
         <div class="pfields${this._narrow ? " narrow" : ""}">
           ${this._pInput(`${x.uid}:start`, this._t("p_start"), x.start, { field: "start", uid: x.uid, unit: "m:ss", error: errors[`${x.uid}:start`], readonly: ro })}
           ${share}
