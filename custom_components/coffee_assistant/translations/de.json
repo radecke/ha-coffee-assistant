@@ -296,6 +296,66 @@
     },
     "basic_mode_no_tare": {
       "message": "Für die Waage ist keine Tara-Taste (Entität) eingerichtet."
+    },
+    "pour_profile_number": {
+      "message": "„{field}“ muss eine Zahl sein."
+    },
+    "pour_profile_range": {
+      "message": "„{field}“ muss zwischen {min} und {max} liegen."
+    },
+    "pour_profile_step": {
+      "message": "„{field}“ muss in Schritten von {step} ab dem unteren Grenzwert liegen."
+    },
+    "pour_profile_count": {
+      "message": "Ein Pourover-Profil hat {min} bis {max} Aufgüsse."
+    },
+    "pour_profile_first_start": {
+      "message": "Der erste Aufguss beginnt bei 0 s."
+    },
+    "pour_profile_start_order": {
+      "message": "Aufguss {n} muss später beginnen als der davor."
+    },
+    "pour_profile_share_range": {
+      "message": "Der Anteil von Aufguss {n} muss größer als 0 und höchstens 1 (100 %) sein."
+    },
+    "pour_profile_share_order": {
+      "message": "Der Anteil von Aufguss {n} muss über dem des Aufgusses davor liegen und unter 100 %, außer beim letzten Aufguss."
+    },
+    "pour_profile_share_last": {
+      "message": "Der letzte Aufguss (Aufguss {n}) muss 100 % des Endwassers erreichen."
+    },
+    "pour_profile_flow": {
+      "message": "Der Tempo-Bereich von Aufguss {n} ist ungültig: der untere Wert muss über 0 und unter dem oberen liegen."
+    },
+    "pour_profile_window": {
+      "message": "Das Zielfenster der Gesamtzeit muss vor seinem Ende beginnen."
+    },
+    "pour_profile_unknown_field": {
+      "message": "„{field}“ ist kein Feld eines Aufgusses."
+    },
+    "pour_profile_name_empty": {
+      "message": "Gib dem Profil einen Namen."
+    },
+    "pour_profile_name_too_long": {
+      "message": "Der Profilname ist länger als {max} Zeichen."
+    },
+    "pour_profile_name_reserved": {
+      "message": "„{name}“ ist als Profilname nicht erlaubt."
+    },
+    "pour_profile_name_taken": {
+      "message": "Ein Profil „{name}“ gibt es schon."
+    },
+    "pour_profile_unknown": {
+      "message": "Kein Pourover-Profil „{profile}“."
+    },
+    "pour_profile_builtin": {
+      "message": "„{name}“ ist ein eingebautes Profil und kann nicht geändert oder gelöscht werden. Kopiere es, um davon auszugehen."
+    },
+    "pour_profile_in_use": {
+      "message": "Das Profil „{name}“ wird von den Rezepten {recipes} verwendet; lösche oder ändere sie zuerst."
+    },
+    "pour_profile_revision_conflict": {
+      "message": "Das Profil wurde seit dem Laden anderswo geändert."
     }
   },
   "options": {

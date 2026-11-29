@@ -103,6 +103,10 @@ BEANS_STORAGE_KEY: Final = f"{DOMAIN}.beans.{{}}"  # .format(entry_id)
 # profile's parameter values, and the chosen one - a file of their own.
 RECIPES_STORAGE_VERSION: Final = 1
 RECIPES_STORAGE_KEY: Final = f"{DOMAIN}.recipes.{{}}"  # .format(entry_id)
+# Pour-over brew profiles (1.1.0b2, decision 0062): a file of its own, so
+# the stores of the pump profiles and of the recipes keep their format.
+POUR_PROFILES_STORAGE_VERSION: Final = 1
+POUR_PROFILES_STORAGE_KEY: Final = f"{DOMAIN}.pourover_profiles.{{}}"  # .format(entry_id)
 
 # Brew tracker housekeeping while a brew is active (stall check, tail end,
 # parking backstop) and the live-data push cadence for the card.

@@ -159,6 +159,7 @@ from .issues import (
     stop_switch_ok,
 )
 from .profiles import migrate_phase_kinds, migrate_profile_ids
+from .pourover_profile_store import PourProfileStore
 from .recipes import RECIPE_PROFILE, RECIPE_RATIO, RecipeManager, grind_config
 from .throttle import ThrottleControl, default_store
 from .throttle_model import MODE_THROTTLE
@@ -670,6 +671,11 @@ class AutoStop:
         self._throttle_error_t: float | None = None
         # Recipes (0.9.0): on top of the bean memory, a store of their own.
         self.recipes = RecipeManager(hass, self, entry_id)
+        # Pour-over brew profiles (1.1.0b2, decision 0062): a store of
+        # their own.
+        self.pourover_profiles = PourProfileStore(
+            hass, entry_id, lambda: self.throttle.profiles.library
+        )
         # Recipe of the running brew (name, modified), taken at its start.
         self._brew_recipe: dict[str, Any] | None = None
         # Grind setting at the brew's start and the step of the range then
@@ -2933,6 +2939,7 @@ class AutoStop:
         if states is not None:
             self.bean_states = states
             self._bean_states_changed()
+        await self.pourover_profiles.async_load()
         await self.recipes.async_load()
         deviations = data.get("throttled_deviations")
         self.throttled_deviations = [
@@ -3136,12 +3143,14 @@ class AutoStop:
         if self._beans_dirty:
             await self._bean_store.async_save(self._bean_data_to_save())
         await self.recipes.async_flush()
+        await self.pourover_profiles.async_flush()
 
     async def async_remove(self) -> None:
         """Delete the storage files (config entry removed)."""
         await self._store.async_remove()
         await self._bean_store.async_remove()
         await self.recipes.async_remove()
+        await self.pourover_profiles.async_remove()
 
     # --------------------------------------------------------- listeners
 

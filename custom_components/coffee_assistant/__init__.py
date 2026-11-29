@@ -22,6 +22,8 @@ from .const import (
     DOMAIN,
     MANUFACTURER,
     MODEL,
+    POUR_PROFILES_STORAGE_KEY,
+    POUR_PROFILES_STORAGE_VERSION,
     RECIPES_STORAGE_KEY,
     RECIPES_STORAGE_VERSION,
     STOP_STORAGE_KEY,
@@ -41,6 +43,7 @@ from .issues import (
     async_clear_switch_latency_issue,
     async_clear_target_yield_issue,
 )
+from .pourover_profile_editor import async_register_pourover_editor
 from .profile_editor import async_register_editor
 from .services import async_register_services
 from .source import entity_exists
@@ -64,6 +67,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the websocket API, the services and the brew card once."""
     async_register_websocket(hass)
     async_register_editor(hass)
+    async_register_pourover_editor(hass)
     async_register_services(hass)
     await async_register_card(hass)
     return True
@@ -199,5 +203,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> N
     ).async_remove()
     await Store(
         hass, RECIPES_STORAGE_VERSION, RECIPES_STORAGE_KEY.format(entry.entry_id)
+    ).async_remove()
+    await Store(
+        hass, POUR_PROFILES_STORAGE_VERSION, POUR_PROFILES_STORAGE_KEY.format(entry.entry_id)
     ).async_remove()
     await async_remove_import_done(hass, entry.entry_id)

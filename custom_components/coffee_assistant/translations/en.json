@@ -296,6 +296,66 @@
     },
     "basic_mode_no_tare": {
       "message": "The scale has no tare button entity configured."
+    },
+    "pour_profile_number": {
+      "message": "“{field}” must be a number."
+    },
+    "pour_profile_range": {
+      "message": "“{field}” must be between {min} and {max}."
+    },
+    "pour_profile_step": {
+      "message": "“{field}” must be a multiple of {step} from its lower limit."
+    },
+    "pour_profile_count": {
+      "message": "A pour-over profile has {min} to {max} pours."
+    },
+    "pour_profile_first_start": {
+      "message": "The first pour starts at 0 s."
+    },
+    "pour_profile_start_order": {
+      "message": "Pour {n} must start later than the pour before it."
+    },
+    "pour_profile_share_range": {
+      "message": "The share of pour {n} must be above 0 and at most 1 (100 %)."
+    },
+    "pour_profile_share_order": {
+      "message": "The share of pour {n} must be above that of the pour before it, and below 100 % unless it is the last pour."
+    },
+    "pour_profile_share_last": {
+      "message": "The last pour (pour {n}) must reach 100 % of the final water."
+    },
+    "pour_profile_flow": {
+      "message": "The flow range of pour {n} is invalid: the lower value must be above 0 and below the upper one."
+    },
+    "pour_profile_window": {
+      "message": "The target window of the total time must start before it ends."
+    },
+    "pour_profile_unknown_field": {
+      "message": "“{field}” is not a field of a pour."
+    },
+    "pour_profile_name_empty": {
+      "message": "Enter a name for the profile."
+    },
+    "pour_profile_name_too_long": {
+      "message": "The profile name is longer than {max} characters."
+    },
+    "pour_profile_name_reserved": {
+      "message": "“{name}” is not allowed as a profile name."
+    },
+    "pour_profile_name_taken": {
+      "message": "A profile “{name}” exists already."
+    },
+    "pour_profile_unknown": {
+      "message": "No pour-over profile “{profile}”."
+    },
+    "pour_profile_builtin": {
+      "message": "“{name}” is a built-in profile; it cannot be changed or deleted. Copy it to start from it."
+    },
+    "pour_profile_in_use": {
+      "message": "The profile “{name}” is used by the recipes {recipes}; delete or change them first."
+    },
+    "pour_profile_revision_conflict": {
+      "message": "The profile was changed elsewhere since it was loaded."
     }
   },
   "options": {
