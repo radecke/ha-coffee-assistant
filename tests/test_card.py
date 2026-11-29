@@ -227,3 +227,17 @@ def test_card_station() -> None:
         timeout=60,
     )
     assert "7 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_head_layout() -> None:
+    """Brew card header: buttons in the title row, when/detail below over the
+    full width, shot metrics outside the part that an ellipsis cuts."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_head_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "4 scenarios OK" in out.stdout

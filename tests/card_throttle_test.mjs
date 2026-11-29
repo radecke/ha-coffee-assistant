@@ -7,6 +7,10 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
 
+// Plain text of a detail line (the markup only structures it for the layout).
+const plain = (html) => html.replace(/<[^>]*>/g, "");
+
+
 class FakeHTMLElement {
   attachShadow() {
     this.shadowRoot = {};
@@ -709,9 +713,11 @@ function renderCard(setup) {
   };
   // Built-in by id, with the pump band (throttle) and without (pump: false).
   let r = stored({ ...THROTTLE, profile: "allonge" }, { bean: "Pacandé" });
-  assert.match(r.html, /^Pacandé · <span class="brew-profile" title="Allongé">Allongé<\/span> · first drop/);
+  assert.match(r.html, /<span class="brew-profile" title="Allongé">Allongé<\/span>/);
+  assert.match(plain(r.html), /^Pacandé · Allongé · first drop/);
   r = stored({ mode: "observe", applied: false, pump: false, profile: "standard", power: [[-1.69, 100]] });
-  assert.match(r.html, /^<span class="brew-profile" title="Standard">Standard<\/span> · first drop/);
+  assert.match(r.html, /<span class="brew-profile" title="Standard">Standard<\/span>/);
+  assert.match(plain(r.html), /^Standard · first drop/);
   // An imported profile with markup in its name: escaped, never HTML.
   r = stored({ ...THROTTLE, profile: '<b>Mein "Profil"</b>' });
   assert.match(r.html, /&lt;b&gt;Mein &quot;Profil&quot;&lt;\/b&gt;/);
@@ -721,7 +727,7 @@ function renderCard(setup) {
     r = stored(throttle, { bean: "Pacandé" });
     assert.ok(!r.html.includes("brew-profile"), r.html);
     assert.ok(!/Standard/.test(r.html), r.html);
-    assert.match(r.html, /^Pacandé · first drop/);
+    assert.match(plain(r.html), /^Pacandé · first drop/);
   }
   // Nothing at all in the line: invisible, space kept.
   r = stored(null, { bean: null, metrics: {}, first_drop_shot: null });
@@ -760,8 +766,8 @@ function renderCard(setup) {
   // Long names: cut by an ellipsis inside their own box, the line keeps
   // one fixed height (no jump), in every layout (same header everywhere).
   const css = fs.readFileSync(CARD, "utf8");
-  assert.match(css, /\.detail \.brew-profile \{[^}]*max-width: 40%;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
-  assert.match(css, /\.detail \{[^}]*height: 1\.3em;[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
+  assert.match(css, /\.detail \.brew-profile \{[^}]*flex: 0 1 auto;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
+  assert.match(css, /\.detail \{[^}]*height: 1\.3em;[^}]*white-space: nowrap;[^}]*overflow: hidden;/);
   // In the legend the name stays as well.
   const band = stored({ ...THROTTLE, profile: "allonge" });
   assert.match(band.legend, /profile-name">Allongé</);

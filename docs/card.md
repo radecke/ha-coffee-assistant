@@ -150,16 +150,24 @@ Profile and phase names follow Home Assistant's language (built-ins; imported on
 
 ## Recipe select (tile feature)
 
-A tile feature for the **Pump profile** select: the station's **Recipe** select as a dropdown with a recipe icon, meant as the first row of the profile tile, followed by a ⋮ button. It looks and works like Home Assistant's *Select options* feature; "—" is no recipe. It finds the recipe select of the same station by itself and stays hidden without one.
+A tile feature for the **Pump profile** select: the station's **Recipe** select as a dropdown with a recipe icon, meant as the first row of the recipe tile, followed by a ⋮ button. It looks and works like Home Assistant's *Select options* feature; "—" is no recipe. It finds the recipe select of the same station by itself and stays hidden without one.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="profile-tile-dark.png">
-  <img alt="Tile card for the Pump profile select with all five features: the recipe Tres Potros Turbo with its menu button, the bean 19grams Tres Potros, the pump profile Turbo, its preview (full power until the target 1 : 3 or 30 s), the read-only row Target 1 : 3 (from profile), grind setting 17 and dose 16.0 g" src="profile-tile-light.png" width="480">
+  <img alt="Recipe tile for the Pump profile select with all five features: the recipe Tres Potros Turbo with its menu button, the bean 19grams Tres Potros, the pump profile Turbo, its preview (full power until the target 1 : 3 or 30 s), the read-only row Target 1 : 3 (from profile), grind setting 17 and dose 16.0 g" src="profile-tile-light.png" width="480">
 </picture>
 
 ```yaml
 type: tile
 entity: select.<your scale>_pump_profile
+name: Recipe
+icon: mdi:file-document-outline
+tap_action:
+  action: none
+icon_tap_action:
+  action: none
+hold_action:
+  action: none
 features:
   - type: custom:coffee-assistant-recipe-select
   - type: custom:coffee-assistant-bean-select
@@ -171,6 +179,8 @@ grid_options:
   rows: auto
 ```
 
+A recipe consists of a bean, a pump profile, a grind setting and a dose; the tile chooses and shows them. The course of a profile itself is set in the [profile editor](#profile-editor-card). The three `none` actions keep the tile from opening more-info; the *Select options* feature keeps the pump profile dropdown in the tile.
+
 - **modified:** a badge in the dropdown when the current bean, pump profile, brew ratio or one of the recipe's settings differs from the chosen recipe. The profile preview marks the changed **Brew Ratio**, **Target time** or **Pump power** row (label and outline in the theme's warning colour), the bean select its dropdown. The pump profile dropdown is not marked; a different profile shows only through the badge.
 - **Grind setting:** a feature of its own, `custom:coffee-assistant-grind-select`, see [Grind setting](#grind-setting-tile-feature) below.
 - **⋮ menu:** **Save** (the current settings into the chosen recipe), **Save as new recipe…**, **Discard changes** (sets the chosen recipe again), **Rename…**, **Delete…**. Entries that need a chosen recipe are disabled without one; *Discard changes* only while modified. Only *Delete…* asks for a confirmation.
@@ -180,7 +190,7 @@ All colours come from the theme (warning colour for "modified", error colour for
 
 ## Grind setting (tile feature)
 
-A tile feature for the **Pump profile** select (`custom:coffee-assistant-grind-select`): the station's number *Grind setting* as a row with − / value / +, meant as the last row of the profile tile, under the profile preview (see the YAML above). It finds the number of the same station by itself and shows nothing without one (an integration older than).
+A tile feature for the **Pump profile** select (`custom:coffee-assistant-grind-select`): the station's number *Grind setting* as a row with − / value / +, meant as the last row of the recipe tile, under the profile preview (see the YAML above). It finds the number of the same station by itself and shows nothing without one (an integration older than).
 
 - "—" while not set; from there only + starts (at the range's minimum), − is disabled; + stops at the maximum, − at the minimum clears the value ("—", through the service `clear_value`; the button is then labelled *Clear grind setting* for screen readers). Taps show at once and are sent once you pause (about 0.4 s), so fast tapping loses nothing; no confirmation. Before any action in the recipe feature of the same station (choosing a recipe, a menu entry, a dialog) a waiting value is sent first, so *Save* stores it and the dialog lists it. A value from elsewhere (an automation, a recipe, *Discard changes*) wins: while taps wait or are on their way, any value that is not the confirmation of one the row sent drops them, and the row shows it; a value of the row's that was already confirmed counts as from elsewhere when it comes again. Choosing a recipe or any menu action ends the tap series (a waiting value is sent first); taps that end on the value the number ends with anyway send nothing. A value outside the range (after narrowing it in the options) is shown in the warning colour, the first step towards the range lands on its edge. When it differs from the chosen recipe the row is marked like the other recipe values; a recipe without a grind setting clears it when chosen ("—"), so any value set then is marked. The row is 32 px high; at 390 px width the tile with all five features fits without horizontal scrolling.
 - **Dose**: a second row under the grind setting in the same feature, for the station's number *Dose* (the dose a brew uses when none was weighed). It works like the grind row: steps of 0.5 g, shown with the unit, "—" while not set, from "—" only + starts, at the dose of the last brew (the number's attribute `first_step`: rounded to 0.5 g, within the range; without one the minimum), − at the minimum clears it again (labelled *Clear dose*), marked when it differs from the chosen recipe, sent before any recipe action. Without the number (older integration) only the grind row shows; the feature needs no new configuration. The brew card shows a set dose like a weighed one, without a mark.

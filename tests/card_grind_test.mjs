@@ -10,6 +10,10 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
+// Plain text of a detail line (the markup only structures it for the layout).
+const plain = (html) => html.replace(/<[^>]*>/g, "");
+
+
 class FakeNode {
   constructor(tag) {
     this.localName = tag;
@@ -404,13 +408,14 @@ const setState = (el, hass, st) => {
   card._hass = { language: "en" };
   const brew = { bean: "Kenya Kiambu", grind: 14, throttle: { profile: "standard" }, metrics: { first_drop: 8.8 } };
   const html = card._detailHtml(brew);
-  assert.match(html, /^Kenya Kiambu · Grind setting 14 · <span class="brew-profile"[^>]*>Standard<\/span> · first drop 8.8 s$/);
+  assert.match(html, /<span class="brew-profile"[^>]*>Standard<\/span>/);
+  assert.equal(plain(html), "Kenya Kiambu · Grind setting 14 · Standard · first drop 8.8 s");
   assert.doesNotMatch(html, /chip/);
-  assert.equal(card._detailHtml({ grind: 14.5 }), "Grind setting 14.5");
-  assert.equal(card._detailHtml({ bean: "Kenya Kiambu", grind: null }), "Kenya Kiambu");
-  assert.equal(card._detailHtml({ bean: "Kenya Kiambu" }), "Kenya Kiambu");
+  assert.equal(plain(card._detailHtml({ grind: 14.5 })), "Grind setting 14.5");
+  assert.equal(plain(card._detailHtml({ bean: "Kenya Kiambu", grind: null })), "Kenya Kiambu");
+  assert.equal(plain(card._detailHtml({ bean: "Kenya Kiambu" })), "Kenya Kiambu");
   card._hass = { language: "de" };
-  assert.equal(card._detailHtml({ bean: "Kenya", grind: 2.5 }), "Kenya · Mahlgrad 2,5");
+  assert.equal(plain(card._detailHtml({ bean: "Kenya", grind: 2.5 })), "Kenya · Mahlgrad 2,5");
   scenarios++;
 }
 
@@ -483,9 +488,9 @@ const setState = (el, hass, st) => {
 {
   const card = new Card();
   card._hass = { language: "de" };
-  assert.equal(card._detailHtml({ grind: 14, grind_step: 0.5 }), "Mahlgrad 14,0");
-  assert.equal(card._detailHtml({ grind: 14, grind_step: 1 }), "Mahlgrad 14");
-  assert.equal(card._detailHtml({ grind: 14.25 }), "Mahlgrad 14,25");
+  assert.equal(plain(card._detailHtml({ grind: 14, grind_step: 0.5 })), "Mahlgrad 14,0");
+  assert.equal(plain(card._detailHtml({ grind: 14, grind_step: 1 })), "Mahlgrad 14");
+  assert.equal(plain(card._detailHtml({ grind: 14.25 })), "Mahlgrad 14,25");
   const long = { bean_name: "Finca El Paraíso Lychee Double Anaerobic Thermal Shock Castillo", profile_name: "Blooming" };
   const name = suggestRecipeName(long, []);
   assert.equal(Array.from(name).length, 60);

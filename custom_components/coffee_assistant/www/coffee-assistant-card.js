@@ -2443,12 +2443,21 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       <style>
         :host { display: block; }
         ha-card { height: 100%; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 12px; touch-action: pan-y pinch-zoom; }
-        .head { display: flex; align-items: center; gap: 8px; }
-        .titles { flex: 1; min-width: 0; }
+        .head { display: flex; flex-direction: column; min-width: 0; }
+        /* First row: title (cuts itself) | switch | navigation; the buttons never move. */
+        .head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        .head-row .title { flex: 1; min-width: 0; }
+        .head-row .brew-switch, .head-row .nav { flex: none; }
         .title { font-size: 1.1rem; font-weight: 500; color: var(--primary-text-color); line-height: 1.3; }
+        .title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .title .badge { flex: none; }
         .when { font-size: 0.85rem; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .detail { font-size: 0.75rem; line-height: 1.3; min-height: 1.3em; height: 1.3em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-        .detail .brew-profile { display: inline-block; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
+        .detail { display: flex; font-size: 0.75rem; line-height: 1.3; min-height: 1.3em; height: 1.3em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+        /* Bean and profile name give way (ellipsis); grind and the shot metrics keep their width. */
+        .detail-lead { display: flex; flex: 0 1 auto; min-width: 0; }
+        .detail-lead .brew-bean, .detail .brew-profile { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .detail .brew-grind, .detail .sep { flex: none; white-space: pre; }
+        .detail-metrics { display: flex; flex: none; white-space: pre; }
         .invisible { visibility: hidden; }
         .nav { display: flex; align-items: center; gap: 2px; color: var(--secondary-text-color); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
         button { all: unset; cursor: pointer; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--primary-text-color); }
@@ -2522,19 +2531,19 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       <div class="backdrop" aria-hidden="true"></div>
       <ha-card>
         <div class="head">
-          <div class="titles">
+          <div class="head-row">
             <div class="title"><span class="title-text"></span><span class="recipe-chip hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_RECIPE}"></path></svg><span class="recipe-chip-text"></span></span><span class="badge hidden"><span class="dot"></span><span class="badge-text"></span></span></div>
-            <div class="when"></div>
-            <div class="detail invisible"></div>
+            <button class="brew-switch hidden" aria-pressed="false"><span class="brew-switch-dot"></span><span class="brew-switch-text"></span></button>
+            <div class="nav">
+              <button class="delete"><svg viewBox="0 0 24 24"><path d="${ICON_DELETE}"></path></svg></button>
+              <button class="replay"><svg viewBox="0 0 24 24"><path d="${ICON_PLAY}"></path></svg></button>
+              <button class="prev"><svg viewBox="0 0 24 24"><path d="${ICON_LEFT}"></path></svg></button>
+              <span class="pos"></span>
+              <button class="next"><svg viewBox="0 0 24 24"><path d="${ICON_RIGHT}"></path></svg></button>
+            </div>
           </div>
-          <button class="brew-switch hidden" aria-pressed="false"><span class="brew-switch-dot"></span><span class="brew-switch-text"></span></button>
-          <div class="nav">
-            <button class="delete"><svg viewBox="0 0 24 24"><path d="${ICON_DELETE}"></path></svg></button>
-            <button class="replay"><svg viewBox="0 0 24 24"><path d="${ICON_PLAY}"></path></svg></button>
-            <button class="prev"><svg viewBox="0 0 24 24"><path d="${ICON_LEFT}"></path></svg></button>
-            <span class="pos"></span>
-            <button class="next"><svg viewBox="0 0 24 24"><path d="${ICON_RIGHT}"></path></svg></button>
-          </div>
+          <div class="when"></div>
+          <div class="detail invisible"></div>
         </div>
         <div class="message hidden"></div>
         <div class="note hidden" role="status"></div>
@@ -2660,7 +2669,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const l = this._live;
       const shown = l && l.replay ? (this._brews || [])[this._index] : null;
       const liveProfile = l ? this._profileHtml(shown ? shown.throttle : l.throttle) : "";
-      e.detail.innerHTML = liveProfile;
+      e.detail.innerHTML = liveProfile ? `<span class="detail-lead">${liveProfile}</span>` : "";
       e.detail.title = liveProfile ? this._t("pump_profile") : "";
       e.detail.classList.toggle("invisible", !liveProfile);
       e.message.classList.add("hidden");
@@ -2810,27 +2819,42 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return `<span class="brew-profile" title="${name}">${name}</span>`;
   }
 
-  // Bean, pump profile and shot metrics of a stored brew as HTML (user
-  // data escaped), "" when there is nothing.
+  // Bean, grind, pump profile and shot metrics of a stored brew as HTML
+  // (user data escaped), "" when there is nothing. Two spans: the lead
+  // (bean, grind, profile - names that may be cut by an ellipsis) and the
+  // metrics (first drop, peak flow, mean flow - never cut), so a long bean
+  // name cannot push a measurement out of the card.
   _detailHtml(summary) {
-    const parts = this._detailParts(summary).map((p) => escapeHtml(p));
+    const sep = '<span class="sep"> · </span>';
+    const lead = [];
+    if (summary.bean) {
+      const bean = escapeHtml(summary.bean);
+      lead.push(`<span class="brew-bean" title="${bean}">${bean}</span>`);
+    }
+    const grind = this._grindText(summary);
+    if (grind) lead.push(`<span class="brew-grind">${escapeHtml(grind)}</span>`);
     const profile = this._profileHtml(summary.throttle);
-    const grind = summary.grind != null && Number.isFinite(Number(summary.grind));
-    if (profile) parts.splice((summary.bean ? 1 : 0) + (grind ? 1 : 0), 0, profile);
-    return parts.join(" · ");
+    if (profile) lead.push(profile);
+    const metrics = this._metricParts(summary).map((p) => `<span>${escapeHtml(p)}</span>`);
+    const leadHtml = lead.length ? `<span class="detail-lead">${lead.join(sep)}</span>` : "";
+    const metricsHtml = metrics.length
+      ? `<span class="detail-metrics">${(lead.length ? [sep] : []).concat(metrics.join(sep)).join("")}</span>`
+      : "";
+    return leadHtml + metricsHtml;
   }
 
-  // Bean, grind setting (1.0.0b5: plain text right after the bean, only
-  // when the brew stored one) and shot metrics of a stored brew (plain
-  // text parts).
-  _detailParts(summary) {
+  // The grind setting of a stored brew as text (1.0.0b5: right after the
+  // bean, only when the brew stored one), "" without. With the range's step
+  // at the brew (``grind_step``), like the tile; without one the value's own
+  // decimals.
+  _grindText(summary) {
+    if (summary.grind == null || !Number.isFinite(Number(summary.grind))) return "";
+    return `${this._t("recipe_grind")} ${formatGrind(summary.grind, summary.grind_step, lang(this._hass))}`;
+  }
+
+  // Shot metrics of a stored brew (plain text parts).
+  _metricParts(summary) {
     const parts = [];
-    if (summary.bean) parts.push(summary.bean);
-    if (summary.grind != null && Number.isFinite(Number(summary.grind))) {
-      // With the range's step at the brew (1.0.0b5, ``grind_step``), like
-      // the tile; without one the value's own decimals.
-      parts.push(`${this._t("recipe_grind")} ${formatGrind(summary.grind, summary.grind_step, lang(this._hass))}`);
-    }
     const m = summary.metrics || {};
     // In shot time (relay on) when known, else from the scale timer start.
     const drop = summary.first_drop_shot != null ? summary.first_drop_shot : m.first_drop;
