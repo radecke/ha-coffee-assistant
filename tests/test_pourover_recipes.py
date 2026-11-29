@@ -603,6 +603,17 @@ async def test_websocket_list_and_editor(
         "start": 60.0, "flow_min": 9.0, "flow_max": 10.0}
     assert one["profile"] is None and one["dose"] is None and one["ratio"] == 15.0
     assert result["pourover_running"] is None
+    # T5 follow-up: every bean of the station, in the bean select's order,
+    # also one that is in no recipe; existing fields unchanged.
+    assert result["beans"] == [
+        {"id": b["id"], "name": b["name"]} for b in autostop.beans
+    ]
+    assert len(result["beans"]) == 3, "all beans, also the one in no recipe"
+    assert [b["name"] for b in result["beans"]] == list(
+        hass.states.get(_eid(hass, "select", "bean")).attributes["options"]
+    )
+    assert set(result) >= {"entry_id", "recipes", "active", "pourover_running",
+                           "pourover_limits", "modified_fields", "current"}
     assert result["pourover_limits"]["ratio"] == {"min": 10.0, "max": 20.0, "step": 0.5}
     assert result["pourover_limits"]["pours"] == {"min": 1, "max": 10}
 

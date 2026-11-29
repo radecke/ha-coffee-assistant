@@ -287,4 +287,4 @@ def test_card_pourover_editor() -> None:
         text=True,
         timeout=60,
     )
-    assert "12 scenarios OK" in out.stdout
+    assert "13 scenarios OK" in out.stdout

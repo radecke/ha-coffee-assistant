@@ -636,4 +636,33 @@ const uids = (el) => el._draft.pours.map((p) => p.uid);
   scenarios++;
 }
 
+// 13. T5 follow-up: the recipes answer's `beans` (all beans of the station, in
+// the bean select's order) are the editor's bean list: a bean no recipe uses
+// and that is not the current one is offered, in the answer's order, and is
+// sent as the recipe's bean.
+{
+  const be = makeBackend();
+  const inner = be.callWS;
+  const BEANS = [{ id: "b3", name: "Kenya" }, { id: "b1", name: "Ethiopia" }, { id: "b2", name: "Brazil" }];
+  be.callWS = async (msg) => {
+    const r = await inner(msg);
+    return msg.type === "coffee_assistant/recipes" ? { ...r, beans: BEANS } : r;
+  };
+  const el = new Editor();
+  el.setConfig({ type: "custom:coffee-assistant-pourover-editor", entity: "sensor.x" });
+  el.hass = makeHass(be);
+  await flush();
+  await flush();
+  const h = el.shadowRoot.innerHTML;
+  const opts = [...h.matchAll(/<option value="(b\d)"[^>]*>([^<]*)<\/option>/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(opts, [["b3", "Kenya"], ["b1", "Ethiopia"], ["b2", "Brazil"]], "answer order, all beans");
+  assert.match(h, /<option value="b1" selected>Ethiopia<\/option>/);
+  el._act("bean", {}, "b3");
+  await el._act("save");
+  await flush();
+  const sent = saves(be).at(-1);
+  assert.equal(sent.bean, "b3", "a bean with no recipe is saved");
+  scenarios++;
+}
+
 console.log(`card pourover editor: ${scenarios} scenarios OK`);

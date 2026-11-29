@@ -575,6 +575,11 @@ def ws_recipes(
             "entry_id": entry.entry_id,
             "recipes": [_recipe_entry(autostop, library, language, r) for r in recipes.all],
             "active": recipes.active_id,
+            # 1.1.0: all beans of the station, in the order of the bean
+            # select's options (the pour-over editor offers one with no recipe).
+            "beans": [
+                {"id": b["id"], "name": b["name"]} for b in autostop.beans
+            ],
             # 1.1.0: the chosen pour-over recipe's ratio / temperature as
             # they run (set by hand, else the recipe's); null otherwise.
             "pourover_running": recipes.pour_values() or None,
