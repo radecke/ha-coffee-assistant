@@ -188,8 +188,10 @@ Backups are the safe way back. What happens without one:
 
 Make a backup before going back.
 
-- **To 1.1.0b1:** the built-in pour-over recipes are back. 1.1.0b1 does not know pour-over profiles: no pour-over is active after the step back until you choose a pour-over recipe, and the file with your pour-over profiles is not read (it stays in place and is used again by 1.1.0b2 or later).
-- **To 1.0.x:** pour-over is unknown. A recipe that uses a pour-over profile shows up as an espresso recipe with a missing pump profile, and a ratio stored in such a recipe would be taken as the espresso target ratio (a yield target). **Delete the recipes that use a pour-over profile before going back.** The pour-over profiles themselves are not read and do no harm.
+Both older versions have the same effect on your pour-over recipes: they do not know pour-over profiles, so a recipe that uses one shows up as an espresso recipe whose pump profile is missing. Choosing it applies only its bean, grind setting and dose; no pour-over ratio is carried over (the older version fills the recipe's empty ratio with its current target ratio when it starts). The ratio and temperature you changed on such a recipe are lost the next time the older version writes the recipe store, and the recipe then follows the profile's defaults again when you update later. **Delete the recipes that use a pour-over profile before going back** if you do not want them in the recipe list of the older version. The pour-over profiles themselves are not read by either version and do no harm (the file stays in place and is used again by 1.1.0b2 or later).
+
+- **To 1.1.0b1:** the built-in pour-over recipes are back, and no pour-over is active after the step back until you choose one.
+- **To 1.0.x:** pour-over is unknown.
 - Stored pour-over brews stay in the brew list; how an older version shows them has not been tested. A pour-over brew that is **running** at that moment is kept in the brew store and is gone the next time the older version writes that store.
 
 ### Going back from 1.1.0

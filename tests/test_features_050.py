@@ -137,6 +137,7 @@ def _events(hass: HomeAssistant, entity_id: str) -> list[State]:
     """Every new state of ``entity_id`` (event entities: one per event)."""
     states: list[State] = []
 
+    @callback
     def _listener(event) -> None:
         if event.data["entity_id"] == entity_id and event.data["new_state"]:
             states.append(event.data["new_state"])
@@ -1722,7 +1723,7 @@ async def test_brew_ends_at_auto_stop_timer_stop_without_extra_tail(
     station = entry.runtime_data
     stops = _record_timer_stop(station, clock)
     stored: list[float] = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, lambda e: stored.append(clock.t))
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: stored.append(clock.t)))
     scale = Scale(station, clock)
     scale.calls = calls
     assert await _auto_shot(hass, scale, seconds=50) is not None
@@ -1745,7 +1746,7 @@ async def test_autostop_event_cut_then_learned_with_bean_and_metrics(
     assert station.autostop.ratio == 2.0 and _state(hass, RATIO) == "2.0"
     events = _events(hass, AUTO_STOP_EVENT)
     completed: list = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, completed.append)
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: completed.append(e)))
     scale = Scale(station, clock)
     scale.calls = calls
     assert await _auto_shot(hass, scale, dose=18.0) is not None
@@ -1783,7 +1784,7 @@ async def test_stored_brew_target_cut_or_effective_or_none(
     calls = await _setup_autostop(hass, entry, PLUG, 30.0)
     station = entry.runtime_data
     completed: list = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, completed.append)
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: completed.append(e)))
     # 1. Cut: the target the auto-stop aimed at.
     await hass.services.async_call(
         "number", "set_value", {"entity_id": RATIO, "value": 2.0}, blocking=True

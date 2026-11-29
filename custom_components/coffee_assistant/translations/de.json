@@ -244,7 +244,7 @@
       "message": "Die Waage liefert kein Gewicht, daher wurde der Bezug nicht gestartet und die Maschine nicht eingeschaltet. Prüfen, ob die Waage wach ist und ein Gewicht meldet (eine Waage mit pausiertem Timer sendet kein Gewicht: den Timer der Waage zurücksetzen), dann erneut versuchen."
     },
     "pour_not_running": {
-      "message": "Es läuft kein Pour-over, daher gibt es nichts zu beenden."
+      "message": "Es läuft kein Pourover, daher gibt es nichts zu beenden."
     },
     "tare_not_supported": {
       "message": "Die Waage lässt sich von hier aus nicht tarieren (kein Tara-Befehl verfügbar)."
@@ -307,7 +307,7 @@
       "message": "„{name}“ ist ein eingebautes Profil und kann nicht geändert oder gelöscht werden. Kopiere es, um davon auszugehen."
     },
     "pour_profile_in_use": {
-      "message": "Das Profil „{name}“ wird von den Rezepten {recipes} verwendet; lösche oder ändere sie zuerst."
+      "message": "Das Profil „{name}“ wird noch von Rezepten verwendet ({recipes}); lösche oder ändere sie zuerst."
     },
     "pour_profile_revision_conflict": {
       "message": "Das Profil wurde seit dem Laden anderswo geändert."

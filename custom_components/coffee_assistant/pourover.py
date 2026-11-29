@@ -907,7 +907,9 @@ class PourSession:
         ``recipe`` (the recipe's name or None), ``profile_name`` (the
         brew profile's name; ``profile`` stays the curve of the first running
         message) and ``profile_id``, ``temperature``, ``ratio``, ``time_window`` ({min, max}),
-        ``ref_dose``, ``dose`` (measured or, after a tare, remembered; else
+        ``ref_dose`` and ``ref_dose_source`` (``recipe``: the chosen recipe's
+        dose, ``setting``: the dose number, ``range``: the middle of the
+        dose range; None: unknown), ``dose`` (measured or, after a tare, remembered; else
         None), ``dose_source`` (``measured`` / ``remembered`` / None),
         ``armed`` (a start plateau is known: the next sustained rise starts
         the run, with the reference dose when ``dose`` is None - from the
@@ -949,6 +951,9 @@ class PourSession:
             "ratio": config.get("ratio"),
             "time_window": {"min": config["time_min"], "max": config["time_max"]},
             "ref_dose": config["dose"],
+            # Where the reference dose comes from: recipe / setting / range
+            # (None: not known, a config without it).
+            "ref_dose_source": config.get("dose_source"),
             "weight": None if self._raw is None else _r1(self._raw),
             "signal": signal,
             "discarded": self._notice,
@@ -1102,6 +1107,7 @@ class PourSession:
             "profile": run.profile,
             "profile_step": run.profile_step,
             "tares": run.tares,
+            "flow_t": run.flow_t,
             "manual": self._manual,
             "timer_on": self._timer_on,
             "exported": t,
@@ -1141,6 +1147,10 @@ class PourSession:
             if step is not None and PROFILE_STEP <= step <= 3600.0:
                 run.profile_step = step  # an older export: the default step
             run.tares = int(data.get("tares", 0))
+            # The last time water flowed (D113); an older export has none.
+            flow_t = _finite(data.get("flow_t"))
+            if flow_t is not None and flow_t <= float(data["exported"]):
+                run.flow_t = flow_t
             run.lost_since = float(data["exported"])
             run.seen = t
             manual = bool(data.get("manual"))

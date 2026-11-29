@@ -160,7 +160,7 @@ def test_split_state_update_and_profile_deleted() -> None:
 
 pytest.importorskip("pytest_homeassistant_custom_component")
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from test_integration import OPTIONS, PLUG, PLUG_ATTRS, _options_step, _setup, _state
 
 from custom_components.coffee_assistant.const import BEANS_STORAGE_KEY, STOP_STORAGE_KEY
@@ -492,6 +492,7 @@ async def test_options_flow_deleting_the_active_bean_no_intermediate_ratio(
     assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "5.0"
     seen: list[str] = []
 
+    @callback
     def _listen(event) -> None:
         if event.data["entity_id"] == RATIO and event.data.get("new_state"):
             seen.append(event.data["new_state"].state)

@@ -94,7 +94,7 @@ def test_modified_fields_grind() -> None:
 
 pytest.importorskip("pytest_homeassistant_custom_component")
 
-from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.core import HomeAssistant, callback  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
 from homeassistant.exceptions import ServiceValidationError  # noqa: E402
 
@@ -316,7 +316,7 @@ async def test_brew_journal_stores_the_grind_setting(
     mock_plug(hass)
     station = entry.runtime_data
     events: list[dict[str, Any]] = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, lambda e: events.append(dict(e.data)))
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: events.append(dict(e.data))))
     scale = Scale(station, clock)
     # Not set: nothing stored.
     await _brew(hass, scale)

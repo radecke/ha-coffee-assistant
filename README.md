@@ -404,7 +404,7 @@ A pour-over profile has a name, one to ten **pours**, a default **ratio** (1 : 1
 
 - **Choosing a pour-over profile or a recipe for one** makes the next brew a pour-over. The recipe's bean is applied as with any recipe; the pump profile, the brew ratio and the other espresso settings stay as they are. The *Recipe* select has the attribute `method` too (`pourover` for a recipe whose profile is a pour-over profile, `espresso` otherwise, none without a recipe).
 - **A recipe stores** the bean, the grind setting (when set), the dose (when set) and the pour-over profile, like an espresso recipe. **Ratio** and **temperature** are stored only when you changed them for this recipe; otherwise the recipe follows the profile's defaults (and a later change of the profile's defaults reaches it).
-- **Adjusting.** In the recipe tile the pour-over profile shows its preview, plus **Ratio** and **Temperature** rows with − and +, then the grind setting and the dose as for espresso, and a line with the final water, the target time and the profile's defaults. A change applies at once, marks the recipe **modified** and is kept by *Save*. Changing the ratio changes the final water and with it every target. See [Recipe select](docs/card.md#recipe-select-tile-feature).
+- **Adjusting.** In the recipe tile the pour-over profile shows its preview, plus **Ratio** and **Temperature** rows, then the grind setting and the dose as for espresso, and a line with the final water, the target time and the profile's defaults. The rows have − and + only while a recipe of this profile is chosen; otherwise they show the values the profile runs with. A change applies at once, marks the recipe **modified** and is kept by *Save*. Changing the ratio changes the final water and with it every target. See [Recipe select](docs/card.md#recipe-select-tile-feature).
 - **Choosing a different profile drops the values you changed by hand**; the new profile brings its own defaults. Values stored in a recipe apply again whenever that recipe's profile is chosen.
 - **Save, Save as new, Rename, Delete** and the [services](#services) work as for espresso recipes. There are no built-in recipes; the built-in pour-over profiles take their place.
 
@@ -437,8 +437,10 @@ The next pour is announced **by time**, not by weight: it is due at the start ti
 
 ### Going back to an earlier version
 
-- **To 1.1.0b1** (pre-release): its built-in pour-over recipes are back; it does not know pour-over profiles, so no pour-over is active until you choose a pour-over recipe. The file with your pour-over profiles is not read (and not deleted).
-- **To 1.0.x:** pour-over is unknown. A recipe that uses a pour-over profile shows up as an espresso recipe with a missing pump profile, and a ratio stored in it would be taken as an espresso target ratio. **Delete such recipes before going back.** Make a backup first. Stored pour-over brews stay in the brew list. Details: [Upgrading](docs/upgrading.md#going-back-from-110b2).
+Neither older version knows pour-over profiles: a recipe that uses one shows up as an espresso recipe with a missing pump profile (choosing it applies only bean, grind setting and dose), and the ratio and temperature you changed on it are lost. **Delete such recipes before going back** if you do not want them in the older version's list. Make a backup first. Stored pour-over brews stay in the brew list. Details: [Upgrading](docs/upgrading.md#going-back-from-110b2).
+
+- **To 1.1.0b1** (pre-release): its built-in pour-over recipes are back; no pour-over is active until you choose one. The file with your pour-over profiles is not read (and not deleted).
+- **To 1.0.x:** pour-over is unknown.
 
 ## Pump profiles and pump throttle (experimental)
 

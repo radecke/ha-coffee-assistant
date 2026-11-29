@@ -395,7 +395,9 @@ async def test_set_param_ratio_and_temperature(
     recipes.set_param("temperature", 92)
     resp = await _call(hass, "save_recipe", {})
     assert resp["created"] is False
-    assert recipes.active["ratio"] == 15.0 and recipes.active["temperature"] == 92.0
+    # The ratio override has a key of its own: ``ratio`` stays espresso-only.
+    assert recipes.active["pour_ratio"] == 15.0 and recipes.active["temperature"] == 92.0
+    assert recipes.active["ratio"] is None
     assert recipes.pour_overrides == {} and recipes.modified_fields() == []
     assert recipes.pour_values() == {"ratio": 15.0, "temperature": 92.0}
     # The profile itself is unchanged.
@@ -411,6 +413,7 @@ async def test_set_param_ratio_and_temperature(
     recipes.set_param("temperature", 94)
     await _call(hass, "save_recipe", {})
     assert recipes.active["ratio"] is None and "temperature" not in recipes.active
+    assert "pour_ratio" not in recipes.active
 
 
 async def test_set_param_rejections_change_nothing(
@@ -669,7 +672,10 @@ async def test_the_host_store_of_1_1_0b1_migrates(
     assert recipes.recipes == STORE_1_1_0B1["recipes"]
     assert recipes.active_id is None and recipes.active is None
     assert recipes.pour_profile_id == "builtin_one_and_done"
-    assert recipes.pour_overrides == {} and recipes.grind == 21.0 and recipes.dose == 16.0
+    # As the host store has it: no grind setting, a dose of 17 g, and
+    # recipes without a dose.
+    assert recipes.pour_overrides == {} and recipes.grind is None and recipes.dose == 17.0
+    assert all("dose" not in r for r in STORE_1_1_0B1["recipes"])
     profile = _eid(hass, "select", "pump_profile")
     assert _state(hass, profile) == "One and Done"
     assert _attrs(hass, profile)["method"] == "pourover"
@@ -688,6 +694,7 @@ async def test_the_host_store_of_1_1_0b1_migrates(
     assert saved["recipes"] == STORE_1_1_0B1["recipes"]
     assert saved["active"] is None and saved["pour_profile"] == "builtin_one_and_done"
     assert saved["pour_overrides"] == {} and saved["overrides"] == {}
+    assert saved["grind"] is None and saved["dose"] == 17.0
     assert all("method" not in r for r in saved["recipes"])
     # A restart keeps the choice.
     await _restart(hass, entry)

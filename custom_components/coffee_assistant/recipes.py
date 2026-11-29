@@ -151,8 +151,13 @@ RECIPE_GRIND = "grind"  # 1.0.0b5, only when set
 RECIPE_DOSE = "dose"  # 1.0.0b8, only when set
 # 1.1.0b2 (decision 0062): a recipe whose ``profile`` is a pour-over profile
 # stores ratio / temperature only as an override of the profile's standard
-# (``ratio`` None / ``temperature`` absent: the profile's own value).
+# (key absent: the profile's own value). The ratio override has a key of its
+# own (D110): ``ratio`` stays the espresso target ratio, which older
+# versions fill in and read, so a pour-over ratio can never be taken for it.
 RECIPE_TEMPERATURE = "temperature"
+RECIPE_POUR_RATIO = "pour_ratio"
+# The recipe key that holds the override of a pour-over value.
+POUR_RECIPE_KEYS = {"ratio": RECIPE_POUR_RATIO, "temperature": RECIPE_TEMPERATURE}
 # Appended to the name of a pour-over profile in the profile select when a
 # pump profile already has that name (a store from before names were
 # unique across both kinds).
@@ -166,6 +171,10 @@ POUR_PROFILE_WORD = "profile"
 FIELD_BEAN = "bean"
 FIELD_PROFILE = "profile"
 FIELD_RATIO = "ratio"
+# An espresso recipe is chosen but a pour-over profile is the brew profile
+# (D116): the global target ratio differs from the recipe's. Not "ratio",
+# which then means the pour-over ratio row of the tile.
+FIELD_TARGET_RATIO = "target_ratio"
 FIELD_GRIND = "grind"
 FIELD_DOSE = "dose"
 
@@ -323,13 +332,15 @@ def parse_recipe(raw: Any) -> dict[str, Any] | None:
     dose = _number(raw.get(RECIPE_DOSE))
     if dose is not None and dose > 0:
         recipe[RECIPE_DOSE] = round_dose(dose)
-    # 1.1.0b2: a pour-over recipe's temperature override (only a usable one).
-    temperature = _number(raw.get(RECIPE_TEMPERATURE))
-    if temperature is not None:
-        try:
-            recipe[RECIPE_TEMPERATURE] = validate_value("temperature", temperature)
-        except PourProfileError:
-            pass
+    # 1.1.0b2: a pour-over recipe's ratio / temperature overrides (only a
+    # usable one: in range and on the step; else "no override", D110).
+    for key, stored_key in POUR_RECIPE_KEYS.items():
+        value = _number(raw.get(stored_key))
+        if value is not None:
+            try:
+                recipe[stored_key] = validate_value(key, value)
+            except PourProfileError:
+                pass
     return recipe
 
 
@@ -401,11 +412,12 @@ def make_recipe(
     grind: float | None = None,
     dose: float | None = None,
     temperature: float | None = None,
+    pour_ratio: float | None = None,
 ) -> dict[str, Any]:
     """A recipe as stored (``ratio`` None: a profile that ends the shot by
-    itself, 1.0.0b3, or a pour-over profile's own ratio, 1.1.0b2; ``grind``
-    None: no grind setting, 1.0.0b5; ``dose`` None: no dose, 1.0.0b8;
-    ``temperature`` None: the pour-over profile's own, 1.1.0b2)."""
+    itself, 1.0.0b3, or a pour-over profile, 1.1.0b2; ``grind`` None: no
+    grind setting, 1.0.0b5; ``dose`` None: no dose, 1.0.0b8; ``temperature``
+    / ``pour_ratio`` None: the pour-over profile's own, 1.1.0b2)."""
     recipe = {
         RECIPE_ID: recipe_id,
         RECIPE_NAME: name.strip(),
@@ -420,6 +432,8 @@ def make_recipe(
         recipe[RECIPE_DOSE] = round_dose(dose)
     if temperature is not None:
         recipe[RECIPE_TEMPERATURE] = round(float(temperature), 2)
+    if pour_ratio is not None:
+        recipe[RECIPE_POUR_RATIO] = round(float(pour_ratio), 2)
     return recipe
 
 
@@ -908,7 +922,7 @@ class RecipeManager:
         )
         values: dict[str, float] = {}
         for key in POUR_VALUE_KEYS:
-            base = mine.get(key) if mine is not None else None
+            base = mine.get(POUR_RECIPE_KEYS[key]) if mine is not None else None
             values[key] = self.pour_overrides.get(
                 key, profile[key] if base is None else base
             )
@@ -924,13 +938,24 @@ class RecipeManager:
             return None
         recipe = self.active
         values = self.pour_values()
+        mine = recipe if recipe is not None and self.is_pour(recipe) else None
+        # Where the reference dose comes from (D115): the chosen recipe's
+        # dose while the dose number still holds it, else the number as it
+        # was set, else the middle of the dose range.
+        if self.dose is None:
+            source = "range"
+        elif mine is not None and mine.get(RECIPE_DOSE) == self.dose:
+            source = "recipe"
+        else:
+            source = "setting"
         return run_config(
             profile,
             self.dose if self.dose is not None else fallback_dose,
             values["ratio"],
             values["temperature"],
             # An espresso recipe chosen next to it is no recipe of this brew.
-            recipe["name"] if recipe is not None and self.is_pour(recipe) else None,
+            mine["name"] if mine is not None else None,
+            source,
         )
 
     def current(self) -> dict[str, Any]:
@@ -996,6 +1021,13 @@ class RecipeManager:
         profile = self._profile_of(recipe)
         keys = profile.x_params if profile is not None else ()
         current = self.current()
+        # A pour-over profile chosen by hand next to an espresso recipe
+        # (D116): the ratio compared is the global target ratio (what the
+        # recipe sets), reported as ``target_ratio``, not the pour-over
+        # ratio (the tile's own row, field ``ratio``).
+        pour_chosen = self.pour_profile is not None
+        if pour_chosen:
+            current = {**current, RECIPE_RATIO: self.autostop.current_ratio}
         # 1.0.0b3: no ratio for a profile that ends the shot by itself (the
         # recipe's or the active one).
         ratio = not (
@@ -1003,6 +1035,8 @@ class RecipeManager:
             or self.autostop.profile_sets_target(current[RECIPE_PROFILE])
         )
         fields = modified_fields(recipe, current, keys, ratio=ratio)
+        if pour_chosen:
+            fields = [FIELD_TARGET_RATIO if f == FIELD_RATIO else f for f in fields]
         # 1.0.2b2: a value set for an own parameter the recipe has no value
         # for (the profile got it after the recipe was saved) differs from
         # the definition's, which is what such a recipe runs with.
@@ -1030,7 +1064,7 @@ class RecipeManager:
         if profile is not None and _same(recipe.get(RECIPE_PROFILE), profile["id"]):
             running = self.pour_values()
             for key in POUR_VALUE_KEYS:
-                base = recipe.get(key)
+                base = recipe.get(POUR_RECIPE_KEYS[key])
                 want = profile[key] if base is None else base
                 if _round(running[key]) != _round(want):
                     fields.append(key)
@@ -1164,14 +1198,23 @@ class RecipeManager:
         # Chosen once it is applied; a failure in between leaves the choice
         # as it was (what was already set stays set).
         self.applying = True
+        done = False
         try:
             if self.is_pour(recipe):
                 self._apply_pour(recipe)
                 own: dict[str, float] = {}
             else:
                 own = self._apply(recipe)
+            done = True
         finally:
             self.applying = False
+            if not done:
+                # What was applied before the failure stays set (the brew
+                # profile may have changed kind): store and entities follow
+                # it instead of keeping the old mode (D117).
+                if self.pour_profile_id is None:
+                    self.pour_overrides = {}
+                self._changed()
         self.active_id = recipe[RECIPE_ID]
         self.overrides = own
         self.pour_overrides = {}
@@ -1230,8 +1273,13 @@ class RecipeManager:
             throttle.select_profile(profile.id, chosen=False)
         # No ratio for a profile that ends the shot by itself (1.0.0b3; one
         # stored before is ignored).
-        if recipe[RECIPE_RATIO] is not None and not (
-            profile is not None and autostop.profile_sets_target(profile.id)
+        # None: the profile is unknown, e.g. a pour-over profile whose store
+        # was lost: whatever ratio the recipe holds is no espresso ratio
+        # (D111), the global target ratio stays.
+        if (
+            recipe[RECIPE_RATIO] is not None
+            and profile is not None
+            and not autostop.profile_sets_target(profile.id)
         ):
             autostop.apply_recipe_ratio(recipe[RECIPE_RATIO])
         own: dict[str, float] = {}
@@ -1260,14 +1308,17 @@ class RecipeManager:
         if not current[RECIPE_PROFILE]:
             raise RecipeError(ERR_NO_PROFILE)
         # A pour-over profile stores ratio and temperature only when they
-        # differ from its standard (``None``: the profile's own).
-        ratio, temperature = current[RECIPE_RATIO], current.get(RECIPE_TEMPERATURE)
+        # differ from its standard (absent: the profile's own); its ratio
+        # goes under ``pour_ratio``, ``ratio`` stays the espresso one (D110).
+        ratio, temperature, pour_ratio = current[RECIPE_RATIO], None, None
         pour = self.pour_profile
         if pour is not None:
-            ratio = None if _round(ratio) == _round(pour["ratio"]) else ratio
-            temperature = (
-                None if _round(temperature) == _round(pour["temperature"]) else temperature
-            )
+            running = self.pour_values()
+            ratio = None
+            if _round(running["ratio"]) != _round(pour["ratio"]):
+                pour_ratio = running["ratio"]
+            if _round(running["temperature"]) != _round(pour["temperature"]):
+                temperature = running["temperature"]
         if name is None:
             recipe = self.active
             if recipe is None:
@@ -1275,7 +1326,7 @@ class RecipeManager:
             new = make_recipe(
                 recipe[RECIPE_ID], recipe[RECIPE_NAME], current[RECIPE_BEAN],
                 current[RECIPE_PROFILE], ratio, current[RECIPE_PARAMS],
-                current[RECIPE_GRIND], current[RECIPE_DOSE], temperature,
+                current[RECIPE_GRIND], current[RECIPE_DOSE], temperature, pour_ratio,
             )
             self.recipes = [new if r[RECIPE_ID] == new[RECIPE_ID] else r for r in self.recipes]
             self._keep_target_time(new)
@@ -1289,7 +1340,7 @@ class RecipeManager:
         new = make_recipe(
             ulid_now(), name, current[RECIPE_BEAN], current[RECIPE_PROFILE],
             ratio, current[RECIPE_PARAMS], current[RECIPE_GRIND],
-            current[RECIPE_DOSE], temperature,
+            current[RECIPE_DOSE], temperature, pour_ratio,
         )
         self.recipes = [*self.recipes, new]
         self.active_id = new[RECIPE_ID]

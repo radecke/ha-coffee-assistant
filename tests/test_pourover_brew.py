@@ -18,7 +18,7 @@ from test_brew_switch import mock_machine, press, shown  # noqa: E402
 from test_integration import OPTIONS, PLUG, PLUG_ATTRS, _setup, mock_plug  # noqa: E402
 from test_recipes import _eid, _select  # noqa: E402
 
-from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.core import HomeAssistant, callback  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.helpers.dispatcher import async_dispatcher_connect  # noqa: E402
 
@@ -83,7 +83,7 @@ class Pour:
 def _collect_live(hass: HomeAssistant, entry) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = []
     unsub = async_dispatcher_connect(
-        hass, SIGNAL_LIVE.format(entry.entry_id), messages.append
+        hass, SIGNAL_LIVE.format(entry.entry_id), callback(lambda msg: messages.append(msg))
     )
     entry.async_on_unload(unsub)
     return messages
@@ -94,7 +94,7 @@ def _service_calls(hass: HomeAssistant) -> list[tuple[str, str]]:
     calls: list[tuple[str, str]] = []
     hass.bus.async_listen(
         "call_service",
-        lambda event: calls.append((event.data["domain"], event.data["service"])),
+        callback(lambda event: calls.append((event.data["domain"], event.data["service"]))),
     )
     return calls
 
@@ -112,7 +112,7 @@ async def _setup_station(hass: HomeAssistant, entry, recipe: str | None = "One a
 
 def _events(hass: HomeAssistant) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, lambda e: events.append(dict(e.data)))
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: events.append(dict(e.data))))
     return events
 
 

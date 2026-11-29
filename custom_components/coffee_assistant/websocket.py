@@ -32,7 +32,7 @@ from .pourover_profiles import (
     POURS_MIN,
     is_builtin,
 )
-from .recipes import RecipeError, dose_config, grind_config
+from .recipes import POUR_RECIPE_KEYS, RecipeError, dose_config, grind_config
 from .profiles import (
     PARAMS,
     PROFILE_STANDARD,
@@ -545,9 +545,12 @@ def _recipe_entry(
     }
     if entry["method"] == METHOD_POUROVER:
         profile = autostop.pourover_profiles.get_any_id(recipe["profile"])
+        # The recipe stores its ratio override as ``pour_ratio`` (D110); the
+        # entry keeps listing it as ``ratio`` for the card.
+        own = {key: recipe.get(POUR_RECIPE_KEYS[key]) for key in POUR_RECIPE_KEYS}
+        entry["ratio"], entry["temperature"] = own["ratio"], own["temperature"]
         entry["pourover"] = {
-            key: profile[key] if recipe.get(key) is None else recipe[key]
-            for key in ("ratio", "temperature")
+            key: profile[key] if own[key] is None else own[key] for key in own
         }
     return entry
 

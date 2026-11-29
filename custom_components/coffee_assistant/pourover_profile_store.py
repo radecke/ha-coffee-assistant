@@ -63,6 +63,10 @@ class PourProfileStore:
         )
         self._dirty = False
         self._listeners: list[CALLBACK_TYPE] = []
+        # Raw entries skipped on load (not shown, not usable): written back
+        # with the next save so a transient problem (e.g. a pump profile
+        # taking the name) does not delete them (D114).
+        self._skipped: list[Any] = []
 
     # ---------------------------------------------------------- storage
 
@@ -71,6 +75,7 @@ class PourProfileStore:
         id or name is taken, is skipped (with a warning)."""
         data = await self._store.async_load()
         self.user = []
+        self._skipped = []
         raw_profiles = data.get("profiles") if isinstance(data, dict) else None
         for raw in raw_profiles if isinstance(raw_profiles, list) else []:
             profile = parse_stored(raw) if isinstance(raw, dict) else None
@@ -88,12 +93,13 @@ class PourProfileStore:
                     problem = f"its name is not usable ({err.key})"
             if problem:
                 _LOGGER.warning("Pour-over profile %r skipped: %s", raw.get("id") if isinstance(raw, dict) else raw, problem)
+                self._skipped.append(raw)
                 continue
             self.user.append(profile)
 
     def _data_to_save(self) -> dict[str, Any]:
         self._dirty = False
-        return {"profiles": self.user}
+        return {"profiles": [*self.user, *self._skipped]}
 
     @callback
     def _changed(self) -> None:

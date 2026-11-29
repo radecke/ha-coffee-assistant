@@ -162,7 +162,7 @@ async def test_brew_sensors_unknown_before_brew_and_kept_after_disconnect(
     assert _state(hass, "sensor.microbalance_brew_count") == "0"
 
     events: list[dict] = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, lambda e: events.append(e.data))
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: events.append(e.data)))
     scale = Scale(entry.runtime_data, clock)
     scale.weigh_dose(18.0)
     scale.shot()
@@ -211,7 +211,7 @@ async def test_unload_mid_brew_then_late_disconnect_is_inert(
     await _setup(hass, entry)
     station = entry.runtime_data
     events: list[dict] = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, lambda e: events.append(e.data))
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: events.append(e.data)))
     live: list[dict] = []
     # A callback: a plain ``list.append`` would run in the executor (racy).
     async_dispatcher_connect(
@@ -247,7 +247,7 @@ async def test_reload_mid_brew_is_one_brew(
 ) -> None:
     await _setup(hass, entry)
     events: list[dict] = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, lambda e: events.append(e.data))
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: events.append(e.data)))
     old = entry.runtime_data
     scale = Scale(old, clock)
     scale.weigh_dose(18.0)
@@ -288,7 +288,7 @@ async def test_pour_over_pause_updates_stored_brew(
     await _setup(hass, entry)
     station = entry.runtime_data
     events: list[dict] = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, lambda e: events.append(e.data))
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: events.append(e.data)))
     scale = Scale(station, clock)
     scale.run(2, 0.0)
     scale.run(5, 15.0)
@@ -331,7 +331,7 @@ async def test_long_drop_reconnect_status_first_is_one_brew(
     await _setup(hass, entry)
     station = entry.runtime_data
     events: list[dict] = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, lambda e: events.append(e.data))
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: events.append(e.data)))
     scale = Scale(station, clock)
     scale.weigh_dose(18.0)
     scale.status(DeviceState.TIMING)
@@ -366,7 +366,7 @@ async def test_ha_stop_hands_over_brew(
     await _setup(hass, entry)
     station = entry.runtime_data
     events: list[dict] = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, lambda e: events.append(e.data))
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: events.append(e.data)))
     scale = Scale(station, clock)
     scale.weigh_dose(18.0)
     scale.status(DeviceState.TIMING)
@@ -423,7 +423,7 @@ async def test_reload_during_pour_over_pause_still_merges(
     """Review 5: the resume candidate survives a reload."""
     await _setup(hass, entry)
     events: list[dict] = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, lambda e: events.append(e.data))
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: events.append(e.data)))
     scale = Scale(entry.runtime_data, clock)
     scale.run(2, 0.0)
     scale.run(5, 15.0)
@@ -1487,7 +1487,7 @@ async def test_delete_brew_service(
     await _setup(hass, entry)
     station = entry.runtime_data
     events: list = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, events.append)
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: events.append(e)))
     signals: list = []
     # A callback: a plain lambda would run in the executor (racy).
     async_dispatcher_connect(

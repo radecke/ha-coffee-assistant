@@ -157,16 +157,16 @@
       "message": "No recipe is chosen: give a name to save the settings as a new recipe."
     },
     "recipe_no_profile": {
-      "message": "There is no active pump profile to save."
+      "message": "There is no active brew profile to save."
     },
     "recipe_param_no_recipe": {
       "message": "No recipe is chosen: choose a recipe to set its values."
     },
     "recipe_param_profile": {
-      "message": "The recipe “{recipe}” is for another pump profile than the active one."
+      "message": "The recipe “{recipe}” is for another brew profile than the active one."
     },
     "recipe_param_unknown": {
-      "message": "The active pump profile has no adjustable value “{param}”."
+      "message": "The active brew profile has no adjustable value “{param}”."
     },
     "recipe_param_value": {
       "message": "The value for “{param}” must be a number."
@@ -280,7 +280,7 @@
       "message": "The last pour (pour {n}) must reach 100 % of the final water."
     },
     "pour_profile_flow": {
-      "message": "The flow range of pour {n} is invalid: the lower value must be above 0 and below the upper one."
+      "message": "The pace range of pour {n} is invalid: the lower value must be above 0 and below the upper one."
     },
     "pour_profile_window": {
       "message": "The target window of the total time must start before it ends."
@@ -307,7 +307,7 @@
       "message": "“{name}” is a built-in profile; it cannot be changed or deleted. Copy it to start from it."
     },
     "pour_profile_in_use": {
-      "message": "The profile “{name}” is used by the recipes {recipes}; delete or change them first."
+      "message": "The profile “{name}” is still used by recipes ({recipes}); delete or change them first."
     },
     "pour_profile_revision_conflict": {
       "message": "The profile was changed elsewhere since it was loaded."

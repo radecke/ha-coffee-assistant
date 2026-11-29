@@ -225,6 +225,7 @@ def run_config(
     ratio: float | None = None,
     temperature: float | None = None,
     recipe: str | None = None,
+    dose_source: str | None = None,
 ) -> dict[str, Any]:
     """The profile as the pour-over flow (``pourover.py``) runs it, for the
     reference ``dose`` (g): ``name`` is the recipe's (None: no recipe),
@@ -232,7 +233,9 @@ def run_config(
     ``temperature`` override the profile's; ``pours`` carry the cumulative
     ``target`` in g at ``dose`` (share x dose x ratio; none for the last
     pour, whose target is always dose x ratio) next to ``start`` and the
-    flow band."""
+    flow band. ``dose_source`` (D115): where the reference dose comes from
+    (``recipe``, ``setting``: the dose number, ``range``: the middle of the
+    dose range, nothing set); omitted when None."""
     total = dose * (profile["ratio"] if ratio is None else ratio)
     pours: list[dict[str, Any]] = []
     last = len(profile["pours"]) - 1
@@ -256,6 +259,7 @@ def run_config(
         "time_min": profile["time_min"],
         "time_max": profile["time_max"],
         "pours": pours,
+        **({"dose_source": dose_source} if dose_source else {}),
     }
 
 

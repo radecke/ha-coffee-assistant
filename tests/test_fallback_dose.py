@@ -232,7 +232,7 @@ def test_profile_run_takes_a_dose_weighed_after_the_pump_start() -> None:
 
 pytest.importorskip("pytest_homeassistant_custom_component")
 
-from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.core import HomeAssistant, callback  # noqa: E402
 from homeassistant.exceptions import ServiceValidationError  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
 
@@ -456,7 +456,7 @@ async def test_frozen_at_the_brew_start_and_live_view(
 
     station._send_live = _record  # noqa: SLF001
     events: list[dict[str, Any]] = []
-    hass.bus.async_listen(EVENT_BREW_COMPLETED, lambda e: events.append(dict(e.data)))
+    hass.bus.async_listen(EVENT_BREW_COMPLETED, callback(lambda e: events.append(dict(e.data))))
     await _number(hass, _dose(hass), 18)
     station.async_set_brew_ready(True)  # 1.0.0b9: the set dose needs it
     scale = Scale(station, clock)
