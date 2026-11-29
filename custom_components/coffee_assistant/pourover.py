@@ -51,8 +51,9 @@ stopped, the link lost for ``PARK_SECONDS``, ``MAX_RUN``). Nothing ends it
 by weight.
 
 Flow rating. ``flow_state`` is ``slow`` / ``ok`` / ``fast`` against the
-pour's band while water is poured towards its target and the pour has been
-going for ``FLOW_SETTLE`` s, else None.
+pour's band while water is being poured (also after the pour's target was
+reached, decision D122) and the pour has been going for ``FLOW_SETTLE`` s,
+else None (a pause, or before the first verdict).
 """
 
 from __future__ import annotations
@@ -922,7 +923,6 @@ class PourSession:
             and run.rating_flow is not None
             and run.pour_since is not None
             and t - run.pour_since >= FLOW_SETTLE
-            and water < target
         ):
             state = flow_rating(run.rating_flow, current)
         steps = []

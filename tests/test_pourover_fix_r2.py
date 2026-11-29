@@ -243,3 +243,16 @@ async def test_the_first_running_message_carries_the_curve_since_t0(
     assert first["profile"][0][0] <= 0.5  # from t0 on, not from the recognition
     assert first["profile"][-1] == first["point"]
     assert all("profile" not in m for m in running[1:])
+
+
+# ------------------------------------------- D122: verdict after the target
+
+
+def test_the_pace_verdict_stays_after_the_target_while_pouring() -> None:
+    s = Stream()  # One and Done: first pour to 45 g, band 5 to 10 g/s
+    s.weigh()
+    s.pour(60, 12.0)  # well over the 45 g target, too fast
+    state = s.state()
+    assert state["water"] > state["target"] and state["flow_state"] == "fast"
+    s.hold(1.5)  # a pause: no verdict
+    assert s.state()["flow_state"] is None

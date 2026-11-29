@@ -443,10 +443,13 @@ def test_flow_too_slow_ok_and_too_fast() -> None:
     s.hold(21 - (s.t - s.t_pour))
     s.pour(20, 3.0)
     assert s.state()["pour"] == 2 and s.state()["flow_state"] is None
-    # Once the water is at the target nothing is rated (the pour is done).
+    # D122: past the target the pace is still rated while water is poured,
+    # and neutral in a pause.
     s = Stream()
     s.weigh()
     s.pour(50, 6.0)
+    assert s.state()["flow_state"] == "ok"
+    s.hold(1.5)
     assert s.state()["flow_state"] is None
 
 
