@@ -288,3 +288,19 @@ def test_card_pourover_editor() -> None:
         timeout=60,
     )
     assert "13 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_pour_live() -> None:
+    """1.1.0: the brew card's pour-over guidance (live_pour: ready, running
+    with pour n/N, target, deviation, countdown and pace against the band,
+    "Done", the result against the window; the espresso view comes back on
+    idle; clocks run on between messages; German; theme tokens)."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_pour_live_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "12 scenarios OK" in out.stdout

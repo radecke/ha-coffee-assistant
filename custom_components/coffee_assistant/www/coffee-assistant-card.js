@@ -157,6 +157,47 @@ const STRINGS = {
     brew_start_short: "Start",
     brew_stop_short: "Stop",
     basic_mode_hint: "Basic mode (scale from entities): the auto-stop is less precise, because the weight arrives only at the sensor's update rate and the station cannot stop the scale's timer.",
+    pv_pour: "Pour",
+    pv_target: "Target",
+    pv_poured: "Poured",
+    pv_over: "over target",
+    pv_under: "still to pour",
+    pv_on_target: "on target",
+    pv_next_in: "Next pour in",
+    pv_drain: "Let it drain",
+    pv_total_time: "Total time",
+    pv_flow: "Flow",
+    pv_band: "Band",
+    pv_slow: "Too slow",
+    pv_ok: "On pace",
+    pv_fast: "Too fast",
+    pv_finish: "Done",
+    pv_dose: "Dose",
+    pv_dose_ok: "recognised",
+    pv_dose_recipe: "recipe dose, not weighed",
+    pv_dose_wait: "Put the dose on the scale, or just start pouring (recipe dose {ref} g).",
+    pv_dose_range: "This weight is no dose for this recipe (about {ref} g expected).",
+    pv_scaled: "Targets are scaled to your dose.",
+    pv_no_signal: "No scale signal",
+    pv_scale: "Scale",
+    pv_window: "Target window",
+    pv_in_window: "Within the target window",
+    pv_under_window: "Under the target window",
+    pv_over_window: "Over the target window",
+    pv_ratio: "Ratio",
+    pv_temp: "Temperature",
+    pv_water: "Water",
+    pv_end: "End",
+    pv_start: "Start",
+    pv_planned: "Planned",
+    pv_actual: "Actual",
+    pv_pace: "Pace",
+    pv_discard_too_short: "Last pour not saved: too short.",
+    pv_discard_low_yield: "Last pour not saved: too little water.",
+    pv_end_lost: "Ended: scale connection lost.",
+    pv_end_timeout: "Ended: no end after an hour.",
+    pv_finish_ended: "This pour has already ended.",
+    pv_finish_failed: "Could not finish the pour.",
     discarded: "Not saved",
     discard_too_short: "Not saved: too short for a brew",
     discard_low_yield: "Not saved: too little in the cup",
@@ -297,6 +338,47 @@ const STRINGS = {
     brew_start_short: "Start",
     brew_stop_short: "Stopp",
     basic_mode_hint: "Basis-Modus (Waage aus Entitäten): Der Auto-Stopp ist weniger genau, weil das Gewicht nur im Takt des Sensors ankommt und die Station den Timer der Waage nicht anhalten kann.",
+    pv_pour: "Aufguss",
+    pv_target: "Ziel",
+    pv_poured: "Gegossen",
+    pv_over: "über Ziel",
+    pv_under: "noch zu gießen",
+    pv_on_target: "auf Ziel",
+    pv_next_in: "Nächster Aufguss in",
+    pv_drain: "Durchlaufen lassen",
+    pv_total_time: "Gesamtzeit",
+    pv_flow: "Fluss",
+    pv_band: "Band",
+    pv_slow: "Zu langsam",
+    pv_ok: "Im Band",
+    pv_fast: "Zu schnell",
+    pv_finish: "Fertig",
+    pv_dose: "Dosis",
+    pv_dose_ok: "erkannt",
+    pv_dose_recipe: "Rezeptdosis, nicht gewogen",
+    pv_dose_wait: "Dosis auf die Waage stellen oder einfach losgießen (Rezeptdosis {ref} g).",
+    pv_dose_range: "Dieses Gewicht ist keine Dosis für dieses Rezept (erwartet etwa {ref} g).",
+    pv_scaled: "Die Ziele sind auf deine Dosis skaliert.",
+    pv_no_signal: "Kein Signal von der Waage",
+    pv_scale: "Waage",
+    pv_window: "Zielfenster",
+    pv_in_window: "Im Zielfenster",
+    pv_under_window: "Unter dem Zielfenster",
+    pv_over_window: "Über dem Zielfenster",
+    pv_ratio: "Verhältnis",
+    pv_temp: "Temperatur",
+    pv_water: "Wasser",
+    pv_end: "Ende",
+    pv_start: "Start",
+    pv_planned: "Geplant",
+    pv_actual: "Ist",
+    pv_pace: "Tempo",
+    pv_discard_too_short: "Letzter Aufguss nicht gespeichert: zu kurz.",
+    pv_discard_low_yield: "Letzter Aufguss nicht gespeichert: zu wenig Wasser.",
+    pv_end_lost: "Beendet: Verbindung zur Waage verloren.",
+    pv_end_timeout: "Beendet: nach einer Stunde kein Ende.",
+    pv_finish_ended: "Dieser Aufguss ist schon beendet.",
+    pv_finish_failed: "Der Aufguss konnte nicht beendet werden.",
     discarded: "Nicht gespeichert",
     discard_too_short: "Nicht gespeichert: zu kurz für einen Bezug",
     discard_low_yield: "Nicht gespeichert: zu wenig in der Tasse",
@@ -918,6 +1000,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._displayCache = new WeakMap(); // points array -> displayed points
     this._trendCache = new WeakMap(); // stored brew -> smoothed flow line
     this._basicMode = false; // live_ready.basic_mode: the scale comes from entities
+    this._pour = null; // pour-over flow (live_pour) + recvAt; null = none
+    this._pourClock = null; // local counting between live_pour messages
+    this._pourHtml = null; // last body markup (written only when it changes)
+    this._pourNote = null; // calm text under "Done" (the finish call failed)
+    this._pourBusy = false; // the finish call is in flight
     this._brewSwitchBusy = false; // a turn_on/turn_off call is in flight
     this._brewSwitchId = null;
     this._readyConn = null;
@@ -1215,6 +1302,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (this._resize) this._resize.disconnect();
     this._unwatchViewport();
     this._setLive(null);
+    // The pour-over state comes again with the next subscription's snapshot.
+    this._pour = null;
+    this._pourNote = null;
+    this._pourBusy = false;
+    this._syncPourClock();
     // The ready state comes again with the next subscription's snapshot.
     this._ready = false;
     this._basicMode = false;
@@ -1436,7 +1528,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // live_ready closes the snapshot a new subscription starts with;
       // from now on (de)activation is animated.
       this._instant = false;
+    } else if (msg.type === "live_pour") {
+      this._onPour(msg);
     } else if (msg.type === "live_idle") {
+      // A new subscription starts with live_idle: the pour-over state, if
+      // there is one, follows (live_pour) and is not taken from before.
+      if (this._pour) {
+        this._pour = null;
+        this._syncPourClock();
+        this._render();
+      }
       // Not yet known: the ready state follows in live_ready.
       const resubscribed = this._liveIdles++ > 0;
       if (this._live && !this._live.replay) {
@@ -1454,7 +1555,275 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const e = this._els;
     if (!e || !e.basicHint) return; // test doubles without it
     e.basicHint.textContent = this._basicMode ? this._t("basic_mode_hint") : "";
-    e.basicHint.classList.toggle("hidden", !this._basicMode || !(this._live || this._readyView()));
+    e.basicHint.classList.toggle("hidden", !this._basicMode || !(this._live || this._readyView()) || this._pourView());
+  }
+
+  // ---------------------------------------------------- pour-over guidance
+
+  // live_pour (1.1.0): the whole pour-over state in one message. The server's
+  // state wins at every message; between messages only the clock texts run on.
+  _onPour(msg) {
+    const was = this._pour;
+    if (!msg.phase || msg.phase === "idle") {
+      // No pour-over recipe chosen any more: the espresso view comes back.
+      if (!was) return;
+      this._pour = null;
+      this._pourNote = null;
+      this._pourHtml = null;
+      this._syncPourClock();
+      this._hover = null;
+      this._render();
+      return;
+    }
+    // A note about a finish that failed belongs to that phase only.
+    if (!was || was.phase !== msg.phase) this._pourNote = null;
+    this._pour = { ...msg, recvAt: performance.now() };
+    this._syncPourClock();
+    this._render();
+  }
+
+  // The guidance shows while a pour-over recipe is chosen (any phase but
+  // idle) and no espresso brew or replay owns the card.
+  _pourView() {
+    const p = this._pour;
+    return !!p && !!p.phase && p.phase !== "idle" && !this._live;
+  }
+
+  // Counts as "active" (expand_when_active): dose on the scale or pouring.
+  _pourActive() {
+    const p = this._pour;
+    return this._pourView() && (p.phase === "running" || p.phase === "dose");
+  }
+
+  _syncPourClock() {
+    const want = this._pourView() && this._pour.phase === "running";
+    if (want && !this._pourClock) {
+      this._pourClock = setInterval(() => this._renderPourView(), 100);
+    } else if (!want && this._pourClock) {
+      clearInterval(this._pourClock);
+      this._pourClock = null;
+    }
+  }
+
+  // Seconds as m:ss.
+  _mmss(sec) {
+    const n = Math.max(0, Math.floor(Number(sec) || 0));
+    return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+  }
+
+  // Grams of the guidance: whole numbers.
+  _g(v) {
+    return v == null || !Number.isFinite(Number(v)) ? "–" : this._fmt(Math.round(Number(v)), 0);
+  }
+
+  _renderPourView() {
+    const e = this._els;
+    const p = this._pour;
+    if (!e || !e.pour || !p || !this._pourView()) return;
+    // The card's other body parts step aside; the header stays.
+    for (const el of [e.stats, e.legend, this._chartBox, e.message, e.confirm, e.nav, e.note]) {
+      if (el) el.classList.add("hidden");
+    }
+    e.pour.classList.remove("hidden");
+    e.badge.classList.add("hidden");
+    e.when.textContent = "";
+    e.detail.innerHTML = "";
+    e.detail.title = "";
+    e.detail.classList.add("invisible");
+    this._hover = null;
+    if (this._confirm && !this._confirm.busy) this._confirm = null;
+    const html = this._pourBodyHtml(p);
+    if (html !== this._pourHtml) {
+      this._pourHtml = html;
+      e.pourBody.innerHTML = html;
+    }
+    // "Done" lives outside the re-written body so a tap is never lost to a
+    // redraw; it shows while a pour runs.
+    const running = p.phase === "running";
+    e.pourActions.classList.toggle("hidden", !running);
+    e.pourFinish.textContent = this._t("pv_finish");
+    e.pourFinish.disabled = this._pourBusy;
+    e.pourNote.textContent = this._pourNote || "";
+    e.pourNote.classList.toggle("hidden", !this._pourNote);
+  }
+
+  // "Done": ends the run by hand (no confirmation). A pour that already ended
+  // is told calmly, nothing else changes.
+  async _finishPour() {
+    if (this._pourBusy || !this._hass || !this._pourView()) return;
+    this._pourBusy = true;
+    this._pourNote = null;
+    this._renderPourView();
+    try {
+      await this._hass.callWS({ type: `${DOMAIN}/pourover/finish`, ...scaleOf(this._config) });
+    } catch (err) {
+      const code = err && (err.code || err.translation_key);
+      this._pourNote = this._t(code === "pour_not_running" ? "pv_finish_ended" : "pv_finish_failed");
+    } finally {
+      this._pourBusy = false;
+      this._renderPourView();
+    }
+  }
+
+  _pourSteps(p, mode) {
+    const steps = p.steps || [];
+    if (!steps.length) return "";
+    const last = steps.length;
+    const rows = steps.map((st) => {
+      const isLast = st.last === true || st.n === last;
+      const cur = st.state === "current";
+      const done = st.state === "done";
+      const mark = done ? "✓" : cur ? "▶" : "";
+      const plan = `${this._mmss(st.start)} → ${this._g(st.target)} g`;
+      let actual = "";
+      if (mode === "result" || (mode === "running" && (done || cur) && st.actual_start != null)) {
+        const at = st.actual_start != null ? this._mmss(st.actual_start) : "–";
+        const end = st.end_weight != null ? `${this._g(st.end_weight)} g` : "–";
+        const pace = st.flow_mean != null ? `${this._fmt(st.flow_mean, 1)} g/s` : "";
+        actual = `${at} → ${end}${pace ? ` · ${pace}` : ""}`;
+      }
+      const band = st.flow_min != null || st.flow_max != null ? this._bandText(st.flow_min, st.flow_max) : "";
+      const label = isLast ? `${st.n} · ${this._t("pv_end")}` : String(st.n);
+      return `<tr class="${cur ? "cur" : done ? "done" : ""}"><td class="n">${mark ? `<span class="mk" aria-hidden="true">${mark}</span>` : ""}${escapeHtml(label)}</td><td class="plan">${plan}</td>${
+        mode === "ready" ? `<td class="band">${band}</td>` : `<td class="act">${actual || "&nbsp;"}</td>`
+      }</tr>`;
+    });
+    const head =
+      mode === "ready"
+        ? `<tr><th>${this._t("pv_pour")}</th><th>${this._t("pv_start")} → ${this._t("pv_target")}</th><th>${this._t("pv_flow")}</th></tr>`
+        : `<tr><th>${this._t("pv_pour")}</th><th>${this._t("pv_planned")}</th><th>${this._t("pv_actual")}</th></tr>`;
+    return `<table class="pv-steps"><thead>${head}</thead><tbody>${rows.join("")}</tbody></table>`;
+  }
+
+  // "5–10 g/s"; one open end as "≥ 5 g/s" / "≤ 10 g/s"; "" without a band.
+  _bandText(min, max) {
+    const f = (v) => this._fmt(v, v % 1 ? 1 : 0);
+    if (min != null && max != null) return `${f(min)}–${f(max)} g/s`;
+    if (min != null) return `≥ ${f(min)} g/s`;
+    if (max != null) return `≤ ${f(max)} g/s`;
+    return "";
+  }
+
+  _pourMeta(p) {
+    const parts = [];
+    if (p.temperature != null) parts.push(`${this._fmt(p.temperature, 0)} °C`);
+    if (p.ratio != null) parts.push(`1:${this._fmt(p.ratio, p.ratio % 1 ? 1 : 0)}`);
+    const w = p.time_window;
+    if (w && w.min != null && w.max != null) parts.push(`${this._mmss(w.min)}–${this._mmss(w.max)}`);
+    return parts.join(" · ");
+  }
+
+  _pourBodyHtml(p) {
+    const t = (k) => this._t(k);
+    const out = [];
+    out.push(
+      `<div class="pv-top"><span class="pv-recipe">${escapeHtml(p.recipe || "")}</span><span class="pv-meta">${escapeHtml(this._pourMeta(p))}</span></div>`
+    );
+    const alerts = [];
+    if (p.signal === false) alerts.push(t("pv_no_signal"));
+    if (p.discarded) alerts.push(t(`pv_discard_${p.discarded}`) || "");
+    if (p.phase === "done" && (p.end_reason === "lost" || p.end_reason === "timeout")) {
+      alerts.push(t(`pv_end_${p.end_reason}`));
+    }
+    for (const a of alerts.filter(Boolean)) out.push(`<div class="pv-alert" role="status">${escapeHtml(a)}</div>`);
+    if (p.phase === "running") out.push(this._pourRunningHtml(p));
+    else if (p.phase === "done") out.push(this._pourDoneHtml(p));
+    else out.push(this._pourReadyHtml(p));
+    return out.join("");
+  }
+
+  _pourReadyHtml(p) {
+    const t = (k) => this._t(k);
+    const out = [];
+    let line;
+    if (p.dose_hint === "out_of_range") {
+      line = t("pv_dose_range").replace("{ref}", this._g(p.ref_dose));
+    } else if (p.dose != null) {
+      line = `${t("pv_dose")} ${this._fmt(p.dose, 1)} g ${t("pv_dose_ok")}`;
+    } else {
+      line = t("pv_dose_wait").replace("{ref}", this._g(p.ref_dose));
+    }
+    const warn = p.dose_hint === "out_of_range";
+    out.push(`<div class="pv-dose${warn ? " warn" : ""}">${escapeHtml(line)}</div>`);
+    if (p.dose != null && p.dose_hint !== "out_of_range") {
+      out.push(`<div class="pv-sub">${escapeHtml(t("pv_scaled"))}</div>`);
+    }
+    if (p.weight != null && p.signal !== false) {
+      out.push(
+        `<div class="pv-scale"><span class="pv-label">${t("pv_scale")}</span><span class="pv-num sm">${this._fmt(p.weight, 1)}</span><span class="pv-unit sm">g</span></div>`
+      );
+    }
+    out.push(this._pourSteps(p, "ready"));
+    return out.join("");
+  }
+
+  _pourRunningHtml(p) {
+    const t = (k) => this._t(k);
+    // Between two messages the clocks run on (never more than 1 s ahead).
+    const ahead = Math.min(1, Math.max(0, (performance.now() - (p.recvAt || 0)) / 1000));
+    const elapsed = (p.elapsed || 0) + ahead;
+    const dev = p.deviation == null ? null : Math.round(p.deviation);
+    const progress = Math.max(0, Math.min(1, p.progress == null ? 0 : p.progress));
+    const out = [];
+    out.push(
+      `<div class="pv-line"><div class="pv-pourno">${t("pv_pour")} ${p.pour} / ${p.pours}</div>` +
+        `<div class="pv-clock"><span class="pv-label">${t("pv_total_time")}</span><span class="pv-time">${this._mmss(elapsed)}</span></div></div>`
+    );
+    let devHtml = "";
+    if (dev != null) {
+      const cls = dev > 0 ? "over" : dev < 0 ? "under" : "on";
+      const sign = dev > 0 ? "+" : dev < 0 ? "−" : "±";
+      const cap = dev > 0 ? t("pv_over") : dev < 0 ? t("pv_under") : t("pv_on_target");
+      devHtml = `<span class="pv-dev ${cls}">${sign}${this._fmt(Math.abs(dev), 0)} g <span class="cap">${cap}</span></span>`;
+    }
+    out.push(
+      `<div class="pv-targetbox"><div class="pv-label">${t("pv_target")}</div>` +
+        `<div class="pv-target"><span class="pv-num">${this._g(p.target)}</span><span class="pv-unit">g</span></div>` +
+        `<div class="pv-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress * 100)}"><i style="width:${(progress * 100).toFixed(1)}%"></i></div>` +
+        `<div class="pv-water"><span>${t("pv_poured")} ${this._g(p.water)} g</span>${devHtml}</div></div>`
+    );
+    // Countdown (the last pour has none) and flow against the band.
+    let next;
+    if (p.next_in == null) {
+      next = `<div class="pv-cell"><span class="pv-label">&nbsp;</span><span class="pv-val txt">${t("pv_drain")}</span></div>`;
+    } else {
+      const left = Math.max(0, p.next_in - ahead);
+      next = `<div class="pv-cell"><span class="pv-label">${t("pv_next_in")}</span><span class="pv-val">${this._mmss(Math.ceil(left))}</span></div>`;
+    }
+    const band = this._bandText(p.flow_min, p.flow_max);
+    const chip = p.flow_state ? `<span class="pv-chip ${p.flow_state}">${t(`pv_${p.flow_state}`)}</span>` : "";
+    const flowVal = p.flow == null ? "–" : this._fmt(p.flow, 1);
+    out.push(
+      `<div class="pv-grid">${next}<div class="pv-cell"><span class="pv-label">${t("pv_flow")}</span>` +
+        `<span class="pv-val">${flowVal}<span class="pv-unit sm"> g/s</span></span>${chip}` +
+        `${band ? `<span class="pv-band">${t("pv_band")} ${escapeHtml(band)}</span>` : ""}</div></div>`
+    );
+    const doseLine =
+      p.dose_known === false
+        ? `${t("pv_dose")} ${this._fmt(p.dose, 1)} g (${t("pv_dose_recipe")})`
+        : `${t("pv_dose")} ${this._fmt(p.dose, 1)} g`;
+    out.push(`<div class="pv-sub">${escapeHtml(doseLine)}</div>`);
+    out.push(this._pourSteps(p, "running"));
+    return out.join("");
+  }
+
+  _pourDoneHtml(p) {
+    const t = (k) => this._t(k);
+    const out = [];
+    const ws = p.window_state;
+    const word = ws ? t(ws === "within" ? "pv_in_window" : ws === "under" ? "pv_under_window" : "pv_over_window") : "";
+    const w = p.time_window;
+    out.push(
+      `<div class="pv-line"><div class="pv-clock"><span class="pv-label">${t("pv_total_time")}</span><span class="pv-time big">${this._mmss(p.elapsed)}</span></div>` +
+        `<div class="pv-win">${ws ? `<span class="pv-chip ${ws === "within" ? "ok" : "off"}">${word}</span>` : ""}` +
+        `${w && w.min != null ? `<span class="pv-sub">${t("pv_window")} ${this._mmss(w.min)}–${this._mmss(w.max)}</span>` : ""}</div></div>`
+    );
+    const ratio = p.dose > 0 && p.water != null ? `1:${this._fmt(p.water / p.dose, 1)}` : "–";
+    out.push(
+      `<div class="pv-sub">${t("pv_water")} ${this._g(p.water)} g · ${t("pv_ratio")} ${ratio} · ${t("pv_dose")} ${this._fmt(p.dose, 1)} g${p.dose_known === false ? ` (${t("pv_dose_recipe")})` : ""}</div>`
+    );
+    out.push(this._pourSteps(p, "result"));
+    return out.join("");
   }
 
   // The Brew switch control: shown when the station's Brew switch exists;
@@ -1672,7 +2041,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // Active: the ready view, or a real live brew (any phase incl. tail);
   // a replay of a stored brew is not.
   _isActive() {
-    return this._readyView() || !!(this._live && !this._live.replay);
+    return this._readyView() || !!(this._live && !this._live.replay) || this._pourActive();
   }
 
   // Live points up to the drawn end, with an interpolated end point.
@@ -1776,7 +2145,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // --------------------------------------------------------------- delete
 
   _askDelete() {
-    if (this._live || this._readyView() || !this._brews) return;
+    if (this._live || this._readyView() || this._pourView() || !this._brews) return;
     const summary = this._brews[this._index];
     if (!summary) return;
     this._confirm = {
@@ -1943,7 +2312,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _navOpen() {
     const e = this._els;
     if (!e || !this._brews || !this._brews.length) return false;
-    if (this._live || this._readyView() || this._confirm) return false;
+    if (this._live || this._readyView() || this._pourView() || this._confirm) return false;
     return !(e.nav.classList.contains("hidden") || e.nav.classList.contains("replaying"));
   }
 
@@ -2609,6 +2978,56 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         ha-card.fill .stats.live .stat.big .value { font-size: 2.75rem; font-size: clamp(1.1rem, 8.3cqw, 2.75rem); }
         ha-card.fill .stats.live .stat.big .unit { font-size: 1.1rem; font-size: clamp(0.7rem, 3cqw, 1.1rem); }
         ha-card.fill .stats.live .stat.big .label { font-size: 0.85rem; }
+        /* Pour-over guidance (1.1.0): big numerals that read from about 1.5 m, theme tokens only (surfaces by color-mix, status = token + words). Sizes follow the card width (cqw). */
+        .pour { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+        .pv-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+        .pv-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; min-width: 0; }
+        .pv-recipe { font-size: 1.1rem; font-weight: 500; color: var(--primary-text-color); min-width: 0; overflow-wrap: anywhere; }
+        .pv-meta, .pv-sub { font-size: 0.85rem; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+        .pv-alert { font-size: 0.9rem; padding: 6px 10px; border-radius: 8px; color: var(--primary-text-color); border: 1px solid var(--warning-color, var(--secondary-text-color)); background: color-mix(in srgb, var(--warning-color, var(--secondary-text-color)) 14%, transparent); }
+        .pv-dose { font-size: 1.15rem; color: var(--primary-text-color); line-height: 1.3; }
+        .pv-dose.warn { color: var(--warning-color, var(--primary-text-color)); }
+        .pv-scale { display: flex; align-items: baseline; gap: 8px; }
+        .pv-label { font-size: 0.75rem; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: 0.04em; }
+        .pv-num { font-size: 4.5rem; font-size: clamp(3rem, 24cqw, 7.5rem); font-weight: 500; line-height: 1; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
+        .pv-num.sm { font-size: 2rem; line-height: 1.1; }
+        .pv-unit { font-size: 1.5rem; font-size: clamp(1.1rem, 7cqw, 2.4rem); margin-left: 4px; color: var(--secondary-text-color); }
+        .pv-unit.sm { font-size: 1rem; }
+        .pv-line { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; min-width: 0; }
+        .pv-pourno { font-size: 1.5rem; font-size: clamp(1.2rem, 6.5cqw, 2.2rem); font-weight: 500; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
+        .pv-clock { display: flex; flex-direction: column; align-items: flex-end; }
+        .pv-time { font-size: 1.8rem; font-size: clamp(1.4rem, 7.5cqw, 2.6rem); font-weight: 500; line-height: 1.1; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
+        .pv-time.big { font-size: 3rem; font-size: clamp(2.2rem, 14cqw, 5rem); }
+        .pv-targetbox { display: flex; flex-direction: column; gap: 6px; }
+        .pv-target { display: flex; align-items: baseline; }
+        .pv-bar { height: 14px; border-radius: 7px; overflow: hidden; background: color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
+        .pv-bar i { display: block; height: 100%; border-radius: 7px; background: var(--primary-color); }
+        .pv-water { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 1rem; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+        .pv-dev { font-size: 1.6rem; font-size: clamp(1.2rem, 6.5cqw, 2.2rem); font-weight: 500; color: var(--primary-text-color); }
+        .pv-dev .cap { font-size: 0.9rem; font-weight: 400; color: var(--secondary-text-color); }
+        .pv-dev.over { color: var(--warning-color, var(--primary-text-color)); }
+        .pv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+        .pv-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 7%, transparent); }
+        .pv-cell .pv-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .pv-val { font-size: 2rem; font-size: clamp(1.5rem, 9cqw, 3.2rem); font-weight: 500; line-height: 1.1; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
+        .pv-val.txt { font-size: 1.4rem; font-size: clamp(1.1rem, 5.5cqw, 2rem); line-height: 1.2; }
+        .pv-chip { align-self: flex-start; font-size: 0.9rem; font-weight: 600; padding: 2px 10px; border-radius: 12px; color: var(--primary-text-color); border: 2px solid var(--primary-color); }
+        .pv-chip.slow, .pv-chip.fast, .pv-chip.off { border-color: var(--warning-color, var(--secondary-text-color)); background: color-mix(in srgb, var(--warning-color, var(--secondary-text-color)) 16%, transparent); }
+        .pv-band { font-size: 0.85rem; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+        .pv-line > .pv-clock:first-child { align-items: flex-start; }
+        .pv-win { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; }
+        .pv-steps { width: 100%; border-collapse: collapse; font-size: 0.9rem; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
+        .pv-steps th { text-align: left; font-size: 0.7rem; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; color: var(--secondary-text-color); padding: 2px 6px 4px 0; }
+        .pv-steps td { padding: 4px 6px 4px 0; border-top: 1px solid color-mix(in srgb, var(--primary-text-color) 12%, transparent); vertical-align: top; overflow-wrap: anywhere; }
+        .pv-steps td.n { white-space: nowrap; }
+        .pv-steps .mk { display: inline-block; width: 1.2em; }
+        .pv-steps tr.cur td { font-weight: 600; }
+        .pv-steps tr.done td { color: var(--secondary-text-color); }
+        .pv-actions { display: flex; flex-direction: column; gap: 6px; }
+        .pv-finish { width: 100%; height: 64px; box-sizing: border-box; border-radius: 32px; font-size: 1.5rem; font-weight: 500; color: var(--primary-text-color); border: 2px solid var(--primary-color); background: color-mix(in srgb, var(--primary-color) 20%, transparent); }
+        .pv-finish:hover { background: color-mix(in srgb, var(--primary-color) 32%, transparent); }
+        .pv-finish[disabled] { opacity: 0.5; background: color-mix(in srgb, var(--primary-color) 20%, transparent); color: var(--primary-text-color); }
+        .pv-note { font-size: 0.9rem; color: var(--secondary-text-color); text-align: center; }
         .hidden { display: none !important; }
         .backdrop { display: none; position: fixed; z-index: ${EXPAND_Z}; background: var(--lovelace-background, var(--primary-background-color)); background-attachment: fixed; }
         .backdrop.on { display: block; }
@@ -2639,6 +3058,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         <div class="stats"></div>
         <div class="legend"></div>
         <div class="chart"></div>
+        <div class="pour hidden">
+          <div class="pv-body"></div>
+          <div class="pv-actions hidden">
+            <button class="pv-finish" type="button"></button>
+            <div class="pv-note hidden" role="status"></div>
+          </div>
+        </div>
         <div class="confirm hidden" role="alertdialog" aria-modal="true">
           <div class="confirm-box">
             <div class="confirm-text"></div>
@@ -2680,6 +3106,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       message: $(".message"),
       stats: $(".stats"),
       legend: $(".legend"),
+      pour: $(".pour"),
+      pourBody: $(".pv-body"),
+      pourActions: $(".pv-actions"),
+      pourFinish: $(".pv-finish"),
+      pourNote: $(".pv-note"),
     };
     this._chartBox = $(".chart");
     this._card = $("ha-card");
@@ -2691,6 +3122,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._els.next.addEventListener("click", () => this._navStep(-1));
     this._wireSwipe(this._card);
     this._els.replay.addEventListener("click", () => this._toggleReplay());
+    if (this._els.pourFinish) this._els.pourFinish.addEventListener("click", () => this._finishPour());
     if (this._els.brewSwitch) this._els.brewSwitch.addEventListener("click", () => this._toggleBrewSwitch());
     this._els.del.addEventListener("click", () => this._askDelete());
     this._els.confirmCancel.addEventListener("click", () => this._cancelDelete());
@@ -2741,6 +3173,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // Recipe chip (0.9.0): stored brews only; set below.
     if (e.recipeChip) e.recipeChip.classList.add("hidden");
     e.stats.classList.toggle("live", !!this._live || readyView);
+    // Pour-over guidance (live_pour) takes the card's body; espresso is
+    // untouched below.
+    const pourView = this._pourView();
+    if (e.pour) e.pour.classList.toggle("hidden", !pourView);
+    if (pourView) {
+      this._renderPourView();
+      return;
+    }
     const replaying = !!(this._live && this._live.replay);
     const replayLabel = this._t(replaying ? "replay_stop" : "replay_start");
     e.replay.title = replayLabel;
