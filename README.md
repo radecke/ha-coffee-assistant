@@ -179,6 +179,13 @@ The third, **recipe select**, adds the scale's *Recipe* as the first row, with a
 
 The fourth, **grind select** (`custom:coffee-assistant-grind-select`), adds the station's *Grind setting* as the last row, under the preview, with − and +; a row *Dose* follows under it (same feature).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-dark.png">
+  <img alt="Tile card for the Pump profile select with all five features: the recipe Tres Potros Turbo with its menu button, the bean 19grams Tres Potros, the pump profile Turbo, its preview (full power until the target 1 : 3 or 30 s), the read-only row Target 1 : 3 (from profile), grind setting 17 and dose 16.0 g" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-light.png" width="480">
+</picture>
+
+<sub>Real settings of a station: the recipe Tres Potros Turbo with its bean, its own profile Turbo (one phase at full power, stops at 1 : 3), grind setting 17 and dose 16.0 g.</sub>
+
 Add them to a tile card of the select:
 
 ```yaml
@@ -201,6 +208,13 @@ In a sections view the card needs `rows: auto`, otherwise the preview overlaps t
 ### Profile editor
 
 A card to create and change pump profiles without JSON. Pick a profile at the top; below the preview of its pump course each phase is a card — open one to set its pump (*Power* in %, *Flow* in g/s or *Pause*), transition, maximum duration and exit conditions (weight, flow or ratio). Drag phases by their handle (or use the arrow keys or the up and down buttons) to reorder them; tap a phase in the preview to open it. Problems are shown at the field and nothing is saved while any remain. Built-in profiles are read-only: **Duplicate** makes an editable copy (not for *Target time*); the copy of a built-in gets *Ratio ≥ <the ratio the built-in would stop at if chosen now>* (the active profile: the ratio in use; another: recipe, bean or Brew Ratio) in its last phase, so it stops at that ratio by itself. **New** starts an empty own profile; it can be saved once it has a phase. **Delete** asks first, and a profile a recipe uses cannot be deleted; choosing another profile with unsaved changes asks whether to discard them.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-editor-dark.png">
+  <img alt="Profile editor showing the own profile Blooming (copy): the preview of its pump course with the phases Fill, Bloom and Flow, the collapsed phases Fill and Bloom, and the open phase Flow with pump Flow 2.2 g/s, a linear transition of 5 s, a maximum duration of 120 s and the exit condition Ratio ≥ 2.7, adjustable in recipe, which ends the shot" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-editor-light.png" width="100%">
+</picture>
+
+<sub>The copy that **Duplicate** makes of the built-in Blooming, with *Ratio ≥ 2.7* added to its last phase (the bean's ratio for Blooming on a real station); the last phase is open.</sub>
 
 ```yaml
 type: custom:coffee-assistant-profile-editor

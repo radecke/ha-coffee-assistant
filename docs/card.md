@@ -152,6 +152,11 @@ Profile and phase names follow Home Assistant's language (built-ins; imported on
 
 A tile feature for the **Pump profile** select: the station's **Recipe** select as a dropdown with a recipe icon, meant as the first row of the profile tile, followed by a ⋮ button. It looks and works like Home Assistant's *Select options* feature; "—" is no recipe. It finds the recipe select of the same station by itself and stays hidden without one.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="profile-tile-dark.png">
+  <img alt="Tile card for the Pump profile select with all five features: the recipe Tres Potros Turbo with its menu button, the bean 19grams Tres Potros, the pump profile Turbo, its preview (full power until the target 1 : 3 or 30 s), the read-only row Target 1 : 3 (from profile), grind setting 17 and dose 16.0 g" src="profile-tile-light.png" width="480">
+</picture>
+
 ```yaml
 type: tile
 entity: select.<your scale>_pump_profile
@@ -184,6 +189,11 @@ A tile feature for the **Pump profile** select (`custom:coffee-assistant-grind-s
 ## Profile editor (card)
 
 A card of its own to create and change pump profiles without writing JSON. Part of the card's resource, no extra setup.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="profile-editor-dark.png">
+  <img alt="Profile editor showing the own profile Blooming (copy): the preview of its pump course with the phases Fill, Bloom and Flow, the collapsed phases Fill and Bloom, and the open phase Flow with pump Flow 2.2 g/s, a linear transition of 5 s, a maximum duration of 120 s and the exit condition Ratio ≥ 2.7, adjustable in recipe, which ends the shot" src="profile-editor-light.png" width="720">
+</picture>
 
 ```yaml
 type: custom:coffee-assistant-profile-editor
