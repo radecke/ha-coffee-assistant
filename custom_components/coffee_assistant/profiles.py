@@ -1280,6 +1280,48 @@ def own_param_range(profile: Profile, param: OwnParam) -> tuple[float, float]:
     return (0.0, TARGET_MAX[target.type] if target else 0.0)
 
 
+# What a card needs to show and step an own parameter (1.0.2b2): the
+# unit, the step (as the profile editor steps the same field) and the
+# order within a phase (the pump value, the duration, then the exits).
+_PARAM_UNITS = {
+    PARAM_FIELD_POWER: "%",
+    PARAM_FIELD_FLOW: "g/s",
+    PARAM_FIELD_DURATION: "s",
+    TARGET_VOLUMETRIC: "g",
+    TARGET_FLOW: "g/s",
+    TARGET_RATIO: None,
+}
+_PARAM_STEPS = {
+    PARAM_FIELD_POWER: 5.0,
+    PARAM_FIELD_FLOW: 0.1,
+    PARAM_FIELD_DURATION: 0.5,
+    TARGET_VOLUMETRIC: 0.5,
+    TARGET_FLOW: 0.1,
+    TARGET_RATIO: 0.1,
+}
+
+
+def own_param_spec(profile: Profile, param: OwnParam) -> dict[str, Any]:
+    """How an own parameter is shown and set (1.0.2b2): ``field`` ("power",
+    "flow", "duration" or "target"), for an exit its ``target_type`` and
+    ``target_index``, the ``unit`` (None: a ratio has none), ``min`` and
+    ``max`` (``own_param_range``: the range a value runs in, and the one a
+    value set for a recipe must lie in), the ``step`` the profile editor
+    uses for the field and ``order`` (position within its phase)."""
+    low, high = own_param_range(profile, param)
+    match = _TARGET_FIELD_RE.match(param.field)
+    spec: dict[str, Any] = {"field": param.field}
+    kind = param.field
+    order = {PARAM_FIELD_POWER: 0, PARAM_FIELD_FLOW: 0, PARAM_FIELD_DURATION: 1}.get(kind, 2)
+    if match:
+        n = int(match.group(1))
+        kind = profile.phases[param.phase].targets[n].type
+        spec.update(field="target", target_type=kind, target_index=n)
+        order = 2 + n
+    spec.update(unit=_PARAM_UNITS[kind], min=low, max=high, step=_PARAM_STEPS[kind], order=order)
+    return spec
+
+
 def _apply_own(profile: Profile, values: dict[str, float]) -> Profile:
     """``profile`` with its own parameters at ``values`` (clamped to their
     ranges); parameters without a value keep the definition's."""

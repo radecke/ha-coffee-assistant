@@ -14,13 +14,15 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from .brews import BrewHistory, brew_summary
 from .const import DOMAIN, SIGNAL_BREWS_UPDATED, SIGNAL_LIVE
 from .station import CoffeeConfigEntry
-from .recipes import dose_config, grind_config
+from .recipes import RecipeError, dose_config, grind_config
 from .profiles import (
     PARAMS,
     PROFILE_STANDARD,
     Profile,
     display_name,
     label_key,
+    own_param_spec,
+    own_param_values,
     phase_display_name,
     manual_stop,
     stop_exits,
@@ -61,6 +63,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_subscribe_live)
     websocket_api.async_register_command(hass, ws_profile)
     websocket_api.async_register_command(hass, ws_recipes)
+    websocket_api.async_register_command(hass, ws_recipe_set_param)
 
 
 @callback
@@ -260,6 +263,53 @@ def _param_entities(registry: er.EntityRegistry, address: str) -> dict[str, str 
     }
 
 
+def param_details(
+    profile: Profile, running: dict[str, float], recipe: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """An own profile's adjustable values as a card shows and steps them
+    (1.0.2b2), in the order of the phases and, within a phase, pump value,
+    duration, exits: ``key``, ``phase`` (index), ``phase_key`` (the stored
+    name; the caller adds ``phase_name`` for people), ``field`` ("power", "flow", "duration", "target"), for an exit
+    ``target_type`` and ``target_index``, ``unit``, ``min``, ``max``,
+    ``step`` (``own_param_spec``), ``value`` (as it runs: the chosen
+    recipe's, else the definition's), ``definition_value``,
+    ``recipe_value`` (the chosen recipe's stored value for the profile, else
+    None), ``stop`` (it is a stop exit's value, ``stop_param_keys``) and
+    ``modified`` (``value`` differs from ``recipe_value``)."""
+    definition = own_param_values(profile)
+    stored = (recipe or {}).get("params") or {}
+    stop_keys = set(stop_param_keys(profile))
+    out: list[dict[str, Any]] = []
+    for param in profile.own_params:
+        if param.key not in definition or param.key not in running:
+            continue
+        spec = own_param_spec(profile, param)
+        order = spec.pop("order")
+        recipe_value = stored.get(param.key) if recipe is not None else None
+        value = running[param.key]
+        out.append(
+            {
+                "key": param.key,
+                "phase": param.phase,
+                "phase_key": profile.phases[param.phase].name,
+                **spec,
+                "value": value,
+                "definition_value": definition[param.key],
+                "recipe_value": recipe_value,
+                "stop": param.key in stop_keys,
+                "modified": recipe is not None
+                and round(float(value), 2) != round(float(
+                    recipe_value if recipe_value is not None else definition[param.key]
+                ), 2),
+                "_order": (param.phase, order),
+            }
+        )
+    out.sort(key=lambda item: item["_order"])
+    for item in out:
+        del item["_order"]
+    return out
+
+
 def profile_definition(profile: Profile, language: str | None = None) -> dict[str, Any]:
     """A validated profile as the profile preview feature draws it: the
     parsed phases (defaults filled in, imported and built-in alike).
@@ -338,6 +388,19 @@ def ws_profile(
     if profile is None:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown profile")
         return
+    # 1.0.2b2: an own profile's adjustable values for the recipe tile, and
+    # whether a recipe for it is chosen (they can then be set).
+    recipes = station.autostop.recipes
+    recipe = recipes.active
+    recipe_for = (
+        recipe
+        if recipe is not None and str(recipe.get("profile")).casefold() == profile.id.casefold()
+        else None
+    )
+    details = param_details(profile, recipes.own_values(profile), recipe_for)
+    language = msg.get("language") or hass.config.language
+    for item in details:
+        item["phase_name"] = phase_display_name(profile, item["phase_key"], language)
     # As it runs: with its parameters' settings (0.9.0, Allongé's flow).
     profile = profiles.effective(profile)
     target_entity = registry.async_get_entity_id(
@@ -371,6 +434,11 @@ def ws_profile(
             # 1.0.0b3: those of them that hold a stop exit's value (the
             # read-only target row is marked when a recipe differs in one).
             "stop_param_keys": stop_param_keys(profile),
+            # 1.0.2b2: the own parameters in order (``param_details``; []
+            # for built-ins) and the chosen recipe if it is for this profile
+            # (``{"id", "name"}``; None: the values are read-only).
+            "param_details": details,
+            "recipe": {"id": recipe_for["id"], "name": recipe_for["name"]} if recipe_for else None,
             "param_entities": _param_entities(registry, station.address),
             # The pump power is really controlled (mode throttle, usable
             # pump entity): else the Standard power has no effect.
@@ -462,5 +530,59 @@ def ws_recipes(
             "param_info": {
                 p.id: param_info(p, language) for p in library.user if p.own_params
             },
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/recipe/set_param",
+        vol.Optional("entity_id"): cv.entity_id,
+        vol.Required("key"): str,
+        # Any JSON value: a value that is no number is an error of its own
+        # (``recipe_param_value``), not a schema error.
+        vol.Required("value"): object,
+        **_TARGET,
+    }
+)
+@callback
+def ws_recipe_set_param(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Set an adjustable value of the chosen recipe (1.0.2b2, decision
+    0060): ``key`` is one of the active own profile's parameters
+    (``profile``'s ``param_details``), ``value`` is checked against the range
+    its field runs in and rounded to two decimals. Takes effect with the
+    next brew; "save recipe" stores it. The scale is found by ``entity_id``
+    or entry_id / device_id. Errors: ``recipe_param_no_recipe``,
+    ``recipe_param_profile``, ``recipe_param_unknown``,
+    ``recipe_param_value``, ``recipe_param_range`` (the code is the
+    translation key; the message is translated into the user's language)."""
+    entry = _entry_of(hass, msg)
+    if entry is None:
+        _not_found(connection, msg["id"])
+        return
+    recipes = entry.runtime_data.autostop.recipes
+    try:
+        value = recipes.set_param(msg["key"], msg["value"])
+    except RecipeError as err:
+        connection.send_error(
+            msg["id"],
+            err.key,
+            err.key,
+            translation_key=err.key,
+            translation_domain=DOMAIN,
+            translation_placeholders=err.placeholders or None,
+        )
+        return
+    connection.send_result(
+        msg["id"],
+        {
+            "entry_id": entry.entry_id,
+            "key": msg["key"],
+            "value": value,
+            "modified_fields": recipes.modified_fields(),
         },
     )

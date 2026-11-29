@@ -159,6 +159,21 @@
     "recipe_no_profile": {
       "message": "There is no active pump profile to save."
     },
+    "recipe_param_no_recipe": {
+      "message": "No recipe is chosen: choose a recipe to set its values."
+    },
+    "recipe_param_profile": {
+      "message": "The recipe “{recipe}” is for another pump profile than the active one."
+    },
+    "recipe_param_unknown": {
+      "message": "The active pump profile has no adjustable value “{param}”."
+    },
+    "recipe_param_value": {
+      "message": "The value for “{param}” must be a number."
+    },
+    "recipe_param_range": {
+      "message": "The value for “{param}” must be between {min} and {max}."
+    },
     "profile_in_recipe": {
       "message": "The pump profile “{label}” is used by the recipes {recipes}; delete or change them first."
     },

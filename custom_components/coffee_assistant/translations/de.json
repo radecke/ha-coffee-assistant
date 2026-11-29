@@ -159,6 +159,21 @@
     "recipe_no_profile": {
       "message": "Es ist kein Brühprofil aktiv, das gespeichert werden könnte."
     },
+    "recipe_param_no_recipe": {
+      "message": "Es ist kein Rezept gewählt: Wähle ein Rezept, um seine Werte einzustellen."
+    },
+    "recipe_param_profile": {
+      "message": "Das Rezept „{recipe}“ gehört zu einem anderen Brühprofil als dem aktiven."
+    },
+    "recipe_param_unknown": {
+      "message": "Das aktive Brühprofil hat keinen einstellbaren Wert „{param}“."
+    },
+    "recipe_param_value": {
+      "message": "Der Wert für „{param}“ muss eine Zahl sein."
+    },
+    "recipe_param_range": {
+      "message": "Der Wert für „{param}“ muss zwischen {min} und {max} liegen."
+    },
     "profile_in_recipe": {
       "message": "Das Brühprofil „{label}“ wird von den Rezepten {recipes} verwendet; lösche oder ändere sie zuerst."
     },

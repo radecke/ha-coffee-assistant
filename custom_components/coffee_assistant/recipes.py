@@ -104,6 +104,7 @@ from .profiles import (
     PARAM_TARGET_TIME,
     PARAMS,
     Profile,
+    own_param_range,
     own_param_values,
 )
 
@@ -144,6 +145,12 @@ ERR_NAME_TAKEN = "recipe_name_taken"
 ERR_UNKNOWN = "recipe_unknown"
 ERR_NONE_CHOSEN = "recipe_none_chosen"
 ERR_NO_PROFILE = "recipe_no_profile"
+# set_param (1.0.2b2).
+ERR_PARAM_NO_RECIPE = "recipe_param_no_recipe"
+ERR_PARAM_PROFILE = "recipe_param_profile"
+ERR_PARAM_UNKNOWN = "recipe_param_unknown"
+ERR_PARAM_VALUE = "recipe_param_value"
+ERR_PARAM_RANGE = "recipe_param_range"
 
 # Options flow errors for the grind range (1.0.0b5).
 ERR_GRIND_RANGE = "grind_range"  # min >= max
@@ -589,7 +596,22 @@ class RecipeManager:
             self.autostop.profile_sets_target(recipe.get(RECIPE_PROFILE))
             or self.autostop.profile_sets_target(current[RECIPE_PROFILE])
         )
-        return modified_fields(recipe, current, keys, ratio=ratio)
+        fields = modified_fields(recipe, current, keys, ratio=ratio)
+        # 1.0.2b2: a value set for an own parameter the recipe has no value
+        # for (the profile got it after the recipe was saved) differs from
+        # the definition's, which is what such a recipe runs with.
+        if profile is not None and profile.own_params:
+            stored = recipe.get(RECIPE_PARAMS) or {}
+            definition = own_param_values(profile)
+            now = current.get("values") or {}
+            for param in profile.own_params:
+                have = _number(now.get(param.key))
+                if (
+                    param.key not in stored and param.key in definition
+                    and have is not None and _round(have) != _round(definition[param.key])
+                ):
+                    fields.append(param.key)
+        return fields
 
     @callback
     def fill_missing_ratios(self, ratio: float) -> None:
@@ -626,6 +648,39 @@ class RecipeManager:
             return
         self.dose = value
         self._changed()
+
+    @callback
+    def set_param(self, key: str, value: Any) -> float:
+        """Set an own profile's parameter in the chosen recipe's override
+        (1.0.2b2, decision 0060): the value the next brew runs with, shown
+        as modified (``modified_fields``) when it differs from the recipe's
+        until the recipe is saved (which takes it) or chosen again (which
+        discards it). Only with a recipe chosen that is for the active
+        profile, for a key of that profile's own parameters; the value is
+        rounded to two decimals (as a recipe stores it) and must lie in
+        the range the profile's field runs in (``own_param_range``).
+        Nothing else is applied, and a brew that runs keeps the values it
+        started with. Returns the value set."""
+        recipe = self.active
+        if recipe is None:
+            raise RecipeError(ERR_PARAM_NO_RECIPE)
+        profile = self.autostop.throttle.profiles.active
+        if not _same(recipe.get(RECIPE_PROFILE), profile.id):
+            raise RecipeError(ERR_PARAM_PROFILE, recipe=recipe[RECIPE_NAME])
+        param = next((p for p in profile.own_params if p.key == key), None)
+        if param is None or own_param_values(profile).get(key) is None:
+            raise RecipeError(ERR_PARAM_UNKNOWN, param=str(key))
+        number = _number(value)
+        if number is None:
+            raise RecipeError(ERR_PARAM_VALUE, param=key)
+        number = _round(number)
+        low, high = own_param_range(profile, param)
+        if not low <= number <= high:
+            raise RecipeError(ERR_PARAM_RANGE, param=key, min=f"{low:g}", max=f"{high:g}")
+        if self.overrides.get(key) != number:
+            self.overrides = {**self.overrides, key: number}
+            self._changed()
+        return number
 
     def using_bean(self, bean_id: str) -> list[str]:
         """Names of the recipes with this bean."""
