@@ -165,9 +165,10 @@ const STRINGS = {
     pv_on_target: "on target",
     pv_next_in: "Next pour in",
     pv_drain: "Let it drain",
+    pv_last: "Last pour",
     pv_total_time: "Total time",
-    pv_flow: "Flow",
-    pv_band: "Band",
+    pv_flow: "Pace",
+    pv_band: "Target pace",
     pv_slow: "Too slow",
     pv_ok: "On pace",
     pv_fast: "Too fast",
@@ -175,15 +176,15 @@ const STRINGS = {
     pv_dose: "Dose",
     pv_dose_ok: "recognised",
     pv_dose_recipe: "recipe dose, not weighed",
-    pv_dose_wait: "Put the dose on the scale, or just start pouring (recipe dose {ref} g).",
-    pv_dose_range: "This weight is no dose for this recipe (about {ref} g expected).",
+    pv_dose_wait: "Add the coffee to the dripper on the scale, or tare and start pouring: then the dose weighed before the tare counts, else the recipe dose ({ref} g).",
+    pv_dose_range: "That weight is not a dose for this recipe (about {ref} g expected). Check the coffee, or tare and start pouring to use the recipe dose.",
     pv_scaled: "Targets are scaled to your dose.",
     pv_no_signal: "No scale signal",
     pv_scale: "Scale",
-    pv_window: "Target window",
-    pv_in_window: "Within the target window",
-    pv_under_window: "Under the target window",
-    pv_over_window: "Over the target window",
+    pv_window: "Target time",
+    pv_in_window: "Within the target time",
+    pv_under_window: "Under the target time",
+    pv_over_window: "Over the target time",
     pv_ratio: "Ratio",
     pv_temp: "Temperature",
     pv_water: "Water",
@@ -192,12 +193,12 @@ const STRINGS = {
     pv_planned: "Planned",
     pv_actual: "Actual",
     pv_pace: "Pace",
-    pv_discard_too_short: "Last pour not saved: too short.",
-    pv_discard_low_yield: "Last pour not saved: too little water.",
+    pv_discard_too_short: "Last brew not saved: too short.",
+    pv_discard_low_yield: "Last brew not saved: too little water.",
     pv_end_lost: "Ended: scale connection lost.",
     pv_end_timeout: "Ended: no end after an hour.",
-    pv_finish_ended: "This pour has already ended.",
-    pv_finish_failed: "Could not finish the pour.",
+    pv_finish_ended: "This brew has already ended.",
+    pv_finish_failed: "Could not finish the brew.",
     discarded: "Not saved",
     discard_too_short: "Not saved: too short for a brew",
     discard_low_yield: "Not saved: too little in the cup",
@@ -232,7 +233,7 @@ const STRINGS = {
     param_field_ratio: "Exit ratio",
     param_dec: "Decrease {name}",
     param_inc: "Increase {name}",
-    pour_summary: "Dose {dose} · time {window}",
+    pour_summary: "Dose {dose} · target time {window}",
     pour_col_start: "Start",
     pour_col_water: "Water",
     pour_col_pace: "Pace",
@@ -272,6 +273,12 @@ const STRINGS = {
     recipe_rename: "Rename…",
     recipe_delete: "Delete…",
     recipe_save_new_title: "Save as new recipe",
+    recipe_pour_mark: "Pour-over recipe",
+    recipe_builtin_hint: "A built-in recipe cannot be changed. Save it as a new recipe instead.",
+    recipe_copy_suffix: "copy",
+    recipe_ref_dose: "Reference dose",
+    recipe_pours: "Pours",
+    recipe_pour_values_hint: "The recipe's current values are taken over (ratio and temperature as they run now), with the bean and grind setting of the card.",
     recipe_rename_title: "Rename recipe",
     recipe_delete_title: "Delete recipe",
     recipe_delete_text: "Delete the recipe “{name}”? The bean, the pump profile and the current settings stay as they are.",
@@ -346,26 +353,27 @@ const STRINGS = {
     pv_on_target: "auf Ziel",
     pv_next_in: "Nächster Aufguss in",
     pv_drain: "Durchlaufen lassen",
+    pv_last: "Letzter Aufguss",
     pv_total_time: "Gesamtzeit",
-    pv_flow: "Fluss",
-    pv_band: "Band",
+    pv_flow: "Tempo",
+    pv_band: "Soll-Tempo",
     pv_slow: "Zu langsam",
-    pv_ok: "Im Band",
+    pv_ok: "Tempo passt",
     pv_fast: "Zu schnell",
     pv_finish: "Fertig",
     pv_dose: "Dosis",
     pv_dose_ok: "erkannt",
     pv_dose_recipe: "Rezeptdosis, nicht gewogen",
-    pv_dose_wait: "Dosis auf die Waage stellen oder einfach losgießen (Rezeptdosis {ref} g).",
-    pv_dose_range: "Dieses Gewicht ist keine Dosis für dieses Rezept (erwartet etwa {ref} g).",
+    pv_dose_wait: "Kaffee in den Dripper auf der Waage füllen, oder tarieren und losgießen: dann gilt die vor dem Tarieren gewogene Dosis, sonst die Rezeptdosis ({ref} g).",
+    pv_dose_range: "Dieses Gewicht passt nicht als Dosis für dieses Rezept (erwartet etwa {ref} g). Kaffee prüfen, oder tarieren und losgießen, dann gilt die Rezeptdosis.",
     pv_scaled: "Die Ziele sind auf deine Dosis skaliert.",
     pv_no_signal: "Kein Signal von der Waage",
     pv_scale: "Waage",
-    pv_window: "Zielfenster",
-    pv_in_window: "Im Zielfenster",
-    pv_under_window: "Unter dem Zielfenster",
-    pv_over_window: "Über dem Zielfenster",
-    pv_ratio: "Verhältnis",
+    pv_window: "Zielzeit",
+    pv_in_window: "In der Zielzeit",
+    pv_under_window: "Unter der Zielzeit",
+    pv_over_window: "Über der Zielzeit",
+    pv_ratio: "Ratio",
     pv_temp: "Temperatur",
     pv_water: "Wasser",
     pv_end: "Ende",
@@ -373,12 +381,12 @@ const STRINGS = {
     pv_planned: "Geplant",
     pv_actual: "Ist",
     pv_pace: "Tempo",
-    pv_discard_too_short: "Letzter Aufguss nicht gespeichert: zu kurz.",
-    pv_discard_low_yield: "Letzter Aufguss nicht gespeichert: zu wenig Wasser.",
+    pv_discard_too_short: "Letzter Bezug nicht gespeichert: zu kurz.",
+    pv_discard_low_yield: "Letzter Bezug nicht gespeichert: zu wenig Wasser.",
     pv_end_lost: "Beendet: Verbindung zur Waage verloren.",
     pv_end_timeout: "Beendet: nach einer Stunde kein Ende.",
-    pv_finish_ended: "Dieser Aufguss ist schon beendet.",
-    pv_finish_failed: "Der Aufguss konnte nicht beendet werden.",
+    pv_finish_ended: "Dieser Bezug ist schon beendet.",
+    pv_finish_failed: "Der Bezug konnte nicht beendet werden.",
     discarded: "Nicht gespeichert",
     discard_too_short: "Nicht gespeichert: zu kurz für einen Bezug",
     discard_low_yield: "Nicht gespeichert: zu wenig in der Tasse",
@@ -413,7 +421,7 @@ const STRINGS = {
     param_field_ratio: "Ausstieg Ratio",
     param_dec: "{name} verringern",
     param_inc: "{name} erhöhen",
-    pour_summary: "Dosis {dose} · Zeit {window}",
+    pour_summary: "Dosis {dose} · Zielzeit {window}",
     pour_col_start: "Start",
     pour_col_water: "Wasser",
     pour_col_pace: "Tempo",
@@ -453,6 +461,12 @@ const STRINGS = {
     recipe_rename: "Umbenennen …",
     recipe_delete: "Löschen …",
     recipe_save_new_title: "Als neues Rezept speichern",
+    recipe_pour_mark: "Pourover-Rezept",
+    recipe_builtin_hint: "Ein eingebautes Rezept lässt sich nicht ändern. Speichere es stattdessen als neues Rezept.",
+    recipe_copy_suffix: "Kopie",
+    recipe_ref_dose: "Referenzdosis",
+    recipe_pours: "Aufgüsse",
+    recipe_pour_values_hint: "Übernommen werden die aktuellen Werte des Rezepts (Ratio und Temperatur, wie sie jetzt laufen) sowie Bohne und Mahlgrad der Karte.",
     recipe_rename_title: "Rezept umbenennen",
     recipe_delete_title: "Rezept löschen",
     recipe_delete_text: "Das Rezept „{name}“ löschen? Bohne, Brühprofil und die aktuellen Einstellungen bleiben, wie sie sind.",
@@ -1578,6 +1592,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // A note about a finish that failed belongs to that phase only.
     if (!was || was.phase !== msg.phase) this._pourNote = null;
     this._pour = { ...msg, recvAt: performance.now() };
+    // A pour-over that begins (dose, running) ends a replay, like a real
+    // espresso brew does: the guidance shows.
+    if ((msg.phase === "dose" || msg.phase === "running") && this._live && this._live.replay) {
+      this._setLive(null);
+      this._hover = null;
+    }
     this._syncPourClock();
     // The run ended (D56): like after an espresso brew (live_end) the card
     // goes back to the history, the stored brew on top. brew_id null: no
@@ -1719,7 +1739,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     });
     const head =
       mode === "ready"
-        ? `<tr><th>${this._t("pv_pour")}</th><th>${this._t("pv_start")} → ${this._t("pv_target")}</th><th>${this._t("pv_flow")}</th></tr>`
+        ? `<tr><th>${this._t("pv_pour")}</th><th>${this._t("pv_start")} → ${this._t("pv_target")}</th><th>${this._t("pv_pace")}</th></tr>`
         : `<tr><th>${this._t("pv_pour")}</th><th>${this._t("pv_planned")}</th><th>${this._t("pv_actual")}</th></tr>`;
     return `<table class="pv-steps"><thead>${head}</thead><tbody>${rows.join("")}</tbody></table>`;
   }
@@ -1805,12 +1825,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       `<div class="pv-targetbox"><div class="pv-label">${t("pv_target")}</div>` +
         `<div class="pv-target"><span class="pv-num">${this._g(p.target)}</span><span class="pv-unit">g</span></div>` +
         `<div class="pv-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress * 100)}"><i style="width:${(progress * 100).toFixed(1)}%"></i></div>` +
-        `<div class="pv-water"><span>${t("pv_poured")} ${this._g(p.water)} g</span>${devHtml}</div></div>`
+        `<div class="pv-water"><span class="pv-poured">${t("pv_poured")} ${this._g(p.water)} g</span>${devHtml}</div></div>`
     );
     // Countdown (the last pour has none) and flow against the band.
     let next;
     if (p.next_in == null) {
-      next = `<div class="pv-cell"><span class="pv-label">&nbsp;</span><span class="pv-val txt">${t("pv_drain")}</span></div>`;
+      // The last pour: "Let it drain" only once its end target is reached.
+      const reached = dev != null ? dev >= 0 : p.water != null && p.target != null && p.water >= p.target;
+      next = `<div class="pv-cell"><span class="pv-label">&nbsp;</span><span class="pv-val txt" data-role="${reached ? "pv-drain" : "pv-last"}">${t(reached ? "pv_drain" : "pv_last")}</span></div>`;
     } else {
       const left = Math.max(0, p.next_in - ahead);
       next = `<div class="pv-cell"><span class="pv-label">${t("pv_next_in")}</span><span class="pv-val">${this._mmss(Math.ceil(left))}</span></div>`;
@@ -3042,13 +3064,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .pv-bar { height: 14px; border-radius: 7px; overflow: hidden; background: color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
         .pv-bar i { display: block; height: 100%; border-radius: 7px; background: var(--primary-color); }
         .pv-water { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 1rem; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+        .pv-poured { font-size: 1.4rem; font-size: clamp(1.3rem, 7cqw, 2.4rem); font-weight: 600; color: var(--primary-text-color); }
         .pv-dev { font-size: 1.6rem; font-size: clamp(1.2rem, 6.5cqw, 2.2rem); font-weight: 500; color: var(--primary-text-color); }
         .pv-dev .cap { font-size: 0.9rem; font-weight: 400; color: var(--secondary-text-color); }
         .pv-dev.over { color: var(--warning-color, var(--primary-text-color)); }
         .pv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
         .pv-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 7%, transparent); }
         .pv-val { font-size: 2rem; font-size: clamp(1.5rem, 9cqw, 3.2rem); font-weight: 500; line-height: 1.1; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
-        .pv-val.txt { font-size: 1.4rem; font-size: clamp(1.1rem, 5.5cqw, 2rem); line-height: 1.2; }
+        .pv-val.txt { font-size: 1.4rem; font-size: clamp(0.85rem, 5.5cqw, 2rem); line-height: 1.2; overflow-wrap: anywhere; }
         .pv-chip { align-self: flex-start; font-size: 0.9rem; font-weight: 600; padding: 2px 10px; border-radius: 12px; color: var(--primary-text-color); border: 2px solid var(--primary-color); }
         .pv-chip.slow, .pv-chip.fast, .pv-chip.off { border-color: var(--warning-color, var(--secondary-text-color)); background: color-mix(in srgb, var(--warning-color, var(--secondary-text-color)) 16%, transparent); }
         .pv-band { font-size: 0.85rem; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
@@ -4578,25 +4601,10 @@ function recipeModified(hass, context) {
   return new Set(fields);
 }
 
-// 1.1.0 (decision 0061): a pour-over recipe is marked in the recipe select
-// (a text-style cup, no colour) and the built-in recipes come first.
-const POUR_MARK = "\u2615\uFE0E";
-
-// The recipe select's options as the select shows them: "none" (and
-// anything the recipe list does not know) first, then the built-in recipes,
-// then the own ones, each group in the order the integration lists them.
-// ``list``: the ``recipes`` answer (null: not loaded, nothing changes).
-function orderRecipeOptions(options, list) {
-  const opts = Array.isArray(options) ? options : [];
-  const recipes = list && Array.isArray(list.recipes) ? list.recipes : [];
-  const byName = new Map(recipes.map((r) => [r.name, r]));
-  const group = (o) => (byName.has(o) ? (byName.get(o).builtin ? 1 : 2) : 0);
-  return opts
-    .map((o, i) => [o, i, group(o)])
-    .sort((a, b) => a[2] - b[2] || a[1] - b[1])
-    .map((x) => x[0]);
-}
-
+// 1.1.0 (D59): the recipe select's order (built-ins first) comes from the
+// integration; a pour-over recipe is marked by the symbol in the tile's
+// recipe bar (Home Assistant's select feature takes its state and labels
+// from contexts since frontend 20260930, so nothing can be handed to it).
 // The names of the pour-over recipes of a ``recipes`` answer.
 function pourRecipeNames(list) {
   const recipes = list && Array.isArray(list.recipes) ? list.recipes : [];
@@ -5877,6 +5885,8 @@ CoffeeAssistantBeanSelect.WAIT_WARN_MS = 10000;
 CoffeeAssistantBeanSelect.warned = false;
 CoffeeAssistantBeanSelect.lookups = 0; // registry lookups (tests)
 
+// mdi:coffee (the pour-over mark in the tile's recipe bar)
+const ICON_POUR = "M2,21H20V19H2M20,8H18V5H20M20,3H4V13A4,4 0 0,0 8,17H14A4,4 0 0,0 18,13V10H20A2,2 0 0,0 22,8V5C22,3.89 21.1,3 20,3Z";
 // mdi:dots-vertical, content-save-outline, undo, pencil-outline
 const ICON_MORE = "M12,16A2,2 0 0,1 14,18A2,2 0 0,1 12,20A2,2 0 0,1 10,18A2,2 0 0,1 12,16M12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12A2,2 0 0,1 12,10M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8A2,2 0 0,1 10,6A2,2 0 0,1 12,4Z";
 const ICON_SAVE = "M17 3H5C3.89 3 3 3.9 3 5V19C3 20.1 3.89 21 5 21H19C20.1 21 21 20.1 21 19V7L17 3M19 19H5V5H16.17L19 7.83V19M12 12C10.34 12 9 13.34 9 15S10.34 18 12 18 15 16.66 15 15 13.66 12 12 12M6 6H15V10H6V6Z";
@@ -5901,23 +5911,29 @@ const PARAM_UNITS = {
 // recipe (null: none), whether it is modified, and which menu entries work.
 // Save, discard, rename and delete need a chosen recipe (discard: a
 // modified one); "save as new" always works while the select is available.
-function recipeMenu(stateObj) {
+function recipeMenu(stateObj, entry = null) {
   const st = stateObj && stateObj.state;
   const available = !!st && st !== "unavailable" && st !== "unknown";
   const a = (stateObj && stateObj.attributes) || {};
   const chosen = available && st !== "none" ? st : null;
   const modified = !!(chosen && a.modified);
+  // 1.1.0: a built-in recipe is read only (only "save as new" works); a
+  // pour-over recipe is marked. ``entry``: the chosen recipe of the list.
+  const builtin = !!(chosen && entry && entry.builtin);
+  const pour = !!(chosen && entry && entry.method === "pourover");
   return {
     available,
+    builtin,
+    pour,
     chosen,
     id: chosen ? a.recipe_id || null : null,
     modified,
     items: {
-      save: !!chosen,
+      save: !!chosen && !builtin,
       save_new: available,
       discard: modified,
-      rename: !!chosen,
-      delete: !!chosen,
+      rename: !!chosen && !builtin,
+      delete: !!chosen && !builtin,
     },
   };
 }
@@ -5942,6 +5958,20 @@ function fitRecipeName(bean, profile, suffix) {
   }
   const only = profile || bean;
   return cut(only, RECIPE_NAME_MAX - len(suffix)) + suffix;
+}
+
+// "<name> (copy)", "<name> (copy 2)", … while taken (the editor's style,
+// decision 42), within RECIPE_NAME_MAX characters (the name is shortened).
+function suggestCopyName(name, taken, word) {
+  const lower = new Set((taken || []).map((n) => String(n).toLowerCase()));
+  const base = String(name || "").trim();
+  for (let n = 1; ; n++) {
+    const suffix = ` (${word}${n === 1 ? "" : ` ${n}`})`;
+    const room = RECIPE_NAME_MAX - Array.from(suffix).length;
+    const cut = Array.from(base).length > room ? `${Array.from(base).slice(0, Math.max(0, room - 1)).join("").trimEnd()}…` : base;
+    const candidate = cut + suffix;
+    if (!lower.has(candidate.toLowerCase())) return candidate;
+  }
 }
 
 function suggestRecipeName(current, taken) {
@@ -6136,47 +6166,35 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
       inner.context = { entity_id: recipe };
     }
     this._rl.sync(this._hass, recipe, this._language());
-    inner.hass = this._innerHass(recipe);
+    inner.hass = this._hass;
     this._renderBar();
   }
 
-  // What Home Assistant's select feature gets to see: the recipe select
-  // with its options in the card's order (built-ins first, "none" on top)
-  // and a pour-over recipe's name marked where the feature formats it. Home
-  // Assistant's own hass object while there is nothing to change.
-  _innerHass(recipe) {
-    const hass = this._hass;
-    const st = hass.states[recipe];
-    const a = (st && st.attributes) || {};
-    const list = this._rl.data;
-    if (!st || !Array.isArray(a.options) || !list) return hass;
-    const options = orderRecipeOptions(a.options, list);
-    const marked = pourRecipeNames(list);
-    const moved = options.some((o, i) => o !== a.options[i]);
-    if (!moved && !marked.size) return hass;
-    const states = Object.create(hass.states);
-    states[recipe] = { ...st, attributes: { ...a, options } };
-    const wrapped = Object.create(hass);
-    wrapped.states = states;
-    const format = typeof hass.formatEntityState === "function" ? hass.formatEntityState.bind(hass) : null;
-    wrapped.formatEntityState = (stateObj, value) => {
-      const text = format ? format(stateObj, value) : (value ?? (stateObj && stateObj.state));
-      const shown = value ?? (stateObj && stateObj.state);
-      return stateObj && stateObj.entity_id === recipe && marked.has(shown) ? `${POUR_MARK} ${text}` : text;
-    };
-    return wrapped;
+  // The chosen recipe's entry of the ``recipes`` answer (null: not loaded
+  // or none chosen), by its name as the select shows it.
+  _chosenEntry(list = this._rl.data) {
+    const st = this._state();
+    if (!st || !list || !Array.isArray(list.recipes)) return null;
+    const id = st.attributes && st.attributes.recipe_id;
+    return list.recipes.find((r) => (id ? r.id === id : r.name === st.state)) || null;
   }
 
   _renderBar() {
-    const menu = recipeMenu(this._state());
+    const menu = recipeMenu(this._state(), this._chosenEntry());
     const item = (action, icon, label, opts = {}) => {
       const off = !menu.items[action];
-      return `<button class="item${opts.danger ? " danger" : ""}" role="menuitem" data-action="${action}"${off ? ' disabled aria-disabled="true"' : ""}>`
+      const why = off && menu.builtin && ["save", "rename", "delete"].includes(action)
+        ? ` title="${escapeHtml(this._t("recipe_builtin_hint"))}"` : "";
+      return `<button class="item${opts.danger ? " danger" : ""}" role="menuitem" data-action="${action}"${why}${off ? ' disabled aria-disabled="true"' : ""}>`
         + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"></path></svg>${escapeHtml(this._t(label))}</button>`;
     };
     const html = `<style>${CoffeeAssistantRecipeSelect.styles}</style>`
       + (menu.modified
-        ? `<span class="badge" data-role="modified" title="${escapeHtml(this._t("recipe_modified_hint"))}">${escapeHtml(this._t("recipe_modified"))}</span>`
+        ? `<span class="badge${menu.pour ? " shifted" : ""}" data-role="modified" title="${escapeHtml(this._t("recipe_modified_hint"))}">${escapeHtml(this._t("recipe_modified"))}</span>`
+        : "")
+      + (menu.pour
+        ? `<span class="mark" data-role="pour-mark" role="img" title="${escapeHtml(this._t("recipe_pour_mark"))}" aria-label="${escapeHtml(this._t("recipe_pour_mark"))}">`
+          + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_POUR}"></path></svg></span>`
         : "")
       + `<button class="more" data-action="menu" aria-haspopup="menu" aria-expanded="${this._menuOpen}" aria-label="${escapeHtml(this._t("recipe_actions"))}" title="${escapeHtml(this._t("recipe_actions"))}"${menu.available ? "" : " disabled"}>`
       + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_MORE}"></path></svg></button>`
@@ -6376,7 +6394,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
   // A menu entry. Save, discard: at once (no confirmation); save as new and
   // rename: a dialog with the name; delete: a confirmation.
   async _action(action) {
-    const menu = recipeMenu(this._state());
+    const menu = recipeMenu(this._state(), this._chosenEntry());
     if (!menu.items[action]) return;
     this._closeMenu();
     await this._flushGrind(); // a grind tap first; the tap series ends
@@ -6411,6 +6429,21 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
         }
         return;
       }
+      // 1.1.0: a pour-over recipe has no pump profile: its own values.
+      const entry = this._chosenEntry(list);
+      if (entry && entry.method === "pourover" && entry.pourover) {
+        if (!this._dialog || this._dialog.kind !== "save_new") return;
+        this._dialog = {
+          ...this._dialog,
+          loading: false,
+          current: list.current || {},
+          pour: this._pourDialogValues(entry, list),
+          grindConfig: list.grind_config || null,
+          name: suggestCopyName(entry.name, (list.recipes || []).map((r) => r.name), this._t("recipe_copy_suffix")),
+        };
+        this._renderDialog();
+        return;
+      }
       // Which values the tile calls "Target" (same rule as the tile); without
       // the definition the dialog names them by their field.
       let targetKeys = [];
@@ -6443,6 +6476,33 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const n = Number(v);
     const d = Number.isInteger(n) ? 0 : Number.isInteger(Math.round(n * 1000) / 100) ? 1 : 2;
     return n.toLocaleString(lang(this._hass), { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+
+  // The values "save as new" takes over from a pour-over recipe: ratio and
+  // temperature as they run, the reference dose and the number of pours.
+  _pourDialogValues(entry, list) {
+    const p = entry.pourover || {};
+    const run = list.pourover_running || {};
+    return {
+      ratio: run.ratio != null ? run.ratio : p.ratio,
+      temperature: run.temperature != null ? run.temperature : p.temperature,
+      dose: p.dose,
+      pours: Array.isArray(p.pours) ? p.pours.length : null,
+    };
+  }
+
+  _pourValuesHtml(current, pour, grindConfig) {
+    const row = (label, value) => `<div class="kv"><span class="k">${escapeHtml(label)}</span><span class="v">${escapeHtml(value)}</span></div>`;
+    const rows = [
+      row(this._t("recipe_bean"), current.bean_name || this._t("recipe_none")),
+      row(this._t("recipe_grind"), current.grind != null
+        ? formatGrind(current.grind, grindConfig && grindConfig.step, lang(this._hass)) : this._t("grind_unset")),
+    ];
+    if (pour.ratio != null) rows.push(row(this._t("pour_ratio"), `1 : ${this._fmtNum(pour.ratio)}`));
+    if (pour.temperature != null) rows.push(row(this._t("pour_temperature"), `${this._fmtNum(pour.temperature)} °C`));
+    if (pour.dose != null) rows.push(row(this._t("recipe_ref_dose"), `${this._fmtNum(pour.dose)} g`));
+    if (pour.pours != null) rows.push(row(this._t("recipe_pours"), String(pour.pours)));
+    return `<div class="values" data-role="values">${rows.join("")}</div>`;
   }
 
   _openDialog(dialog) {
@@ -6516,7 +6576,10 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     } else {
       body = `<label class="field"><span class="lbl">${escapeHtml(this._t("recipe_name"))}</span>`
         + `<input type="text" maxlength="60" autocomplete="off" value="${escapeHtml(d.name || "")}"${d.loading ? " disabled" : ""}></label>`;
-      if (d.kind === "save_new" && d.current) {
+      if (d.kind === "save_new" && d.current && d.pour) {
+        body += this._pourValuesHtml(d.current, d.pour, d.grindConfig);
+        body += `<p class="hint">${escapeHtml(this._t("recipe_pour_values_hint"))}</p>`;
+      } else if (d.kind === "save_new" && d.current) {
         body += this._valuesHtml(d.current, d.paramEntities, d.paramInfo, d.grindConfig, d.doseConfig);
         // Only when a target shot time is taken over (profile Target time).
         const timeHint = d.current.params && d.current.params.target_shot_time != null
@@ -6598,6 +6661,9 @@ CoffeeAssistantRecipeSelect.styles = `
   :host { position: relative; gap: 8px; align-items: center; width: 100%; }
   .bar { display: contents; }
   .badge { position: absolute; right: calc(var(--feature-height, 42px) + 8px + 36px); top: 50%; transform: translateY(-50%); pointer-events: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, var(--warning-color) 22%, transparent); border: 1px solid var(--warning-color); white-space: nowrap; }
+  .badge.shifted { right: calc(var(--feature-height, 42px) + 8px + 36px + 32px); }
+  .mark { flex: none; width: 24px; height: var(--feature-height, 42px); display: flex; align-items: center; justify-content: center; color: var(--primary-color); }
+  .mark svg { width: 20px; height: 20px; fill: currentColor; }
   .more { position: relative; flex: none; width: var(--feature-height, 42px); height: var(--feature-height, 42px); padding: 0; border: none; border-radius: var(--feature-border-radius, 12px); color: var(--primary-text-color); background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; }
   .more::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background-color: var(--control-select-menu-background-color, var(--disabled-color)); opacity: var(--control-select-menu-background-opacity, 0.2); pointer-events: none; }
   .more[disabled] { opacity: 0.4; cursor: not-allowed; }
@@ -9077,7 +9143,7 @@ const POUR_SUGGEST_GAP = 30; // s between the start of a new pour and the one be
 const POUR_STRINGS = {
   en: {
     picker_name: "Coffee Assistant pour-over editor",
-    picker_desc: "Edit pour-over recipes: dose, ratio, temperature, time window and the list of pours.",
+    picker_desc: "Edit pour-over recipes: dose, ratio, temperature, target time and the list of pours.",
     recipe: "Recipe",
     group_own: "Own recipes",
     group_builtin: "Built-in recipes",
@@ -10263,7 +10329,7 @@ CoffeeAssistantPouroverEditor.styles = `
 CoffeeAssistantPouroverEditor.math = { pourNum, pourTime, pourFmtTime, pourValidate, pourErrorKey, pourDraftOf };
 
 // Pure helpers, for tests (tests/card_flow_test.mjs).
-CoffeeAssistantBrewCard.math = { observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, orderRecipeOptions, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems };
+CoffeeAssistantBrewCard.math = { observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems };
 
 if (!customElements.get("coffee-assistant-brew-card")) {
   customElements.define("coffee-assistant-brew-card", CoffeeAssistantBrewCard);

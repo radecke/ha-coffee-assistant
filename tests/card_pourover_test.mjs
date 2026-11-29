@@ -75,7 +75,7 @@ await import(path.join(here, "../custom_components/coffee_assistant/www/coffee-a
 const Select = customElements.get("coffee-assistant-recipe-select");
 const Preview = customElements.get("coffee-assistant-profile-preview");
 Preview.PARAM_DEBOUNCE_MS = 20;
-const { orderRecipeOptions } = customElements.get("coffee-assistant-brew-card").math;
+const { orderRecipeOptions, recipeMenu, suggestCopyName } = customElements.get("coffee-assistant-brew-card").math;
 let scenarios = 0;
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -181,35 +181,113 @@ const tap = (el, key, dir) => el._stepPour(dir, key);
 const sets = (h) => h.ws.filter((m) => m.type === SET);
 const summary = (el) => html(el).match(/data-role="pour-summary">([^<]*)</)[1];
 
-// 1. The select: options "none", built-ins, own; a pour-over name marked
-//    where the feature formats it; the raw state is not touched.
+// 1. D59: the select feature gets Home Assistant's own hass (since frontend
+//    20260930 it reads state and labels from contexts, so a derived hass
+//    would be ignored); the pour-over mark is a symbol in the tile's bar,
+//    only for a pour-over recipe (title and label), the order is the
+//    integration's.
 {
   const h = setup({ chosen: ONE });
   const el = await mount(h, Select);
   const inner = el.shadowRoot.children[0];
-  assert.deepEqual(inner.hass.states[RECIPE].attributes.options, ["none", "One and Done", "Two and Done", "Morgen", "Mein V60", "Mit Band"]);
-  assert.deepEqual(h.states[RECIPE].attributes.options, ["none", "Morgen", "Mein V60", "Mit Band", "One and Done", "Two and Done"], "HA's own state is not changed");
-  const fmt = (name) => inner.hass.formatEntityState(inner.hass.states[RECIPE], name);
-  assert.equal(fmt("Mein V60"), "☕︎ fmt:Mein V60");
-  assert.equal(fmt("One and Done"), "☕︎ fmt:One and Done");
-  assert.equal(fmt("Morgen"), "fmt:Morgen", "an espresso recipe is not marked");
-  assert.equal(fmt("none"), "fmt:none");
-  assert.equal(inner.hass.formatEntityState(h.states[PROFILE], "std"), "fmt:std", "other entities as before");
-  assert.equal(inner.hass.language, "en");
-  // The state shown is the chosen option.
-  assert.equal(inner.hass.states[RECIPE].state, "One and Done");
-  // Before the list is there: HA's object itself.
-  const h2 = setup();
-  h2.callWS = () => new Promise(() => {});
-  const e2 = await mount(h2, Select);
-  assert.equal(e2.shadowRoot.children[0].hass, h2);
-  // Nothing built in and nothing pour-over: HA's object itself (espresso as before).
-  const h3 = setup({ chosen: ESP, recipes: [ESP] });
-  const e3 = await mount(h3, Select);
-  assert.equal(e3.shadowRoot.children[0].hass, h3);
-  // The order helper alone: stable, unknown names with "none".
-  assert.deepEqual(orderRecipeOptions(["none", "b", "a", "X", "y"], { recipes: [{ name: "a", builtin: true }, { name: "b" }, { name: "X", builtin: true }, { name: "y" }] }), ["none", "a", "X", "b", "y"]);
-  assert.deepEqual(orderRecipeOptions(["none", "a"], null), ["none", "a"]);
+  assert.equal(inner.hass, h, "HA's own hass, nothing derived");
+  assert.equal(el._innerHass, undefined);
+  assert.equal(orderRecipeOptions, undefined, "no card-side ordering any more");
+  assert.deepEqual(inner.hass.states[RECIPE].attributes.options, h.states[RECIPE].attributes.options);
+  const bar = () => el._barHtml;
+  assert.match(bar(), /data-role="pour-mark" role="img" title="Pour-over recipe" aria-label="Pour-over recipe"/);
+  const hm = setup({ chosen: ONE, modified: ["ratio"] });
+  const em = await mount(hm, Select);
+  assert.match(em._barHtml, /<span class="badge shifted" data-role="modified"/, "the modified badge makes room for the mark");
+  // An espresso recipe, none: no mark.
+  choose(h, ESP);
+  el.hass = { ...h };
+  await flush(); await flush();
+  assert.doesNotMatch(bar(), /pour-mark/);
+  choose(h, null);
+  el.hass = { ...h };
+  await flush(); await flush();
+  assert.doesNotMatch(bar(), /pour-mark/);
+  // An own pour-over recipe, German.
+  const hd = setup({ chosen: OWN, lang: "de" });
+  const ed = await mount(hd, Select);
+  assert.match(ed._barHtml, /data-role="pour-mark"[^>]*title="Pourover-Rezept" aria-label="Pourover-Rezept"/);
+  assert.match(ed._barHtml, /fill|<svg/);
+  // Theme token only (no colour literal in the mark's style).
+  assert.match(Select.styles, /\.mark \{[^}]*color: var\(--primary-color\)/);
+  scenarios++;
+}
+
+// 1b. F7: a built-in recipe offers only "save as new" (and discard when
+//     modified); save / rename / delete are disabled with the reason.
+{
+  const h = setup({ chosen: ONE });
+  const el = await mount(h, Select);
+  const b = el._barHtml;
+  assert.match(b, /data-action="save" title="A built-in recipe cannot be changed\. Save it as a new recipe instead\." disabled/);
+  assert.match(b, /data-action="rename" title="A built-in recipe cannot be changed[^"]*" disabled/);
+  assert.match(b, /data-action="delete" title="A built-in recipe cannot be changed[^"]*" disabled/);
+  assert.doesNotMatch(b, /data-action="save_new"[^>]*disabled/);
+  const m = recipeMenu(h.states[RECIPE], ONE);
+  assert.deepEqual(m.items, { save: false, save_new: true, discard: false, rename: false, delete: false });
+  assert.equal(m.builtin, true);
+  assert.equal(m.pour, true);
+  // An own recipe keeps all its entries; no recipe known (list not loaded): as before.
+  const own = recipeMenu(setup({ chosen: OWN }).states[RECIPE], OWN);
+  assert.deepEqual(own.items, { save: true, save_new: true, discard: false, rename: true, delete: true });
+  assert.equal(recipeMenu(h.states[RECIPE]).items.save, true);
+  // The disabled entries do nothing.
+  await el._action("delete");
+  assert.equal(el._dialog, null);
+  // German reason.
+  const ed = await mount(setup({ chosen: TWO, lang: "de" }), Select);
+  assert.match(ed._barHtml, /data-action="rename" title="Ein eingebautes Rezept lässt sich nicht ändern\. Speichere es stattdessen als neues Rezept\." disabled/);
+  scenarios++;
+}
+
+// 1c. F6: "save as new" with a pour-over recipe shows its own values (bean,
+//     grind setting, ratio and temperature as they run, reference dose, number
+//     of pours - no pump profile, no Brew Ratio) and suggests "<name> (copy)".
+{
+  const h = setup({ chosen: ONE, modified: ["ratio"], running: { ratio: 14.5, temperature: 93 } });
+  h.list.current = { bean: "b1", bean_name: "Ethiopia", profile: "std", profile_name: "Standard", ratio: 2, params: {}, grind: 4.5, dose: null };
+  h.list.grind_config = { min: 1, max: 10, step: 0.5 };
+  const el = await mount(h, Select);
+  await el._action("save_new");
+  await flush();
+  const d = el._dialog;
+  assert.equal(d.kind, "save_new");
+  assert.equal(d.loading, false);
+  assert.equal(d.name, "One and Done (copy)");
+  const dlg = el._dlg.innerHTML;
+  const rows = [...dlg.matchAll(/<span class="k">([^<]*)<\/span><span class="v">([^<]*)<\/span>/g)].map((m) => `${m[1]}=${m[2]}`);
+  assert.deepEqual(rows, ["Bean=Ethiopia", "Grind setting=4.5", "Ratio=1 : 14.5", "Temperature=93 °C", "Reference dose=15 g", "Pours=3"]);
+  assert.doesNotMatch(dlg, /Pump profile|Brew Ratio|Standard/);
+  assert.match(dlg, /value="One and Done \(copy\)"/);
+  assert.equal(h.ws.filter((m) => m.type === "coffee_assistant/profile").length, 0, "no profile definition fetched");
+  // A taken copy name is numbered; German.
+  const COPY = { ...OWN, id: "R5", name: "Mein V60 (Kopie)" };
+  const hd = setup({ chosen: OWN, lang: "de", recipes: [OWN, COPY] });
+  hd.list.current = { bean: null, bean_name: null, profile: "std", ratio: 2, params: {}, grind: null };
+  const ed = await mount(hd, Select);
+  await ed._action("save_new");
+  await flush();
+  assert.equal(ed._dialog.name, "Mein V60 (Kopie 2)");
+  const dd = ed._dlg.innerHTML;
+  assert.match(dd, /Referenzdosis/);
+  assert.match(dd, /Aufgüsse/);
+  assert.match(dd, /Mahlgrad<\/span><span class="v">Nicht gesetzt/);
+  // An espresso recipe still shows the pump values.
+  const he = setup({ chosen: ESP });
+  he.list.current = { bean: "b1", bean_name: "Ethiopia", profile: "std", profile_name: "Standard", ratio: 2, params: {}, grind: null, dose: null };
+  const ee = await mount(he, Select);
+  await ee._action("save_new");
+  await flush();
+  assert.match(ee._dlg.innerHTML, /Pump profile|Profile|Standard/);
+  assert.equal(ee._dialog.name, "Ethiopia Standard");
+  // The helper alone.
+  assert.equal(suggestCopyName("A", ["a (copy)"], "copy"), "A (copy 2)");
+  assert.equal(Array.from(suggestCopyName("x".repeat(70), [], "copy")).length <= 60, true);
   scenarios++;
 }
 
@@ -218,14 +296,14 @@ const summary = (el) => html(el).match(/data-role="pour-summary">([^<]*)</)[1];
   const h = setup({ chosen: ONE });
   const el = await mount(h);
   assert.deepEqual(stepRows(el), ["0:00|45 g|5–10 g/s", "0:30|90 g|5–10 g/s", "1:00|End = dose × ratio (225 g)|9–10 g/s"]);
-  assert.equal(summary(el), "Dose 15 g · time 2:00–2:30");
+  assert.equal(summary(el), "Dose 15 g · target time 2:00–2:30");
   assert.doesNotMatch(html(el), /class="graph"|data-role="param-row" data-key="p_/);
   assert.equal(rowOf(el, "ratio").text, "Ratio 1 : 15");
   assert.equal(rowOf(el, "temperature").text, "Temperature 93 °C");
   const h2 = setup({ chosen: TWO });
   const e2 = await mount(h2);
   assert.deepEqual(stepRows(e2), ["0:00|90 g|4–6 g/s", "0:20|155 g|–", "0:40|205 g|–", "1:00|End = dose × ratio (450 g)|–"]);
-  assert.equal(summary(e2), "Dose 30 g · time 2:00–2:10");
+  assert.equal(summary(e2), "Dose 30 g · target time 2:00–2:10");
   assert.equal(rowOf(e2, "temperature").text, "Temperature 87 °C");
   scenarios++;
 }
@@ -439,7 +517,7 @@ const summary = (el) => html(el).match(/data-role="pour-summary">([^<]*)</)[1];
 {
   const h = setup({ chosen: ONE, lang: "de", running: null });
   const el = await mount(h);
-  assert.equal(summary(el), "Dosis 15 g · Zeit 2:00–2:30");
+  assert.equal(summary(el), "Dosis 15 g · Zielzeit 2:00–2:30");
   assert.match(stepRows(el)[2], /Ende = Dosis × Ratio \(225 g\)/);
   assert.match(html(el), />Wasser</);
   assert.equal(rowOf(el, "temperature").text, "Temperatur 93 °C");

@@ -260,8 +260,9 @@ def test_card_head_layout() -> None:
 
 @pytest.mark.usefixtures("_need_node")
 def test_card_pourover() -> None:
-    """1.1.0: the pour-over recipe in the recipe tile (marked options,
-    built-ins first, step list instead of the pump profile preview, - / +
+    """1.1.0: the pour-over recipe in the recipe tile (the select gets
+    HA's own hass, pour-over mark in the recipe bar, built-ins read only in
+    the menu, "save as new" with pour-over values, step list instead of the pump profile preview, - / +
     for ratio and temperature through recipe/set_param, a value from outside
     wins, "modified", recipe switch inside the tap window, German)."""
     out = subprocess.run(
@@ -271,7 +272,7 @@ def test_card_pourover() -> None:
         text=True,
         timeout=60,
     )
-    assert "14 scenarios OK" in out.stdout
+    assert "16 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -303,4 +304,4 @@ def test_card_pour_live() -> None:
         text=True,
         timeout=60,
     )
-    assert "13 scenarios OK" in out.stdout
+    assert "14 scenarios OK" in out.stdout
