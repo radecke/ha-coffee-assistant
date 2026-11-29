@@ -260,11 +260,14 @@ def test_card_head_layout() -> None:
 
 @pytest.mark.usefixtures("_need_node")
 def test_card_pourover() -> None:
-    """1.1.0: the pour-over recipe in the recipe tile (the select gets
-    HA's own hass, pour-over mark in the recipe bar, built-ins read only in
-    the menu, "save as new" with pour-over values, step list instead of the pump profile preview, - / +
-    for ratio and temperature through recipe/set_param, a value from outside
-    wins, "modified", recipe switch inside the tap window, German)."""
+    """1.1.0b2: the pour-over profile in the recipe tile (it follows the
+    profile select's method, with or without a recipe; pour-over mark in the
+    recipe bar, no built-in recipes, "save as new" with ratio and
+    temperature as they run, the water course in the pump preview's parts
+    instead of the pump profile preview, - / + for ratio and temperature
+    through recipe/set_param, a value from outside wins, "modified", a
+    profile switch inside the tap window, the one hint line as the tile's
+    last element, German)."""
     out = subprocess.run(
         [NODE, str(HERE / "card_pourover_test.mjs")],
         check=True,
@@ -272,23 +275,25 @@ def test_card_pourover() -> None:
         text=True,
         timeout=60,
     )
-    assert "16 scenarios OK" in out.stdout
+    assert "17 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
-def test_card_pourover_editor() -> None:
-    """1.1.0: the pour-over recipe editor card (built-ins read-only, edit
-    with the exact payload, new, pours add/remove/move, every check at its
-    field, the server's errors at the field, delete only after the
-    confirmation, German, theme tokens)."""
+def test_card_pour_profile_editor() -> None:
+    """1.1.0b2: pour-over profiles in the profile editor card (four groups,
+    the old pour-over editor card as a note, "New" asks the kind, the form
+    with the share in percent and the locked last pour, the preview, every
+    check at its field, exact payloads, built-ins read-only and copyable,
+    delete locked while recipes use the profile, the server's errors at the
+    field, unsaved changes between the kinds, German, theme tokens)."""
     out = subprocess.run(
-        [NODE, str(HERE / "card_pourover_editor_test.mjs")],
+        [NODE, str(HERE / "card_pour_profile_editor_test.mjs")],
         check=True,
         capture_output=True,
         text=True,
         timeout=60,
     )
-    assert "13 scenarios OK" in out.stdout
+    assert "15 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -306,4 +311,4 @@ def test_card_pour_live() -> None:
         text=True,
         timeout=60,
     )
-    assert "34 scenarios OK" in out.stdout
+    assert "35 scenarios OK" in out.stdout

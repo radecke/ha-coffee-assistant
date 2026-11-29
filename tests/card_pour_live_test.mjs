@@ -1441,6 +1441,20 @@ r2("D120", () => {
   assert.equal(de2._els.when.textContent, "Tarieren, dann losgießen");
   assert.equal(Card.prototype._pourHint.call({ _ready: false, _t: (k) => k }, { phase: "ready" }), "pv_hint_filter");
 });
+// F3-1 / F3-2 (1.1.0b2): no "too slow" held past the target; the server's
+// pour_end (a pause up to 3 g below the final target) ends the pouring.
+{
+  const card = makeCard();
+  card._onLive(at(20, { water: 45, flow: 3, flow_state: "slow" }));
+  assert.match(stateText(card), /Too slow/);
+  card._onLive(at(21, { water: 47, flow: 2, flow_state: null }));
+  assert.doesNotMatch(stateText(card), /Too slow/, "target reached: the old slow is not held");
+  card._onLive(at(90, { pour: 3, water: 222, flow: 0, pour_end: true }));
+  assert.match(stateText(card), /Pouring finished/);
+  assert.doesNotMatch(stats(card), /3 g to go/);
+  scenarios++;
+}
+
 if (process.env.RED) {
   console.log(`RED: ${failedR2.length} fail: ${failedR2.join(", ")}`);
   process.exit(0);
