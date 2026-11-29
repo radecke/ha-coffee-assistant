@@ -172,8 +172,26 @@ Backups are the safe way back. What happens without one:
 
 ## From Coffee Assistant 1.0.x to 1.1.0 (pour-over)
 
-1.1.0 adds [pour-over recipes](../README.md#pour-over). Nothing has to be changed: espresso recipes, brews and options are used as they are, and the data format only gained optional fields.
+1.1.0 adds [pour-over profiles and recipes](../README.md#pour-over). Nothing has to be changed: espresso recipes, brews and options are used as they are, and the data format only gained optional fields. The *Pump profile* select now also lists the pour-over profiles (after the pump profiles); its entity ID and the existing options are unchanged.
+
+### From 1.1.0b1 to 1.1.0b2
+
+1.1.0b1 (a pre-release) had two built-in pour-over *recipes*. In 1.1.0b2 they are built-in pour-over *profiles* (One and Done, Two and Done) and a pour-over recipe is made like an espresso recipe: bean, grind setting, dose and a profile. What happens when you update:
+
+- Your espresso recipes, beans and brews stay as they are.
+- If a built-in pour-over recipe was chosen, no recipe is chosen afterwards and the *Pump profile* select shows the pour-over profile of the same name. The ratio and temperature you changed on it are dropped (they need a recipe).
+- Your own pour-over recipes from 1.1.0b1, if you made any, are converted without loss: each becomes an own pour-over profile (shares computed from its target weights) and a recipe with the same name that uses it.
+- The card `custom:coffee-assistant-pourover-editor` no longer edits anything and shows a note; use the [profile editor](card.md#pour-over-profiles-in-the-profile-editor) instead.
+- Stored brews are kept.
+
+### Going back from 1.1.0b2
+
+Make a backup before going back.
+
+- **To 1.1.0b1:** the built-in pour-over recipes are back. 1.1.0b1 does not know pour-over profiles: no pour-over is active after the step back until you choose a pour-over recipe, and the file with your pour-over profiles is not read (it stays in place and is used again by 1.1.0b2 or later).
+- **To 1.0.x:** pour-over is unknown. A recipe that uses a pour-over profile shows up as an espresso recipe with a missing pump profile, and a ratio stored in such a recipe would be taken as the espresso target ratio (a yield target). **Delete the recipes that use a pour-over profile before going back.** The pour-over profiles themselves are not read and do no harm.
+- Stored pour-over brews stay in the brew list; how an older version shows them has not been tested. A pour-over brew that is **running** at that moment is kept in the brew store and is gone the next time the older version writes that store.
 
 ### Going back from 1.1.0
 
-Versions before 1.1.0 do not know pour-over recipes and ignore them. The **next time the older version writes the recipe store**, your own pour-over recipes and the ratio and temperature you changed on a pour-over recipe are gone. A pour-over brew that is **running** at that moment is kept in the brew store (not in the recipe store) and is gone the next time the older version writes that store. The built-in recipes are not stored; they disappear and are back with 1.1.0 or later. Stored pour-over brews stay in the brew list; how an older version shows them has not been tested. Make a backup before going back.
+Versions before 1.1.0 do not know pour-over and ignore it. The **next time the older version writes the recipe store**, your own pour-over recipes and the ratio and temperature you changed on them are gone. See above for what to delete first.

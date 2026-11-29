@@ -102,7 +102,7 @@ Entity IDs in the examples assume a station named "Kitchen". The entities of the
 |---|---|
 | Brews | **Last dose**, **Last yield**, **Brew ratio**, **Brew duration**, **Brew count**, **Coffee ground total**, **Dose correction** (number: sets the dose of the latest brew), **Brew** (switch: a brew runs; turn it on or off to start or end one), **Prepare brew** (switch) — [details](docs/brews.md#brew-entities) |
 | Auto-stop | **Target ratio**, **Learned stop latency**, **Stop drip**, **Last switch latency**, **Stop learning samples**, **Stop deviation**, **Auto-stop** (event), **Reset stop learning** — [details](docs/auto-stop.md#entities) |
-| Beans and recipes | **Bean**, **Recipe** (selects), **Grind setting** (number), **Dose** (number: used when no dose was weighed) — [recipes](#recipes) |
+| Beans and recipes | **Bean**, **Recipe** (selects; the *Pump profile* select also lists the [pour-over profiles](#pour-over-profiles)), **Grind setting** (number), **Dose** (number: used when no dose was weighed) — [recipes](#recipes) |
 | Pump control | **Pump profile**, **Pump throttle** (mode select), **Target shot time**, **Pump minimum**, **Standard pump power**, **Allongé flow target**, **Flow at 100 %**, **Pump throttle learning**, **Predicted shot time**, **Last pump power**, **Pump power exponent**, **Pump throttle learning samples**, **Reset pump throttle learning**, **Pump throttle** (event) — [details](docs/pump-control.md#entities) |
 
 The brew entities keep their values while the scale is off.
@@ -217,7 +217,7 @@ A recipe is a bean, a pump profile with its settings, a brew ratio, a grind sett
 
 ### Profile editor
 
-A card to create and change pump profiles without JSON. Pick a profile at the top; below the preview of its pump course each phase is a card — open one to set its pump (*Power* in %, *Flow* in g/s or *Pause*), transition, maximum duration and exit conditions (weight, flow or ratio). Drag phases by their handle (or use the arrow keys or the up and down buttons) to reorder them; tap a phase in the preview to open it. Problems are shown at the field and nothing is saved while any remain. Built-in profiles are read-only: **Duplicate** makes an editable copy (not for *Target time*); the copy of a built-in gets *Ratio ≥ <the ratio the built-in would stop at if chosen now>* (the active profile: the ratio in use; another: recipe, bean or Brew Ratio) in its last phase, so it stops at that ratio by itself. **New** starts an empty own profile; it can be saved once it has a phase. **Delete** asks first, and a profile a recipe uses cannot be deleted; choosing another profile with unsaved changes asks whether to discard them.
+A card to create and change pump profiles and [pour-over profiles](#pour-over-profiles) without JSON. Pick a profile at the top (the pump profiles and the pour-over profiles are listed in groups, each profile marked with its kind); **New** asks which kind you want. The rest of this paragraph is about pump profiles; a pour-over profile has its own form (name, ratio, temperature, target time, and the pours with start, share of the final water in percent and an optional pace range, with a water-over-time preview) that is described in [Brew card → Profile editor](docs/card.md#profile-editor-card). Pick a pump profile at the top; below the preview of its pump course each phase is a card — open one to set its pump (*Power* in %, *Flow* in g/s or *Pause*), transition, maximum duration and exit conditions (weight, flow or ratio). Drag phases by their handle (or use the arrow keys or the up and down buttons) to reorder them; tap a phase in the preview to open it. Problems are shown at the field and nothing is saved while any remain. Built-in profiles are read-only: **Duplicate** makes an editable copy (not for *Target time*); the copy of a built-in gets *Ratio ≥ <the ratio the built-in would stop at if chosen now>* (the active profile: the ratio in use; another: recipe, bean or Brew Ratio) in its last phase, so it stops at that ratio by itself. **New** starts an empty own profile; it can be saved once it has a phase. **Delete** asks first, and a profile a recipe uses cannot be deleted; choosing another profile with unsaved changes asks whether to discard them.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-editor-dark.png">
@@ -360,6 +360,8 @@ A recipe is a named set of a **bean**, a **pump profile**, a **brew ratio**, the
 
 Recipes are kept per scale across restarts.
 
+A recipe can also use a [pour-over profile](#pour-over-profiles) instead of a pump profile: it then stores the bean, the grind setting, the dose and, when changed, the ratio and the temperature for the pour-over (see [Pour-over recipes](#pour-over-recipes)).
+
 ### Recipes with your own profiles
 
 In the [profile editor](#profile-editor), switch on **adjustable in recipe** next to a phase's pump power or flow, its maximum duration or an exit value of your own profile. Such a value has no entity of its own; the profile's definition holds it:
@@ -373,55 +375,70 @@ In the [profile editor](#profile-editor), switch on **adjustable in recipe** nex
 
 ## Pour-over
 
-A **pour-over recipe** guides a hand pour (V60 or similar) on the scale: it finds the dose (or starts from a scale at 0 g), starts the clock with your first pour, and shows the weight poured against the plan, the next target, a countdown to the next pour and whether your pace is inside the recipe's range, with a chart of the target ramps. When you are done, the brew is stored like any other. Pour-over recipes live in the same **Recipe** select as your espresso recipes.
+A **pour-over recipe** guides a hand pour (V60 or similar) on the scale: it finds the dose (or starts from a scale at 0 g), starts the clock with your first pour, and shows the weight poured against the plan, the next target, a countdown to the next pour and whether your pace is inside the profile's range, with a chart of the target ramps. When you are done, the brew is stored like any other.
 
-**Pour-over never touches the machine.** No machine switch and no pump is ever switched, and there is no auto-stop: the integration guides and records, you decide when to stop. While a pour-over recipe is chosen, the espresso settings (target ratio, target shot time, pump profile, standard pump power, dose) behave as with no recipe.
+A pour-over recipe is built like an espresso recipe: a **bean**, a **grind setting**, a **dose** and a **brew profile**. For pour-over the brew profile is a **pour-over profile** instead of a pump profile. It describes the pours; the **ratio** and the **water temperature** are its defaults, and a recipe can set its own values for them. Pour-over recipes live in the same **Recipe** select as your espresso recipes.
+
+**Pour-over never touches the machine.** No machine switch and no pump is ever switched, and there is no auto-stop: the integration guides and records, you decide when to stop. While a pour-over profile is chosen, the espresso settings (target ratio, target shot time, pump profile, standard pump power) behave as with no recipe.
+
+### Pour-over profiles
+
+A pour-over profile has a name, one to ten **pours**, a default **ratio** (1 : 10 to 1 : 20, steps of 0.5), a default **water temperature** (70 to 100 °C, steps of 1) and a **target time** (from – to). Each pour has a **start** (the first pour starts at 0:00, each later one later than the one before), a **share of the final water** and, optionally, a **pace range** (slowest and fastest, in g/s).
+
+- **The final water is the dose times the ratio.** A pour's target is its share of the final water: with a first share of 20 %, a dose of 15 g and a ratio of 1 : 15 (225 g of water) the first pour ends at 45 g. The shares rise from pour to pour, and the **last pour is always 100 %** (end = dose × ratio). The same profile therefore fits any dose and any ratio.
+- **Built-in profiles.** Two profiles by Lance Hedrick ship with the integration. They are read-only; *Duplicate* in the [profile editor](#profile-editor) makes an editable copy.
+
+  | Profile | Ratio | Water temperature | Target time | Pours (share of the final water) |
+  |---|---|---|---|---|
+  | **One and Done** | 1 : 15 | 93 °C | 2:00 – 2:30 | 0:00 to 20 % (5–10 g/s) · 0:30 to 40 % (5–10 g/s) · 1:00 to 100 % (9–10 g/s) |
+  | **Two and Done** | 1 : 15 | 87 °C | 2:00 – 2:10 | 0:00 to 20 % (4–6 g/s) · 0:20 to 34.4 % · 0:40 to 45.6 % · 1:00 to 100 % |
+
+  Example at 15 g and 1 : 15 (225 g of water): One and Done pours 45 g, 90 g, then to 225 g. Two and Done at 30 g and 1 : 15 (450 g): 90 g, 155 g, 205 g, then to 450 g. Source: Lance Hedrick's recipes "One and Done" and "Two and Done". The temperature is shown for you to heat the water; the integration does not control it.
+- **Create your own** in the [profile editor](#profile-editor): *New* asks whether it is a pump profile or a pour-over profile (the kind cannot be changed afterwards). The editor shows the shares in percent with the grams for a dose you pick, and a preview of the water over time. The last pour's share is fixed at 100 %.
+- **Choose a profile** with the *Pump profile* select, which lists the pour-over profiles after the pump profiles. Its attribute `method` says `pourover` or `espresso`. A profile that a recipe uses cannot be deleted; the error names the recipes.
+
+<!-- screenshot: profile editor with a pour-over profile open (pours with start, share in % and grams for a chosen dose, ratio, temperature, target time, water-over-time preview), light and dark, like docs/profile-editor-*.png -->
+<!-- screenshot: recipe tile with a pour-over profile chosen (profile preview, ratio and temperature rows, grind setting, dose, hint line), light and dark, like docs/profile-tile-*.png -->
+
+### Pour-over recipes
+
+- **Choosing a pour-over profile or a recipe for one** makes the next brew a pour-over. The recipe's bean is applied as with any recipe; the pump profile, the brew ratio and the other espresso settings stay as they are. The *Recipe* select has the attribute `method` too (`pourover` for a recipe whose profile is a pour-over profile, `espresso` otherwise, none without a recipe).
+- **A recipe stores** the bean, the grind setting (when set), the dose (when set) and the pour-over profile, like an espresso recipe. **Ratio** and **temperature** are stored only when you changed them for this recipe; otherwise the recipe follows the profile's defaults (and a later change of the profile's defaults reaches it).
+- **Adjusting.** In the recipe tile the pour-over profile shows its preview, plus **Ratio** and **Temperature** rows with − and +, then the grind setting and the dose as for espresso, and a line with the final water, the target time and the profile's defaults. A change applies at once, marks the recipe **modified** and is kept by *Save*. Changing the ratio changes the final water and with it every target. See [Recipe select](docs/card.md#recipe-select-tile-feature).
+- **Choosing a different profile drops the values you changed by hand**; the new profile brings its own defaults. Values stored in a recipe apply again whenever that recipe's profile is chosen.
+- **Save, Save as new, Rename, Delete** and the [services](#services) work as for espresso recipes. There are no built-in recipes; the built-in pour-over profiles take their place.
 
 ### How a pour-over brew goes
 
-1. **Choose the recipe** in the *Recipe* select (your own recipes come first and the built-in pour-over recipes are at the end; the list itself does not mark pour-over recipes, but the recipe tile shows a cup symbol and the step list once one is chosen). The recipe's bean is applied as with any recipe; it does not change the pump profile, the brew ratio or the other espresso settings. The grind setting is set on the recipe tile of the brew card, not in the pour-over editor.
-2. **Turn on *Prepare brew*** (like for espresso) **or start the scale's timer**: starting the timer with a pour-over recipe chosen turns *Prepare brew* on; stopping or resetting it before the first pour turns it off again. The [brew card](docs/card.md#pour-over-guidance) shows the recipe's steps and waits. It is optional when you weigh the coffee in the filter on the scale; it is needed to start from a scale at 0 g (below). It goes off by itself when the brew ends.
+1. **Choose the profile or the recipe** (see above). The [brew card](docs/card.md#pour-over-guidance) names the kind of coffee once the brew is ready.
+2. **Turn on *Prepare brew*** (like for espresso) **or start the scale's timer**: starting the timer with a pour-over profile chosen turns *Prepare brew* on; stopping or resetting it before the first pour turns it off again. The card shows the pours and waits. It is optional when you weigh the coffee in the filter on the scale; it is needed to start from a scale at 0 g (below). It goes off by itself when the brew ends.
 3. **Dose the coffee,** in one of two ways:
-   - **Weigh it in the filter on the scale.** A weight that stays steady (within 0.5 g for 2 seconds) between half and double the recipe's reference dose counts as the dose. A weight outside that range is not taken as a dose. The steps on the card are scaled to the dose. Coffee added afterwards (a second portion) raises the dose, it does not start the brew. If you tare the scale after dosing, the dose is remembered (for a few minutes) and the water is counted from 0 g.
-   - **Weigh it beforehand, then tare the dripper with the coffee in it.** With *Prepare brew* on, a scale resting at about 0 g (within 1 g for 2 seconds) is a start point too, and so is a scale you tare while a steady weight is on it (the dripper with the coffee you weighed beforehand, even if it is outside the dose range): the first pour right after the tare starts the brew. The dose is then the one seen before the tare, otherwise the recipe's reference dose. The targets always refer to the water poured from the start point on. Without *Prepare brew*, a scale at 0 g starts nothing, so filling a tared cup or rinsing the filter is not taken for a brew; a tare right after a dose the integration saw on the scale needs no switch.
+   - **Weigh it in the filter on the scale.** A weight that stays steady (within 0.5 g for 2 seconds) between half and double the reference dose counts as the dose. The reference dose is the recipe's dose (the *Dose* setting), or the middle of the dose range of the options when none is set. A weight outside that range is not taken as a dose. The targets are worked out from the dose. Coffee added afterwards (a second portion) raises the dose, it does not start the brew. If you tare the scale after dosing, the dose is remembered (for a few minutes) and the water is counted from 0 g.
+   - **Weigh it beforehand, then tare the dripper with the coffee in it.** With *Prepare brew* on, a scale resting at about 0 g (within 1 g for 2 seconds) is a start point too, and so is a scale you tare while a steady weight is on it (the dripper with the coffee you weighed beforehand, even if it is outside the dose range): the first pour right after the tare starts the brew. The dose is then the one seen before the tare, otherwise the reference dose. The targets always refer to the water poured from the start point on. Without *Prepare brew*, a scale at 0 g starts nothing, so filling a tared cup or rinsing the filter is not taken for a brew; a tare right after a dose the integration saw on the scale needs no switch.
 
    Lifting the dripper off (the weight goes clearly below 0 g), a weight outside the dose range or a long wait forgets the dose.
-4. **Start pouring.** The brew starts with a pour that goes on: the weight rises steadily for about 2.5 seconds. A quick jump after which the weight stands again counts as more coffee, not as a pour. The time counts from the moment the weight started to rise, so the wait costs no accuracy. For each pour the card shows the pour number, the target weight, how far you are from it, a countdown to the next pour and your pace against the recipe's band (too slow / on pace / too fast). This guidance appears about 2.5 seconds after you start pouring, when the brew is recognised; the curve on the chart is drawn from the first pour on. The last pour has no countdown: its target is the end weight, let the water run through.
+4. **Start pouring.** The brew starts with a pour that goes on: the weight rises steadily for about 2.5 seconds. A quick jump after which the weight stands again counts as more coffee, not as a pour. The time counts from the moment the weight started to rise, so the wait costs no accuracy. For each pour the card shows the pour number, the target weight, how far you are from it, a countdown to the next pour and your pace against the profile's range (too slow / on pace / too fast). This guidance appears about 2.5 seconds after you start pouring, when the brew is recognised; the curve on the chart is drawn from the first pour on. The last pour has no countdown: its target is the end weight, let the water run through.
 5. **End it.** Tap **Done** on the card, turn the **Brew** switch off, or stop the scale's timer. The brew is stored and shown in the history on the card, and *Prepare brew* goes off. Stopping the scale's timer ends the brew: a scale whose automatic timing stops the timer on its own (for example during the pause after the bloom) may therefore end the brew early; turn that off on the scale if you see it.
 
-The next pour is announced **by time**, not by weight: it is due at the start time the recipe gives, wherever you are with the water. A pour that goes over its target is shown as over target; the targets of the later pours do not move and the end weight stays fixed.
+The next pour is announced **by time**, not by weight: it is due at the start time the profile gives, wherever you are with the water. A pour that goes over its target is shown as over target; the targets of the later pours do not move and the end weight stays fixed.
 
-**Scaling to your dose.** The recipe's targets are for its reference dose. The intermediate targets are multiplied by *measured dose / reference dose*; the end weight is always *measured dose × ratio*. So 18 g of coffee with a 15 g recipe gets 1.2 times the targets. If no dose was recognised (for example when you start with the **Brew** switch), the reference dose is used.
+**Scaling to your dose.** Every target is the pour's share times the final water, and the final water is *measured dose × ratio* (the recipe's ratio, else the profile's). So 18 g of coffee at 1 : 15 gives 270 g of final water, and a pour at 45 % ends at 121.5 g. If no dose was recognised (for example when you start with the **Brew** switch), the reference dose is used.
 
 **Ending and what is stored.**
 
 - Turning the **Brew** switch on starts the brew at once (the clock starts now) instead of waiting for the first pour; turning it off ends it. Neither touches the machine.
+- The pouring counts as ended when you are in the last pour, the water has stopped and you are within 3 g of the final water; the card then shows *Pouring finished* and *Let it drain*. A pause further below the final water is just a pause.
+- After the target of a pour is reached the pace verdict can only say *Too fast* (or nothing): the thin stream of the last drops is not rated *Too slow*.
+- A single weight sample that drops and comes back is a measurement glitch and counts neither as a tare nor as water; a drop that stays is taken as a tare (or as something taken off the scale) and the water stays continuous.
 - A brew also ends when the scale was out of reach for a minute, or after an hour (a forgotten run).
 - A run shorter than 5 seconds, or with less than 5 g of water, is not stored; the card says so once.
-- A stored pour-over brew counts in the brew count and in the coffee total like an espresso. Its *yield* is the water poured, its *ratio* water per gram of coffee and its *duration* the total time. The card shows the total time against the recipe's target time and a chart with the curves, the target ramps and each pour's pace range. Fields: [Stored brew](docs/brews.md#stored-pour-over-brew).
+- A stored pour-over brew counts in the brew count and in the coffee total like an espresso. Its *yield* is the water poured, its *ratio* water per gram of coffee and its *duration* the total time. It names the recipe (if one was chosen) and the profile. The card shows the total time against the profile's target time and a chart with the curves, the target ramps and each pour's pace range. Fields: [Stored brew](docs/brews.md#stored-pour-over-brew).
 - Works in [basic mode](docs/brews.md#basic-mode) too. Without a flow sensor the flow is derived from the weight, and without a usable flow the pace is not rated.
 
-### Built-in recipes
+### Going back to an earlier version
 
-Two recipes by Lance Hedrick ship with the integration, read-only and listed after your own recipes, at the end of the list. To change one, *Save as new recipe…* makes an editable copy.
-
-| Recipe | Dose | Ratio | Water temperature | Target time | Pours |
-|---|---|---|---|---|---|
-| **One and Done** | 15 g | 1 : 15 | 93 °C | 2:00 – 2:30 | 0:00 to 45 g (5–10 g/s) · 0:30 to 90 g (5–10 g/s) · 1:00 to the end weight, 225 g (9–10 g/s) |
-| **Two and Done** | 30 g | 1 : 15 | 87 °C | 2:00 – 2:10 | 0:00 to 90 g (4–6 g/s) · 0:20 to 155 g · 0:40 to 205 g · 1:00 to the end weight, 450 g (no pace band) |
-
-Weights are cumulative water at the reference dose. Source: Lance Hedrick's recipes "One and Done" and "Two and Done". The temperature is shown for you to heat the water; the integration does not control it.
-
-### Recipe tile and your own recipes
-
-- **Recipe tile:** with a pour-over recipe chosen the tile shows its step list instead of the pump profile preview, plus **Ratio** (1 : 10 to 1 : 20, steps of 0.5) and **Temperature** (70 to 100 °C, steps of 1) with − and +. Like other recipe values, a change applies at once, marks the recipe **modified** and is kept by *Save*. See [Recipe select](docs/card.md#recipe-select-tile-feature).
-- **Pour-over editor card:** `custom:coffee-assistant-pourover-editor` creates and changes your own pour-over recipes: name, bean, reference dose, ratio, temperature, target time window and one to ten pours, each with a start time, a target weight and an optional pace band. See [Pour-over editor](docs/card.md#pour-over-editor-card).
-- Rename, delete and *Save* work with the same [services](#services) as for espresso recipes; the built-in recipes cannot be renamed or deleted.
-- A recipe of yours that has the name of a built-in recipe is renamed to "<name> (own)" when the integration loads it.
-
-### Going back to a version before 1.1.0
-
-Versions before 1.1.0 do not know pour-over recipes. If you go back to one, it ignores them, and the **next time it writes the recipe store** your own pour-over recipes and the ratio and temperature you changed on a pour-over recipe are gone. A pour-over brew that is running at that moment is kept in the brew store, not in the recipe store, and is gone the next time the older version writes that store. Make a backup before going back. The built-in recipes are not stored, so they simply disappear and are back with 1.1.0 or later.
+- **To 1.1.0b1** (pre-release): its built-in pour-over recipes are back; it does not know pour-over profiles, so no pour-over is active until you choose a pour-over recipe. The file with your pour-over profiles is not read (and not deleted).
+- **To 1.0.x:** pour-over is unknown. A recipe that uses a pour-over profile shows up as an espresso recipe with a missing pump profile, and a ratio stored in it would be taken as an espresso target ratio. **Delete such recipes before going back.** Make a backup first. Stored pour-over brews stay in the brew list. Details: [Upgrading](docs/upgrading.md#going-back-from-110b2).
 
 ## Pump profiles and pump throttle (experimental)
 
@@ -501,7 +518,7 @@ Own frontends can use the [websocket API](docs/brews.md#websocket-api).
 - **Basic mode with a timer entity: a restart in the middle of a brew splits it.** If the brew was started by the timer entity (not by the Brew switch), a reload or restart while it runs saves the part before and the part after as two brews, and the auto-stop does not stop the second part automatically. Brews started with the Brew switch survive a reload or restart. Use the Brew switch for the brews you want protected, or stop the machine by hand if you restart mid-brew.
 - A reload of the integration (or a restart) in the middle of a brew gives that brew the bean that is active when it ends, not the one at its start.
 - With a scale integration: a reload, restart or connection drop between an auto-stop cut and the timer stop leaves the timer running until it is stopped by hand, and the saved brew time is the full timer time (the cut time is only kept in memory).
-- **Pour-over:** the dose is recognised from a steady weight and the start from a rise that goes on (about 2.5 seconds); coffee tipped into the filter more slowly than that, or a kettle that is lifted onto the scale slowly, looks like a pour and starts a brew. With *Prepare brew* on, a scale resting at 0 g starts a brew with the first pour even if no coffee was weighed (the recipe's reference dose is used then); without it, only a dose the integration saw on the scale (also across a tare) lets the first pour start a brew. These thresholds were chosen without measurements on a real hand pour and may change after testing. There is no auto-stop and no control of the water temperature.
+- **Pour-over:** the dose is recognised from a steady weight and the start from a rise that goes on (about 2.5 seconds); coffee tipped into the filter more slowly than that, or a kettle that is lifted onto the scale slowly, looks like a pour and starts a brew. With *Prepare brew* on, a scale resting at 0 g starts a brew with the first pour even if no coffee was weighed (the reference dose is used then); without it, only a dose the integration saw on the scale (also across a tare) lets the first pour start a brew. These thresholds were chosen without measurements on a real hand pour and may change after testing. There is no auto-stop and no control of the water temperature.
 - With bean profiles there is no "no bean" choice; delete all profiles to brew without one.
 - The pump throttle only acts after the first drop + 3 s, and the remaining main phase is short: very fast shots stay too fast (marked `unreachable`). Its prediction and controller were developed in simulation; the effect on taste of a throttled shot is not measured.
 - Pump profiles are untuned and untested on a machine; they control the pump power only (no pressure, no temperature, no valve). They run only while *Prepare brew* is on at the relay start.
