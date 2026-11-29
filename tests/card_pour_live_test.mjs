@@ -1,9 +1,12 @@
-// Node-only test of the brew card's pour-over guidance in the live view
-// (1.1.0, decision 0061, T3): live_pour switches the card body to the
-// guidance (ready / dose, running with the pour, target, deviation, countdown,
-// pace against the band, "Done", the result), idle brings the espresso view
-// back, the clock texts run on between messages, "Done" calls the finish
-// command, German, theme tokens only. No browser: the markup is read as text.
+// Node-only test of the brew card's pour-over views (1.1.0, decision 0061,
+// T3 + T3b / D56): like espresso, the history shows while nothing is going
+// on (also with a pour-over recipe chosen); "Prepare brew" on = the pour-over
+// ready view (no history); a recognised dose and the running pour = the
+// guidance (target, deviation, countdown, pace against the band, "Done");
+// the end goes back to the history with the new brew on top; a stored
+// pour-over brew shows its total time against the window and the pours
+// planned / actual; the clock texts run on between messages, German, theme
+// tokens only. No browser: the markup is read as text.
 // Run: node tests/card_pour_live_test.mjs (also run by test_card.py).
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -71,7 +74,8 @@ function makeCard({ language = "en", calls = [], fail = null, config = {} } = {}
   card._renderChart = () => {};
   card._renderLegend = () => {};
   card._renderLiveStats = () => {};
-  card._load = () => {};
+  card.loads = [];
+  card._load = (id) => card.loads.push(id);
   const els = {};
   card._els = new Proxy(els, { get: (t, k) => (t[k] ??= new FakeEl()) });
   card._chartBox = new FakeEl();
@@ -114,40 +118,95 @@ const done = (o = {}) => ({
   ],
   elapsed: 135.4, water: 231, end_reason: "finish", window_state: "within", flow: null, flow_state: null, pours: 3, brew_id: "b1", ...o,
 });
+// "Prepare brew" on (live_ready) - the ready state of D56.
+const arm = (card, o = {}) => card._onLive({ type: "live_ready", ready: true, ...o });
 const body = (card) => card._els.pourBody.innerHTML;
 const text = (html) => html.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+const POUR_BREW = (o = {}) => ({
+  id: "p1", start: "2026-11-29T08:00:00+00:00", duration: 135.4, dose: 15, dose_source: "auto", yield: 231, ratio: 15.4,
+  bean: "Test bean", recipe: "One and Done", target: null, target_source: null, switch_latency: null,
+  method: "pourover", temperature: 93, time_window: { min: 120, max: 150 }, throttle: null, points: 270,
+  pours: [
+    { n: 1, start: 0, target: 45, actual_start: 0, end_weight: 46, flow_mean: 7.1 },
+    { n: 2, start: 30, target: 90, actual_start: 33, end_weight: 92, flow_mean: 6.4 },
+    { n: 3, start: 60, target: 225, actual_start: 61, end_weight: 231, flow_mean: 9.2 },
+  ], ...o,
+});
+const ESPRESSO_BREW = () => ({
+  id: "e1", start: "2026-11-29T07:00:00+00:00", duration: 28.4, shot_time: 27.9, dose: 18, yield: 36, ratio: 2, bean: "Espresso bean",
+  target: 36, target_source: "ratio", metrics: { first_drop: 6.1, peak_flow: 2.4, mean_flow: 1.3 },
+});
 let scenarios = 0;
 
-// 1. The switch: no live_pour = the espresso view (pour hidden); a pour-over
-//    phase takes the body; idle gives the espresso view back; an espresso
-//    brew (live_start) wins over a shown pour state.
+// 1. D56 - when the guidance takes the body: a chosen pour-over recipe alone
+//    (ready, no dose) leaves the history; "Prepare brew" on = the pour-over
+//    ready view and no history; off = the history again; a recognised dose or
+//    a running pour = the guidance even without "Prepare brew"; idle gives the
+//    espresso view back; an espresso brew (live_start) wins over a pour state.
 {
   const card = makeCard();
+  card._brews = [POUR_BREW(), ESPRESSO_BREW()];
   card._renderContent();
   assert.equal(card._els.pour.hidden, true);
   assert.equal(card._pourView(), false);
+  // Recipe chosen, nothing prepared: the history (browse, delete, replay).
   card._onLive(ready());
+  assert.equal(card._pourView(), false, "ready without Prepare brew: history");
+  assert.equal(card._els.pour.hidden, true);
+  assert.equal(card._els.nav.hidden, false, "the history navigation is there");
+  assert.equal(card._navOpen(), true, "browse / delete / replay are reachable");
+  assert.equal(card._els.stats.hidden, false);
+  // Prepare brew on: the pour-over ready view, no history.
+  arm(card);
+  assert.equal(card._readyView(), false, "not the espresso ready view");
   assert.equal(card._pourView(), true);
   assert.equal(card._els.pour.hidden, false);
-  for (const k of ["stats", "legend", "message", "nav"]) assert.equal(card._els[k].hidden, true, k);
+  for (const k of ["stats", "legend", "message", "nav", "pourHist"]) assert.equal(card._els[k].hidden, true, k);
   assert.equal(card._chartBox.hidden, true);
+  // Off again: the history.
+  card._onLive({ type: "live_ready", ready: false });
+  assert.equal(card._pourView(), false);
+  assert.equal(card._els.pour.hidden, true);
+  assert.equal(card._els.nav.hidden, false);
+  // A dose on the scale / the run: the guidance without Prepare brew.
+  card._onLive(ready({ phase: "dose", dose: 15, weight: 15 }));
+  assert.equal(card._pourView(), true, "dose: guidance");
+  card._onLive(running());
+  assert.equal(card._pourView(), true, "running: guidance");
+  assert.equal(card._ready, false);
   card._onLive({ type: "live_pour", entry_id: "e", phase: "idle" });
   assert.equal(card._pourView(), false);
   assert.equal(card._els.pour.hidden, true, "espresso view restored");
-  assert.equal(card._els.message.hidden, false, "the history view's own message is back");
+  assert.equal(card._els.message.hidden, true, "the history shows its brews");
   card._onLive({ type: "live_pour", entry_id: "e", phase: "idle" }); // a second idle changes nothing
+  // An espresso brew owns the card even over a pour state.
+  arm(card);
   card._onLive(ready());
+  assert.equal(card._pourView(), true);
   card._onLive({ type: "live_start", start_ts: 0, dose: 18, points: [], weight: 0, flow: 0, elapsed: 0, phase: "brewing" });
   assert.equal(card._pourView(), false, "an espresso brew owns the card");
   assert.equal(card._els.pour.hidden, true);
   // A new subscription (live_idle) drops the old pour state; live_pour brings it back.
   const c2 = makeCard();
+  arm(c2);
   c2._onLive(ready());
   c2._onLive({ type: "live_idle" });
   assert.equal(c2._pour, null);
   assert.equal(c2._els.pour.hidden, true);
   c2._onLive(ready());
   assert.equal(c2._pourView(), true);
+  // Espresso recipe chosen (no live_pour): the espresso ready view, unchanged.
+  const c3 = makeCard();
+  arm(c3);
+  assert.equal(c3._readyView(), true);
+  assert.equal(c3._pourView(), false);
+  // Switching the recipe espresso <-> pour-over while prepared.
+  c3._onLive(ready());
+  assert.equal(c3._readyView(), false, "pour-over recipe: not the espresso ready view");
+  assert.equal(c3._pourView(), true);
+  c3._onLive({ type: "live_pour", entry_id: "e", phase: "idle" });
+  assert.equal(c3._readyView(), true, "back to the espresso ready view");
+  assert.equal(c3._pourView(), false);
   scenarios++;
 }
 
@@ -156,6 +215,7 @@ let scenarios = 0;
 //    targets from the message; dose_hint out_of_range and no signal.
 {
   const card = makeCard();
+  arm(card);
   card._onLive(ready({ weight: 0.2 }));
   let h = body(card);
   let t = text(h);
@@ -260,33 +320,145 @@ let scenarios = 0;
   scenarios++;
 }
 
-// 6. Done: the total time against the window (within / under / over), water
-//    and ratio, the pours planned against actual; discarded and ended by a
-//    lost connection are said.
+// 6. The end (D56): done / a discarded run goes back to the history like
+//    live_end does after an espresso brew - the list reloads at the newest
+//    brew; a lost connection and a discarded run are said once; the guidance
+//    is not shown for done.
 {
   const card = makeCard();
+  card._onLive(running());
+  assert.equal(card._pourView(), true);
+  card._index = 3;
   card._onLive(done());
-  let h = body(card);
-  let t = text(h);
-  assert.match(t, /Total time 2:15/);
+  assert.equal(card._pourView(), false, "done: history");
+  assert.equal(card._els.pour.hidden, true);
+  assert.equal(card._index, 0, "newest first: the new brew on top");
+  assert.deepEqual(card.loads, [null], "the list is reloaded");
+  // done messages that follow (same phase) do not reload again.
+  card._onLive(done());
+  assert.equal(card.loads.length, 1);
+  // A cached copy of that brew id is dropped (a stale provisional one).
+  const c2 = makeCard();
+  c2._cache.set("b1", { id: "b1" });
+  c2._onLive(running());
+  c2._onLive(done());
+  assert.equal(c2._cache.has("b1"), false);
+  // Ended by a lost connection / after an hour: stored, said once.
+  const c3 = makeCard();
+  c3._onLive(running());
+  c3._onLive(done({ end_reason: "lost" }));
+  assert.equal(c3._note, "Ended: scale connection lost.");
+  c3._noteTimer && clearTimeout(c3._noteTimer);
+  // done without a brew id (nothing stored): back in the history with a note.
+  const c4 = makeCard();
+  c4._onLive(running());
+  c4._onLive(done({ brew_id: null }));
+  assert.equal(c4._pourView(), false);
+  assert.equal(c4._index, 0);
+  assert.equal(c4.loads.length, 1);
+  assert.equal(c4._note, "Not saved");
+  c4._noteTimer && clearTimeout(c4._noteTimer);
+  // Discarded (too short): back to ready with the reason; history unless prepared.
+  const c5 = makeCard();
+  c5._onLive(running());
+  c5._onLive(ready({ discarded: "too_short" }));
+  assert.equal(c5._pourView(), false);
+  assert.equal(c5._note, "Last pour not saved: too short.");
+  c5._noteTimer && clearTimeout(c5._noteTimer);
+  // ... and prepared: the ready view says it too.
+  const c6 = makeCard();
+  arm(c6);
+  c6._onLive(ready({ discarded: "low_yield" }));
+  assert.match(text(body(c6)), /Last pour not saved: too little water/);
+  // Prepared and done: the history (the switch is not turned off by the
+  // pour-over flow); the next ready phase shows the ready view again.
+  const c7 = makeCard();
+  arm(c7);
+  c7._onLive(running());
+  assert.equal(c7._pourView(), true);
+  c7._onLive(done());
+  assert.equal(c7._pourView(), false);
+  assert.equal(c7._readyView(), false);
+  c7._onLive(ready());
+  assert.equal(c7._pourView(), true, "ready again while still prepared");
+  scenarios++;
+}
+
+// 6b. A stored pour-over brew in the history: total time against the window
+//     (under / within / over, as words), the pours planned / actual; chart,
+//     dose, water and ratio in the usual places; no throttle/metrics needed.
+//     An espresso brew in the history is unchanged (no pour block).
+{
+  const card = makeCard();
+  card._brews = [POUR_BREW(), ESPRESSO_BREW()];
+  card._index = 0;
+  card._onLive(ready()); // recipe chosen: still the history
+  assert.equal(card._pourView(), false);
+  card._renderContent();
+  const stats = text(card._els.stats.innerHTML);
+  assert.match(stats, /Dose 15[,.]0 g/);
+  assert.match(stats, /Yield 231[,.]0 g/);
+  assert.match(stats, /Ratio 1:15[,.]4(?!\d)/, "one decimal for a pour-over ratio");
+  assert.match(stats, /Total time 2:15/);
+  const h = card._els.pourHist.innerHTML;
+  const t = text(h);
+  assert.equal(card._els.pourHist.hidden, false);
   assert.match(h, /pv-chip ok">Within the target window/);
   assert.match(t, /Target window 2:00–2:30/);
-  assert.match(t, /Water 231 g · Ratio 1:15[,.]4 · Dose 15[,.]0 g/);
   assert.match(t, /Planned Actual/);
+  assert.match(t, /1 0:00 → 45 g 0:00 → 46 g · 7[,.]1 g\/s/);
   assert.match(t, /2 0:30 → 90 g 0:33 → 92 g · 6[,.]4 g\/s/);
   assert.match(t, /3 · End 1:00 → 225 g 1:01 → 231 g/);
-  assert.equal(card._els.pourActions.hidden, true);
-  card._onLive(done({ window_state: "under", elapsed: 101 }));
-  assert.match(body(card), /pv-chip off">Under the target window/);
-  assert.match(text(body(card)), /Total time 1:41/);
-  card._onLive(done({ window_state: "over", elapsed: 171 }));
-  assert.match(body(card), /pv-chip off">Over the target window/);
-  card._onLive(done({ end_reason: "lost" }));
-  assert.match(text(body(card)), /Ended: scale connection lost/);
-  card._onLive(ready({ discarded: "too_short" }));
-  assert.match(text(body(card)), /Last pour not saved: too short/);
-  card._onLive(ready({ discarded: "low_yield" }));
-  assert.match(text(body(card)), /Last pour not saved: too little water/);
+  assert.doesNotMatch(h, /class="mk"/, "no live markers in the history");
+  assert.equal(card._els.stats.hidden, false);
+  assert.equal(card._els.nav.hidden, false);
+  assert.equal(card._els.legend.hidden, false);
+  assert.equal(card._chartBox.hidden, false);
+  assert.equal(card._els.pour.hidden, true);
+  // under / over (words, not colour alone)
+  card._brews = [POUR_BREW({ duration: 101 })];
+  card._renderContent();
+  assert.match(card._els.pourHist.innerHTML, /pv-chip off">Under the target window/);
+  card._brews = [POUR_BREW({ duration: 171 })];
+  card._renderContent();
+  assert.match(card._els.pourHist.innerHTML, /pv-chip off">Over the target window/);
+  // Window edges count as within; no window / no pours: no verdict, no list, nothing breaks.
+  card._brews = [POUR_BREW({ duration: 120 })];
+  card._renderContent();
+  assert.match(card._els.pourHist.innerHTML, /Within the target window/);
+  card._brews = [POUR_BREW({ time_window: null, pours: [] })];
+  card._renderContent();
+  assert.equal(card._els.pourHist.hidden, true);
+  assert.match(text(card._els.stats.innerHTML), /Total time 2:15/);
+  card._brews = [POUR_BREW({ duration: null, time_window: { min: null, max: null }, pours: undefined, yield: null, ratio: null })];
+  card._renderContent();
+  assert.match(text(card._els.stats.innerHTML), /Total time –/);
+  // Espresso brew in the history: the old four tiles, no pour block.
+  card._brews = [ESPRESSO_BREW(), POUR_BREW()];
+  card._index = 0;
+  card._renderContent();
+  const es = text(card._els.stats.innerHTML);
+  assert.match(es, /Time 27[,.]9 s/);
+  assert.match(es, /Ratio 1:2[,.]00/);
+  assert.doesNotMatch(es, /Total time/);
+  assert.equal(card._els.pourHist.hidden, true);
+  assert.equal(card._els.pourHist.innerHTML, "");
+  // Browsing from the espresso brew to the pour-over brew and back.
+  card._index = 1;
+  card._renderContent();
+  assert.equal(card._els.pourHist.hidden, false);
+  card._index = 0;
+  card._renderContent();
+  assert.equal(card._els.pourHist.hidden, true);
+  // The block is gone in the guidance and in the espresso live view.
+  card._brews = [POUR_BREW()];
+  card._index = 0;
+  card._renderContent();
+  arm(card);
+  assert.equal(card._els.pourHist.hidden, true, "pour-over ready view: no history");
+  card._onLive({ type: "live_pour", entry_id: "e", phase: "idle" });
+  card._onLive({ type: "live_start", start_ts: 0, dose: 18, points: [], weight: 0, flow: 0, elapsed: 0, phase: "brewing" });
+  assert.equal(card._els.pourHist.hidden, true, "espresso live view");
   scenarios++;
 }
 
@@ -361,7 +533,7 @@ let scenarios = 0;
   assert.equal(c2._els.pourFinish.disabled, false);
   // The note goes with the phase.
   c2._onLive(done());
-  assert.equal(c2._els.pourNote.hidden, true);
+  assert.equal(c2._pourNote, null);
   // Anything else.
   const c3 = makeCard({ fail: { code: "home_assistant_error" } });
   c3._onLive(running());
@@ -377,6 +549,7 @@ let scenarios = 0;
 // 9. German: the guidance in every phase.
 {
   const card = makeCard({ language: "de" });
+  arm(card);
   card._onLive(ready());
   let t = text(body(card));
   assert.match(t, /Dosis auf die Waage stellen oder einfach losgießen \(Rezeptdosis 15 g\)/);
@@ -393,12 +566,18 @@ let scenarios = 0;
   card._onLive(running({ pour: 3, next_in: null, deviation: -12 }));
   assert.match(text(body(card)), /Durchlaufen lassen/);
   assert.match(text(body(card)), /−12 g noch zu gießen/);
-  card._onLive(done({ window_state: "under" }));
-  t = text(body(card));
-  assert.match(t, /Unter dem Zielfenster/);
-  assert.match(t, /Geplant Ist/);
   card._onLive(ready({ discarded: "too_short" }));
   assert.match(text(body(card)), /Letzter Aufguss nicht gespeichert: zu kurz/);
+  // The history of a pour-over brew, German.
+  const h = makeCard({ language: "de" });
+  h._brews = [POUR_BREW({ duration: 101 })];
+  h._renderContent();
+  assert.match(text(h._els.stats.innerHTML), /Gesamtzeit 1:41/);
+  assert.match(text(h._els.pourHist.innerHTML), /Unter dem Zielfenster Zielfenster 2:00–2:30/);
+  assert.match(text(h._els.pourHist.innerHTML), /Geplant Ist/);
+  h._brews = [POUR_BREW()];
+  h._renderContent();
+  assert.match(text(h._els.pourHist.innerHTML), /Im Zielfenster/);
   const c2 = makeCard({ language: "de", fail: { code: "pour_not_running" } });
   c2._onLive(running());
   await c2._finishPour();
@@ -406,13 +585,18 @@ let scenarios = 0;
   scenarios++;
 }
 
-// 10. The expansion counts the guidance as active while a dose is on the
-//     scale or a pour runs (not in plain ready, not when done); the basic-mode
-//     hint (about the espresso auto-stop) stays away from it.
+// 10. The expansion (expand_when_active) counts the guidance as active: a
+//     dose on the scale, a pouring run, and the ready view while "Prepare
+//     brew" is on - not a merely chosen recipe, not done; the basic-mode hint
+//     (about the espresso auto-stop) stays away from the guidance.
 {
   const card = makeCard();
   assert.equal(card._isActive(), false);
   card._onLive(ready());
+  assert.equal(card._isActive(), false, "recipe chosen only");
+  arm(card);
+  assert.equal(card._isActive(), true, "pour-over ready view, like the espresso one");
+  card._onLive({ type: "live_ready", ready: false });
   assert.equal(card._isActive(), false);
   card._onLive(ready({ phase: "dose", dose: 15 }));
   assert.equal(card._isActive(), true);
@@ -420,7 +604,8 @@ let scenarios = 0;
   assert.equal(card._isActive(), true);
   card._onLive(done());
   assert.equal(card._isActive(), false);
-  card._onLive({ type: "live_ready", ready: true, basic_mode: true });
+  arm(card, { basic_mode: true });
+  card._onLive(ready());
   card._syncBasicHint();
   assert.equal(card._els.basicHint.hidden, true, "no espresso hint over the guidance");
   card._onLive({ type: "live_pour", entry_id: "e", phase: "idle" });
@@ -459,7 +644,8 @@ let scenarios = 0;
   card._onLive({ type: "live_pour", entry_id: "e", phase: "running" });
   assert.ok(body(card).length > 0);
   card._onLive({ type: "live_pour", entry_id: "e", phase: "done" });
-  assert.ok(body(card).length > 0);
+  assert.equal(card._pourView(), false);
+  arm(card);
   card._onLive({ type: "live_pour", entry_id: "e", phase: "ready", steps: [] });
   assert.ok(body(card).length > 0);
   scenarios++;

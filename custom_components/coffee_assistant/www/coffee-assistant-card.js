@@ -1579,20 +1579,49 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (!was || was.phase !== msg.phase) this._pourNote = null;
     this._pour = { ...msg, recvAt: performance.now() };
     this._syncPourClock();
+    // The run ended (D56): like after an espresso brew (live_end) the card
+    // goes back to the history, the stored brew on top. brew_id null: no
+    // brew was stored (one calm note, like a discarded espresso brew).
+    const ended = !!was && was.phase === "running" && (msg.phase === "done" || msg.phase === "ready");
+    if (ended) {
+      this._hover = null;
+      const lost = msg.end_reason === "lost" || msg.end_reason === "timeout";
+      if (msg.phase === "done" && msg.brew_id) this._cache.delete(msg.brew_id);
+      if (msg.phase === "done" && lost) {
+        // The stored brew does not keep the reason: said once here.
+        this._showNote(this._t(`pv_end_${msg.end_reason}`));
+      } else if (msg.discarded) {
+        this._showNote(this._t(`pv_discard_${msg.discarded}`) || this._t("discarded"));
+      } else if (msg.phase === "done" && !msg.brew_id) {
+        this._showNote(this._t("discarded"));
+      }
+      this._index = 0;
+      this._render();
+      this._load(null);
+      return;
+    }
     this._render();
   }
 
-  // The guidance shows while a pour-over recipe is chosen (any phase but
-  // idle) and no espresso brew or replay owns the card.
-  _pourView() {
+  // A pour-over recipe is chosen (live_pour in any phase but idle).
+  _pourChosen() {
     const p = this._pour;
-    return !!p && !!p.phase && p.phase !== "idle" && !this._live;
+    return !!p && !!p.phase && p.phase !== "idle";
   }
 
-  // Counts as "active" (expand_when_active): dose on the scale or pouring.
-  _pourActive() {
+  // D56: the guidance takes the card like the espresso live view does: from
+  // the recognised dose on (dose, running), and in the ready state while
+  // "Prepare brew" is on (the pour-over ready view instead of the espresso
+  // one). Otherwise - and after the end (done) - the history shows.
+  _pourView() {
     const p = this._pour;
-    return this._pourView() && (p.phase === "running" || p.phase === "dose");
+    if (!this._pourChosen() || this._live) return false;
+    return p.phase === "running" || p.phase === "dose" || (p.phase === "ready" && this._ready);
+  }
+
+  // Counts as "active" (expand_when_active): the guidance is showing.
+  _pourActive() {
+    return this._pourView();
   }
 
   _syncPourClock() {
@@ -1621,7 +1650,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const p = this._pour;
     if (!e || !e.pour || !p || !this._pourView()) return;
     // The card's other body parts step aside; the header stays.
-    for (const el of [e.stats, e.legend, this._chartBox, e.message, e.confirm, e.nav, e.note]) {
+    for (const el of [e.stats, e.pourHist, e.legend, this._chartBox, e.message, e.confirm, e.nav, e.note]) {
       if (el) el.classList.add("hidden");
     }
     e.pour.classList.remove("hidden");
@@ -1722,12 +1751,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const alerts = [];
     if (p.signal === false) alerts.push(t("pv_no_signal"));
     if (p.discarded) alerts.push(t(`pv_discard_${p.discarded}`) || "");
-    if (p.phase === "done" && (p.end_reason === "lost" || p.end_reason === "timeout")) {
-      alerts.push(t(`pv_end_${p.end_reason}`));
-    }
     for (const a of alerts.filter(Boolean)) out.push(`<div class="pv-alert" role="status">${escapeHtml(a)}</div>`);
     if (p.phase === "running") out.push(this._pourRunningHtml(p));
-    else if (p.phase === "done") out.push(this._pourDoneHtml(p));
     else out.push(this._pourReadyHtml(p));
     return out.join("");
   }
@@ -1807,22 +1832,35 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return out.join("");
   }
 
-  _pourDoneHtml(p) {
-    const t = (k) => this._t(k);
+  // A stored brew is a pour-over brew (D17: method "pourover").
+  _isPourBrew(summary) {
+    return !!summary && summary.method === "pourover";
+  }
+
+  // Under / within / over the stored target window; null without one.
+  _windowStateOf(duration, w) {
+    if (duration == null || !w || w.min == null || w.max == null) return null;
+    return duration < w.min ? "under" : duration > w.max ? "over" : "within";
+  }
+
+  // History of a pour-over brew: total time against the window, then the
+  // planned / actual list of the pours. The chart, dose, water and ratio
+  // stay where the espresso history has them.
+  _pourBrewHtml(summary) {
     const out = [];
-    const ws = p.window_state;
-    const word = ws ? t(ws === "within" ? "pv_in_window" : ws === "under" ? "pv_under_window" : "pv_over_window") : "";
-    const w = p.time_window;
-    out.push(
-      `<div class="pv-line"><div class="pv-clock"><span class="pv-label">${t("pv_total_time")}</span><span class="pv-time big">${this._mmss(p.elapsed)}</span></div>` +
-        `<div class="pv-win">${ws ? `<span class="pv-chip ${ws === "within" ? "ok" : "off"}">${word}</span>` : ""}` +
-        `${w && w.min != null ? `<span class="pv-sub">${t("pv_window")} ${this._mmss(w.min)}–${this._mmss(w.max)}</span>` : ""}</div></div>`
-    );
-    const ratio = p.dose > 0 && p.water != null ? `1:${this._fmt(p.water / p.dose, 1)}` : "–";
-    out.push(
-      `<div class="pv-sub">${t("pv_water")} ${this._g(p.water)} g · ${t("pv_ratio")} ${ratio} · ${t("pv_dose")} ${this._fmt(p.dose, 1)} g${p.dose_known === false ? ` (${t("pv_dose_recipe")})` : ""}</div>`
-    );
-    out.push(this._pourSteps(p, "result"));
+    const w = summary.time_window;
+    const ws = this._windowStateOf(summary.duration, w);
+    if (ws) {
+      const word = this._t(ws === "within" ? "pv_in_window" : ws === "under" ? "pv_under_window" : "pv_over_window");
+      out.push(
+        `<div class="pv-hist-win"><span class="pv-chip ${ws === "within" ? "ok" : "off"}">${word}</span>` +
+          `<span class="pv-sub">${this._t("pv_window")} ${this._mmss(w.min)}–${this._mmss(w.max)}</span></div>`
+      );
+    }
+    const pours = Array.isArray(summary.pours) ? summary.pours : [];
+    if (pours.length) {
+      out.push(this._pourSteps({ steps: pours.map((st) => ({ ...st, state: "result" })) }, "result"));
+    }
     return out.join("");
   }
 
@@ -2035,7 +2073,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   // Ready view: "Prepare brew" is on and no brew (or replay) is showing.
   _readyView() {
-    return this._ready && !this._live;
+    // With a pour-over recipe chosen the pour-over views take over.
+    return this._ready && !this._live && !this._pourChosen();
   }
 
   // Active: the ready view, or a real live brew (any phase incl. tail);
@@ -3008,7 +3047,6 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .pv-dev.over { color: var(--warning-color, var(--primary-text-color)); }
         .pv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
         .pv-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 7%, transparent); }
-        .pv-cell .pv-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .pv-val { font-size: 2rem; font-size: clamp(1.5rem, 9cqw, 3.2rem); font-weight: 500; line-height: 1.1; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
         .pv-val.txt { font-size: 1.4rem; font-size: clamp(1.1rem, 5.5cqw, 2rem); line-height: 1.2; }
         .pv-chip { align-self: flex-start; font-size: 0.9rem; font-weight: 600; padding: 2px 10px; border-radius: 12px; color: var(--primary-text-color); border: 2px solid var(--primary-color); }
@@ -3023,6 +3061,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .pv-steps .mk { display: inline-block; width: 1.2em; }
         .pv-steps tr.cur td { font-weight: 600; }
         .pv-steps tr.done td { color: var(--secondary-text-color); }
+        .pour-hist { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 8px 0 4px; }
+        .pv-hist-win { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+        .pv-cell .pv-label { white-space: normal; overflow-wrap: anywhere; }
         .pv-actions { display: flex; flex-direction: column; gap: 6px; }
         .pv-finish { width: 100%; height: 64px; box-sizing: border-box; border-radius: 32px; font-size: 1.5rem; font-weight: 500; color: var(--primary-text-color); border: 2px solid var(--primary-color); background: color-mix(in srgb, var(--primary-color) 20%, transparent); }
         .pv-finish:hover { background: color-mix(in srgb, var(--primary-color) 32%, transparent); }
@@ -3056,6 +3097,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         <div class="note hidden" role="status"></div>
         <div class="basic-hint hidden" role="note"></div>
         <div class="stats"></div>
+        <div class="pour-hist hidden"></div>
         <div class="legend"></div>
         <div class="chart"></div>
         <div class="pour hidden">
@@ -3105,6 +3147,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       pos: $(".pos"),
       message: $(".message"),
       stats: $(".stats"),
+      pourHist: $(".pour-hist"),
       legend: $(".legend"),
       pour: $(".pour"),
       pourBody: $(".pv-body"),
@@ -3203,6 +3246,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       e.detail.title = liveProfile ? this._t("pump_profile") : "";
       e.detail.classList.toggle("invisible", !liveProfile);
       e.message.classList.add("hidden");
+      if (e.pourHist) e.pourHist.classList.add("hidden");
       // A real live brew has no navigation; a replay keeps its stop button.
       e.nav.classList.toggle("hidden", !replaying);
       for (const el of [e.stats, e.legend, this._chartBox]) el.classList.remove("hidden");
@@ -3227,6 +3271,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
     if (!showData && this._confirm && !this._confirm.busy) this._confirm = null;
     this._renderConfirm();
+    if (e.pourHist) e.pourHist.classList.add("hidden");
     if (!showData) {
       e.when.textContent = "";
       e.detail.classList.add("invisible");
@@ -3261,7 +3306,22 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         <div class="stat-note">${note || ""}</div>
       </div>`;
     // Stored brews: two decimals (1:2.43), as stored.
-    const ratio = summary.ratio == null ? "–" : `1:${this._fmt(summary.ratio, 2)}`;
+    const pourBrew = this._isPourBrew(summary);
+    const ratio = summary.ratio == null ? "–" : `1:${this._fmt(summary.ratio, pourBrew ? 1 : 2)}`;
+    // Pour-over brew: the total time as m:ss, its verdict under it.
+    const timeStat = pourBrew
+      ? stat(
+          this._t("pv_total_time"),
+          summary.duration == null ? "–" : this._mmss(summary.duration),
+          "",
+          ""
+        )
+      : stat(
+          this._t("time"),
+          this._fmt(summary.shot_time != null ? summary.shot_time : summary.duration, 1),
+          "s",
+          this._timeNote(summary.throttle)
+        );
     e.stats.innerHTML =
       stat(
         this._t("dose"),
@@ -3271,12 +3331,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       ) +
       stat(this._t("yield"), this._fmt(summary.yield, 1), "g", this._targetText(summary.target, summary.target_source)) +
       stat(this._t("ratio"), ratio, "") +
-      stat(
-        this._t("time"),
-        this._fmt(summary.shot_time != null ? summary.shot_time : summary.duration, 1),
-        "s",
-        this._timeNote(summary.throttle)
-      );
+      timeStat;
+    if (e.pourHist) {
+      const hist = pourBrew ? this._pourBrewHtml(summary) : "";
+      e.pourHist.innerHTML = hist;
+      e.pourHist.classList.toggle("hidden", !hist);
+    }
 
     this._renderLegend();
     this._renderChart();
