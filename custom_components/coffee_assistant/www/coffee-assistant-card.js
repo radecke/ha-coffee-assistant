@@ -115,10 +115,11 @@ const CARD_VERSION = "1.0.2b2";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
-// a shorter name keeps its own length, so it is not padded out.
+// a name of fewer than 6 characters does not give way at all (no estimate
+// in "ch": wide letters and CJK would be cut) and is not padded out either.
 function nameFloor(text) {
   const n = [...String(text)].length;
-  return n < 6 ? ` style="min-width: ${n}ch"` : "";
+  return n < 6 ? ` style="min-width: 0; flex-shrink: 0"` : "";
 }
 
 const STRINGS = {
@@ -2488,7 +2489,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         /* Bean and profile name give way (ellipsis); grind and the shot metrics keep their width. */
         .detail-lead { display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; }
         .detail-lead .brew-bean, .detail .brew-profile { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        /* Floor against a cut to a few pixels: 6ch, or the name's own length (inline style) when it is shorter, so "Turbo" keeps no gap. */
+        /* Floor against a cut to a few pixels: 6ch, or the name's own length (inline style) when it is shorter, so "Turbo" keeps no gap (a short name: flex-shrink 0, inline). */
         .detail-lead .brew-bean { min-width: 6ch; }
         .detail-lead .brew-profile { min-width: 6ch; }
         .detail .brew-grind, .detail .sep { flex: none; white-space: pre; }
@@ -2514,7 +2515,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           ha-card .stats { grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 4px; }
           ha-card .stat .label { font-size: 0.62rem; letter-spacing: 0; }
           /* The values give way too (stored 280 px: they overran the content edge by a few px). */
-          ha-card .stat .value { font-size: clamp(1.05rem, 7.5cqw, 1.35rem); }
+          ha-card .stat .value { font-size: 1.35rem; font-size: clamp(1.05rem, 7.5cqw, 1.35rem); }
         }
         /* Narrower still: the switch shortens to a dot and a short word ... */
         @container (max-width: 320px) {
@@ -2588,11 +2589,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .basic-hint { font-size: 0.8rem; line-height: 1.35; color: var(--secondary-text-color); }
         .note { font-size: 0.85rem; color: var(--secondary-text-color); background: var(--secondary-background-color); border-radius: 8px; padding: 6px 10px; }
         /* The big live values follow the card's width (cqw: the container, i.e. the content box): 2rem from 427 px on, smaller below, so "123,4 g" and "12,3 g/s" never run into the next column. */
-        .stats.live .stat.big .value { font-size: clamp(1.1rem, 7.5cqw, 2rem); font-weight: 500; line-height: 1.15; }
-        .stats.live .stat.big .unit { font-size: clamp(0.7rem, 3cqw, 0.95rem); }
+        .stats.live .stat.big .value { font-size: 2rem; font-size: clamp(1.1rem, 7.5cqw, 2rem); font-weight: 500; line-height: 1.15; }
+        .stats.live .stat.big .unit { font-size: 0.95rem; font-size: clamp(0.7rem, 3cqw, 0.95rem); }
         .stats.live .stat.flow .value { color: var(--primary-color); }
-        ha-card.fill .stats.live .stat.big .value { font-size: clamp(1.1rem, 8.3cqw, 2.75rem); }
-        ha-card.fill .stats.live .stat.big .unit { font-size: clamp(0.7rem, 3cqw, 1.1rem); }
+        ha-card.fill .stats.live .stat.big .value { font-size: 2.75rem; font-size: clamp(1.1rem, 8.3cqw, 2.75rem); }
+        ha-card.fill .stats.live .stat.big .unit { font-size: 1.1rem; font-size: clamp(0.7rem, 3cqw, 1.1rem); }
         ha-card.fill .stats.live .stat.big .label { font-size: 0.85rem; }
         .hidden { display: none !important; }
         .backdrop { display: none; position: fixed; z-index: ${EXPAND_Z}; background: var(--lovelace-background, var(--primary-background-color)); background-attachment: fixed; }
@@ -3563,6 +3564,17 @@ function stopExits(profile) {
     .map((t) => ({ type: t.type, value: t.value }));
 }
 
+// The keys of the adjustable values that the tile shows as "Target" rows
+// (and the recipe dialog likewise): the auto-stop ends the shot at a target
+// (``autoStop``), the profile is not stopped by hand and the values cover
+// every stop exit.
+function stopTargetKeys(def, autoStop) {
+  if (!def || !def.profile || def.profile.manual_stop || !autoStop) return [];
+  const exits = stopExits(def.profile);
+  const rows = (Array.isArray(def.param_details) ? def.param_details : []).filter((d) => d.stop);
+  return exits.length && rows.length === exits.length ? rows.map((d) => d.key) : [];
+}
+
 // A stop exit is one of ``exits`` (same type and value).
 function isStopExit(tg, exits) {
   return (tg.operator || "gte") === "gte"
@@ -3971,6 +3983,11 @@ function findBrewSwitch(hass, config) {
 
 // The recipe select of the scale a card context belongs to (0.9.0), or
 // null.
+// unavailable / unknown is "not known", not a state.
+function isKnownState(st) {
+  return !!st && st.state !== "unavailable" && st.state !== "unknown";
+}
+
 function findRecipeSelect(hass, context) {
   return pickBean(hass, siblingSelects(hass, context, "recipe"));
 }
@@ -4343,7 +4360,16 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     const rid = findRecipeSelect(this._hass, this._context);
     const rst = rid ? this._hass.states[rid] : null;
     const ra = (rst && rst.attributes) || {};
-    const ident = [id, st ? st.state : "", rst ? (ra.recipe_id ?? rst.state) : ""].join("\u0000");
+    // unavailable / unknown is not knowing, not a switch (Reload): the last
+    // known value stays, only a change between known values drops the taps.
+    const prev = this._identParts || [];
+    const parts = [
+      id,
+      st ? (isKnownState(st) ? st.state : (prev[1] ?? "")) : "",
+      rst ? (isKnownState(rst) ? (ra.recipe_id ?? rst.state) : (prev[2] ?? "")) : "",
+    ];
+    this._identParts = parts;
+    const ident = parts.join("\u0000");
     if (this._identity != null && ident !== this._identity) {
       for (const k of Object.keys(this._pv)) {
         if (this._pv[k].timer) clearTimeout(this._pv[k].timer);
@@ -4351,6 +4377,31 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
       }
     }
     this._identity = ident;
+  }
+
+  // The recipe or profile select is unavailable / unknown: nothing is sent
+  // meanwhile (a tap waits).
+  _selectsUnknown() {
+    const h = this._hass;
+    if (!h) return false;
+    const id = this._entityId();
+    const rid = findRecipeSelect(h, this._context);
+    return [id && h.states[id], rid && h.states[rid]].some((s) => s && !isKnownState(s));
+  }
+
+  // The loaded definition belongs to another recipe than the chosen one (a
+  // recipe was just switched, the new definition is still on its way): its
+  // values are not adjustable (the select's recipe_id is the id the profile
+  // answer carries as recipe.id).
+  _defStale() {
+    if (!(this._def && this._def.recipe)) return false;
+    const rid = findRecipeSelect(this._hass, this._context);
+    if (!rid) return false;
+    const st = this._hass.states[rid];
+    // unavailable / unknown: the last known id counts.
+    if (st && isKnownState(st)) this._curRecipeId = (st.attributes || {}).recipe_id ?? null;
+    if (this._curRecipeId === undefined) return false;
+    return String(this._curRecipeId ?? "") !== String(this._def.recipe.id);
   }
 
   async _fetch(key) {
@@ -4428,7 +4479,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     // cover every stop exit, the "Target" rows replace the read-only one.
     const details = Array.isArray(def.param_details) ? def.param_details : [];
     const stopRows = details.filter((d) => d.stop);
-    const covered = !!view.stop && stopRows.length === view.stop.length;
+    const covered = stopTargetKeys(def, this._flag("auto_stop_target")).length > 0;
     view.params = details.filter((d) => !(covered && d.stop));
     view.stopParams = covered ? stopRows : [];
     if (covered) delete view.stop;
@@ -4506,27 +4557,27 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
 
   // ---- 1.0.2b2: the profile's adjustable values (decision 0060) ----
 
-  // A number as text with the decimals its step has (at least those it
-  // needs, up to two).
-  _paramNum(v, step) {
-    const dec = (x) => (Number.isInteger(x) ? 0 : Number.isInteger(Math.round(x * 100) / 10) ? 1 : 2);
-    const stepDec = Math.min(2, String(step).split(".")[1]?.length || 0);
-    return this._fmt(v, Math.max(stepDec, dec(Math.round(v * 100) / 100)));
+  // A number as text with the decimals it needs (up to two), no trailing
+  // zeros ("20 g", "12 s", "12,5 s", "2,1 g/s"): the same as the ratio, the
+  // chips and the dialog. The row's value field has a fixed width, so a
+  // changing number of digits does not move anything.
+  _paramNum(v) {
+    return this._num(Math.round(v * 100) / 100);
   }
 
   _paramText(d, v) {
-    const n = this._paramNum(v, d.step);
+    const n = this._paramNum(v);
     if (d.target_type === "ratio") return `1 : ${this._num(Math.round(v * 100) / 100)}`;
     return d.unit ? `${n} ${d.unit}` : n;
   }
 
-  // The field's name; an exit that is not a stop exit carries its
-  // operator ("Exit weight ≥" / "Exit weight ≤"), so two exits of a phase
-  // can be told apart (the operator from the definition's phase).
+  // The field's name; an exit carries its operator ("Exit weight ≥" /
+  // "Exit weight ≤"), so two exits of a phase can be told apart (the
+  // operator from the definition's phase). A stop exit shown as "Target"
+  // row does not come here (``_paramRowHtml``).
   _paramLabel(d) {
     if (d.field === "target") {
       const name = this._t(d.target_type === "flow" ? "param_field_target_flow" : d.target_type === "ratio" ? "param_field_ratio" : "param_field_volumetric");
-      if (d.stop) return name;
       const phase = this._def && this._def.profile && (this._def.profile.phases || [])[d.phase];
       const tg = phase && (phase.targets || [])[d.target_index];
       return tg ? `${name} ${tg.operator === "lte" ? "≤" : "≥"}` : name;
@@ -4546,9 +4597,10 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // One − value + row (a recipe is chosen) or a read-only one.
   _paramRowHtml(d, view, mod, stop) {
     const editable = !!(this._def && this._def.recipe);
+    const stale = editable && this._defStale();
     const field = stop ? this._t("preview_label_stop") : this._paramLabel(d);
-    const phaseName = stop ? "" : `${d.phase_name || d.phase_key} · `;
-    const label = `${phaseName}${field}`;
+    const phaseName = stop ? "" : `${d.phase_name || d.phase_key}`;
+    const label = phaseName ? `${phaseName} · ${field}` : field;
     const value = this._paramValue(d);
     const rid = findRecipeSelect(this._hass, this._context);
     const modified = editable && (rid ? mod.has(d.key) : !!d.modified);
@@ -4561,7 +4613,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     } else {
       const step = Number(d.step) || 1;
       const icon = (p) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"></path></svg>`;
-      const dis = (c) => (c ? ' disabled aria-disabled="true"' : "");
+      const dis = (c) => (c || stale ? ' disabled aria-disabled="true"' : "");
       body = `<div class="number compact" data-role="param">
           <button class="button minus" data-step="-1" data-target="param:${escapeHtml(d.key)}" aria-label="${escapeHtml(this._t("param_dec").replace("{name}", label))}"${dis(value <= Number(d.min) + 1e-9)}>${icon(ICON_MINUS)}</button>
           <span class="value" data-role="param-value">${escapeHtml(this._paramText(d, value))}</span>
@@ -4570,7 +4622,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     }
     return `
       <div class="${cls}" data-role="param-row" data-key="${escapeHtml(d.key)}"${mark}>
-        <span class="row-label" title="${escapeHtml(label)}">${phaseName ? `<span class="phase-name">${escapeHtml(phaseName)}</span>` : ""}<span class="field-name">${escapeHtml(field)}</span></span>
+        <span class="row-label" title="${escapeHtml(label)}">${phaseName ? `<span class="phase-name">${escapeHtml(phaseName)}</span><span class="phase-sep"> · </span>` : ""}<span class="field-name">${escapeHtml(field)}</span></span>
         ${body}
       </div>`;
   }
@@ -4593,7 +4645,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // definition brings the server's value).
   _stepParam(dir, key) {
     const d = this._paramDetail(key);
-    if (!d || !this._hass || !(this._def && this._def.recipe)) return;
+    if (!d || !this._hass || !(this._def && this._def.recipe) || this._defStale()) return;
     const step = Number(d.step) || 1;
     const base = this._paramValue(d);
     let next = Math.round((base + dir * step) / step) * step;
@@ -4613,6 +4665,10 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     p.timer = null;
     const value = p.wanted;
     if (value == null || !this._hass) return;
+    if (this._selectsUnknown()) {
+      p.timer = setTimeout(() => this._sendParam(key), CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS);
+      return;
+    }
     p.inflight++;
     p.own.push(value);
     const done = (fn) => {
@@ -4899,6 +4955,7 @@ CoffeeAssistantProfilePreview.styles = `
   .graph + .params, .params + .row { margin-top: ${PREVIEW_BLOCK_GAP}px; }
   .params .row + .row { margin-top: 0; }
   .params .row-label { flex: 1 1 auto; display: flex; justify-content: flex-end; }
+  .row-label .phase-sep { flex: none; white-space: pre; }
   .row-label .phase-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
   .row-label .field-name { flex: none; white-space: nowrap; }
   .params .row.modified .row-label::after { flex: none; white-space: pre; }
@@ -5551,6 +5608,16 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
         }
         return;
       }
+      // Which values the tile calls "Target" (same rule as the tile); without
+      // the definition the dialog names them by their field.
+      let targetKeys = [];
+      try {
+        const def = await this._hass.callWS({
+          type: `${DOMAIN}/profile`, entity_id: this._recipe,
+          label: (list.current || {}).profile, language: this._language(),
+        });
+        targetKeys = stopTargetKeys(def, !!(def && def.auto_stop_target));
+      } catch (_err) { /* the field's name then */ }
       if (!this._dialog || this._dialog.kind !== "save_new") return;
       const current = list.current || {};
       this._dialog = {
@@ -5559,7 +5626,8 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
         current,
         paramEntities: list.param_entities || {},
         // 1.0.0: an own profile's adjustable values (phase and field).
-        paramInfo: (list.param_info || {})[current.profile] || {},
+        paramInfo: Object.fromEntries(Object.entries((list.param_info || {})[current.profile] || {})
+          .map(([k, v]) => [k, targetKeys.includes(k) ? { ...v, target: true } : v])),
         grindConfig: list.grind_config || null,
         doseConfig: list.dose_config || null,
         name: suggestRecipeName(current, (list.recipes || []).map((r) => r.name)),
@@ -6473,6 +6541,8 @@ function ownParamLabel(info, language) {
     unit = type === "volumetric" ? "g" : type === "flow" ? "g/s" : "";
     ratio = type === "ratio";
   }
+  // ``info.target``: the tile calls this stop exit "Target".
+  if (info.target && info.field === "target") what = s.preview_label_stop;
   const out = { label: `${info.phase} · ${what}`, unit };
   if (ratio) out.ratio = true;
   return out;
@@ -8178,7 +8248,7 @@ CoffeeAssistantProfileEditor.styles = `
 CoffeeAssistantProfileEditor.math = { draftFromDefinition, definitionFromDraft, editorMove, editorDropIndex, editorPhaseHits, editorPumpMode, ownParamLabel };
 
 // Pure helpers, for tests (tests/card_flow_test.mjs).
-CoffeeAssistantBrewCard.math = { observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, stopExits, isStopExit, stopTargetText, previewChipItems };
+CoffeeAssistantBrewCard.math = { observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems };
 
 if (!customElements.get("coffee-assistant-brew-card")) {
   customElements.define("coffee-assistant-brew-card", CoffeeAssistantBrewCard);

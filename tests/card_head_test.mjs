@@ -269,8 +269,8 @@ assert.match(style, /\.detail-lead \.brew-profile \{[^}]*min-width:\s*[1-9]/);
 
 // A short name keeps only its own length as the floor (no gap before the
 // separator), a longer one 6ch from the stylesheet.
-assert.match(card._detailHtml({ throttle: { profile: "Turbo" } }), /class="brew-profile"[^>]*style="min-width: 5ch"/);
-assert.match(card._detailHtml({ bean: "Kenya" }), /class="brew-bean"[^>]*style="min-width: 5ch"/);
+assert.match(card._detailHtml({ throttle: { profile: "Turbo" } }), /class="brew-profile"[^>]*style="min-width: 0; flex-shrink: 0"/);
+assert.match(card._detailHtml({ bean: "Kenya" }), /class="brew-bean"[^>]*style="min-width: 0; flex-shrink: 0"/);
 assert.doesNotMatch(card._detailHtml({ throttle: { profile: "Londinium" } }), /class="brew-profile"[^>]*style=/);
 
 // ---- the live values follow the container's width, never run together (T2)

@@ -132,7 +132,7 @@ def test_card_profile_params() -> None:
         text=True,
         timeout=60,
     )
-    assert "16 scenarios OK" in out.stdout
+    assert "18 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -180,7 +180,7 @@ def test_card_recipe_select() -> None:
         text=True,
         timeout=60,
     )
-    assert "17 scenarios OK" in out.stdout
+    assert "18 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")

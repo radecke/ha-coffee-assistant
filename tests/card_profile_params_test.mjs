@@ -129,8 +129,8 @@ const setCalls = (h) => h.ws.filter((m) => m.type === "coffee_assistant/recipe/s
   const r = rows(el);
   assert.deepEqual(r.map((x) => x.key), ["p_fill_power", "p_flow_flow", "p_main_dur", "p_main_x0", "p_main_x1"]);
   assert.equal(r[0].text, "Fill · Pump power 60 %");
-  assert.equal(r[1].text, "Flow · Flow 2.0 g/s");
-  assert.equal(r[2].text, "Main · Duration 40.0 s");
+  assert.equal(r[1].text, "Flow · Flow 2 g/s");
+  assert.equal(r[2].text, "Main · Duration 40 s");
   assert.equal(r[3].text, "Target 36 g");
   assert.equal(r[4].text, "Target 1 : 2.5");
   assert.doesNotMatch(el.shadowRoot.innerHTML, /data-role="stop-row"|from profile/);
@@ -143,9 +143,9 @@ const setCalls = (h) => h.ws.filter((m) => m.type === "coffee_assistant/recipe/s
 // 2. German: decimal comma, labels in German.
 {
   const el = await mount(setup({ lang: "de" }));
-  assert.equal(rowOf(el, "p_flow_flow").text.endsWith("2,0 g/s"), true);
+  assert.equal(rowOf(el, "p_flow_flow").text.endsWith("2 g/s"), true);
   assert.equal(rowOf(el, "p_main_x1").text, "Ziel 1 : 2,5");
-  assert.match(rowOf(el, "p_main_dur").text, /^Main · Dauer 40,0 s$/);
+  assert.match(rowOf(el, "p_main_dur").text, /^Main · Dauer 40 s$/);
   assert.match(rowOf(el, "p_fill_power").html, /aria-label="Fill · Pumpenleistung verringern"/);
   scenarios++;
 }
@@ -178,10 +178,10 @@ const setCalls = (h) => h.ws.filter((m) => m.type === "coffee_assistant/recipe/s
   // Stop exits not all marked: the read-only row stays, the marked one is a normal row.
   el = await mount(setup({ details: [DETAILS()[3]] }));
   assert.match(el.shadowRoot.innerHTML, /data-role="stop-row"/);
-  assert.equal(rows(el)[0].text, "Main · Exit weight 36 g");
+  assert.equal(rows(el)[0].text, "Main · Exit weight ≥ 36 g");
   // Without the auto-stop target: the exit rows are normal rows, not "Target".
   el = await mount(setup({ autoStopTarget: false }));
-  assert.equal(rowOf(el, "p_main_x1").text, "Main · Exit ratio 1 : 2.5");
+  assert.equal(rowOf(el, "p_main_x1").text, "Main · Exit ratio ≥ 1 : 2.5");
   // A flow exit.
   const f = D({ key: "k", field: "target", target_type: "flow", target_index: 0, unit: "g/s", min: 0.1, max: 10, step: 0.1, value: 1.5 });
   el = await mount(setup({ details: [f] }));
@@ -406,10 +406,57 @@ const setCalls = (h) => h.ws.filter((m) => m.type === "coffee_assistant/recipe/s
   const el = await mount(setup({ profile, details: [e(0, 1.5), e(1, 0.5), r] }));
   assert.equal(rowOf(el, "e0").text, "Gentle long preinfusion ramp · Exit flow ≥ 1.5 g/s");
   assert.equal(rowOf(el, "e1").text, "Gentle long preinfusion ramp · Exit flow ≤ 0.5 g/s");
-  assert.match(rowOf(el, "e0").html, /<span class="phase-name">Gentle long preinfusion ramp · <\/span><span class="field-name">Exit flow ≥<\/span>/);
+  assert.match(rowOf(el, "e0").html, /<span class="phase-name">Gentle long preinfusion ramp<\/span><span class="phase-sep"> · <\/span><span class="field-name">Exit flow ≥<\/span>/);
   assert.match(rowOf(el, "e0").html, /title="Gentle long preinfusion ramp · Exit flow ≥"/);
-  assert.equal(rowOf(el, "p_main_x1").text, "Main · Exit ratio 1 : 3");
+  assert.equal(rowOf(el, "p_main_x1").text, "Main · Exit ratio ≥ 1 : 3");
   assert.match(Feature.styles, /\.field-name \{ flex: none;/);
+  scenarios++;
+}
+
+// 17. R2-2: another recipe chosen, its definition still on its way: the old
+//     one's - / + are disabled and a tap does nothing (it would be computed
+//     from the old value and go to the new recipe); with the new definition
+//     they work again.
+{
+  const h = setup();
+  const el = await mount(h);
+  assert.doesNotMatch(rowOf(el, "p_fill_power").html, /disabled/);
+  h.slowMs = 80;
+  h.recipe = { id: "r2", name: "R2" };
+  h.states[RECIPE] = { ...h.states[RECIPE], state: "R2", attributes: { recipe_id: "r2", modified_fields: [] } };
+  el.hass = { ...h };
+  await flush();
+  assert.equal((rowOf(el, "p_fill_power").html.match(/ disabled/g) || []).length, 2, "- and + locked");
+  el._stepParam(1, "p_fill_power");
+  await sleep(40);
+  assert.equal(setCalls(h).length, 0);
+  assert.equal(rowOf(el, "p_fill_power").text, "Fill · Pump power 60 %");
+  await sleep(120);
+  assert.doesNotMatch(rowOf(el, "p_fill_power").html, /disabled/);
+  el._stepParam(1, "p_fill_power");
+  await sleep(60);
+  assert.deepEqual(setCalls(h).map((c) => [c.key, c.value]), [["p_fill_power", 61]]);
+  scenarios++;
+}
+
+// 18. R2-4: the recipe select goes unavailable / unknown for a moment (a
+//     reload) and comes back as it was: that is not a switch, the waiting
+//     tap stays, nothing is sent meanwhile, then it is sent. A change
+//     between known recipes still drops it.
+{
+  for (const gone of ["unavailable", "unknown"]) {
+    const h = setup();
+    const el = await mount(h);
+    el._stepParam(1, "p_fill_power");
+    h.states[RECIPE] = { entity_id: RECIPE, state: gone, attributes: {} };
+    el.hass = { ...h };
+    await sleep(80);
+    assert.equal(setCalls(h).length, 0, `nothing is sent while ${gone}`);
+    h.states[RECIPE] = { entity_id: RECIPE, state: "R", attributes: { recipe_id: "r1", modified_fields: [] } };
+    el.hass = { ...h };
+    await sleep(80);
+    assert.deepEqual(setCalls(h).map((c) => [c.key, c.value]), [["p_fill_power", 61]]);
+  }
   scenarios++;
 }
 

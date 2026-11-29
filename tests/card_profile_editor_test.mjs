@@ -587,6 +587,10 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.equal(M.ownParamLabel({ phase: "Bezug", field: "target", target_type: "ratio" }, "de").label, "Bezug · Ausstieg Ratio");
   assert.equal(M.ownParamLabel({ phase: "Bezug", field: "target", target_type: "ratio" }, "de").ratio, true);
   assert.equal(M.ownParamLabel({ phase: "Bezug", field: "duration" }, "de").label, "Bezug · Dauer");
+  // K2: a stop exit that the tile calls "Target" is called so in the dialog too.
+  assert.equal(M.ownParamLabel({ phase: "Bezug", field: "target", target_type: "volumetric", target: true }, "de").label, "Bezug · Ziel");
+  assert.deepEqual(M.ownParamLabel({ phase: "Main", field: "target", target_type: "volumetric", target: true }, "en"), { label: "Main · Target", unit: "g" });
+  assert.equal(M.ownParamLabel({ phase: "Bezug", field: "target", target_type: "ratio", target: true }, "de").ratio, true);
   assert.equal(M.ownParamLabel({ phase: "Bezug", field: "power" }, "de").label, "Bezug · Pumpenleistung");
   assert.deepEqual(M.ownParamLabel({ phase: "Füllen", field: "power" }, "en"), { label: "Füllen · Pump power", unit: "%" });
   scenarios++;

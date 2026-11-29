@@ -481,6 +481,34 @@ const dialog = (el) => el._dlg.innerHTML;
   scenarios++;
 }
 
+// 10d. K2: an own profile's stop exit that the tile shows as "Target" is
+//      called "Ziel" in the dialog as well; another exit keeps its field name.
+{
+  const hass = makeHass();
+  hass.callWS = async (msg) => {
+    if (msg.type === "coffee_assistant/profile") {
+      return {
+        auto_stop_target: true,
+        profile: { phases: [{ targets: [{ type: "volumetric", operator: "gte", value: 36 }] }], stop_exits: [{ type: "volumetric", value: 36 }] },
+        param_details: [{ key: "own_x0", stop: true }, { key: "own_x1", stop: false }],
+      };
+    }
+    return {
+      ...LIST,
+      current: { ...LIST.current, profile: "own", profile_name: "Own", params: { own_x0: 36, own_x1: 1.5 } },
+      param_info: { own: {
+        own_x0: { phase: "Main", field: "target", target_type: "volumetric" },
+        own_x1: { phase: "Main", field: "target", target_type: "flow" },
+      } },
+    };
+  };
+  const el = mount(hass);
+  await el._action("save_new");
+  assert.match(dialog(el), /<span class="k">Main · Target<\/span><span class="v">36 g<\/span>/);
+  assert.match(dialog(el), /<span class="k">Main · Exit flow<\/span>/);
+  scenarios++;
+}
+
 // 10c. Device finding (0.9.0b2): the name input's fill comes from the
 //      text colour (contrast in any theme), never from --input-fill-color
 //      (HA's light default where a dark theme does not set it); the dialog

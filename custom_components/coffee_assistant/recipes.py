@@ -658,7 +658,8 @@ class RecipeManager:
         discards it). Only with a recipe chosen that is for the active
         profile, for a key of that profile's own parameters; the value is
         rounded to two decimals (as a recipe stores it) and must lie in
-        the range the profile's field runs in (``own_param_setting_range``).
+        the tile's setting range (``own_param_setting_range``; a run clamps
+        to ``own_param_range``).
         Nothing else is applied, and a brew that runs keeps the values it
         started with. Returns the value set."""
         recipe = self.active
