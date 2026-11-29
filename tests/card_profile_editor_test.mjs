@@ -585,7 +585,10 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   el._act("delete");
   assert.match(html(), /Das Profil „Low Contact“ löschen\?/);
   assert.equal(M.ownParamLabel({ phase: "Bezug", field: "target", target_type: "ratio" }, "de").label, "Bezug · Ausstieg Ratio");
-  assert.deepEqual(M.ownParamLabel({ phase: "Füllen", field: "power" }, "en"), { label: "Füllen · Pump Power", unit: "%" });
+  assert.equal(M.ownParamLabel({ phase: "Bezug", field: "target", target_type: "ratio" }, "de").ratio, true);
+  assert.equal(M.ownParamLabel({ phase: "Bezug", field: "duration" }, "de").label, "Bezug · Dauer");
+  assert.equal(M.ownParamLabel({ phase: "Bezug", field: "power" }, "de").label, "Bezug · Pumpenleistung");
+  assert.deepEqual(M.ownParamLabel({ phase: "Füllen", field: "power" }, "en"), { label: "Füllen · Pump power", unit: "%" });
   scenarios++;
 }
 

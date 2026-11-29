@@ -132,7 +132,7 @@ def test_card_profile_params() -> None:
         text=True,
         timeout=60,
     )
-    assert "12 scenarios OK" in out.stdout
+    assert "16 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")

@@ -40,7 +40,7 @@ console.info = () => {};
 
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const CARD = path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
+const CARD = process.env.CARD_SRC || path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
 await import(CARD);
 const Feature = customElements.get("coffee-assistant-profile-preview");
 Feature.PARAM_DEBOUNCE_MS = 20;
@@ -98,6 +98,7 @@ function setup({ details = DETAILS(), recipe = { id: "r1", name: "R" }, modified
       if (setParam) return setParam(msg, h);
       return { entry_id: "e1", key: msg.key, value: msg.value, modified_fields: [msg.key] };
     }
+    if (h.slowMs) await sleep(h.slowMs);
     return {
       entry_id: "e1", profile, pump_min: 30, pump_min_entity: FLOOR_ENTITY, ratio_entity: null,
       auto_stop_target: autoStopTarget, stop_param_keys: h.details.filter((d) => d.stop).map((d) => d.key),
@@ -323,6 +324,92 @@ const setCalls = (h) => h.ws.filter((m) => m.type === "coffee_assistant/recipe/s
   el.hass = { ...h };
   await flush();
   assert.equal(h.ws.filter((m) => m.type === "coffee_assistant/profile").length, n + 1);
+  scenarios++;
+}
+
+// 13. A definition that changed only ANOTHER value does not drop a tap
+//     still waiting (two taps in a row; the first one's echo arrives while
+//     the second waits): both are sent, neither jumps back.
+{
+  const h = setup();
+  const el = await mount(h);
+  el._stepParam(1, "p_fill_power"); // 61
+  await sleep(40); // sent
+  el._stepParam(-1, "p_flow_flow"); // 1.9, waiting
+  h.details = DETAILS();
+  h.details[0].value = 61; // the first value's echo; the flow row still old
+  h.states[RECIPE] = { ...h.states[RECIPE], attributes: { recipe_id: "r1", modified_fields: ["p_fill_power"] } };
+  el.hass = { ...h };
+  await flush();
+  assert.match(rowOf(el, "p_flow_flow").text, /1\.9 g\/s$/, "the waiting tap stays shown");
+  await sleep(60);
+  assert.deepEqual(setCalls(h).map((c) => [c.key, c.value]), [["p_fill_power", 61], ["p_flow_flow", 1.9]]);
+  assert.match(rowOf(el, "p_flow_flow").text, /1\.9 g\/s$/);
+  assert.match(rowOf(el, "p_fill_power").text, /61 %$/);
+  scenarios++;
+}
+
+// 14. Another recipe (or profile) chosen during the pause: the waiting tap
+//     is dropped before the new definition is there, never sent to the new one.
+{
+  const h = setup();
+  const el = await mount(h);
+  el._stepParam(1, "p_fill_power");
+  h.slowMs = 80; // the new definition is slower than the pause
+  h.states[RECIPE] = { ...h.states[RECIPE], state: "R2", attributes: { recipe_id: "r2", modified_fields: [] } };
+  el.hass = { ...h };
+  await sleep(120);
+  assert.equal(setCalls(h).length, 0, "no set_param to the new recipe");
+  // A profile change too.
+  const h2 = setup();
+  const el2 = await mount(h2);
+  el2._stepParam(1, "p_fill_power");
+  h2.slowMs = 80;
+  h2.states[SELECT] = { ...h2.states[SELECT], state: "other", attributes: { options: ["own", "other"], profile_revision: "" } };
+  el2.hass = { ...h2 };
+  await sleep(120);
+  assert.equal(setCalls(h2).length, 0);
+  // Our own echo (modified fields only) is no switch.
+  const h3 = setup();
+  const el3 = await mount(h3);
+  el3._stepParam(1, "p_fill_power");
+  h3.states[RECIPE] = { ...h3.states[RECIPE], attributes: { recipe_id: "r1", modified_fields: ["p_fill_power"] } };
+  el3.hass = { ...h3 };
+  await sleep(60);
+  assert.equal(setCalls(h3).length, 1);
+  scenarios++;
+}
+
+// 15. The tile leaves the page while a tap waits: it is sent at once.
+{
+  const h = setup();
+  const el = await mount(h);
+  el._stepParam(1, "p_fill_power");
+  el._stepParam(-1, "p_flow_flow");
+  assert.equal(setCalls(h).length, 0);
+  el.disconnectedCallback();
+  assert.deepEqual(setCalls(h).map((c) => [c.key, c.value]), [["p_fill_power", 61], ["p_flow_flow", 1.9]]);
+  await sleep(60);
+  assert.equal(setCalls(h).length, 2, "the cleared timers do not send again");
+  scenarios++;
+}
+
+// 16. F10/F2/F8: exits that do not stop the shot show their operator; the
+//     field name is its own element (the phase name is what gets cut), the
+//     title has both; a ratio shows no needless decimals.
+{
+  const profile = JSON.parse(JSON.stringify(PROFILE));
+  profile.phases[0].targets = [{ type: "flow", operator: "gte", value: 1.5 }, { type: "flow", operator: "lte", value: 0.5 }];
+  const e = (n, op) => D({ key: `e${n}`, field: "target", target_type: "flow", target_index: n, unit: "g/s", min: 0.1, max: 10, step: 0.1, value: op, phase_name: "Gentle long preinfusion ramp" });
+  const r = DETAILS()[4];
+  r.value = 3;
+  const el = await mount(setup({ profile, details: [e(0, 1.5), e(1, 0.5), r] }));
+  assert.equal(rowOf(el, "e0").text, "Gentle long preinfusion ramp · Exit flow ≥ 1.5 g/s");
+  assert.equal(rowOf(el, "e1").text, "Gentle long preinfusion ramp · Exit flow ≤ 0.5 g/s");
+  assert.match(rowOf(el, "e0").html, /<span class="phase-name">Gentle long preinfusion ramp · <\/span><span class="field-name">Exit flow ≥<\/span>/);
+  assert.match(rowOf(el, "e0").html, /title="Gentle long preinfusion ramp · Exit flow ≥"/);
+  assert.equal(rowOf(el, "p_main_x1").text, "Main · Exit ratio 1 : 3");
+  assert.match(Feature.styles, /\.field-name \{ flex: none;/);
   scenarios++;
 }
 

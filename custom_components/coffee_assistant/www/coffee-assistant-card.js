@@ -114,6 +114,13 @@
 const CARD_VERSION = "1.0.2b2";
 const DOMAIN = "coffee_assistant";
 
+// The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
+// a shorter name keeps its own length, so it is not padded out.
+function nameFloor(text) {
+  const n = [...String(text)].length;
+  return n < 6 ? ` style="min-width: ${n}ch"` : "";
+}
+
 const STRINGS = {
   en: {
     title: "Espresso",
@@ -2481,6 +2488,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         /* Bean and profile name give way (ellipsis); grind and the shot metrics keep their width. */
         .detail-lead { display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; }
         .detail-lead .brew-bean, .detail .brew-profile { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        /* Floor against a cut to a few pixels: 6ch, or the name's own length (inline style) when it is shorter, so "Turbo" keeps no gap. */
         .detail-lead .brew-bean { min-width: 6ch; }
         .detail-lead .brew-profile { min-width: 6ch; }
         .detail .brew-grind, .detail .sep { flex: none; white-space: pre; }
@@ -2505,6 +2513,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           /* Four columns share little width: smaller column heads, no tracking, sized by content (not equal quarters), so "VERHÄLTNIS" and "ZEIT" never touch. */
           ha-card .stats { grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 4px; }
           ha-card .stat .label { font-size: 0.62rem; letter-spacing: 0; }
+          /* The values give way too (stored 280 px: they overran the content edge by a few px). */
+          ha-card .stat .value { font-size: clamp(1.05rem, 7.5cqw, 1.35rem); }
         }
         /* Narrower still: the switch shortens to a dot and a short word ... */
         @container (max-width: 320px) {
@@ -2577,11 +2587,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .brew-switch.on .brew-switch-dot { background: var(--primary-color); }
         .basic-hint { font-size: 0.8rem; line-height: 1.35; color: var(--secondary-text-color); }
         .note { font-size: 0.85rem; color: var(--secondary-text-color); background: var(--secondary-background-color); border-radius: 8px; padding: 6px 10px; }
-        .stats.live .stat.big .value { font-size: 2rem; font-weight: 500; line-height: 1.15; }
-        .stats.live .stat.big .unit { font-size: 0.95rem; }
+        /* The big live values follow the card's width (cqw: the container, i.e. the content box): 2rem from 427 px on, smaller below, so "123,4 g" and "12,3 g/s" never run into the next column. */
+        .stats.live .stat.big .value { font-size: clamp(1.1rem, 7.5cqw, 2rem); font-weight: 500; line-height: 1.15; }
+        .stats.live .stat.big .unit { font-size: clamp(0.7rem, 3cqw, 0.95rem); }
         .stats.live .stat.flow .value { color: var(--primary-color); }
-        ha-card.fill .stats.live .stat.big .value { font-size: 2.75rem; }
-        ha-card.fill .stats.live .stat.big .unit { font-size: 1.1rem; }
+        ha-card.fill .stats.live .stat.big .value { font-size: clamp(1.1rem, 8.3cqw, 2.75rem); }
+        ha-card.fill .stats.live .stat.big .unit { font-size: clamp(0.7rem, 3cqw, 1.1rem); }
         ha-card.fill .stats.live .stat.big .label { font-size: 0.85rem; }
         .hidden { display: none !important; }
         .backdrop { display: none; position: fixed; z-index: ${EXPAND_Z}; background: var(--lovelace-background, var(--primary-background-color)); background-attachment: fixed; }
@@ -2880,7 +2891,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const label = throttle && throttle.profile;
     if (label == null || String(label).trim() === "") return "";
     const name = escapeHtml(profileName(label, lang(this._hass)));
-    return `<span class="brew-profile" title="${name}">${name}</span>`;
+    return `<span class="brew-profile" title="${name}"${nameFloor(profileName(label, lang(this._hass)))}>${name}</span>`;
   }
 
   // Bean, grind, pump profile and shot metrics of a stored brew as HTML
@@ -2893,7 +2904,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const lead = [];
     if (summary.bean) {
       const bean = escapeHtml(summary.bean);
-      lead.push(`<span class="brew-bean" title="${bean}">${bean}</span>`);
+      lead.push(`<span class="brew-bean" title="${bean}"${nameFloor(summary.bean)}>${bean}</span>`);
     }
     const grind = this._grindText(summary);
     if (grind) lead.push(`<span class="brew-grind">${escapeHtml(grind)}</span>`);
@@ -4184,6 +4195,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     // 1.0.2b2: the adjustable profile values being tapped, by key:
     // {wanted, timer, inflight, server, own: [values we sent]}.
     this._pv = {};
+    this._identity = null; // profile + recipe the taps belong to
     if (this.shadowRoot && this.shadowRoot.addEventListener) {
       this.shadowRoot.addEventListener("click", (ev) => {
         const btn = ev.target && ev.target.closest ? ev.target.closest("[data-step]") : null;
@@ -4245,6 +4257,14 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   disconnectedCallback() {
     if (this._resize) this._resize.disconnect();
     this._resize = null;
+    // Taps still waiting are sent now (the tile is leaving), not lost.
+    for (const key of Object.keys(this._pv)) {
+      const p = this._pv[key];
+      if (p && p.timer) {
+        clearTimeout(p.timer);
+        this._sendParam(key);
+      }
+    }
     restoreFeatureWrapper(this);
   }
 
@@ -4292,6 +4312,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
       return;
     }
     const key = this._fetchKey();
+    this._dropTapsOnSwitch();
     if (key !== null && key !== this._key) {
       this._key = key;
       this._failures = 0;
@@ -4311,6 +4332,25 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
       this._fetch(key);
     }
     this._render();
+  }
+
+  // Another recipe or profile chosen: taps still waiting belonged to the
+  // old one and are dropped (never sent to the new one), before its
+  // definition is there.
+  _dropTapsOnSwitch() {
+    const id = this._entityId();
+    const st = this._hass && id ? this._hass.states[id] : null;
+    const rid = findRecipeSelect(this._hass, this._context);
+    const rst = rid ? this._hass.states[rid] : null;
+    const ra = (rst && rst.attributes) || {};
+    const ident = [id, st ? st.state : "", rst ? (ra.recipe_id ?? rst.state) : ""].join("\u0000");
+    if (this._identity != null && ident !== this._identity) {
+      for (const k of Object.keys(this._pv)) {
+        if (this._pv[k].timer) clearTimeout(this._pv[k].timer);
+        delete this._pv[k];
+      }
+    }
+    this._identity = ident;
   }
 
   async _fetch(key) {
@@ -4476,13 +4516,20 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
 
   _paramText(d, v) {
     const n = this._paramNum(v, d.step);
-    if (d.target_type === "ratio") return `1 : ${n}`;
+    if (d.target_type === "ratio") return `1 : ${this._num(Math.round(v * 100) / 100)}`;
     return d.unit ? `${n} ${d.unit}` : n;
   }
 
+  // The field's name; an exit that is not a stop exit carries its
+  // operator ("Exit weight ≥" / "Exit weight ≤"), so two exits of a phase
+  // can be told apart (the operator from the definition's phase).
   _paramLabel(d) {
     if (d.field === "target") {
-      return this._t(d.target_type === "flow" ? "param_field_target_flow" : d.target_type === "ratio" ? "param_field_ratio" : "param_field_volumetric");
+      const name = this._t(d.target_type === "flow" ? "param_field_target_flow" : d.target_type === "ratio" ? "param_field_ratio" : "param_field_volumetric");
+      if (d.stop) return name;
+      const phase = this._def && this._def.profile && (this._def.profile.phases || [])[d.phase];
+      const tg = phase && (phase.targets || [])[d.target_index];
+      return tg ? `${name} ${tg.operator === "lte" ? "≤" : "≥"}` : name;
     }
     return this._t(`param_field_${d.field}`);
   }
@@ -4499,7 +4546,9 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // One − value + row (a recipe is chosen) or a read-only one.
   _paramRowHtml(d, view, mod, stop) {
     const editable = !!(this._def && this._def.recipe);
-    const label = stop ? this._t("preview_label_stop") : `${d.phase_name || d.phase_key} · ${this._paramLabel(d)}`;
+    const field = stop ? this._t("preview_label_stop") : this._paramLabel(d);
+    const phaseName = stop ? "" : `${d.phase_name || d.phase_key} · `;
+    const label = `${phaseName}${field}`;
     const value = this._paramValue(d);
     const rid = findRecipeSelect(this._hass, this._context);
     const modified = editable && (rid ? mod.has(d.key) : !!d.modified);
@@ -4521,7 +4570,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     }
     return `
       <div class="${cls}" data-role="param-row" data-key="${escapeHtml(d.key)}"${mark}>
-        <span class="row-label">${escapeHtml(label)}</span>
+        <span class="row-label" title="${escapeHtml(label)}">${phaseName ? `<span class="phase-name">${escapeHtml(phaseName)}</span>` : ""}<span class="field-name">${escapeHtml(field)}</span></span>
         ${body}
       </div>`;
   }
@@ -4551,7 +4600,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     next = Math.min(Number(d.max), Math.max(Number(d.min), next));
     next = Math.round(next * 100) / 100;
     if (Math.abs(next - base) < 1e-9) return;
-    const p = this._pv[key] || (this._pv[key] = { wanted: null, timer: null, inflight: 0, server: null, own: [] });
+    const p = this._pv[key] || (this._pv[key] = { wanted: null, timer: null, inflight: 0, server: null, own: [], known: Number(d.value) });
     p.wanted = next;
     if (p.timer) clearTimeout(p.timer);
     p.timer = setTimeout(() => this._sendParam(key), CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS);
@@ -4588,7 +4637,9 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   }
 
   // A fresh definition: its values win, except those of our own taps
-  // still on their way.
+  // still on their way. A tap not yet sent survives a definition that only
+  // changed OTHER values: "from outside" is this very field differing from
+  // the server value known so far (p.known).
   _reconcileParams(def) {
     const list = (def && def.param_details) || [];
     for (const key of Object.keys(this._pv)) {
@@ -4596,8 +4647,10 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
       const d = list.find((x) => x.key === key);
       const ours = d && (p.own.some((v) => Math.abs(v - Number(d.value)) < 1e-9)
         || (p.wanted != null && Math.abs(p.wanted - Number(d.value)) < 1e-9));
-      if ((p.timer || p.inflight) && ours) {
-        p.server = null;
+      const unchanged = d && p.known != null && Math.abs(Number(d.value) - p.known) < 1e-9;
+      if ((p.timer || p.inflight) && (ours || unchanged)) {
+        if (ours) p.server = null;
+        if (d) p.known = Number(d.value);
         continue;
       }
       if (p.timer) clearTimeout(p.timer);
@@ -4734,7 +4787,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     let value;
     if (locked) value = "100 %";
     else if (unavailable || !Number.isFinite(current)) value = "–";
-    else if (opts.kind === "ratio") value = current > 0 ? `1 : ${this._fmt(current, digits)}` : this._t("preview_off");
+    else if (opts.kind === "ratio") value = current > 0 ? `1 : ${this._num(Math.round(current * 100) / 100)}` : this._t("preview_off");
     else value = `${this._fmt(current, digits)}${a.unit_of_measurement ? ` ${escapeHtml(a.unit_of_measurement)}` : ""}`;
     const off = locked || unavailable;
     const dis = (cond) => (off || cond ? ' disabled aria-disabled="true"' : "");
@@ -4845,7 +4898,10 @@ CoffeeAssistantProfilePreview.styles = `
   .params { display: flex; flex-direction: column; gap: ${PREVIEW_PARAM_GAP}px; min-width: 0; }
   .graph + .params, .params + .row { margin-top: ${PREVIEW_BLOCK_GAP}px; }
   .params .row + .row { margin-top: 0; }
-  .params .row-label { flex: 1 1 auto; text-align: right; }
+  .params .row-label { flex: 1 1 auto; display: flex; justify-content: flex-end; }
+  .row-label .phase-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+  .row-label .field-name { flex: none; white-space: nowrap; }
+  .params .row.modified .row-label::after { flex: none; white-space: pre; }
 `;
 CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS = PARAM_DEBOUNCE_MS;
 
@@ -5560,8 +5616,8 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
       const info = paramInfo && paramInfo[key];
       if (info) {
         // An own profile's value (1.0.0): its phase and field.
-        const { label, unit } = ownParamLabel(info, lang(this._hass));
-        rows.push(row(label, `${this._fmtNum(value)}${unit ? ` ${unit}` : ""}`));
+        const { label, unit, ratio } = ownParamLabel(info, lang(this._hass));
+        rows.push(row(label, ratio ? `1 : ${this._fmtNum(value)}` : `${this._fmtNum(value)}${unit ? ` ${unit}` : ""}`));
         continue;
       }
       const eid = paramEntities && paramEntities[key];
@@ -6402,18 +6458,24 @@ const EDITOR_STRINGS = {
 // An own profile's adjustable value for people (recipe dialog, 1.0.0):
 // "<phase> · <field>" and its unit. info: {phase, field, target_type}.
 function ownParamLabel(info, language) {
-  const s = EDITOR_STRINGS[language === "de" ? "de" : "en"];
+  // The tile's names (STRINGS param_field_*), so a value is called the
+  // same in the tile and in the dialog; a ratio is "1 : x" (``ratio``).
+  const s = STRINGS[language === "de" ? "de" : "en"];
   let what;
   let unit = "";
-  if (info.field === "power") [what, unit] = [`${s.pump} ${s.power}`, "%"];
-  else if (info.field === "flow") [what, unit] = [`${s.pump} ${s.flow}`, "g/s"];
-  else if (info.field === "duration") [what, unit] = [s.max_duration, "s"];
+  let ratio = false;
+  if (info.field === "power") [what, unit] = [s.param_field_power, "%"];
+  else if (info.field === "flow") [what, unit] = [s.param_field_flow, "g/s"];
+  else if (info.field === "duration") [what, unit] = [s.param_field_duration, "s"];
   else {
     const type = info.target_type || "volumetric";
-    what = `${s.add_exit} ${type === "volumetric" ? s.weight : type === "flow" ? s.flow : s.ratio}`;
-    unit = type === "volumetric" ? "g" : type === "flow" ? "g/s" : "×";
+    what = type === "flow" ? s.param_field_target_flow : type === "ratio" ? s.param_field_ratio : s.param_field_volumetric;
+    unit = type === "volumetric" ? "g" : type === "flow" ? "g/s" : "";
+    ratio = type === "ratio";
   }
-  return { label: `${info.phase} · ${what}`, unit };
+  const out = { label: `${info.phase} · ${what}`, unit };
+  if (ratio) out.ratio = true;
+  return out;
 }
 
 let editorUid = 0;

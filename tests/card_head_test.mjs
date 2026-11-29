@@ -267,6 +267,17 @@ assert.match(markup, /<svg class="brew-switch-icon"[^>]*><path d="[^"]+"><\/path
 // ------------------- profile name keeps a minimum width, like the bean (N2)
 assert.match(style, /\.detail-lead \.brew-profile \{[^}]*min-width:\s*[1-9]/);
 
+// A short name keeps only its own length as the floor (no gap before the
+// separator), a longer one 6ch from the stylesheet.
+assert.match(card._detailHtml({ throttle: { profile: "Turbo" } }), /class="brew-profile"[^>]*style="min-width: 5ch"/);
+assert.match(card._detailHtml({ bean: "Kenya" }), /class="brew-bean"[^>]*style="min-width: 5ch"/);
+assert.doesNotMatch(card._detailHtml({ throttle: { profile: "Londinium" } }), /class="brew-profile"[^>]*style=/);
+
+// ---- the live values follow the container's width, never run together (T2)
+assert.match(style, /\.stats\.live \.stat\.big \.value \{[^}]*font-size:\s*clamp\([^}]*cqw[^}]*2rem\)/);
+assert.match(statsQ0(), /ha-card \.stat \.value \{[^}]*font-size:\s*clamp\([^}]*cqw/);
+function statsQ0() { return blocks.find((b) => /max-width:\s*340px/.test(b)); }
+
 // ------------------ stats row: column heads never overlap (N6)
 assert.match(style, /\n\s+\.stat \{ min-width: 0; \}/);
 assert.match(style, /\n\s+\.stat \.label \{[^}]*overflow:\s*hidden/);
