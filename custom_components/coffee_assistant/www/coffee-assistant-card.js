@@ -2501,6 +2501,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           .head-row .title { flex: 1 1 100%; }
           .head-row .nav { margin-left: auto; }
         }
+        @container (max-width: 340px) {
+          /* Four columns share little width: smaller column heads, no tracking, sized by content (not equal quarters), so "VERHÄLTNIS" and "ZEIT" never touch. */
+          ha-card .stats { grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 4px; }
+          ha-card .stat .label { font-size: 0.62rem; letter-spacing: 0; }
+        }
         /* Narrower still: the switch shortens to a dot and a short word ... */
         @container (max-width: 320px) {
           .detail { font-size: 0.68rem; }
@@ -2509,7 +2514,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           .brew-switch .brew-switch-short { display: inline; }
         }
         /* ... and when even that does not fit its row, to a round play / stop button. */
-        @container (max-width: 220px) {
+        @container (max-width: 260px) {
           .brew-switch .brew-switch-short, .brew-switch .brew-switch-dot { display: none; }
           .brew-switch .brew-switch-icon { display: block; width: 20px; height: 20px; fill: currentColor; }
           .brew-switch.on .brew-switch-icon { color: var(--primary-color); }
@@ -2522,7 +2527,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         button[disabled] { cursor: default; color: var(--disabled-text-color, var(--secondary-text-color)); opacity: 0.4; background: none; }
         button svg { width: 22px; height: 22px; fill: currentColor; }
         .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-        .stat .label { font-size: 0.75rem; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: 0.04em; }
+        .stat { min-width: 0; }
+        .stat .label { font-size: 0.75rem; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .stat .value { font-size: 1.35rem; color: var(--primary-text-color); font-variant-numeric: tabular-nums; white-space: nowrap; }
         .stat .unit { font-size: 0.85rem; color: var(--secondary-text-color); margin-left: 2px; }
         .stat-note { font-size: 0.7rem; line-height: 1.3; min-height: 1.3em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

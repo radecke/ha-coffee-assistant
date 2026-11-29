@@ -229,7 +229,7 @@ const short = blocks.find((b) => /max-width:\s*320px/.test(b));
 assert.ok(short, "a short-word container rule exists");
 assert.match(short, /\.brew-switch-text \{[^}]*display:\s*none/);
 assert.match(short, /\.brew-switch-short \{[^}]*display:\s*inline/);
-const veryNarrow = blocks.find((b) => /max-width:\s*220px/.test(b));
+const veryNarrow = blocks.find((b) => /max-width:\s*260px/.test(b));
 assert.ok(veryNarrow, "a very-narrow container rule exists");
 assert.match(veryNarrow, /\.brew-switch \.brew-switch-icon \{[^}]*display:\s*block/);
 assert.match(veryNarrow, /\.brew-switch-dot \{ display: none; \}/);
@@ -266,6 +266,18 @@ assert.match(markup, /<svg class="brew-switch-icon"[^>]*><path d="[^"]+"><\/path
 
 // ------------------- profile name keeps a minimum width, like the bean (N2)
 assert.match(style, /\.detail-lead \.brew-profile \{[^}]*min-width:\s*[1-9]/);
+
+// ------------------ stats row: column heads never overlap (N6)
+assert.match(style, /\n\s+\.stat \{ min-width: 0; \}/);
+assert.match(style, /\n\s+\.stat \.label \{[^}]*overflow:\s*hidden/);
+assert.match(style, /\n\s+\.stat \.label \{[^}]*text-overflow:\s*ellipsis/);
+const statsQ = blocks.find((b) => /max-width:\s*340px/.test(b));
+assert.ok(statsQ, "a narrow stats container rule exists");
+assert.match(statsQ, /ha-card \.stats \{[^}]*repeat\(4, auto\)[^}]*space-between/);
+assert.match(statsQ, /ha-card \.stat \.label \{[^}]*font-size:\s*0\.62rem[^}]*letter-spacing:\s*0/);
+assert.doesNotMatch(statsQ, /#[0-9a-f]{3,8}\b|rgb\(/i);
+// Wide cards keep the four equal columns.
+assert.match(style, /\n\s+\.stats \{[^}]*repeat\(4, minmax\(0, 1fr\)\)/);
 
 // ------------- recipe chip stays visible in the title row (N5, replaces N4)
 // The buttons moved to their own row, so nothing hides the chip any more.
