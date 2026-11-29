@@ -51,7 +51,9 @@ from .pourover import (
     END_FINISH,
     END_SWITCH,
     PHASE_DONE,
+    PHASE_DOSE,
     PHASE_IDLE,
+    PHASE_READY,
     PHASE_RUNNING,
     PourSession,
 )
@@ -282,10 +284,10 @@ class Station:
         """The scale's timer started or stopped (``reset``: back at 0)."""
         if self._unloading:
             return
-        self._timer_running = running
+        was_running, self._timer_running = self._timer_running, running
         self._timer_event.set()
         if self._pour_owns():
-            self._guarded("pour-over", self._pour_timer, running, reset)
+            self._guarded("pour-over", self._pour_timer, running, reset, was_running)
         else:
             self._guarded("brew tracker", self._feed_timer_state, running, reset)
         self._check_scale_settings()
@@ -826,9 +828,20 @@ class Station:
         self.pour.feed(now, weight_g, flow_g_s)
         self._pour_after(now)
 
-    def _pour_timer(self, running: bool, reset: bool) -> None:
+    def _pour_timer(
+        self, running: bool, reset: bool, was_running: bool | None = None
+    ) -> None:
         now = self._now()
+        before = self.pour.phase
         self.pour.timer(now, running, reset)
+        # Before the first pour the scale timer drives "Prepare brew": starting
+        # it arms it (the card shows the ready view), stopping or resetting it
+        # disarms it. A running pour-over is untouched (its end disarms).
+        if running:
+            if was_running is not True and before != PHASE_RUNNING:
+                self.async_set_brew_ready(True)
+        elif before in (PHASE_READY, PHASE_DOSE) and (was_running or reset):
+            self.async_set_brew_ready(False)
         self._pour_after(now)
 
     def _pour_connection(self, connected: bool) -> None:
