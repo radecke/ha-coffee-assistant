@@ -306,4 +306,4 @@ def test_card_pour_live() -> None:
         text=True,
         timeout=60,
     )
-    assert "24 scenarios OK" in out.stdout
+    assert "34 scenarios OK" in out.stdout

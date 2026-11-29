@@ -178,6 +178,11 @@ const STRINGS = {
     pv_drain: "Let it drain",
     pv_until_window: "until target time",
     pv_window_running: "Target time running",
+    pv_hint_prepared: "Tare and pour",
+    pv_hint_filter: "Coffee in the dripper on the scale",
+    pv_hint_tare: "Tare, then pour",
+    pv_hint_pour: "Pour",
+    pv_over_window: "over the target time",
     pv_last: "Last pour",
     pv_now: "Now",
     pv_since: "since {t}",
@@ -387,6 +392,11 @@ const STRINGS = {
     pv_drain: "Durchlaufen lassen",
     pv_until_window: "bis Zielzeit",
     pv_window_running: "Zielzeit läuft",
+    pv_hint_prepared: "Tarieren und losgießen",
+    pv_hint_filter: "Kaffee im Dripper auf die Waage",
+    pv_hint_tare: "Tarieren, dann losgießen",
+    pv_hint_pour: "Losgießen",
+    pv_over_window: "über der Zielzeit",
     pv_last: "Letzter Aufguss",
     pv_now: "Jetzt",
     pv_since: "seit {t}",
@@ -959,6 +969,34 @@ function pourAxes(spec) {
   return { tMax, wStep, fStep, wMax: wStep * 3, fMax: fStep * 3 };
 }
 
+// The pour-over curve as the backend keeps it: one point per step (0.5 s),
+// thinned past 800 points with the step doubling.
+const POUR_PROFILE_STEP = 0.5;
+const POUR_PROFILE_RUN_POINTS = 800;
+
+// The step a profile was thinned to (0.5 s times a power of two), from its
+// typical spacing.
+function pourStepOf(profile) {
+  const gaps = [];
+  for (let i = 1; i < (profile || []).length; i++) {
+    const g = Number(profile[i][0]) - Number(profile[i - 1][0]);
+    if (Number.isFinite(g) && g > 0) gaps.push(g);
+  }
+  if (gaps.length < 2) return POUR_PROFILE_STEP;
+  gaps.sort((a, b) => a - b);
+  const med = gaps[Math.floor(gaps.length / 2)];
+  return POUR_PROFILE_STEP * Math.pow(2, Math.max(0, Math.round(Math.log2(med / POUR_PROFILE_STEP))));
+}
+
+// Time ticks of the pour-over chart: the smallest step of 30 s, 1, 2, 5, 10,
+// 20, 30 min, 1 h that leaves at least 40 px between two labels.
+function pourTimeStep(plotW, tMax) {
+  for (const st of [30, 60, 120, 300, 600, 1200, 1800, 3600]) {
+    if ((plotW * st) / Math.max(tMax, 1) >= 40) return st;
+  }
+  return 7200;
+}
+
 const mmssOf = (sec) => {
   const n = Math.max(0, Math.round(Number(sec) || 0));
   return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
@@ -995,7 +1033,7 @@ function pourChartSvg(spec, W, H, labels, fmt) {
     s += text(P.left + plotW + 6, y + 4, "start", fmt(ax.wStep * i, ax.wStep % 1 ? 1 : 0));
   }
   // Time axis in m:ss, every 30 s (every minute when that would crowd).
-  const tStep = plotW / (ax.tMax / 30) < 40 ? 60 : 30;
+  const tStep = pourTimeStep(plotW, ax.tMax);
   for (let v = 0; v <= ax.tMax + 1e-6; v += tStep) s += text(x(v), H - 8, "middle", mmssOf(v));
   // Target time: a tinted zone, begin and end marked, named.
   if (spec.zeit) {
@@ -1006,7 +1044,14 @@ function pourChartSvg(spec, W, H, labels, fmt) {
     }
     // On a narrow card the name sits low inside the zone, clear of the pour numbers and the curves.
     const narrow = W < 480;
-    s += text(narrow ? x(z1) - 4 : x(z1), narrow ? base - 22 : P.top - 6, "end", `${labels.zone} ${mmssOf(z0)}–${mmssOf(z1)}`, 12, "var(--primary-text-color)", 600, `data-role="zone-label"${narrow ? ` ${halo}` : ""}`);
+    // Very narrow: only the range, in the strip above the plot (the pour
+    // numbers sit left of it, the target weights below).
+    const tiny = W < 300;
+    const zText = tiny ? `${mmssOf(z0)}–${mmssOf(z1)}` : `${labels.zone} ${mmssOf(z0)}–${mmssOf(z1)}`;
+    // A long run squeezes the pours to the left: the name then goes right of the zone, not over the pour numbers.
+    const lastX = spec.steps.length ? x(spec.steps[spec.steps.length - 1].start) : P.left;
+    const right = !tiny && !narrow && x(z1) - zText.length * 6.5 < lastX + 16;
+    s += text(tiny ? P.left + plotW : right ? x(z1) + 4 : narrow ? x(z1) - 4 : x(z1), tiny ? P.top - 6 : narrow ? base - 22 : P.top - 6, right ? "start" : "end", zText, tiny ? 11 : 12, "var(--primary-text-color)", 600, `data-role="zone-label"${narrow && !tiny ? ` ${halo}` : ""}`);
   }
   const ramps = pourRamps(spec.steps, spec.zeit ? spec.zeit[0] : null);
   // Target pace band, hatched, only over the duration of the pour's ramp: all
@@ -1043,14 +1088,18 @@ function pourChartSvg(spec, W, H, labels, fmt) {
   // the weight curve is in the way).
   ramps.ends.forEach((e) => {
     if (!e.reached) return;
-    const X = x(e.t) + 5;
+    const label = `${fmt(Math.round(e.w), 0)} g`;
+    // A target at the right end of the plot would run over the weight axis: the label ends at the plot edge then.
+    const flip = x(e.t) + 5 + label.length * 7 > P.left + plotW;
+    const X = flip ? P.left + plotW - 4 : x(e.t) + 5;
     const Y = yW(e.w);
     const ya = Y - 7;
     const yb = Y + 16;
-    const hit = (yy) => wPath && wPath.some((p) => p[0] >= X - 2 && p[0] <= X + 40 && p[1] >= yy - 13 && p[1] <= yy + 9);
+    const x0 = flip ? X - 40 : X - 2;
+    const hit = (yy) => wPath && wPath.some((p) => p[0] >= x0 && p[0] <= x0 + 42 && p[1] >= yy - 13 && p[1] <= yy + 9);
     let yy = hit(ya) && !hit(yb) ? yb : ya;
     if (yy < P.top + 12) yy = yb;
-    s += text(X, yy, "start", `${fmt(Math.round(e.w), 0)} g`, 12, "var(--primary-text-color)", 600, halo);
+    s += text(X, yy, flip ? "end" : "start", label, 12, "var(--primary-text-color)", 600, halo);
   });
   if (mode === "history" && finiteNum(spec.end)) {
     const xe = x(spec.end);
@@ -1058,10 +1107,12 @@ function pourChartSvg(spec, W, H, labels, fmt) {
     s += text(xe, base - 7, "middle", `${labels.end} ${mmssOf(spec.end)}`, 12, "var(--primary-text-color)", 600, halo);
   }
   if (mode === "live" && spec.now) {
-    const [tn, wn, fn] = spec.now;
+    const [tn, wn, fn, tp] = spec.now;
     const xl = x(tn);
+    // The markers sit on the curve's end, the line on the running clock.
+    const xc = x(finiteNum(tp) ? tp : tn);
     s += `<line data-role="now" x1="${n1(xl)}" x2="${n1(xl)}" y1="${P.top}" y2="${n1(base)}" stroke="var(--primary-text-color)" stroke-width="2" opacity="0.85"/>`;
-    s += `<circle cx="${n1(xl)}" cy="${n1(yW(wn))}" r="4.5" fill="var(--primary-text-color)"/><circle cx="${n1(xl)}" cy="${n1(yF(fn))}" r="4" fill="var(--primary-color)" stroke="var(--card-background-color, var(--ha-card-background))" stroke-width="2"/>`;
+    s += `<circle cx="${n1(xc)}" cy="${n1(yW(wn))}" r="4.5" fill="var(--primary-text-color)"/><circle cx="${n1(xc)}" cy="${n1(yF(fn))}" r="4" fill="var(--primary-color)" stroke="var(--card-background-color, var(--ha-card-background))" stroke-width="2"/>`;
     const wy = yW(wn) + 4;
     let fy = yF(fn) + 4;
     if (fn > POUR_FLOW_ACTIVE && Math.abs(fy - wy) < 16) fy = wy - 16;
@@ -1924,7 +1975,15 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _syncPourClock() {
     const want = this._pourView() && this._pour.phase === "running";
     if (want && !this._pourClock) {
-      this._pourClock = setInterval(() => this._renderPourView(false), 100);
+      // The chart follows the clock once a second (the now-line stands at the
+      // running clock, also when no message arrives).
+      this._pourClock = setInterval(() => {
+        const p = this._pour;
+        const sec = p ? Math.floor((Number(p.elapsed) || 0) + (performance.now() - (p.recvAt || 0)) / 1000) : 0;
+        const chart = sec !== this._pourChartSec;
+        this._pourChartSec = sec;
+        this._renderPourView(chart);
+      }, 100);
     } else if (!want && this._pourClock) {
       clearInterval(this._pourClock);
       this._pourClock = null;
@@ -1950,17 +2009,22 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (msg.phase !== "running") {
       this._pourPts = [];
       this._pourSeen = {};
+      this._pourStep = POUR_PROFILE_STEP;
       this._pourStartMs = null;
       return;
     }
     if (!was || was.phase !== "running") {
       this._pourPts = [];
       this._pourSeen = {};
+      this._pourStep = POUR_PROFILE_STEP;
       this._pourStartMs = Date.now() - (Number(msg.elapsed) || 0) * 1000;
     }
     if (Array.isArray(msg.profile)) {
+      // The curve since t0 (the first running message, a snapshot): it
+      // replaces what the card has; its spacing tells the backend's step.
       this._pourPts = [];
       this._pourSeen = {};
+      this._pourStep = pourStepOf(msg.profile);
       for (const pt of msg.profile) this._addPourPoint(pt);
     } else if (msg.point) {
       this._addPourPoint(msg.point);
@@ -1973,16 +2037,23 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _addPourPoint(pt) {
     if (!Array.isArray(pt) || pt.length < 3 || !pt.slice(0, 3).every(finiteNum)) return;
     const pts = this._pourPts;
+    const step = this._pourStep || POUR_PROFILE_STEP;
     const last = pts.length ? pts[pts.length - 1] : null;
     const point = [pt[0], pt[1], pt[2]];
     if (last && point[0] < last[0] - 1e-6) return; // older than the curve
-    if (last && Math.floor(point[0] / 0.5) === Math.floor(last[0] / 0.5)) pts[pts.length - 1] = point;
+    if (last && Math.floor(point[0] / step) === Math.floor(last[0] / step)) pts[pts.length - 1] = point;
     else pts.push(point);
     if (point[2] >= POUR_FLOW_ACTIVE && this._pour) {
       const k = pourStepAt(this._pourPlan(this._pour.steps), point[0]) + 1;
       if (this._pourSeen[k] == null) this._pourSeen[k] = point[0];
     }
-    if (pts.length > 800) this._pourPts = pts.filter((_, i) => i % 2 === 0 || i === pts.length - 1);
+    // Like the backend (D95): past 800 points every other point goes and the
+    // step doubles, so the old part is thinned once and later points keep the
+    // coarser step (an even spacing, however long the run).
+    if (pts.length > POUR_PROFILE_RUN_POINTS) {
+      this._pourPts = pts.filter((_, i) => i % 2 === 0 || (i === pts.length - 1 && (pts.length - 1) % 2));
+      this._pourStep = step * 2;
+    }
   }
 
   // The pours of a state or of a stored brew as guidance / chart input.
@@ -2016,6 +2087,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return this._t(this._kind() === "pourover" ? "title_pourover" : "title");
   }
 
+  // What to do before the pour starts (D120): with "Prepare brew" on, tare
+  // and pour (the recipe dose, or the dose recognised before the tare);
+  // without it, coffee in the dripper on the scale, then (dose recognised)
+  // tare and pour.
+  _pourHint(p) {
+    if (this._ready) return this._t("pv_hint_prepared");
+    if (p.phase === "dose") return this._t(p.dose_source === "remembered" ? "pv_hint_pour" : "pv_hint_tare");
+    return this._t("pv_hint_filter");
+  }
+
   _pourStartText() {
     const ms = this._pourStartMs;
     if (!ms) return "";
@@ -2038,7 +2119,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       lead.push(`<span class="brew-bean" title="${b}"${nameFloor(bean)}>${b}</span>`);
     }
     if (grindText) lead.push(`<span class="brew-grind">${escapeHtml(grindText)}</span>`);
-    const rest = items.filter(Boolean).map((s) => `<span>${escapeHtml(s)}</span>`);
+    const rest = items.filter(Boolean).map((s) => (typeof s === "object" ? s.html : `<span>${escapeHtml(s)}</span>`));
     const leadHtml = lead.length ? `<span class="detail-lead">${lead.join(sep)}</span>` : "";
     const restHtml = rest.length
       ? `<span class="detail-metrics">${(lead.length ? [sep] : []).concat(rest.join(sep)).join("")}</span>`
@@ -2085,9 +2166,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const running = p.phase === "running";
       const pts = running ? this._pourPts : [];
       const last = pts.length ? pts[pts.length - 1] : null;
+      // The line stands at the running clock (elapsed + the local clock since
+      // the message), the markers at the curve's last point (T2-6).
+      const clock = running ? (Number(p.elapsed) || 0) + Math.max(0, (performance.now() - (p.recvAt || 0)) / 1000) : 0;
       const now = last
-        ? [last[0], last[1], last[2]]
-        : [running ? Number(p.elapsed) || 0 : 0, running ? Number(p.water) || 0 : 0, running && finiteNum(p.flow) ? p.flow : 0];
+        ? [Math.max(clock, last[0]), last[1], last[2], last[0]]
+        : [clock, running ? Number(p.water) || 0 : 0, running && finiteNum(p.flow) ? p.flow : 0];
       return { mode: "live", steps, zeit, pts, now, cur: running && p.pour ? p.pour - 1 : 0 };
     }
     if (this._live || this._readyView()) return null;
@@ -2140,12 +2224,19 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     e.pourFinish.classList.toggle("hidden", !running);
     e.pourFinish.disabled = this._pourBusy;
     e.pourFinishText.textContent = t("pv_finish");
-    e.when.textContent = running ? this._pourStartText() : t("ready");
+    e.when.textContent = running ? this._pourStartText() : this._pourHint(p);
     const plan = this._pourPlan(p.steps);
     // Detail line: bean, grind, dose, ratio, temperature.
     const dose = p.dose != null ? p.dose : p.ref_dose;
     const doseText =
-      dose == null ? "" : `${t("pv_dose")} ${this._fmt(dose, 1)} g${p.dose == null || p.dose_known === false ? ` (${t("pv_dose_recipe_short")})` : ""}`;
+      dose == null
+        ? ""
+        : {
+            // The recipe-dose note gives way on a narrow card (the figure and its note carry it).
+            html: `<span>${escapeHtml(`${t("pv_dose")} ${this._fmt(dose, 1)} g`)}${
+              p.dose == null || p.dose_known === false ? `<span class="dose-src"> (${escapeHtml(t("pv_dose_recipe_short"))})</span>` : ""
+            }</span>`,
+          };
     const ratio = this._pourRatioText(p.ratio);
     const detail = this._pourDetailHtml(
       p.bean,
@@ -2236,20 +2327,39 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const last = !nxt;
     const zeit = this._pourZeit(p.time_window);
     const ramps = pourRamps(plan, zeit ? zeit[0] : null);
-    const w = running ? Number(p.water) || 0 : 0;
+    // Before the start is confirmed (phase dose) the pour already goes on:
+    // provisionally the weight over the plateau it is counted from (a dose
+    // weighed in the filter: the dose; after a tare: 0). Without a known
+    // plateau (not armed) there is no basis: 0.
+    let w = running ? Number(p.water) || 0 : 0;
+    let provisional = false;
+    if (!running && p.armed && finiteNum(p.weight)) {
+      const baseW = p.dose_source === "measured" && finiteNum(p.dose) ? p.dose : 0;
+      w = Math.max(0, p.weight - baseW);
+      provisional = w >= 2;
+    }
     const f = running && finiteNum(p.flow) ? p.flow : null;
-    const fz = f == null ? 0 : f;
+    const fz = f == null ? (provisional ? POUR_FLOW_ACTIVE : 0) : f;
     const seen = (this._pourSeen || {})[k + 1];
     const started = Object.keys(this._pourSeen || {}).length > 0;
     const stopped = seen != null && elapsed > seen + 1 && f != null && f < 0.2;
     const wr = Math.round(w);
     const goal = Math.round(s.target);
-    const reached = stopped || wr >= goal;
-    const done = last && stopped;
+    // A pause ends a pour that is not the last; the pouring ends only with
+    // the final target (rounded) reached (F2-4).
+    const reached = (stopped && !last) || wr >= goal;
+    const done = last && stopped && wr >= goal;
     const upNext = reached && !!nxt;
     const rest = Math.max(0, goal - wr);
-    const dev = wr - Math.round(pourTargetAt(ramps, elapsed));
-    const tempo = ["slow", "ok", "fast"].includes(p.flow_state) ? p.flow_state : null;
+    const dev = provisional ? 0 : wr - Math.round(pourTargetAt(ramps, elapsed));
+    // The pace verdict (D122) stays while water flows, also after the target;
+    // the backend rates only below the target, so once the target is reached
+    // the last verdict of this pour is kept as long as the flow lasts. None
+    // without flow (pause) and before the first verdict.
+    let tempo = ["slow", "ok", "fast"].includes(p.flow_state) ? p.flow_state : null;
+    if (tempo) this._pourTempo = { pour: k, tempo };
+    else if (running && wr >= goal && fz >= POUR_FLOW_ACTIVE && this._pourTempo && this._pourTempo.pour === k) tempo = this._pourTempo.tempo;
+    else if (!running || fz < POUR_FLOW_ACTIVE || wr < goal) this._pourTempo = null;
     // Distance to the plan in words; coloured only when action is needed and
     // not contradicting the pace verdict.
     let plan_ = "";
@@ -2294,8 +2404,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     } else if (done) {
       nLabel = t("pv_drain");
       const before = zeit && elapsed < zeit[0];
-      nVal = this._mmss(zeit ? Math.ceil(Math.max(0, (before ? zeit[0] : zeit[1]) - elapsed)) : 0);
-      nNote = before ? t("pv_until_window") : t("pv_window_running");
+      const over = !!zeit && !before && elapsed > zeit[1];
+      nVal = over
+        ? `+${this._mmss(Math.floor(elapsed - zeit[1]))}`
+        : this._mmss(zeit ? Math.ceil(Math.max(0, (before ? zeit[0] : zeit[1]) - elapsed)) : 0);
+      nNote = before ? t("pv_until_window") : over ? t("pv_over_window") : t("pv_window_running");
     } else {
       nLabel = t("pv_last");
       nVal = t("pv_now");
@@ -3468,6 +3581,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           ha-card .stat .value { font-size: 1.35rem; font-size: clamp(1.05rem, 7.5cqw, 1.35rem); }
         }
         /* Narrower still: the switch shortens to a dot and a short word ... */
+        @container (max-width: 340px) { .detail .dose-src { display: none; } }
         @container (max-width: 320px) {
           .detail { font-size: 0.68rem; }
           .head-row .brew-switch { padding: 0 8px; gap: 5px; }
