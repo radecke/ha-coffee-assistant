@@ -154,6 +154,8 @@ Returns `recipe_id`, `name`.
 
 Deletes the recipe. If it was the chosen one, no recipe is chosen afterwards; the current settings stay as they are. Saved brews keep the recipe's name. Returns `recipe_id`, `name`.
 
+[Pour-over recipes](../README.md#pour-over) are recipes too: `save_recipe` with one chosen saves its bean, grind setting, ratio and temperature into it (or into a new one with `name`), and `rename_recipe` and `delete_recipe` work for your own pour-over recipes. The built-in pour-over recipes (One and Done, Two and Done) are read-only: saving into one (without `name`), renaming or deleting it is refused (`recipe_builtin`). No service was added; creating and editing a pour-over recipe in full goes through the [websocket command](brews.md#websocket-api) the [pour-over editor card](card.md#pour-over-editor-card) uses.
+
 To choose a recipe from an automation, use `select.select_option` on the *Recipe* select (`none` for no recipe).
 
 ### `coffee_assistant.clear_value`
