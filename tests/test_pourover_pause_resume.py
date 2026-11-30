@@ -1,4 +1,4 @@
-"""Pause and resume of a pour-over run in the station (D383, D385): the
+"""Pause and resume of a pour-over run in the station (D383, D387, D388): the
 scale's timer stops a stored run and counts on without a reset within the
 espresso's window - the same run goes on, its stored brew is updated in place
 and the event fires again with ``updated: true``; after a reset or the window

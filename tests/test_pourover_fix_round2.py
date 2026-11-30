@@ -1,6 +1,6 @@
 """Fix round 2 of the pour-over release (decisions D385ff): the level of the
 countdown when a fall of the weight is still provisional at its end (R3-1)
-and a tare from a low level followed by water (R3-5)."""
+and, a known limit, a tare from a low level followed by water (R3-5)."""
 
 from __future__ import annotations
 
@@ -98,15 +98,17 @@ def test_the_run_waits_for_an_open_dip_but_never_longer_than_the_confirmation() 
 
 
 @pytest.mark.parametrize("onchange", [False, True])
-def test_a_tare_from_a_wet_filter_followed_at_once_by_water_counts_from_zero(onchange) -> None:
-    # R3-5: 4.5 g on the scale, tared, 45 g poured at 6 g/s from 1.3 s. The
-    # water climbs through the band under the old level; that is not a reading
-    # that springs back, the base is the tare (0 g), the whole 45 g count.
+def test_a_tare_from_a_wet_filter_followed_at_once_by_water_is_a_known_limit(onchange) -> None:
+    # R3-5, a known limit (D386 undone by D392): 4.5 g on the scale, tared, 45 g
+    # poured at 6 g/s from 1.3 s. The water climbs through the band under the
+    # old level and is taken for a reading that springs back: the level is
+    # 1.8 g instead of 0 and 1.8 g of the water are lost. No detection for this
+    # corner (a rule against it broke the return of a dip in steps, R4-1).
     s, T = _stream(4.5, [(1.0, 0.0)], ramp=(1.3, 6.0, 45.0), onchange=onchange, after=9.0)
     run = s._run
     assert run is not None
-    assert run.baseline == 0.0
-    assert s.state(s._t)["water"] == pytest.approx(45.0, abs=0.05)
+    assert run.baseline == pytest.approx(1.8, abs=0.05)
+    assert s.state(s._t)["water"] == pytest.approx(43.2, abs=0.1)
 
 
 def test_a_reading_that_springs_back_in_one_step_is_still_a_glitch() -> None:
@@ -285,7 +287,9 @@ def test_the_stopped_run_survives_a_reload_but_is_valid_only_once_seen_stopped()
     assert old.session.restore(exported, old.t) is False
 
 
-def test_a_discarded_run_is_not_continued() -> None:
+def test_a_discarded_run_without_any_water_is_not_continued() -> None:
+    # D393: with water it is (``test_pourover_fix_round3``); without there is
+    # nothing to go on with and the next start is a new countdown.
     s = Stream()
     s.weigh()
     s.session.timer(s.t, True)

@@ -16,11 +16,13 @@ Phases (``state()["phase"]``):
 - ``done``: ended; the result stays until the weight is lifted or the scale
   timer is reset, a new run is started or another recipe is chosen.
 
-Pause and resume (D383, D385). A run that the scale's timer stopped is kept
+Pause and resume (D383, D387, D388, D392). A run that the scale's timer stopped is kept
 for ``resume_window_seconds`` (the espresso option, 5 minutes): when the timer
 starts again without a reset in between, the same run goes on (its stored
 brew is updated in place, ``updated`` in the result) and the time runs on over
-the pause, like an espresso brew. A reset of the timer, a weight lifted by
+the pause, like an espresso brew. A discarded run (too short or too light to
+store) is kept too and goes on the same way; stored when it ends well, it is a
+new brew, not an update (the espresso's unaccepted candidate). A reset of the timer, a weight lifted by
 ``RESET_DROP`` g, a new dose weighed meanwhile, another recipe, the end of the
 window or a connection that was lost without the timer seen paused again end
 that possibility: the next timer start is a new start with the countdown.
@@ -284,10 +286,15 @@ class _Run:
 class _Resume:
     """The last stored run, kept so a timer that counts on can continue it."""
 
-    def __init__(self, run: _Run, stop_t: float, run_dose: Plateau | None) -> None:
+    def __init__(self, run: _Run, stop_t: float, run_dose: Plateau | None,
+                 accepted: bool = True) -> None:
         self.run = run
         self.stop_t = stop_t
         self.run_dose = run_dose
+        # False: the run was discarded (nothing stored); continued and ended
+        # well it is stored as a new brew, not as an update (like the
+        # espresso's ``_ResumeCandidate.accepted``).
+        self.accepted = accepted
         # False while a reset of the timer could have gone unseen (a restore,
         # a lost connection): a timer state that says "stopped, not reset"
         # sets it again.
@@ -335,6 +342,7 @@ class PourSession:
         # has lasted TARE_CONFIRM s (a frame that springs back is a glitch):
         # until then it holds the level before it and when the drop began.
         self._cd_prior: float | None = None
+        self._cd_waited = False  # the countdown's end waited for ``_cd_prior``
         self._cd_dip_t = 0.0
         self._final_raw: float | None = None
         self._result: dict[str, Any] | None = None
@@ -508,6 +516,16 @@ class PourSession:
         if self.phase == PHASE_RUNNING:
             self._run_frame(t, weight, flow)
             return
+        res = self._resume
+        if (
+            res is not None
+            and res.run.last_raw is not None
+            and weight <= res.run.last_raw - RESET_DROP
+        ):
+            # The dripper lifted since the stop (also after a reload and for a
+            # discarded run): a count on is a new start (the espresso's
+            # ``_interrupted``).
+            self._resume = None
         if self.phase == PHASE_DONE:
             if self._final_raw is not None and weight <= self._final_raw - RESET_DROP:
                 self.reset()
@@ -567,11 +585,9 @@ class PourSession:
         if self._cd_prior is not None:
             if t - self._cd_dip_t >= TARE_CONFIRM:
                 self._cd_prior = None  # it lasted: the lower level is the level
-            elif w >= self._cd_prior - DOSE_LOST_DROP and self._jumped_back():
+            elif w >= self._cd_prior - DOSE_LOST_DROP:
                 # Back at once: a glitch of the reading, not a tare (the same
                 # confirmation as the tare in the run). The level before it.
-                # Only a jump counts as back (``_jumped_back``): water that
-                # climbs from a tared low level into the same band does not.
                 self._cd_base, self._cd_prior = self._cd_prior, None
                 self._cd_settled = False
                 self._cancel_rise()
@@ -603,14 +619,6 @@ class PourSession:
             # is the first pour (a held start, D58), not the level.
             self._cd_lower(t, min(self._cd_base, w))
 
-    def _jumped_back(self) -> bool:
-        """The last frame came back in one step of ``DOSE_LOST_DROP`` or more
-        (the mirror of the drop: a reading that springs back). A weight that
-        rises step by step (water poured on a low level after a tare, a wet
-        filter of a few grams) is not a glitch coming back."""
-        frames = self._cd_frames
-        return len(frames) >= 2 and frames[-1][1] - frames[-2][1] >= DOSE_LOST_DROP
-
     def _cd_lower(self, t: float, level: float) -> None:
         """The level falls to ``level``. A fall of ``DOSE_LOST_DROP`` or more
         is provisional (``_cd_prior``) until it has lasted ``TARE_CONFIRM`` s."""
@@ -641,7 +649,14 @@ class PourSession:
         ):
             return False
         rise = [f for f in self._rise if f[0] >= onset - 1e-9]
-        self._begin(max(onset, self._countdown), base, self._cd_source)
+        end = self._countdown + COUNTDOWN_SECONDS
+        if onset > end and self._cd_waited:
+            # The countdown's end waited for a level still provisional (a dip)
+            # and the pour began meanwhile: the brew time began at the end
+            # (D201, D385), the first pour's start is measured.
+            self._begin(end, base, self._cd_source, waiting=True)
+        else:
+            self._begin(max(onset, self._countdown), base, self._cd_source)
         for ft, fw, ff in rise:
             self._run_frame(ft, fw, ff)
         return True
@@ -685,6 +700,7 @@ class PourSession:
         self._cd_base = None
         self._cd_settled = False
         self._cd_prior = None
+        self._cd_waited = False
         self._source = source
         self.phase = PHASE_RUNNING
         self._result = None
@@ -876,7 +892,7 @@ class PourSession:
         (only a timer that was running). Starting it before the first pour
         begins the countdown; stopping or resetting it ends the countdown.
         A start after the stop of a stored run, with no reset in between and
-        within ``resume_window_seconds``, continues that run (D383); any other
+        within ``resume_window_seconds``, continues that run (D383, D387); any other
         start with no run going on is a new one, also while a result is shown.
         ``initial``: the state found at setup (a timer already running is no
         start: no countdown, D241)."""
@@ -927,7 +943,8 @@ class PourSession:
         res, self._resume = self._resume, None
         assert res is not None
         run = res.run
-        run.resumed = True
+        run.resumed = res.accepted  # a discarded run was never stored: no update
+        run.records[run.idx]["end_weight"] = None  # the step goes on
         run.pending = None
         run.lost_since = None
         run.seen = t
@@ -968,6 +985,7 @@ class PourSession:
         self._cd_settled = False
         self._cd_base = None
         self._cd_prior = None
+        self._cd_waited = False
         raw = _finite(self._raw)
         if raw is None:
             raw = _finite(weight)
@@ -998,6 +1016,7 @@ class PourSession:
             # tare) or springs back (a glitch): it is judged first, so the
             # run's level is the one that stands (R3-1). Bounded by
             # TARE_CONFIRM: ``_cd_settle`` resolves it by the clock.
+            self._cd_waited = True
             return
         base, weight = self._cd_level(), _finite(self._raw)
         if (
@@ -1072,6 +1091,16 @@ class PourSession:
             self._notice = None if all(r["actual_start"] is None for r in run.records) else discard
             self._result = None
             self.phase = PHASE_READY
+            # Stopped by the timer: it may count on, the same run goes on
+            # (D392, the espresso keeps a discarded brew as a candidate). One
+            # with no water at all has nothing to go on with: the next start
+            # is a new one with its countdown (D393).
+            if (
+                reason == END_TIMER
+                and self._source == SOURCE_TIMER
+                and self._notice is not None
+            ):
+                self._resume = _Resume(run, t, self._run_dose, accepted=False)
         else:
             self._result = result
             # One weighed dose, one stored run (D323): used up now; a
@@ -1356,10 +1385,11 @@ class PourSession:
         if res is not None and t - res.stop_t > self._doses.config.resume_window_seconds:
             res = self._resume = None
         if res is not None and self.phase in (PHASE_DONE, PHASE_READY, PHASE_DOSE):
-            # A stored run the timer may still continue (D385): the next
+            # A stored run the timer may still continue (D387, D388): the next
             # instance takes it over unobserved (a state of the timer that
             # says "stopped, not reset" makes it valid again).
-            return {"resume": {"run": self._export_run(res.run, t), "stop_t": res.stop_t}}
+            return {"resume": {"run": self._export_run(res.run, t), "stop_t": res.stop_t,
+                               "accepted": res.accepted}}
         if self.phase != PHASE_RUNNING or run is None:
             return None
         return self._export_run(run, t)
@@ -1383,6 +1413,7 @@ class PourSession:
             "flow_t": run.flow_t,
             "source": self._source,
             "timer_on": self._timer_on,
+            "resumed": run.resumed,
             "exported": t,
         }
 
@@ -1410,7 +1441,7 @@ class PourSession:
         return True
 
     def _restore_resume(self, data: Any, t: float) -> bool:
-        """A stored run that the timer may continue (D385). It is not seen
+        """A stored run that the timer may continue (D387, D388). It is not seen
         stopped yet (``observed``): a reset may have gone by during the reload."""
         try:
             stop_t = float(data["stop_t"])
@@ -1427,7 +1458,7 @@ class PourSession:
             return False
         run = parsed[0]
         self.config = copy.deepcopy(run.config)
-        self._resume = _Resume(run, stop_t, None)
+        self._resume = _Resume(run, stop_t, None, accepted=bool(data.get("accepted", True)))
         self._resume.observed = False
         self.phase = PHASE_READY
         return True
@@ -1473,6 +1504,7 @@ class PourSession:
             if source not in (SOURCE_TIMER, SOURCE_SWITCH):
                 source = SOURCE_SWITCH if data.get("manual") else SOURCE_TIMER
             timer_on = bool(data.get("timer_on"))
+            run.resumed = bool(data.get("resumed"))
             if not all(math.isfinite(v) for v in (run.t0, run.baseline, run.offset,
                                                   run.water, run.last_t)):
                 return None
