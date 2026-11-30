@@ -1764,6 +1764,25 @@ r2("T4b hint", () => {
   scenarios++;
 }
 
+// R3-7: the chart of the guidance with a weighed dose (phase dose) and "Prepare
+// brew" on, no countdown: the ready layout (every ramp, no running curve), like
+// the phase ready; with the countdown the live layout with the countdown.
+{
+  for (const make of [ready, dosePhase]) {
+    const card = makeCard({ realChart: true });
+    arm(card);
+    card._onLive(make({ weight: 15 }));
+    const spec = card._pourChartSpec();
+    assert.ok(spec, `${make().phase}: the guidance shows a chart`);
+    assert.equal(spec.mode, "ready", `${make().phase} without the countdown: the ready layout`);
+    assert.deepEqual(spec.pts, []);
+    assert.equal(spec.now, undefined);
+    card._onLive(make({ weight: 15, countdown: true, countdown_left: 3, countdown_total: 5 }));
+    assert.equal(card._pourChartSpec().mode, "live", `${make().phase} with the countdown: the live layout`);
+  }
+  scenarios++;
+}
+
 if (process.env.RED) {
   console.log(`RED: ${failedR2.length} fail: ${failedR2.join(", ")}`);
   process.exit(0);

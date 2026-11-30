@@ -466,6 +466,25 @@ class BrewHistory:
         return brew
 
     @callback
+    def async_update_pourover(self, ended: dict[str, Any]) -> dict[str, Any] | None:
+        """A pour-over run the timer continued after a pause (D383): the stored
+        brew with the same start is updated in place (same id, brew count and
+        coffee total unchanged; its dose, bean, recipe and grind stay) and the
+        event fires again with ``updated: true``. None when that brew is gone
+        (deleted meanwhile): the caller stores the run as a new one."""
+        start = datetime.fromtimestamp(ended["start"], UTC).isoformat()
+        brew = self.find_start(start)
+        if brew is None or brew.get("method") != METHOD_POUROVER:
+            return None
+        brew["duration"] = ended["duration"]
+        brew["yield"] = ended["water"]
+        brew["ratio"] = compute_ratio(brew.get("dose"), ended["water"])
+        brew["profile"] = [list(p) for p in ended["profile"]]
+        brew["pours"] = [dict(p) for p in ended["pours"]]
+        self._async_completed(brew, updated=True)
+        return brew
+
+    @callback
     def async_set_switch_latency(self, start: float, latency: float | None) -> None:
         """Add the machine switch latency to the stored brew that started at
         ``start`` (tracker clock, epoch s) once its measurement ended after

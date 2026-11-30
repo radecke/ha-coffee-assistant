@@ -444,12 +444,14 @@ class Station:
         self.source.timer_run_ended = self.brews.timer_run_ended
         self.source.on_timer_run_ended = self.brews.set_timer_run_ended
         pour = self.brews.take_pour_active()
-        if pour is not None and self.pour.restore(pour.get("session") or {}, self._now()):
+        if pour is not None and self.pour.restore(
+            pour.get("session") or {}, self._now(), resumable=not self.source.is_basic
+        ):
             self._pour_meta = pour.get("meta")
             _LOGGER.debug(
                 "%s: pour-over %s restored",
                 self.address,
-                "timer start (countdown)" if self.pour.phase != PHASE_RUNNING else "run in progress",
+                "run in progress" if self.pour.phase == PHASE_RUNNING else "timer start or stopped run",
             )
         self.refresh_pour_config()
         if (active := self.brews.take_active()) is None:
@@ -859,7 +861,11 @@ class Station:
         # is the countdown of the Brew switch (the timer is not its): it stays
         # armed until the run ends or the countdown is dropped (D333).
         if running:
-            if was_running is not True and before != PHASE_RUNNING:
+            if was_running is not True and before != PHASE_RUNNING and (
+                before != PHASE_DONE or self.pour.running or self.pour.counting
+            ):
+                # After a shown result only a continued run or a new countdown
+                # arms it: a start that came to nothing must not leave it on.
                 self.async_set_brew_ready(True)
         elif (
             before in (PHASE_READY, PHASE_DOSE)
@@ -944,6 +950,12 @@ class Station:
                 "%s: pour-over run discarded (%s)", self.address, ended["discard"]
             )
             return
+        if ended.get("updated"):
+            # The timer counted on (D383): the stored brew is updated in place.
+            updated = self.brews.async_update_pourover(ended)
+            if updated is not None:
+                self._pour_brew_id = updated["id"]
+                return
         brew = self.brews.async_add_pourover(
             ended,
             bean=meta.get("bean"),

@@ -201,12 +201,13 @@ def test_a_repeated_start_does_not_restart_the_countdown_and_none_runs_elsewhere
     s.pour(45, 7.5)
     s.session.timer(s.t, True)
     assert s.state()["phase"] == "running" and s.state()["countdown"] is False
-    # A shown result: no countdown either (the result stays until the weight is lifted).
+    # A result that the hand ended ("Done"): the timer's next start is a new
+    # start with the countdown (D383; only a stop by the timer can be continued).
     s.hold(6)
     s.session.finish(s.t)
     s.session.timer(s.t, False)
     s.session.timer(s.t, True)
-    assert s.state()["phase"] == "done" and s.state()["countdown"] is False
+    assert s.state()["phase"] in ("ready", "dose") and s.state()["countdown"] is True
     # No recipe chosen: nothing to follow, nothing to count.
     idle = pv.PourSession()
     idle.timer(1000.0, True)
