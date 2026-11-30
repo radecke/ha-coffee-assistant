@@ -772,9 +772,16 @@ class AutoStop:
         recipe chosen (1.0.0b9) it shows the recipe as modified
         (``recipes.modified_fields``); "Save" takes it over, choosing the
         recipe again discards it. During a brew it applies at once (as before).
-        The bean has no part in it (D347)."""
+        The bean has no part in it (D347). During a brew a ratio waiting for
+        its end (a recipe chosen meanwhile) is kept when another pump profile
+        was chosen meanwhile, else the hand's value replaces it."""
         self.ratio = max(0.0, float(ratio))
-        self._deferred_ratio = None  # nothing else chosen meanwhile
+        if self._brew_running():
+            label = self._active_profile_label()
+            if label == (self._brew_profile or label):
+                self._deferred_ratio = None  # nothing else chosen meanwhile
+        else:
+            self._deferred_ratio = None
         self._async_changed()
 
     def _brew_running(self) -> bool:

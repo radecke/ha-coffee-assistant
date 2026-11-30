@@ -1148,3 +1148,22 @@ async def test_last_brew_outcome_survives_flushes(
     attrs = hass.states.get(SELECT).attributes
     assert attrs["last_outcome"] == "not_prepared"
     assert attrs["last_brew_outcome"] == "applied"
+
+
+async def test_import_profile_with_a_top_level_ratio_target_lifts_it_into_the_last_phase(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """V2-1: through the service, as the ratio target of the profile itself:
+    the last phase ends the shot at 4.0, the stored profile has no top-level
+    ``targets``, and no bean takes part in it (a bean has no ratio)."""
+    await _setup_profiles(hass, entry, mode="observe")
+    top = {
+        "label": "Top",
+        "targets": [{"type": "ratio", "value": 4.0}],
+        "phases": [{"name": "brew", "duration": 60, "pump": 100}],
+    }
+    res = await _call(hass, "import_profile", {"profile": top})
+    assert res["label"] == "Top" and res["phases"] == 1
+    profile = entry.runtime_data.autostop.throttle.profiles.library.get("Top")
+    assert "targets" not in profile.raw
+    assert profile.raw["phases"][-1]["targets"] == [{"type": "ratio", "operator": "gte", "value": 4.0}]

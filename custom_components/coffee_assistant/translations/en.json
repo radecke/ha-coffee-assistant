@@ -343,7 +343,7 @@
           "tail_seconds": "With the auto-stop: after the cut the scale's timer keeps running until the weight is calm, then this much longer for late drops; then the timer is stopped and the weight at that moment is the yield (and what the auto-stop learns from). Lifting the cup ends it at once. Without the auto-stop (timer stopped by hand or by the scale) recording also goes on for this long after the timer stop, but the paused scale sends no weight, so drops after the stop are not counted: stop the timer only once the drips are in.",
           "min_duration": "Timer runs shorter than this are not saved as brews, e.g. a quick flush or an accidental timer start.",
           "min_yield": "Runs that end with less than this in the cup are not saved as brews, e.g. the timer ran without coffee.",
-          "dose_min": "How the dose is found: put the dosing cup or portafilter on the scale, tare, add the beans. The last weight that stays stable inside this range before the brew counts as the dose. Set the range around your usual dose (default 12–25 g).",
+          "dose_min": "How the dose is found: put the dosing cup or portafilter on the scale, tare, add the beans. The last weight that stays stable inside this range before the brew counts as the dose. Set the range around your usual dose (default 12–40 g).",
           "dose_max": "Upper end of the dose range (see above). Heavier stable weights, e.g. a full cup, are not taken as the dose. The range is also the range of the number 'Dose' (the dose a brew gets when none was weighed).",
           "stability_tolerance": "How much the weight may wobble and still count as stable when detecting the dose.",
           "stability_seconds": "How long the weight has to stay stable to count as the dose.",

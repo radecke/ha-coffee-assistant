@@ -558,13 +558,13 @@ async def test_label_keyed_profiles_migrate_to_ids(
         hass_storage[BEANS_STORAGE_KEY.format(entry.entry_id)]["data"]["beans"][B_PITAL]
         == states[B_PITAL]
     )
-    # The bean selects its profile and its ratio for it.
+    # A bean is only a bean (D347): choosing it changes neither profile nor ratio.
     await _select(hass, _eid(hass, "select", "bean"), "Pacandé Caicedonia")
     ratio_before = _state(hass, _eid(hass, "number", "target_ratio"))
     await _select(hass, _eid(hass, "select", "bean"), "Pacandé El Pital")
     assert _state(hass, profile) == "Mein Profil"
-    # 1.0.0b4: "Mein Profil" has no stop exit, it is stopped by hand: the
-    # bean's remembered ratio for it (3.1, kept under its id) does not apply.
+    # The ratio stays as it was (the bean's stored ratio for the profile, 3.1,
+    # kept under its id, is no longer read).
     assert _state(hass, _eid(hass, "number", "target_ratio")) == ratio_before
     # Imported over (same label): same id, the references hold.
     await _call(hass, "import_profile", {"profile": {**MINE, "description": "v2"}, "overwrite": True})

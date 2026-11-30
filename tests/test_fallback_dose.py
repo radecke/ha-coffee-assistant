@@ -39,11 +39,11 @@ from custom_components.coffee_assistant.recipes import (
 
 
 def test_dose_config_from_the_dose_limits() -> None:
-    assert dose_config({}) == (12.0, 25.0, 0.5)
+    assert dose_config({}) == (12.0, 40.0, 0.5)
     assert dose_config({"dose_min": 7, "dose_max": 22}) == (7.0, 22.0, 0.5)
     # An unusable stored range (written by hand): the defaults.
-    assert dose_config({"dose_min": 20, "dose_max": 10}) == (12.0, 25.0, 0.5)
-    assert dose_config({"dose_min": "x", "dose_max": 10}) == (12.0, 25.0, 0.5)
+    assert dose_config({"dose_min": 20, "dose_max": 10}) == (12.0, 40.0, 0.5)
+    assert dose_config({"dose_min": "x", "dose_max": 10}) == (12.0, 40.0, 0.5)
 
 
 OLD = {"id": "R1", "name": "Alt", "bean": None, "profile": "standard", "ratio": 2.0, "params": {}}
@@ -293,7 +293,7 @@ async def test_fresh_installation_has_no_value(
     state = hass.states.get(dose)
     assert state.state == "unknown"
     attrs = state.attributes
-    assert (attrs["min"], attrs["max"], attrs["step"]) == (12.0, 25.0, 0.5)
+    assert (attrs["min"], attrs["max"], attrs["step"]) == (12.0, 40.0, 0.5)
     assert attrs["unit_of_measurement"] == "g"
     assert attrs["in_range"] is None
     autostop = entry.runtime_data.autostop
@@ -324,7 +324,7 @@ async def test_startup_sequence_restart_and_range(
     assert hass_storage[RECIPES_STORAGE_KEY.format(entry.entry_id)]["data"]["dose"] == 18.5
     assert dict(entry.options) == options
     with pytest.raises(ServiceValidationError):
-        await _number(hass, dose, 30)
+        await _number(hass, dose, 45)
     # Narrower dose limits: the range follows, 18.5 is kept, marked.
     hass.config_entries.async_update_entry(entry, options={**entry.options, "dose_min": 10, "dose_max": 16})
     await hass.async_block_till_done()
@@ -561,10 +561,10 @@ async def test_dose_start_attribute(
     assert _attrs(hass, dose)["first_step"] == 17.5
     # A dose above the range (corrected by hand): clamped.
     await hass.services.async_call(
-        "number", "set_value", {"entity_id": DOSE_CORRECTION, "value": 40.0}, blocking=True
+        "number", "set_value", {"entity_id": DOSE_CORRECTION, "value": 50.0}, blocking=True
     )
     await hass.async_block_till_done()
-    assert _attrs(hass, dose)["first_step"] == 25.0
+    assert _attrs(hass, dose)["first_step"] == 40.0
     assert _state(hass, dose) == "unknown"  # the value itself is untouched
 
 

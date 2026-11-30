@@ -214,12 +214,23 @@ let scenarios = 0;
   assert.equal(card._els.nav.hidden, false);
   assert.equal(card._els.stats.classList.contains("pv"), false);
   assert.equal(card._els.pourHist.hidden, true, "1.1.0b3: no target time chip under the stored pour-over brew");
-  // A dose on the scale / the run: the guidance without Prepare brew.
+  // A weighed dose alone (F2-5, as at an espresso): the history, no guidance,
+  // not active (no expansion); with Prepare brew the plan table like the
+  // dose number shows it, not the live figures.
   card._onLive(dosePhase({ weight: 15 }));
-  assert.equal(card._pourView(), true, "dose: guidance");
+  assert.equal(card._pourView(), false, "dose without Prepare brew: history");
+  assert.equal(card._isActive(), false, "a weighed dose does not make the card active");
+  assert.equal(card._els.stats.classList.contains("pv"), false);
+  arm(card);
+  assert.equal(card._pourView(), true, "dose + Prepare brew: guidance");
+  assert.equal(card._isActive(), true);
   assert.equal("pourState" in card._els, false, "1.1.0b3: no pace / action panels in the card at all");
-  assert.equal(card._els.pourNo.hidden, false, "pour segments");
+  assert.equal(card._els.pourNo.hidden, true, "the plan table, not the live segments");
+  assert.equal(card._els.pourHist.hidden, false, "the plan table");
   assert.equal(card._els.pourFinish.hidden, true, "no Done before the run");
+  const readyHtml = (() => { const c = makeCard(); arm(c); c._onLive(ready({ dose: null, ref_dose: 15 })); return c._els.pourHist.innerHTML; })();
+  assert.equal(card._els.pourHist.innerHTML, readyHtml, "a weighed dose shows the table of the dose number");
+  card._onLive({ type: "live_ready", ready: false });
   card._onLive(running());
   assert.equal(card._pourView(), true, "running: guidance");
   assert.equal(card._els.pourFinish.hidden, false, "Done while a run goes on");
@@ -308,8 +319,8 @@ let scenarios = 0;
 //    to the plan is said and warned.
 {
   const card = makeCard();
-  card._onLive(dosePhase());
-    assert.match(stats(card), /Poured 0 g 45 g to go on plan Target 45 g Next pour 0:30 from 0:30 Time 0:00/);
+  card._onLive(dosePhase({ countdown: true, countdown_left: 5, countdown_total: 5 }));
+  assert.match(stats(card), /Poured 0 g 45 g to go Target 45 g Next pour 0:05 from 0:00 Time −0:05 Countdown/);
   assert.equal(card._els.badge.hidden, true, "no LIVE before the brew time runs");
   // Running (the countdown ended, no water yet): LIVE at once, Done there.
   card._onLive(running({ elapsed: 0.4, water: 0, flow: 0, deviation: 0, progress: 0, next_in: 29.6, point: [0.4, 0, 0], profile: [] }));
@@ -615,8 +626,8 @@ let scenarios = 0;
   assert.deepEqual([...rs.matchAll(/data-pour="(\d)"/g)].map((m) => m[1]), ["1", "2", "3"]);
   assert.doesNotMatch(rs, /data-role="weight"|data-role="now"/);
   assert.match(rs, /data-role="ramp"/);
-  // Dose phase: the line at 0 s with 0 g, no curve.
-  c2._onLive(dosePhase());
+  // Countdown (a dose weighed): the line at the start with 0 g, no curve.
+  c2._onLive(dosePhase({ countdown: true, countdown_left: 5, countdown_total: 5 }));
   assert.match(svgOf(c2), /data-role="now-weight"[^>]*>0 g</);
   assert.doesNotMatch(svgOf(c2), /data-role="weight"/);
   // Two and Done: weight axis 0-450 in steps of 150, pace 0-6; only the first pour has a band.
@@ -1076,8 +1087,9 @@ let scenarios = 0;
 }
 
 // 20. The expansion (expand_when_active) counts the guidance as active: a
-//     dose on the scale, a pouring run, and the ready view while "Prepare
-//     brew" is on - not a merely chosen recipe, not done; the basic-mode hint
+//     pouring run, the countdown, and the ready view while "Prepare brew" is
+//     on - not a merely chosen recipe, not a weighed dose alone (F2-5), not
+//     done; the basic-mode hint
 //     (about the espresso auto-stop) stays away from the guidance.
 {
   const card = makeCard();
@@ -1089,7 +1101,9 @@ let scenarios = 0;
   card._onLive({ type: "live_ready", ready: false });
   assert.equal(card._isActive(), false);
   card._onLive(dosePhase());
-  assert.equal(card._isActive(), true);
+  assert.equal(card._isActive(), false, "a weighed dose alone: not active, like at an espresso");
+  card._onLive(dosePhase({ countdown: true, countdown_left: 4, countdown_total: 5 }));
+  assert.equal(card._isActive(), true, "the countdown");
   card._onLive(running());
   assert.equal(card._isActive(), true);
   card._onLive(done());
@@ -1173,7 +1187,7 @@ let scenarios = 0;
   scenarios++;
 }
 
-// 24. T12: a pour-over that begins (dose, running) ends a replay and the
+// 24. T12: a pour-over that begins (countdown, running) ends a replay and the
 //     guidance shows, like a real espresso brew does; ready/done leave it.
 {
   const card = makeCard();
@@ -1185,7 +1199,9 @@ let scenarios = 0;
   card._onLive(ready({ weight: 0 }));
   assert.ok(card._live && card._live.replay, "ready does not end the replay");
   card._onLive(dosePhase({ weight: 15 }));
-  assert.equal(card._live, null, "dose ends the replay");
+  assert.ok(card._live && card._live.replay, "a weighed dose alone does not end the replay (F2-5)");
+  card._onLive(dosePhase({ weight: 15, countdown: true, countdown_left: 4, countdown_total: 5 }));
+  assert.equal(card._live, null, "the countdown ends the replay");
   assert.equal(card._pourView(), true);
   assert.match(text(card._els.detail.innerHTML), /Dose 15[.,]0 g/);
   card._live = { replay: true, source: [], points: [] };
@@ -1196,8 +1212,9 @@ let scenarios = 0;
 }
 
 // F1-2 (D131): the reference dose is named by its source: a recipe's ("recipe
-// dose"), the dose setting, the middle of the range; without a source field
-// and without a recipe the neutral "reference dose" (never "recipe dose").
+// dose"), the Dose number; the middle of the range is no dose to name (the
+// backend says dose_missing then), without a source field and without a
+// recipe the neutral "reference dose" (never "recipe dose").
 {
   const card = makeCard();
   arm(card);
@@ -1207,9 +1224,9 @@ let scenarios = 0;
   assert.match(text(card._els.detail.innerHTML), /Dose 15[.,]0 g \(reference dose\)/);
   // With the source named by the integration.
   card._onLive(ready({ recipe: null, ref_dose_source: "setting" }));
-  assert.match(stats(card), /Dose 15[.,]0 g dose setting/);
+  assert.match(stats(card), /Dose 15[.,]0 g Dose number/);
   card._onLive(ready({ recipe: null, ref_dose_source: "range", weight: 90 }));
-  assert.match(stats(card), /range middle/);
+  assert.match(stats(card), /reference dose/);
   // A recipe: as before.
   card._onLive(ready({ ref_dose_source: "recipe", weight: 90 }));
   assert.match(stats(card), /recipe dose/);
@@ -1230,17 +1247,17 @@ function r2(name, fn) {
 }
 const textsOf = (svg, role) => [...svg.matchAll(new RegExp(`<text x="([\\d.]+)" y="([\\d.]+)"[^>]*data-role="${role}"[^>]*>([^<]*)<`, "g"))].map((m) => ({ x: +m[1], y: +m[2], t: m[3] }));
 
-// F2-3 (T4b): in phase dose (a dose is weighed, the start comes with the timer
-// or the Brew switch) nothing is poured yet: the figure stays at 0 whatever the
+// F2-3 (T4b): in phase dose (a dose is weighed) and counting down (the start
+// came with the timer or the Brew switch) nothing is poured yet: the figure stays at 0 whatever the
 // weight does (no provisional water; armed / dose_source "measured" are gone).
 r2("F2-3", () => {
   const card = makeCard();
   for (const w of [30.4, 15.3, 12.4, 40, 27.6]) {
-    card._onLive(dosePhase({ weight: w, dose: 15 }));
+    card._onLive(dosePhase({ weight: w, dose: 15, countdown: true, countdown_left: 3, countdown_total: 5 }));
     assert.match(stats(card), /Poured 0 g/);
   }
   // The weighed dose shows as the dose (no "recipe dose" note).
-  card._onLive(dosePhase({ weight: 15.2, dose: 15.2 }));
+  card._onLive(dosePhase({ weight: 15.2, dose: 15.2, countdown: true, countdown_left: 3, countdown_total: 5 }));
   assert.match(text(card._els.detail.innerHTML), /Dose 15[.,]2 g/);
   assert.doesNotMatch(text(card._els.detail.innerHTML), /recipe dose/);
   // The confirmed run starts at its own water.
@@ -1387,6 +1404,7 @@ r2("T4b hint", () => {
   card._onLive(ready());
   assert.equal(card._els.when.textContent, "Start the scale's timer or turn on the Brew switch");
   const off = makeCard();
+  arm(off);
   off._onLive(dosePhase({ weight: 15.2, dose: 15 }));
   assert.equal(off._els.when.textContent, "Start the scale's timer or turn on the Brew switch");
   off._onLive(dosePhase({ weight: 0.1, dose: 15 }));
@@ -1610,7 +1628,7 @@ r2("T4b hint", () => {
     arm(card);
     card._onLive(mk());
     assert.equal(card._pourView(), true, `${name}: the pour-over view shows`);
-    // The hint: note and state line; no dose figure (the reference is only the range middle).
+    // The hint: note and state line; no dose figure (the reference is only the middle of the range).
     assert.equal(card._els.note.hidden, false);
     assert.match(card._els.note.textContent, /No dose to guide the pour by\. Weigh the coffee on the scale, or set the dose with the Dose number or in the recipe's dose row/);
     assert.doesNotMatch(card._els.note.textContent, /filter|dripper/i, "one word for where the coffee goes: the scale");
@@ -1638,7 +1656,7 @@ r2("T4b hint", () => {
     assert.equal(card._els.note.hidden || !/No dose to guide/.test(card._els.note.textContent), true, "hint gone");
     for (const k of ["stats", "legend"]) assert.equal(card._els[k].hidden, false, `${name}: ${k} back`);
     assert.equal(card._chartBox.hidden, false);
-    assert.match(stats(card), name === "ready" ? /Target 225 g/ : /Poured 0 g .*Target 45 g/);
+    assert.match(stats(card), /Dose 15.* Target 225 g/, `${name}: the plan table's figures (a weighed dose shows what the dose number shows)`);
     assert.match(svgOf(card), /data-role="ramp"/, `${name}: the target curve is back`);
     if (name === "ready") {
       assert.equal(card._els.pourHist.hidden, false);

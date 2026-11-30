@@ -191,8 +191,7 @@ const STRINGS = {
     pv_dose: "Dose",
     pv_dose_recipe_short: "recipe dose",
     pv_dose_ref_short: "reference dose",
-    pv_dose_setting_short: "dose setting",
-    pv_dose_mid_short: "range middle",
+    pv_dose_setting_short: "Dose number",
     pv_pours_n: "{n} pours",
     pv_pours_one: "{n} pour",
     pv_no_signal: "No scale signal",
@@ -385,8 +384,7 @@ const STRINGS = {
     pv_dose: "Dosis",
     pv_dose_recipe_short: "Rezeptdosis",
     pv_dose_ref_short: "Referenzdosis",
-    pv_dose_setting_short: "Dosis-Einstellung",
-    pv_dose_mid_short: "Bereichsmitte",
+    pv_dose_setting_short: "Dosis-Zahl",
     pv_pours_n: "{n} Aufgüsse",
     pv_pours_one: "{n} Aufguss",
     pv_no_signal: "Kein Signal von der Waage",
@@ -1895,9 +1893,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (!was || was.phase !== msg.phase) this._pourNote = null;
     this._pour = { ...msg, recvAt: performance.now() };
     this._trackPour(msg, was);
-    // A pour-over that begins (dose, running) ends a replay, like a real
+    // A pour-over that begins (countdown, running) ends a replay, like a real
     // espresso brew does: the guidance shows.
-    if ((msg.phase === "dose" || msg.phase === "running") && this._live && this._live.replay) {
+    if ((msg.phase === "running" || msg.countdown === true) && this._live && this._live.replay) {
       this._setLive(null);
       this._hover = null;
     }
@@ -1932,14 +1930,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return !!p && !!p.phase && p.phase !== "idle";
   }
 
-  // D56: the guidance takes the card like the espresso live view does: from
-  // the recognised dose on (dose, running), and in the ready state while
-  // "Prepare brew" is on (the pour-over ready view instead of the espresso
-  // one). Otherwise - and after the end (done) - the history shows.
+  // The guidance takes the card like the espresso live view does: while a
+  // run goes on, and before it while "Prepare brew" is on or the countdown
+  // counts (the pour-over ready view instead of the espresso one). A weighed
+  // dose alone (phase dose) does not: it shows the same as a dose number,
+  // and only with "Prepare brew". Otherwise - and after the end (done) - the
+  // history shows.
   _pourView() {
     const p = this._pour;
     if (!this._pourChosen() || this._live) return false;
-    return p.phase === "running" || p.phase === "dose" || (p.phase === "ready" && (this._ready || p.countdown === true));
+    return p.phase === "running" || ((p.phase === "ready" || p.phase === "dose") && (this._ready || p.countdown === true));
   }
 
   // The countdown before the brew time: {left, total} in seconds, the left
@@ -2158,7 +2158,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const zeit = this._pourZeit(p.time_window);
       const cd = this._pourCountdown(p);
       // (A countdown hidden because water goes in keeps the live layout: no flicker back to the ready table.)
-      if (p.phase === "ready" && p.countdown !== true) return { mode: "ready", steps, zeit, pts: [] };
+      if ((p.phase === "ready" || p.phase === "dose") && p.countdown !== true) return { mode: "ready", steps, zeit, pts: [] };
       const running = p.phase === "running";
       const pts = running ? this._pourPts : [];
       const last = pts.length ? pts[pts.length - 1] : null;
@@ -2203,7 +2203,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const p = this._pour;
     if (!e || !p || !this._pourView()) return;
     const t = (k) => this._t(k);
-    const ready = p.phase === "ready" && p.countdown !== true;
+    const ready = (p.phase === "ready" || p.phase === "dose") && p.countdown !== true;
     const running = p.phase === "running";
     for (const el of [e.message, e.confirm, e.nav]) if (el) el.classList.add("hidden");
     for (const el of [e.stats, e.legend, this._chartBox]) if (el) el.classList.remove("hidden");
@@ -2291,7 +2291,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   // F1-2 (D131): what the reference dose (the dose shown before one is
-  // weighed) is: a recipe's, the dose setting, the middle of the range. The
+  // weighed) is: a recipe's or the Dose number's. The
   // integration's source field is ``ref_dose_source`` ("recipe" | "setting" |
   // "range"); without it: "recipe" only while a pour-over recipe is
   // chosen, else neutral "reference".
@@ -2302,7 +2302,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   _pourRefShort(p) {
-    const k = { recipe: "pv_dose_recipe_short", setting: "pv_dose_setting_short", range: "pv_dose_mid_short" }[this._pourRefSource(p)] || "pv_dose_ref_short";
+    const k = { recipe: "pv_dose_recipe_short", setting: "pv_dose_setting_short" }[this._pourRefSource(p)] || "pv_dose_ref_short";
     return this._t(k);
   }
 

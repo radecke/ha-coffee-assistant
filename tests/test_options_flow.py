@@ -71,7 +71,7 @@ async def test_defaults_match_difluid_b9() -> None:
         "min_duration": 5.0,
         "min_yield": 5.0,
         "dose_min": 12.0,
-        "dose_max": 25.0,
+        "dose_max": 40.0,
         "stability_tolerance": 0.3,
         "stability_seconds": 3.0,
         "dose_lookback_minutes": 30.0,

@@ -535,8 +535,8 @@ def async_register_services(hass: HomeAssistant) -> None:
             },
         )
         # Same as a delete in the options flow: if it was the active one, the
-        # newest remaining bean becomes active (its ratio applies); after the
-        # last one none is active and the target ratio stays.
+        # newest remaining bean becomes active; after the last one none is
+        # active (the target ratio stays either way, a bean has none).
         autostop.async_options_updated()
         return {"bean_id": bean[BEAN_ID], "name": bean[BEAN_NAME]}
 

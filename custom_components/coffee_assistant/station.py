@@ -855,11 +855,17 @@ class Station:
         self.pour.timer(now, running, reset, initial=initial)
         # Before the first pour the scale timer drives "Prepare brew": starting
         # it arms it (the card shows the ready view), stopping or resetting it
-        # disarms it. A running pour-over is untouched (its end disarms).
+        # disarms it. A running pour-over is untouched (its end disarms), and so
+        # is the countdown of the Brew switch (the timer is not its): it stays
+        # armed until the run ends or the countdown is dropped (D333).
         if running:
             if was_running is not True and before != PHASE_RUNNING:
                 self.async_set_brew_ready(True)
-        elif before in (PHASE_READY, PHASE_DOSE) and (was_running or reset):
+        elif (
+            before in (PHASE_READY, PHASE_DOSE)
+            and (was_running or reset)
+            and not self.pour.counting
+        ):
             self.async_set_brew_ready(False)
         self._pour_after(now)
 

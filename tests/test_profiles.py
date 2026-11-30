@@ -763,6 +763,36 @@ def test_observe_never_applies() -> None:
     assert obs.trace[0][1] == 64.0  # what it would have set: 40 % above F 40
 
 
+def test_a_top_level_ratio_target_becomes_the_last_phase_exit() -> None:
+    """A GaggiMate profile's top-level ratio target is no starting value of a
+    bean's ratio (a bean has none, D347); it becomes the last phase's stop
+    exit of the profile itself, and a last phase that has one already wins
+    (V2-1: the integration test that went with the bean ratio is back)."""
+    with_ratio = {
+        "label": "Lungo",
+        "phases": [
+            {"name": "pre", "duration": 8, "pump": 60},
+            {"name": "brew", "duration": 60, "pump": 100,
+             "targets": [{"type": "ratio", "operator": "gte", "value": 3.5}]},
+        ],
+    }
+    top = {**with_ratio, "label": "Top", "targets": [{"type": "ratio", "value": 4.0}]}
+    parsed = pf.parse_profile(top)
+    assert "targets" not in parsed.raw
+    assert [(t.type, t.value) for t in parsed.phases[-1].targets] == [("ratio", 3.5)]
+    # Without an exit in the last phase the top-level target becomes it.
+    bare = {
+        "label": "Bare",
+        "targets": [{"type": "ratio", "value": 4.0}],
+        "phases": [{"name": "brew", "duration": 60, "pump": 100}],
+    }
+    parsed = pf.parse_profile(bare)
+    assert "targets" not in parsed.raw
+    assert [(t.type, t.value) for t in parsed.phases[-1].targets] == [("ratio", 4.0)]
+    # No built-in has a top-level target.
+    assert not any("targets" in b.raw for b in pf.BUILTINS)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for test in tests:

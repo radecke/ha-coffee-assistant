@@ -185,14 +185,14 @@ def _knock(s: Stream, name: str) -> None:
 
 
 @pytest.mark.parametrize("recipe,dose", RECIPES, ids=_ids)
-@pytest.mark.parametrize("how", ["weighed", "remembered", "number"])
+@pytest.mark.parametrize("how", ["weighed", "weighed_then_tared", "number"])
 def test_water_without_the_timer_or_the_switch_never_starts_a_run(recipe, dose, how) -> None:
-    """The dose is weighed, remembered over a tare or a number, and 33 g, a
+    """The dose is weighed, weighed and then tared, or a number, and 33 g, a
     long pour or an untared dripper go on the scale: no run, nothing stored."""
     s = Stream(recipe, doses=wide(), **({"dose_source": "setting"} if how == "number" else {}))
     if how == "weighed":
         s.weigh(dose)
-    elif how == "remembered":
+    elif how == "weighed_then_tared":
         s.weigh(dose)
         s.hold(1.0, 0.0)  # tared
         assert s.state()["dose_source"] == "auto"
@@ -218,7 +218,7 @@ def test_the_recorder_key_presses_never_start_a_run_without_the_timer(name, how)
     if how == "weighed":
         s.weigh(base if base > 0 else 15.0)
         if base == 0.0:
-            s.hold(1.0, 0.0)  # tared: the dose is remembered
+            s.hold(1.0, 0.0)  # tared: the weighed dose stays valid
     else:
         s.hold(4.0, base)
     _knock(s, name)
@@ -234,7 +234,7 @@ def test_the_recorder_key_presses_never_start_a_run_without_the_timer(name, how)
 def test_a_weight_that_stands_in_the_dose_range_is_the_dose_and_one_outside_is_none() -> None:
     """D323 (the stand rule of D331 is gone): the espresso detection takes
     the stable weight within ``dose_min`` to ``dose_max`` as the dose, however
-    it got there; a bloom of 26.4 g is out of the default range 12-25 g."""
+    it got there; 41.4 g is out of the default range 12-40 g."""
     s = Stream(ONE)
     s.hold(2.5, 0.0)  # a zero plateau: no dose weighed
     _water(s, 22.0)
@@ -244,7 +244,7 @@ def test_a_weight_that_stands_in_the_dose_range_is_the_dose_and_one_outside_is_n
     assert state["dose_source"] == "auto"
     s = Stream(ONE)
     s.hold(2.5, 0.0)
-    _water(s, 26.4)
+    _water(s, 41.4)
     s.hold(3.5)
     state = s.state()
     assert state["phase"] == "ready" and state["dose"] is None
@@ -416,7 +416,7 @@ def test_a_weighed_dose_ends_the_hint_and_the_guidance_returns() -> None:
     assert s.state()["countdown"] is True
 
 
-def test_a_remembered_dose_after_a_tare_is_a_dose_too() -> None:
+def test_a_dose_weighed_before_a_tare_is_still_a_dose_after_it() -> None:
     s = _range()
     s.weigh(15.0)
     s.hold(1.0, 0.0)
@@ -738,7 +738,7 @@ def test_an_untared_dripper_put_on_after_the_start_is_water() -> None:
     assert s.state()["water"] == pytest.approx(350.0, abs=0.5)
 
 
-# -------------------------------- D322: the remembered dose follows the lookback option
+# -------------------------------- D322: the weighed dose follows the lookback option
 
 
 def test_the_weighed_dose_expires_by_the_configured_lookback_alone() -> None:

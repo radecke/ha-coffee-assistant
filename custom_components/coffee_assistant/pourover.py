@@ -62,9 +62,10 @@ key, a tap) is no gain: neither a start nor water. The level of the
 countdown is the weight that stands after the start
 (``COUNTDOWN_SETTLE``). A timer found running at setup is no start
 (``initial``, D241). Stopping or resetting the timer ends only a countdown the
-timer started; the Brew switch off ends either (D330). A run with less than
-``MIN_WATER`` of water is not stored; it ends with the timer's stop or after
-``NO_WATER_TIMEOUT``, without a notice. Without a start there is no countdown and no run.
+timer started; the Brew switch off ends either (D330). A run shorter than the
+option ``min_duration`` or with less water than ``min_yield`` is not stored
+(the espresso's options); it ends with the timer's stop or, with less than
+``MIN_WATER`` of water, after ``NO_WATER_TIMEOUT``, without a notice. Without a start there is no countdown and no run.
 
 There is no verdict on the pace: the flow bands of a pour only shape the
 target ramp a client draws (``flow_min`` / ``flow_max`` of each step).
@@ -147,8 +148,7 @@ TIMER_MEMORY = 60.0
 GAP_SECONDS = 3.0  # no frame for this long: no signal
 PARK_SECONDS = 60.0  # link lost this long: the run ends (nothing is lost)
 MAX_RUN = 3600.0  # s, a forgotten run ends
-MIN_DURATION = 5.0  # s, a shorter run is not stored
-MIN_WATER = 5.0  # g, less water is not stored
+MIN_WATER = 5.0  # g, less water than this by NO_WATER_TIMEOUT: nobody poured
 
 PROFILE_STEP = 0.5  # s per stored point
 PROFILE_MAX_POINTS = 400
@@ -306,6 +306,11 @@ class PourSession:
         self._cd_frames: deque[tuple[float, float]] = deque(maxlen=400)
         self._cd_base: float | None = None
         self._cd_settled = False
+        # A drop of the level of DOSE_LOST_DROP or more counts only once it
+        # has lasted TARE_CONFIRM s (a frame that springs back is a glitch):
+        # until then it holds the level before it and when the drop began.
+        self._cd_prior: float | None = None
+        self._cd_dip_t = 0.0
         self._final_raw: float | None = None
         self._result: dict[str, Any] | None = None
         self._ended: dict[str, Any] | None = None
@@ -479,6 +484,11 @@ class PourSession:
             if self._final_raw is not None and weight <= self._final_raw - RESET_DROP:
                 self.reset()
             else:
+                # The result stays shown, the weighed dose is still looked
+                # for (like an espresso detection after the brew): the
+                # dripper lifted before the timer stop, the next coffee
+                # weighed while the result is up.
+                self._doses.feed(t, weight)
                 return
         self._detect(t, weight, flow)
 
@@ -526,12 +536,21 @@ class PourSession:
         if not frames:
             return
         w = frames[-1][1]
+        if self._cd_prior is not None:
+            if t - self._cd_dip_t >= TARE_CONFIRM:
+                self._cd_prior = None  # it lasted: the lower level is the level
+            elif w >= self._cd_prior - DOSE_LOST_DROP:
+                # Back at once: a glitch of the reading, not a tare (the same
+                # confirmation as the tare in the run). The level before it.
+                self._cd_base, self._cd_prior = self._cd_prior, None
+                self._cd_settled = False
+                self._cancel_rise()
         if self._cd_settled:
             if self._cd_base is not None and w < self._cd_base - DOSE_LOST_DROP:
                 frames.clear()
                 frames.append((t, w))
                 self._cd_settled = False
-                self._cd_base = w
+                self._cd_lower(t, w)
             return
         low = high = w
         values, oldest = [], frames[-1][0]
@@ -547,10 +566,20 @@ class PourSession:
         ):
             self._cd_base = round(level, 2)
             self._cd_settled = True
+        elif self._cd_base is None:
+            self._cd_base = w
         else:
             # Not settled yet, or a rise of START_RISE or more that stands: that
             # is the first pour (a held start, D58), not the level.
-            self._cd_base = w if self._cd_base is None else min(self._cd_base, w)
+            self._cd_lower(t, min(self._cd_base, w))
+
+    def _cd_lower(self, t: float, level: float) -> None:
+        """The level falls to ``level``. A fall of ``DOSE_LOST_DROP`` or more
+        is provisional (``_cd_prior``) until it has lasted ``TARE_CONFIRM`` s."""
+        base = self._cd_base
+        if base is not None and level < base - DOSE_LOST_DROP and self._cd_prior is None:
+            self._cd_prior, self._cd_dip_t = base, t
+        self._cd_base = level
 
     def _held_start(self, t: float) -> bool:
         """A rise that holds (``START_RISE`` above the level for
@@ -617,6 +646,7 @@ class PourSession:
         self._cd_frames.clear()
         self._cd_base = None
         self._cd_settled = False
+        self._cd_prior = None
         self._source = source
         self.phase = PHASE_RUNNING
         self._result = None
@@ -840,6 +870,7 @@ class PourSession:
         self._cd_frames.clear()
         self._cd_settled = False
         self._cd_base = None
+        self._cd_prior = None
         raw = _finite(self._raw)
         if raw is None:
             raw = _finite(weight)
@@ -919,9 +950,12 @@ class PourSession:
         duration = max(0.0, t - run.t0)
         run.records[run.idx]["end_weight"] = _r1(run.water)
         discard = None
-        if duration < MIN_DURATION:
+        # The options of the espresso (``min_duration``, ``min_yield``) decide
+        # what is not stored, like at the end of an espresso brew.
+        brew = self._doses.config
+        if duration < brew.min_duration:
             discard = DISCARD_SHORT
-        elif run.water < MIN_WATER:
+        elif run.water < brew.min_yield:
             discard = DISCARD_LOW
         result = self._result_of(run, duration, reason)
         self._final_raw = run.last_raw
@@ -936,12 +970,13 @@ class PourSession:
         else:
             self._result = result
             # One weighed dose, one stored run (D323): used up now; a
-            # discarded run leaves it. Like after an espresso, the weights
-            # that stay in the dose range are no new dose until the weight
-            # has left it once.
+            # discarded run leaves it.
             self._doses.consume(self._run_dose)
-            self._doses.suppress()
             self.phase = PHASE_DONE
+        # After every end, like an espresso (brew.py ``_finish``): the
+        # weights that stay in the dose range are no new dose until the weight
+        # has left it once (a discarded run too: dose plus water would be one).
+        self._doses.suppress()
         self._ended = result
         self._run = None
         self._run_dose = None

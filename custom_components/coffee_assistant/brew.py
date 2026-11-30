@@ -89,7 +89,7 @@ class BrewConfig:
     min_duration: float = 5.0
     min_yield: float = 5.0
     dose_min: float = 12.0
-    dose_max: float = 25.0
+    dose_max: float = 40.0
     stability_tolerance: float = 0.3
     stability_seconds: float = 3.0
     dose_lookback_minutes: float = 30.0

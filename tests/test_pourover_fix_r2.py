@@ -49,7 +49,7 @@ def _water_without_the_timer(s: Stream, grams: float, rate: float) -> None:
         s.frame(rate)
 
 
-def test_pouring_from_the_zero_plateau_starts_no_run_without_the_timer_or_the_switch() -> None:
+def test_pouring_without_the_timer_or_the_switch_starts_no_run_tared_or_not() -> None:
     """ADR 0065: nothing in the weight starts a run (the zero plateau, a dose
     seen before the tare, a long pour); "Prepare brew" changes nothing."""
     for armed in (False, True):
@@ -72,7 +72,7 @@ def test_pouring_from_the_zero_plateau_starts_no_run_without_the_timer_or_the_sw
     assert not s.session.running and s.session.take_ended() is None
 
 
-def test_the_timer_after_the_tare_starts_the_countdown_and_the_run_from_the_remembered_dose() -> None:
+def test_the_timer_after_the_tare_starts_the_countdown_and_the_run_from_the_weighed_dose() -> None:
     s = Stream()
     s.weigh()
     s.hold(0.5, 0.0)  # tared

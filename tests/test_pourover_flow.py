@@ -87,9 +87,10 @@ class Stream:
 
 
 def wide(**options) -> PlateauDetector:
-    """The espresso detection with another range / lookback (the station
-    hands over the options' ``BrewConfig``): Two and Done's 28-32 g is no
-    espresso dose (12-25 g by default)."""
+    """The espresso detection with other options (the station hands over the
+    options' ``BrewConfig``): a range of 25 g or less like an installation
+    that keeps its stored ``dose_max``, another lookback (D370: the default
+    range is 12-40 g)."""
     return PlateauDetector(BrewConfig(**{"dose_max": 35.0, **options}))
 
 
@@ -130,25 +131,31 @@ def test_dose_is_a_plateau_not_a_ramp() -> None:
 
 
 def test_dose_range_is_the_espresso_options_range() -> None:
-    """D323: ``dose_min`` to ``dose_max`` of the options (12-25 g by default)
-    for every recipe: Two and Done's 30 g is no dose with them (the recipe's
-    dose guides, ``dose_known`` false), with a wider range it is."""
+    """D323, D370: ``dose_min`` to ``dose_max`` of the options (12-40 g for a
+    new installation) for every recipe: Two and Done's 30 g is a dose; with a
+    stored narrower range (an installation that has 25 g) it is none (the
+    recipe's dose guides, ``dose_known`` false)."""
     s = Stream(TWO)
     s.weigh(30.0)
     state = s.state()
-    assert state["phase"] == "ready" and state["dose"] is None and state["dose_source"] is None
+    assert state["phase"] == "dose" and state["dose"] == 30.0 and state["dose_source"] == "auto"
     assert "dose_hint" not in state  # espresso has no such hint
-    s = Stream(TWO, doses=wide())
+    s = Stream(TWO, doses=wide(dose_max=25.0))
     s.weigh(30.0)
-    assert s.state()["phase"] == "dose" and s.state()["dose"] == 30.0
-    for grams, known in ((11.5, False), (12.0, True), (25.0, True), (25.5, False)):
+    state = s.state()
+    assert state["phase"] == "ready" and state["dose"] is None and state["dose_source"] is None
+    for grams, known in ((11.5, False), (12.0, True), (40.0, True), (40.5, False)):
         s = Stream(ONE)
+        s.weigh(grams)
+        assert (s.state()["phase"] == "dose") is known, grams
+    for grams, known in ((25.0, True), (25.5, False)):
+        s = Stream(ONE, doses=wide(dose_max=25.0))
         s.weigh(grams)
         assert (s.state()["phase"] == "dose") is known, grams
 
 
 def test_dose_outside_the_range_is_no_dose_and_pouring_starts_no_run() -> None:
-    for grams in (3.0, 40.0):
+    for grams in (3.0, 45.0):
         s = Stream(ONE)
         s.weigh(grams)
         assert s.state()["phase"] == "ready" and s.state()["dose"] is None
@@ -278,7 +285,7 @@ def test_dosing_in_portions_the_last_stable_weight_is_the_dose() -> None:
     assert state["water"] == pytest.approx(45.0, abs=0.5)
 
 
-def test_a_slow_gentle_pour_starts_and_a_stall_before_the_wait_does_not() -> None:
+def test_a_slow_gentle_pour_with_the_timer_runs_and_a_few_beans_more_move_the_dose() -> None:
     s = Stream()
     s.weigh()
     s.pour(12, 2.0)  # a very gentle pour: 6 s
@@ -295,7 +302,7 @@ def test_a_slow_gentle_pour_starts_and_a_stall_before_the_wait_does_not() -> Non
     assert s.state()["phase"] == "dose" and s.state()["dose"] == pytest.approx(17.5, abs=0.2)
 
 
-def test_pouring_from_a_zero_plateau_uses_the_reference_dose() -> None:
+def test_a_timer_pour_without_a_weighed_dose_uses_the_reference_dose() -> None:
     """D57: coffee weighed beforehand / the scale tared after filling."""
     s = Stream()
     s.hold(2.5, 0.0)
@@ -324,7 +331,7 @@ def test_a_tare_after_the_dose_then_the_pour_keeps_the_measured_dose() -> None:
     assert state["water"] == pytest.approx(45.0, abs=0.5)
 
 
-def test_a_new_dose_weighed_after_a_tare_replaces_the_remembered_one() -> None:
+def test_a_dose_weighed_after_the_lookback_replaces_the_expired_one() -> None:
     # With no dose valid any more (the lookback is over) the next weighed one
     # is the dose; within it the last stable weight counts.
     s = Stream()
