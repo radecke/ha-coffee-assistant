@@ -40,9 +40,10 @@ def test_the_constant_is_five_seconds() -> None:
 
 @pytest.mark.parametrize("recipe", [ONE, TWO])
 @pytest.mark.parametrize("weighed", [True, False])
-def test_the_timer_start_begins_the_countdown_and_it_runs_out(recipe, weighed) -> None:
+def test_the_timer_start_begins_the_countdown_and_the_run_begins_when_it_is_over(recipe, weighed) -> None:
     """Both phases before the first pour (ready: nothing weighed, dose: a dose
-    on the scale); no run starts by itself when the countdown is over."""
+    on the scale). D201: the brew time begins with the end of the countdown,
+    with no water: running, elapsed from 0, the first pour is due."""
     s = Stream(recipe)
     if weighed:
         s.weigh(recipe["dose"])
@@ -52,41 +53,20 @@ def test_the_timer_start_begins_the_countdown_and_it_runs_out(recipe, weighed) -
     assert before["phase"] == ("dose" if weighed else "ready")
     assert _countdown(before) == (False, None, None)
     s.session.timer(s.t, True)
+    started = s.t
     assert _countdown(s.state()) == (True, CD, CD)
     s.hold(2.0)
     state = s.state()
     assert state["countdown"] is True and state["countdown_left"] == pytest.approx(3.0, abs=0.15)
     assert state["phase"] == before["phase"] and "elapsed" not in state
-    s.hold(3.2)
+    s.hold(3.0 + 0.5)
     state = s.state()
     assert _countdown(state) == (False, None, None)
-    assert state["phase"] == before["phase"] and "elapsed" not in state  # no run, no clock
-    s.hold(10.0)  # waiting for the pour as ever
-    assert s.state()["phase"] == before["phase"]
-
-
-def test_the_countdown_does_not_move_the_clock_of_the_run() -> None:
-    """Brew time starts with the first pour (D58), countdown or not: same
-    t0, same water, same starts as without the timer (D200 in the run)."""
-    def run(with_timer: bool, pour_after: float):
-        s = Stream()
-        s.weigh()
-        if with_timer:
-            s.session.timer(s.t, True)
-        s.hold(pour_after)
-        s.pour(45, 7.5)
-        s.hold(35)
-        state = s.state()
-        return s, state
-
-    for pour_after in (0.0, 1.5, 4.0, 8.0):  # in the countdown and after it
-        base, base_state = run(False, pour_after)
-        timed, state = run(True, pour_after)
-        assert state["phase"] == "running" and _countdown(state) == (False, None, None)
-        assert state["elapsed"] == pytest.approx(base_state["elapsed"], abs=0.01)
-        assert state["water"] == pytest.approx(base_state["water"], abs=0.01)
-        assert state["pour"] == base_state["pour"] == 2
-        assert timed.session._run.t0 == pytest.approx(timed.t_pour, abs=0.35)  # noqa: SLF001
+    assert state["phase"] == "running" and state["pour"] == 1 and state["water"] == 0.0
+    assert s.session._run.t0 == pytest.approx(started + CD, abs=0.001)  # noqa: SLF001
+    assert state["elapsed"] == pytest.approx(s.t - started - CD, abs=0.05)
+    assert state["steps"][0]["state"] == "current" and state["steps"][0]["actual_start"] is None
+    assert state["dose_known"] is weighed
 
 
 def test_pouring_in_the_countdown_ends_it_at_once_and_loses_nothing() -> None:
@@ -199,38 +179,46 @@ def test_the_countdown_survives_a_reload_and_is_not_started_again() -> None:
     assert other.state(s.t + 3.5)["countdown"] is False
 
 
-def test_a_countdown_over_during_the_reload_is_dropped_but_the_timer_stays_known() -> None:
+def test_a_countdown_over_during_the_reload_starts_its_run_at_its_end() -> None:
+    """D201: the brew time began at the end of the countdown, reload or not."""
     s = Stream()
     s.weigh()
+    started = s.t
     s.session.timer(s.t, True)
     s.hold(1.0)
     data = s.session.export(s.t)
     other = pv.PourSession()
     assert other.restore(data, s.t + 8.0)
     other.configure(copy.deepcopy(ONE))
-    assert other.state(s.t + 8.0)["countdown"] is False
+    other.tick(s.t + 8.0)
+    state = other.state(s.t + 8.0)
+    assert state["phase"] == "running" and state["countdown"] is False
+    assert other._run.t0 == pytest.approx(started + CD, abs=0.001)  # noqa: SLF001
+    assert state["elapsed"] == pytest.approx(s.t + 8.0 - started - CD, abs=0.01)
     other.timer(s.t + 8.2, True)  # the running timer is reported again after the reload
-    assert other.state(s.t + 8.2)["countdown"] is False
-    # Stopped and started later: a new countdown.
-    other.timer(s.t + 20.0, False)
-    other.timer(s.t + 30.0, True)
+    assert other.state(s.t + 8.2)["phase"] == "running"
+    # Stopped without a pour: nothing is kept, no notice.
+    other.timer(s.t + 9.0, False)
+    ended = other.take_ended()
+    assert ended["discard"] and other.state(s.t + 9.0)["discarded"] is None
+    assert other.state(s.t + 9.0)["phase"] in ("ready", "dose")
+    other.timer(s.t + 30.0, True)  # a later start: a new countdown
     assert other.state(s.t + 30.0)["countdown"] is True
 
 
-def test_the_timer_seen_running_after_the_countdown_is_handed_over_too() -> None:
+def test_the_run_after_the_countdown_is_handed_over_as_a_run() -> None:
     s = Stream()
     s.weigh()
     s.session.timer(s.t, True)
     s.hold(CD + 2.0)
     data = s.session.export(s.t)
-    assert data == {"wait": {"timer_on": True, "countdown": None, "exported": s.t}} or (
-        data["wait"]["timer_on"] is True
-    )
+    assert "config" in data  # the run began with the countdown's end: it is handed over as a run
     other = pv.PourSession()
     assert other.restore(data, s.t + 1.0)
-    other.configure(copy.deepcopy(ONE))
     other.timer(s.t + 1.2, True)
-    assert other.state(s.t + 1.2)["countdown"] is False
+    state = other.state(s.t + 1.2)
+    assert state["countdown"] is False and state["phase"] == "running"
+    assert state["elapsed"] == pytest.approx(s.state()["elapsed"] + 1.2, abs=0.05)
 
 
 def test_nothing_to_hand_over_without_a_timer_or_countdown() -> None:
@@ -328,7 +316,8 @@ async def test_the_countdown_counts_down_on_the_live_channel_and_ends(
     assert lefts[0] == pytest.approx(CD, abs=0.3) and lefts[-1] < 0.5
     last = msgs[-1]
     assert last["countdown"] is False and last["countdown_left"] is None
-    assert last["phase"] == "ready" and station.pour.state(clock.t)["countdown"] is False
+    assert last["phase"] == "running" and last["water"] == 0.0 and last["elapsed"] <= 1.1
+    assert station.pour.state(clock.t)["countdown"] is False
 
 
 async def test_pouring_in_the_countdown_starts_the_run_and_ends_it(
@@ -420,3 +409,187 @@ async def test_a_reload_after_the_countdown_does_not_start_it_again(
     Pour(scale, clock, station).w = 15.0
     scale.status(DeviceState.TIMING)
     assert station.pour.state(clock.t)["countdown"] is False
+
+
+# ----------------------------------------- the run from the countdown's end
+
+
+def _late(pour_at: float, recipe=ONE, grams=45.0, rate=7.5):
+    """Timer start, the dose on the scale, the first pour ``pour_at`` s after
+    the timer start (the countdown ends at CD)."""
+    s = Stream(recipe)
+    s.weigh(recipe["dose"])
+    started = s.t
+    s.session.timer(s.t, True)
+    s.hold(pour_at)
+    s.pour(grams, rate)
+    return s, started
+
+
+@pytest.mark.parametrize("recipe", [ONE, TWO])
+def test_a_late_pour_is_behind_and_the_starts_count_from_the_countdowns_end(recipe) -> None:
+    s, started = _late(CD + 4.0, recipe)
+    t0 = started + CD
+    run = s.session._run  # noqa: SLF001
+    assert run.t0 == pytest.approx(t0, abs=0.001)
+    first = s.state()["steps"][0]
+    assert first["actual_start"] == pytest.approx(4.0, abs=0.35)  # 4 s behind
+    plan = recipe["pours"]
+    # The second pour is due by the clock from t0, not from the pour.
+    gap = t0 + plan[1]["start"] - s.t
+    s.hold(gap - 0.5)
+    assert s.state()["pour"] == 1
+    s.hold(1.0)
+    state = s.state()
+    assert state["pour"] == 2 and state["elapsed"] == pytest.approx(s.t - t0, abs=0.05)
+    assert state["steps"][0]["end_weight"] == pytest.approx(45.0, abs=0.3)
+
+
+def test_a_pour_at_the_end_of_the_countdown_is_on_time() -> None:
+    s, started = _late(CD)
+    state = s.state()
+    assert state["phase"] == "running" and s.session._run.t0 == pytest.approx(started + CD, abs=0.001)  # noqa: SLF001
+    assert state["steps"][0]["actual_start"] == pytest.approx(0.0, abs=0.35)
+    assert state["water"] == pytest.approx(45.0, abs=0.3)
+
+
+@pytest.mark.parametrize("before_end", [0.3, 0.8, 1.5])
+def test_a_pour_just_before_the_end_starts_one_run_at_its_beginning(before_end) -> None:
+    """The weight left the plateau ``before_end`` s before the countdown's end,
+    the pour was not recognised yet: t0 is the pour's beginning, one run, no
+    water lost."""
+    s, started = _late(CD - before_end, grams=40)
+    state = s.state()
+    assert state["phase"] == "running" and state["countdown"] is False
+    run = s.session._run  # noqa: SLF001
+    assert run.t0 == pytest.approx(s.t_pour, abs=0.15) and run.t0 < started + CD
+    assert state["water"] == pytest.approx(40.0, abs=0.3)
+    assert state["steps"][0]["actual_start"] == 0.0
+    s.hold(8.0)
+    s.session.finish(s.t)
+    ended = s.session.take_ended()
+    assert ended["end_reason"] == "finish" and s.session.take_ended() is None  # one run only
+    assert ended["water"] == pytest.approx(40.0, abs=0.3)
+    assert ended["profile"][0][0] <= 0.5
+
+
+def test_a_pour_in_the_countdown_recognised_before_its_end_is_as_before() -> None:
+    s, started = _late(0.5, grams=40)
+    s.hold(2.0)
+    state = s.state()
+    assert state["phase"] == "running" and state["countdown"] is False
+    assert s.session._run.t0 == pytest.approx(s.t_pour, abs=0.35)  # noqa: SLF001
+
+
+@pytest.mark.parametrize("stay", [2.0, 20.0])
+@pytest.mark.parametrize("reset", [False, True])
+def test_stopping_the_timer_after_the_countdown_without_water_keeps_nothing(stay, reset) -> None:
+    s = Stream()
+    s.weigh()
+    s.session.timer(s.t, True)
+    s.hold(CD + stay)
+    assert s.state()["phase"] == "running"
+    s.session.timer(s.t, False, reset)
+    state = s.state()
+    assert state["phase"] == "ready" and state["discarded"] is None  # the dose is weighed again
+    ended = s.session.take_ended()
+    assert ended["discard"] in ("too_short", "low_yield") and ended["water"] == 0.0
+
+
+def test_a_little_water_and_a_stop_is_still_noticed_as_discarded() -> None:
+    s = Stream()
+    s.weigh()
+    s.session.timer(s.t, True)
+    s.hold(CD + 1.0)
+    s.pour(3, 3.0)
+    s.hold(5)
+    s.session.timer(s.t, False)
+    assert s.session.take_ended()["discard"] == "low_yield"
+    assert s.state()["discarded"] == "low_yield"
+
+
+def test_a_run_without_any_water_ends_by_itself_without_a_notice() -> None:
+    s = Stream()
+    s.session.frames_expected = False
+    s.weigh()
+    started = s.t
+    s.session.timer(s.t, True)
+    s.hold(CD + 2.0)
+    assert s.state()["phase"] == "running"
+    s.session.tick(started + CD + pv.NO_WATER_TIMEOUT - 1.0)
+    assert s.session.state(started + CD + pv.NO_WATER_TIMEOUT - 1.0)["phase"] == "running"
+    s.session.tick(started + CD + pv.NO_WATER_TIMEOUT)
+    ended = s.session.take_ended()
+    assert ended["end_reason"] == "timeout" and ended["discard"] == "low_yield"
+    assert s.session.state(started + CD + pv.NO_WATER_TIMEOUT)["discarded"] is None
+
+
+def test_a_run_from_the_countdown_survives_a_reload_and_keeps_its_clock() -> None:
+    s, started = _late(CD + 4.0, grams=30)
+    s.hold(3.0)
+    data = json.loads(json.dumps(s.session.export(s.t)))
+    other = pv.PourSession()
+    assert other.restore(data, s.t + 1.0)
+    state = other.state(s.t + 1.0)
+    assert state["phase"] == "running" and state["water"] == pytest.approx(30.0, abs=0.3)
+    assert state["elapsed"] == pytest.approx(s.t + 1.0 - started - CD, abs=0.05)
+    assert state["steps"][0]["actual_start"] == pytest.approx(4.0, abs=0.35)
+    # A run that has no water yet is restored too (and still counts as having none).
+    s = Stream()
+    s.weigh()
+    started = s.t
+    s.session.timer(s.t, True)
+    s.hold(CD + 2.0)
+    other = pv.PourSession()
+    assert other.restore(copy.deepcopy(s.session.export(s.t)), s.t + 1.0)
+    assert other.state(s.t + 1.0)["phase"] == "running"
+    other.tick(started + CD + pv.NO_WATER_TIMEOUT)
+    assert other.take_ended()["discard"]
+
+
+async def test_the_timer_stop_after_the_countdown_without_water_stores_no_brew(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _setup_station(hass, entry)
+    live = _collect_live(hass, entry)
+    scale = Scale(station, clock)
+    pour = Pour(scale, clock, station)
+    pour.weigh()
+    scale.status(DeviceState.TIMING)
+    pour.hold(CD + 3.0)
+    assert station.pour.state(clock.t)["phase"] == "running"
+    scale.status(DeviceState.TIMER_PAUSE)
+    await hass.async_block_till_done()
+    assert station.pour.state(clock.t)["phase"] != "running"
+    assert station.brew_ready is False and len(station.brews.brews) == 0
+    assert station.brews.brew_count == 0 and station.brews.coffee_total == 0
+    assert _pour_msgs(live)[-1]["discarded"] is None
+
+
+async def test_a_reload_right_after_the_countdown_continues_the_run(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _setup_station(hass, entry)
+    scale = Scale(station, clock)
+    pour = Pour(scale, clock, station)
+    pour.weigh()
+    scale.status(DeviceState.TIMING)
+    started = clock.t
+    pour.hold(CD + 0.5)
+    assert station.pour.state(clock.t)["phase"] == "running"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    clock.t += 1.0
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    station = entry.runtime_data
+    scale = Scale(station, clock)
+    pour = Pour(scale, clock, station)
+    pour.w = 15.0
+    scale.status(DeviceState.TIMING)
+    pour.hold(1.0)
+    state = station.pour.state(clock.t)
+    assert state["phase"] == "running" and state["countdown"] is False
+    assert state["elapsed"] == pytest.approx(clock.t - started - CD, abs=0.3)
+    pour.pour(45, 7.5)
+    assert station.pour.state(clock.t)["water"] == pytest.approx(45.0, abs=0.5)

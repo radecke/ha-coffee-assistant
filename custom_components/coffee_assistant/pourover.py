@@ -50,13 +50,20 @@ End. ``finish`` (the card's "Done", the Brew switch off, the scale timer
 stopped, the link lost for ``PARK_SECONDS``, ``MAX_RUN``). Nothing ends it
 by weight.
 
-Countdown (1.1.0b3, decision 0063). Starting the scale's timer before the
-first pour gives ``COUNTDOWN_SECONDS`` s to get ready: ``state()`` carries
-``countdown`` / ``countdown_left`` / ``countdown_total`` while it counts. It
-only announces the start; it moves nothing: the run's clock still starts
-with the first pour (``t0`` is the moment the weight left the plateau, D58),
-so pouring during the countdown ends it at once and loses nothing. Stopping
-or resetting the timer ends it as well; a run that begins by any way ends it.
+Countdown (1.1.0b3, decisions 0063 and D201). Starting the scale's timer
+before the first pour gives ``COUNTDOWN_SECONDS`` s to get ready: ``state()``
+carries ``countdown`` / ``countdown_left`` / ``countdown_total`` while it
+counts. The brew time begins when it ends, with or without water: the run
+starts (``running``, ``t0`` = the end of the countdown) and the first pour is
+due at 0:00; a pour that comes later is behind (its ``actual_start`` says
+how much). A pour that began before the end (the weight left the plateau)
+ends the countdown at once: ``t0`` is the moment it began (D58) and the
+frames since are part of the run, so there is no second start and nothing is
+lost. Stopping or resetting the timer in the countdown ends it, like a stop
+before the first pour (D11). A run into which no water ever comes is not
+stored (``MIN_WATER``); it ends with the timer's stop or after
+``NO_WATER_TIMEOUT``, without a notice. Without a timer start there is no
+countdown and ``t0`` is the first pour as ever.
 
 There is no verdict on the pace: the flow bands of a pour only shape the
 target ramp a client draws (``flow_min`` / ``flow_max`` of each step).
@@ -133,6 +140,9 @@ ACTUAL_START_RISE = 1.0  # g above the level at the pour's start
 # Seconds between the scale timer's start and the first pour that the card
 # shows as a countdown (a constant: no option, decision 0063).
 COUNTDOWN_SECONDS = 5.0
+# A run that began with the end of the countdown and has no water at all
+# ends by itself after this long (a backstop for a timer nobody stopped).
+NO_WATER_TIMEOUT = 300.0
 # A timer seen running is remembered across a reload this long (a stale
 # memory must not swallow the countdown of a later start).
 TIMER_MEMORY = 60.0
@@ -204,7 +214,7 @@ class _Run:
     """The running (or just ended) pour."""
 
     def __init__(self, config: dict[str, Any], t0: float, baseline: float,
-                 dose: float, dose_known: bool) -> None:
+                 dose: float, dose_known: bool, waiting: bool = False) -> None:
         self.config = copy.deepcopy(config)
         self.t0 = t0
         self.baseline = baseline
@@ -218,7 +228,9 @@ class _Run:
         self.plan = scaled_pours(self.config, dose)
         self.records = [self._record(p) for p in self.plan]
         self.records[0]["water_at_start"] = 0.0
-        self.records[0]["actual_start"] = 0.0
+        # A run that began with the countdown has no water yet: the first
+        # pour's start is measured when water comes (it may be late).
+        self.records[0]["actual_start"] = None if waiting else 0.0
         self.flows: deque[tuple[float, float]] = deque()
         self.weights: deque[tuple[float, float]] = deque()
         self.flow: float | None = None
@@ -441,6 +453,7 @@ class PourSession:
         flow = _finite(flow)
         self._last_frame = t
         self._raw = weight
+        self._expire_countdown(t)
         if self.phase == PHASE_RUNNING:
             self._run_frame(t, weight, flow)
             return
@@ -594,9 +607,9 @@ class PourSession:
             self.phase = PHASE_READY
 
     def _begin(self, t0: float, baseline: float, dose: float, known: bool,
-               manual: bool) -> None:
+               manual: bool, waiting: bool = False) -> None:
         assert self.config is not None
-        self._run = _Run(self.config, t0, baseline, dose, known)
+        self._run = _Run(self.config, t0, baseline, dose, known, waiting)
         self._countdown = None  # the first pour (or the switch) ends it
         self._manual = manual
         self.phase = PHASE_RUNNING
@@ -727,12 +740,14 @@ class PourSession:
     def tick(self, t: float) -> None:
         """Time passes (the pour changes, the link-lost and forgotten-run
         backstops, the end of the countdown)."""
-        if self._countdown is not None and self._countdown_left(t) is None:
-            self._countdown = None
+        self._expire_countdown(t)
         if self.phase != PHASE_RUNNING:
             return
         run = self._run
         assert run is not None
+        if run.records[0]["actual_start"] is None and t - run.t0 >= NO_WATER_TIMEOUT:
+            self._finish(t, END_TIMEOUT)  # nobody poured, nobody stopped the timer
+            return
         if run.lost_since is not None and t - run.lost_since >= PARK_SECONDS:
             self._finish(run.last_t, END_LOST)
             return
@@ -783,6 +798,34 @@ class PourSession:
         elif not was_on and self.phase in (PHASE_READY, PHASE_DOSE):
             self._countdown = t
 
+    def _expire_countdown(self, t: float) -> None:
+        """The countdown is over: the brew time begins (D201). A pour that
+        began before (a rise in progress) gives ``t0``; else ``t0`` is the
+        end of the countdown and the run waits for its water."""
+        start = self._countdown
+        if start is None or self.config is None:
+            return
+        if self.phase not in (PHASE_READY, PHASE_DOSE):
+            self._countdown = None
+            return
+        if t - start < COUNTDOWN_SECONDS:
+            return
+        known = self._dose is not None
+        dose = float(self._dose if known else self.config["dose"])
+        base, rise, onset = self._base, list(self._rise), self._onset
+        weight = _finite(self._raw)
+        if base is not None and onset is not None and rise:
+            self._begin(max(onset, start), base, dose, known, manual=False)
+            for ft, fw, ff in rise:
+                self._run_frame(ft, fw, ff)
+            return
+        if weight is None:
+            weight = 0.0
+        self._begin(start + COUNTDOWN_SECONDS, base if base is not None else weight,
+                    dose, known, manual=False, waiting=True)
+        assert self._run is not None
+        self._run.last_raw = weight
+
     def _countdown_left(self, t: float) -> float | None:
         """Seconds of the countdown left (None: none counts)."""
         if self._countdown is None or self.phase not in (PHASE_READY, PHASE_DOSE):
@@ -818,7 +861,9 @@ class PourSession:
         self._done_config = run.config
         if discard is not None:
             result["discard"] = discard
-            self._notice = discard
+            # No water at all (a countdown run stopped before any pour): the
+            # user knows, no notice.
+            self._notice = None if all(r["actual_start"] is None for r in run.records) else discard
             self._result = None
             self._forget_all()
             self._frames.clear()
@@ -1176,7 +1221,8 @@ class PourSession:
 
     def _restore_wait(self, data: Any, t: float) -> bool:
         """Take over the timer start of a reload before the first pour: the
-        countdown goes on by the clock (an expired one is dropped); a timer
+        countdown goes on by the clock (one that ended meanwhile starts its
+        run at the first frame or tick, with t0 at its end); a timer
         seen running a moment ago stays known as running. False for anything
         that does not fit."""
         try:
@@ -1190,5 +1236,7 @@ class PourSession:
         except Exception:  # noqa: BLE001 - a damaged store never fails the setup
             return False
         self._timer_on = timer_on
-        self._countdown = start if start is not None and t - start < COUNTDOWN_SECONDS else None
+        # An expired countdown stays: the run begins at its end (D201), by the
+        # clock, as if the reload had not happened.
+        self._countdown = start
         return True
