@@ -127,7 +127,7 @@ const running = (o = {}) => {
     ...base, phase: "running", dose: 15, dose_known: true, dose_hint: null, total: steps[steps.length - 1].target,
     steps: stepsAt(steps, k),
     elapsed: 12.3, water: 38, pour: 1, pours: steps.length, target: steps[k].target, deviation: -7, progress: 0.844, pour_start: steps[k].start,
-    next_in: 17.7, flow: 7.2, flow_state: "ok", flow_min: steps[k].flow_min, flow_max: steps[k].flow_max, brew_id: null,
+    next_in: 17.7, flow: 7.2, flow_min: steps[k].flow_min, flow_max: steps[k].flow_max, brew_id: null,
     point: [12.3, 38, 7.2], ...o,
   };
 };
@@ -138,14 +138,12 @@ const done = (o = {}) => ({
     { n: 2, start: 30, target: 90, flow_min: 5, flow_max: 10, last: false, state: "done", actual_start: 33, end_weight: 92, flow_mean: 6.4 },
     { n: 3, start: 60, target: 225, flow_min: 9, flow_max: 10, last: true, state: "done", actual_start: 61, end_weight: 231, flow_mean: 9.2 },
   ],
-  elapsed: 135.4, water: 231, end_reason: "finish", window_state: "within", flow: null, flow_state: null, pours: 3, brew_id: "b1", ...o,
+  elapsed: 135.4, water: 231, end_reason: "finish", window_state: "within", flow: null, pours: 3, brew_id: "b1", ...o,
 });
 // "Prepare brew" on (live_ready) - the ready state of D56.
 const arm = (card, o = {}) => card._onLive({ type: "live_ready", ready: true, ...o });
 const text = (html) => html.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
 const stats = (card) => text(card._els.stats.innerHTML);
-const state = (card) => card._els.pourState.innerHTML;
-const stateText = (card) => text(state(card));
 const POUR_BREW = (o = {}) => ({
   id: "p1", start: "2026-11-29T08:00:00+00:00", duration: 135.4, dose: 15, dose_source: "auto", yield: 231, ratio: 15.4,
   bean: "Test bean", grind: 14, grind_step: 1, recipe: "One and Done", target: null, target_source: null, switch_latency: null,
@@ -178,7 +176,7 @@ function at(t, o = {}) {
   const [, w, f] = pts[pts.length - 1];
   const k = t >= 60 ? 2 : t >= 30 ? 1 : 0;
   return running({ elapsed: t, water: w, flow: f, pour: k + 1, target: STEPS_READY[k].target, next_in: k < 2 ? STEPS_READY[k + 1].start - t : null,
-    flow_min: STEPS_READY[k].flow_min, flow_max: STEPS_READY[k].flow_max, flow_state: null, point: pts[pts.length - 1], profile: pts, ...o });
+    flow_min: STEPS_READY[k].flow_min, flow_max: STEPS_READY[k].flow_max, point: pts[pts.length - 1], profile: pts, ...o });
 }
 const svgOf = (card) => card._chartBox.innerHTML;
 let scenarios = 0;
@@ -195,7 +193,6 @@ let scenarios = 0;
   card._brews = [POUR_BREW(), ESPRESSO_BREW()];
   card._renderContent();
   assert.equal(card._pourView(), false);
-  assert.equal(card._els.pourState.hidden, true);
   // Recipe chosen, nothing prepared: the history (browse, delete, replay).
   card._onLive(ready());
   assert.equal(card._pourView(), false, "ready without Prepare brew: history");
@@ -207,7 +204,7 @@ let scenarios = 0;
   arm(card);
   assert.equal(card._readyView(), false, "not the espresso ready view");
   assert.equal(card._pourView(), true);
-  for (const k of ["message", "nav", "pourState", "pourFinish", "pourNo"]) assert.equal(card._els[k].hidden, true, k);
+  for (const k of ["message", "nav", "pourFinish", "pourNo"]) assert.equal(card._els[k].hidden, true, k);
   for (const k of ["stats", "legend", "pourHist"]) assert.equal(card._els[k].hidden, false, k);
   assert.equal(card._chartBox.hidden, false);
   assert.equal(card._els.stats.classList.contains("pv"), true);
@@ -216,11 +213,11 @@ let scenarios = 0;
   assert.equal(card._pourView(), false);
   assert.equal(card._els.nav.hidden, false);
   assert.equal(card._els.stats.classList.contains("pv"), false);
-  assert.equal(card._els.pourHist.hidden, false, "the stored pour-over brew's target time chip");
+  assert.equal(card._els.pourHist.hidden, true, "1.1.0b3: no target time chip under the stored pour-over brew");
   // A dose on the scale / the run: the guidance without Prepare brew.
   card._onLive(dosePhase({ weight: 15 }));
   assert.equal(card._pourView(), true, "dose: guidance");
-  assert.equal(card._els.pourState.hidden, false, "pace and action panels");
+  assert.equal("pourState" in card._els, false, "1.1.0b3: no pace / action panels in the card at all");
   assert.equal(card._els.pourNo.hidden, false, "pour segments");
   assert.equal(card._els.pourFinish.hidden, true, "no Done before the run");
   card._onLive(running());
@@ -229,7 +226,6 @@ let scenarios = 0;
   assert.equal(card._ready, false);
   card._onLive({ type: "live_pour", entry_id: "e", phase: "idle" });
   assert.equal(card._pourView(), false);
-  assert.equal(card._els.pourState.hidden, true, "espresso view restored");
   assert.equal(card._els.pourFinish.hidden, true);
   assert.equal(card._els.message.hidden, true, "the history shows its brews");
   card._onLive({ type: "live_pour", entry_id: "e", phase: "idle" }); // a second idle changes nothing
@@ -283,7 +279,6 @@ let scenarios = 0;
   assert.equal(card._els.recipeChip.hidden, false);
   assert.equal(card._els.badge.hidden, true, "no LIVE before anything flows");
   assert.equal(card._els.note.hidden, true);
-  assert.equal(card._els.pourState.hidden, true);
   assert.equal(card._els.pourHist.hidden, false);
   assert.match(text(card._els.legend.innerHTML), /Pace \(g\/s\) Weight \(g\) Target \(g\) Target pace \(g\/s\)/);
   // Without any band: the band key is left out; one pour: singular.
@@ -303,34 +298,34 @@ let scenarios = 0;
   card._onLive(dosePhase({ dose: 30.4, weight: 30.4, steps: scaled, total: 450 }));
   assert.match(text(card._els.detail.innerHTML), /Dose 30[.,]4 g · Ratio 1:15/);
   assert.doesNotMatch(text(card._els.detail.innerHTML), /recipe dose/);
-  assert.match(stateText(card), /Pour now · to 90 g/);
   scenarios++;
 }
 
-// 3. Pouring, before the first drop (phase dose, and a run started by hand
-//    that has no flow yet): the action says "Pour now" and that pouring
-//    starts the clock; pace neutral without a value; no LIVE; the time 0:00;
-//    the first target; "Next pour" counts down to its planned start.
+// 3. Pouring, before the first drop (phase dose, and a run whose brew time
+//    runs without water, 1.1.0b3): no pace / action panel; no LIVE in the dose
+//    phase, LIVE from the running brew time (not from the first water); the
+//    first target; "Next pour" counts down to its planned start; the shortfall
+//    to the plan is said and warned.
 {
   const card = makeCard();
   card._onLive(dosePhase());
     assert.match(stats(card), /Poured 0 g 45 g to go on plan Target 45 g Next pour 0:30 from 0:30 Time 0:00/);
-  assert.match(state(card), /pv-panel pv-act now" data-act="now"/);
-  assert.match(stateText(card), /Pace – g\/s Target 5–10 g\/s/);
-  assert.match(stateText(card), /Pour now · to 45 g Pouring starts the clock/);
-  assert.equal(card._els.badge.hidden, true, "no LIVE before the first drop");
-  // Running, by hand, no flow yet: still the start hint, no LIVE.
-  card._onLive(running({ elapsed: 0.4, water: 0, flow: 0, flow_state: null, deviation: 0, progress: 0, next_in: 29.6, point: [0.4, 0, 0] }));
-  assert.match(stateText(card), /Pour now · to 45 g Pouring starts the clock/);
-  assert.equal(card._els.badge.hidden, true);
-  assert.equal(card._els.pourFinish.hidden, false);
-  // The first flow: LIVE, and the hint is "Pouring".
-  card._onLive(running({ elapsed: 1.2, water: 6, flow: 6.5, flow_state: null, point: [1.2, 6, 6.5] }));
-  assert.equal(card._els.badge.hidden, false, "LIVE from the first flow");
+  assert.equal(card._els.badge.hidden, true, "no LIVE before the brew time runs");
+  // Running (the countdown ended, no water yet): LIVE at once, Done there.
+  card._onLive(running({ elapsed: 0.4, water: 0, flow: 0, deviation: 0, progress: 0, next_in: 29.6, point: [0.4, 0, 0], profile: [] }));
+  assert.equal(card._els.badge.hidden, false, "1.1.0b3: LIVE with the brew time, not with the first water");
   assert.equal(card._els.badgeText.textContent, "Live");
-  assert.match(stateText(card), /Pouring/);
+  assert.equal(card._els.pourFinish.hidden, false);
+  assert.match(stats(card), /Poured 0 g 45 g to go on plan Target 45 g Next pour 0:30 from 0:30 Time 0:00/);
+  // The brew time runs on without water: the shortfall grows and is warned.
+  card._onLive(running({ elapsed: 4, water: 0, flow: 0, deviation: -26, point: [4, 0, 0], steps: STEPS_READY.map((s, i) => ({ ...s, state: i ? "pending" : "current", actual_start: null, end_weight: null, flow_mean: null })) }));
+  assert.match(stats(card), /Poured 0 g 45 g to go 30 g behind plan/);
+  assert.match(card._els.stats.innerHTML, /pv-plan warn/);
+  // The first flow, later than planned: the clock of "paused" starts then.
+  card._onLive(running({ elapsed: 5.2, water: 6, flow: 6.5, point: [5.2, 6, 6.5] }));
+  assert.equal(card._els.badge.hidden, false);
   // LIVE stays (also during a pause) until the run ends.
-  card._onLive(running({ elapsed: 20, water: 45, flow: 0, flow_state: null, point: [20, 45, 0] }));
+  card._onLive(running({ elapsed: 20, water: 45, flow: 0, point: [20, 45, 0] }));
   assert.equal(card._els.badge.hidden, false);
   card._onLive(done());
   assert.equal(card._pourView(), false);
@@ -364,7 +359,7 @@ let scenarios = 0;
   // Second / third pour: segments, "Last pour".
   card._onLive(running({ pour: 2, target: 90, water: 60, deviation: -2, elapsed: 40, next_in: 20, flow: 7.5, point: [40, 60, 7.5] }));
   assert.match(card._els.pourNo.innerHTML, /aria-label="Pour 2 of 3"><i class="done"><\/i><i class="cur"><\/i><i class=""><\/i>/);
-  card._onLive(running({ pour: 3, target: 225, water: 150, deviation: -75, elapsed: 80, next_in: null, flow: 9.5, flow_state: null, point: [80, 150, 9.5] }));
+  card._onLive(running({ pour: 3, target: 225, water: 150, deviation: -75, elapsed: 80, next_in: null, flow: 9.5, point: [80, 150, 9.5] }));
   assert.match(stats(card), /Last pour Now since 1:00/);
   assert.match(stats(card), /Poured 150 g 75 g to go/);
   // A dose that was not weighed says so in the detail line.
@@ -374,10 +369,10 @@ let scenarios = 0;
 }
 
 // 5. Plan distance in words: "on plan" within 5 g; behind / ahead with the
-//    number; "· catching up" / "· evening out" when the pace works against
-//    the gap (then no warning colour); a warning only when action is needed
-//    (behind without a fast pace; ahead by more than 12 g without a slow
-//    pace); after the pouring the distance to the final target, neutral.
+//    number; a warning when action is needed (behind; ahead by more than
+//    12 g); 1.1.0b3: no pace verdict, so no "catching up" / "evening out"
+//    (the words are gone, the warning no longer depends on a verdict); after
+//    the pouring the distance to the final target, neutral.
 {
   const card = makeCard();
   // On the ramp at 12.3 s (45 g by ~6 s, flat): target 45 -> within 5 g.
@@ -388,19 +383,18 @@ let scenarios = 0;
   card._onLive(at(20, { water: 20, flow: 0 }));
   assert.match(stats(card), /25 g behind plan/);
   assert.match(card._els.stats.innerHTML, /pv-plan warn">25 g behind plan</);
-  // ... a fast pace: catching up, no warning.
-  card._onLive(at(20, { water: 20, flow: 12, flow_state: "fast" }));
-  assert.match(stats(card), /25 g behind plan · catching up/);
-  assert.doesNotMatch(card._els.stats.innerHTML, /pv-plan warn/);
+  // ... also with a fast flow (no verdict softens it any more).
+  card._onLive(at(20, { water: 20, flow: 12 }));
+  assert.match(card._els.stats.innerHTML, /pv-plan warn">25 g behind plan</);
   // Ahead: a few grams is on plan; 7 g ahead is just said; more than 12 g warns.
   card._onLive(at(20, { water: 51, flow: 0 }));
   assert.match(stats(card), /6 g ahead of plan/);
   assert.doesNotMatch(card._els.stats.innerHTML, /pv-plan warn/);
-  card._onLive(at(20, { water: 60, flow: 8, flow_state: "ok" }));
+  card._onLive(at(20, { water: 60, flow: 8 }));
   assert.match(card._els.stats.innerHTML, /pv-plan warn">15 g ahead of plan</);
-  card._onLive(at(20, { water: 60, flow: 3, flow_state: "slow" }));
-  assert.match(stats(card), /15 g ahead of plan · evening out/);
-  assert.doesNotMatch(card._els.stats.innerHTML, /pv-plan warn/);
+  card._onLive(at(20, { water: 60, flow: 3 }));
+  assert.match(card._els.stats.innerHTML, /pv-plan warn">15 g ahead of plan</);
+  assert.doesNotMatch(stats(card), /evening out|catching up/);
   // The end: final weight against the final target.
   card._onLive(at(90, { pour: 3, water: 233, flow: 0 }));
   assert.match(stats(card), /Poured 233 g Final weight/);
@@ -432,9 +426,8 @@ let scenarios = 0;
   assert.doesNotMatch(stats(card), /Next target/);
   // The first moment of a pour (no flow seen yet) is no pause.
   const c2 = makeCard();
-  c2._onLive(running({ elapsed: 31, water: 45, pour: 2, target: 90, deviation: -45, flow: 0, flow_state: null, next_in: 29, point: [31, 45, 0], profile: curve(31, (t) => (t < 6 ? 7.5 : 0)) }));
+  c2._onLive(running({ elapsed: 31, water: 45, pour: 2, target: 90, deviation: -45, flow: 0, next_in: 29, point: [31, 45, 0], profile: curve(31, (t) => (t < 6 ? 7.5 : 0)) }));
   assert.match(stats(c2), /Target 90 g/, "pour 2 has not been poured yet");
-  assert.match(stateText(c2), /Pour now · to 90 g Planned start 0:30/);
   // Last pour: never "Next target".
   card._onLive(at(70, { pour: 3, water: 225, flow: 0 }));
   assert.doesNotMatch(stats(card), /Next target/);
@@ -473,64 +466,36 @@ let scenarios = 0;
   scenarios++;
 }
 
-// 8. The action panel, every state: pour now (with start hint), pouring,
-//    target reached (stop pouring), pause, pouring finished.
+// 8. 1.1.0b3 (decision 0063): no pace field and no action field, in no
+//    state (this replaces the former action-panel and pace-panel scenarios:
+//    their subject is gone): the card has neither the element nor its markup
+//    nor its words; the figures, the head and the note still carry what is
+//    left (no signal, the band stays in the legend and the chart).
 {
   const card = makeCard();
-  const act = () => (card._els.pourState.innerHTML.match(/data-act="(\w+)"/) || [])[1];
-  card._onLive(at(33, { water: 46, flow: 0 }));
-  assert.equal(act(), "now");
-  assert.match(stateText(card), /Pour now · to 90 g Planned start 0:30/);
-  card._onLive(at(41, { water: 60, flow: 8 }));
-  assert.equal(act(), "running");
-  assert.match(stateText(card), /Pouring/);
-  assert.doesNotMatch(stateText(card), /Pouring starts the clock/);
-  card._onLive(at(44, { water: 91, flow: 3 }));
-  assert.equal(act(), "stop");
-  assert.match(stateText(card), /Target reached Stop pouring/);
-  card._onLive(at(50, { water: 70, flow: 0 }));
-  assert.equal(act(), "pause", "the flow stopped before the target: a pause (D98)");
-  card._onLive(at(50, { water: 91, flow: 0 }));
-  assert.equal(act(), "pause");
-  assert.match(stateText(card), /Pause/);
-  card._onLive(at(85, { pour: 3, next_in: null, water: 225, flow: 0 }));
-  assert.equal(act(), "done");
-  assert.match(stateText(card), /Pouring finished Water runs through/);
-  // Flow value without a signal (null): never "pause" / "done" from nothing.
-  card._onLive(at(50, { water: 70, flow: null, signal: false }));
-  assert.equal(act(), "now");
-  scenarios++;
-}
-
-// 9. The pace panel (replaces the T3 chip): a verdict with symbol and words
-//    (▲ Too fast / ✓ On pace / ▼ Too slow, the figure and the band under it),
-//    neutral otherwise (the figure, or no value, and the band or "no target
-//    pace"); gone after the pouring ended, its place stays.
-{
-  const card = makeCard();
-  for (const [st, sym, word, cls] of [["slow", "▼", "Too slow", "warn slow"], ["ok", "✓", "On pace", "ok"], ["fast", "▲", "Too fast", "warn"]]) {
-    card._onLive(running({ flow_state: st, flow: st === "fast" ? 11.8 : st === "slow" ? 3.1 : 7.2 }));
-    const h = state(card);
-    assert.match(h, new RegExp(`pv-panel pv-tempo ${cls}" data-tempo="${st}"`), st);
-    assert.match(stateText(card), new RegExp(`${sym} ${word} (11[.,]8|3[.,]1|7[.,]2) g/s · Target 5–10 g/s`), st);
+  const WORDS = /Too slow|Too fast|On pace|Pour now|Pouring finished|Stop pouring|Water runs through|Pouring starts the clock|Planned start/;
+  const MARKUP = /pv-panel|pv-tempo|pv-act|data-act|data-tempo|pv-state/;
+  const states = [
+    dosePhase(), running({ elapsed: 0.4, water: 0, flow: 0, point: [0.4, 0, 0], profile: [] }), at(33, { water: 46, flow: 0 }), at(41, { water: 60, flow: 8 }),
+    at(44, { water: 91, flow: 3 }), at(50, { water: 70, flow: 0 }), at(85, { pour: 3, next_in: null, water: 225, flow: 0 }),
+    running({ flow: 11.8, flow_state: "fast" }), running({ flow: 3.1, flow_state: "slow" }), // an older backend still sending the verdict: ignored
+  ];
+  for (const m of states) {
+    card._onLive(m);
+    assert.equal("pourState" in card._els, false, "no pace / action element");
+    assert.doesNotMatch(card._els.stats.innerHTML, MARKUP);
+    assert.doesNotMatch(card._els.stats.innerHTML, WORDS);
+    assert.doesNotMatch(text(card._els.legend.innerHTML), WORDS);
+    assert.equal(card._pourTempo, undefined, "no held verdict");
   }
-  // Not rated: the figure, quiet.
-  card._onLive(running({ flow_state: null }));
-  assert.match(state(card), /pv-panel pv-tempo quiet" data-tempo="none"/);
-  assert.match(stateText(card), /Pace 7,2 g\/s Target 5–10 g\/s|Pace 7\.2 g\/s Target 5–10 g\/s/);
-  // No flow value (no signal): a dash.
-  card._onLive(running({ flow: null, flow_state: null, signal: false }));
-  assert.match(stateText(card), /Pace – g\/s/);
+  // The no-signal note is kept.
+  card._onLive(running({ flow: null, signal: false }));
   assert.match(card._els.note.textContent, /No scale signal/);
-  // A pour without a band / with an open end.
-  card._onLive(running({ flow_min: null, flow_max: null, flow_state: null, steps: stepsAt(STEPS_READY.map((s, i) => (i === 0 ? { ...s, flow_min: null, flow_max: null } : s)), 0) }));
-  assert.match(stateText(card), /no target pace/);
-  card._onLive(running({ flow_state: null, steps: stepsAt(STEPS_READY.map((s, i) => (i === 0 ? { ...s, flow_max: null } : s)), 0) }));
-  assert.match(stateText(card), /Target ≥ 5 g\/s/);
-  // After the pouring ended: no pace panel, but its place (a hidden panel).
-  card._onLive(at(85, { pour: 3, next_in: null, water: 225, flow: 0, flow_state: null }));
-  assert.match(state(card), /pv-panel pv-tempo hide"><\/div>/);
-  assert.match(state(card), /pv-panel pv-act/);
+  // The source holds none of it either (element, class, logic, strings).
+  const src = fs.readFileSync(CARD, "utf8");
+  for (const gone of ["pv-state", "pv-tempo", "pv-panel", "_pourTempo", "p.flow_state", "pv_act_", "pv_catching_up", "pv_evening_out", "pv_too_early", "pv_in_window", "pv-chip", "_pourBrewHtml"]) {
+    assert.equal(src.includes(gone), false, `${gone} is gone from the card`);
+  }
   scenarios++;
 }
 
@@ -680,8 +645,8 @@ let scenarios = 0;
 
 // 12. Stored pour-over brew (Verlauf; replaces the T3 history with its list of
 //     pours and its "Total time" figure; D100): Dose, Water ("Target x g ·
-//     ±y g"), Ratio, Time; the target time chip with symbol and words; no
-//     list of pours; the chart with the curves, the ramps and a band for every
+//     ±y g"), Ratio, Time; 1.1.0b3: no target time chip and no text beside
+//     it (the chart's target time zone and end mark carry it); no list of pours; the chart with the curves, the ramps and a band for every
 //     pour, the end as a mark; the detail line; an espresso brew unchanged.
 {
   const card = makeCard({ realChart: true });
@@ -693,14 +658,12 @@ let scenarios = 0;
   card._renderContent();
   assert.match(stats(card), /Dose 15,0 g Water 231,0 g Target 225 g · \+6 g Ratio 1:15,4 Time 2:15|Dose 15\.0 g Water 231\.0 g Target 225 g · \+6 g Ratio 1:15\.4 Time 2:15/);
   const h = card._els.pourHist.innerHTML;
-  assert.equal(card._els.pourHist.hidden, false);
-  assert.match(h, /pv-chip ok">✓ In the target time</);
-  assert.match(text(h), /Target time 2:00–2:30/);
-  assert.doesNotMatch(h, /<table|Planned|Actual/, "no list of pours (D100)");
+  assert.equal(card._els.pourHist.hidden, true, "no chip row under the figures");
+  assert.equal(h, "");
+  assert.doesNotMatch(card._els.stats.innerHTML, /In the target time|Too early|Too late|pv-chip/);
   assert.match(text(card._els.detail.innerHTML), /Test bean · Grind setting 14 · 93 °C/);
   assert.equal(card._els.nav.hidden, false);
   assert.equal(card._els.legend.hidden, false);
-  assert.equal(card._els.pourState.hidden, true);
   assert.equal(card._els.stats.classList.contains("pv"), false);
   assert.equal(card._els.legend.classList.contains("pv"), true);
   assert.match(text(card._els.legend.innerHTML), /Pace \(g\/s\) Weight \(g\) Target \(g\) Target pace \(g\/s\)/);
@@ -712,17 +675,14 @@ let scenarios = 0;
   assert.match(svg, />End 2:15</);
   assert.doesNotMatch(svg, /data-role="now"/, "no live line in the history");
   assert.match(svg, /Target time 2:00–2:30/);
-  // Too early / too late / the edges / no verdict.
-  card._brews = [POUR_BREW({ duration: 101 })];
-  card._renderContent();
-  assert.match(card._els.pourHist.innerHTML, /pv-chip off">! Too early</);
-  card._brews = [POUR_BREW({ duration: 171 })];
-  card._renderContent();
-  assert.match(card._els.pourHist.innerHTML, /pv-chip off">! Too late</);
-  assert.match(svgOf(card), />End 2:51</);
-  card._brews = [POUR_BREW({ duration: 120 })];
-  card._renderContent();
-  assert.match(card._els.pourHist.innerHTML, /✓ In the target time/);
+  // Too early / too late / on the edge: no verdict chip either (the end mark says where the brew ended).
+  for (const d of [101, 171, 120]) {
+    card._brews = [POUR_BREW({ duration: d })];
+    card._renderContent();
+    assert.equal(card._els.pourHist.hidden, true, `duration ${d}`);
+    assert.equal(card._els.pourHist.innerHTML, "");
+    assert.match(svgOf(card), new RegExp(`>End ${Math.floor(d / 60)}:${String(d % 60).padStart(2, "0")}<`));
+  }
   card._brews = [POUR_BREW({ time_window: null })];
   card._renderContent();
   assert.equal(card._els.pourHist.hidden, true);
@@ -762,7 +722,7 @@ let scenarios = 0;
   // Browsing from the espresso brew to the pour-over brew and back.
   card._index = 1;
   card._renderContent();
-  assert.equal(card._els.pourHist.hidden, false);
+  assert.equal(card._els.pourHist.hidden, true);
   assert.match(stats(card), /Water/);
   card._index = 0;
   card._renderContent();
@@ -871,9 +831,9 @@ let scenarios = 0;
   assert.deepEqual(card._pourPts, []);
   assert.deepEqual(card._pourSeen, {});
   assert.equal(card._pourStartMs, null);
-  card._onLive(running({ elapsed: 0.5, water: 0, flow: 0, flow_state: null, point: [0.5, 0, 0] }));
+  card._onLive(running({ elapsed: 0.5, water: 0, flow: 0, point: [0.5, 0, 0] }));
   assert.equal(card._pourPts.length, 1);
-  assert.equal(card._els.badge.hidden, true, "a new run: no LIVE before its first flow");
+  assert.equal(card._els.badge.hidden, false, "1.1.0b3: a new run is LIVE with its brew time, before its first flow");
   // The ready and dose phases carry no curve.
   card._onLive(ready());
   assert.deepEqual(card._pourPts, []);
@@ -895,7 +855,6 @@ let scenarios = 0;
   card._index = 3;
   card._onLive(done());
   assert.equal(card._pourView(), false, "done: history");
-  assert.equal(card._els.pourState.hidden, true);
   assert.equal(card._els.pourFinish.hidden, true);
   assert.equal(card._index, 0, "newest first: the new brew on top");
   assert.deepEqual(card.loads, [null], "the list is reloaded");
@@ -1056,27 +1015,20 @@ let scenarios = 0;
   assert.match(text(card._els.detail.innerHTML), /Test bean · Mahlgrad 14 · Dosis 15,0 g \(Rezeptdosis\) · Ratio 1:15 · 93 °C/);
   assert.equal(card._els.when.textContent, "Tarieren und losgießen"); // D120
   card._onLive(dosePhase());
-  assert.match(stateText(card), /Tempo – g\/s Soll 5–10 g\/s Jetzt gießen · bis 45 g Das Gießen startet die Zeit/);
-  card._onLive(at(41, { water: 82, flow: 11.8, flow_state: "fast" }));
-  assert.match(stateText(card), /▲ Zu schnell 11,8 g\/s · Soll 5–10 g\/s Gießen läuft/);
-  assert.match(stats(card), /Gegossen 82 g noch 8 g 8 g hinter Plan · holt auf/);
+  card._onLive(at(41, { water: 82, flow: 11.8 }));
+  assert.match(stats(card), /Gegossen 82 g noch 8 g 8 g hinter Plan Ziel/);
+  assert.doesNotMatch(stats(card), /holt auf|gleicht aus/);
   assert.match(stats(card), /Ziel 90 g Nächster Aufguss 0:19 ab 1:00/);
   assert.match(stats(card), /Zeit 0:41/);
   assert.equal(card._els.pourFinishText.textContent, "Fertig");
   assert.match(card._els.pourNo.innerHTML, /Aufguss<\/span><span class="pv-segs" role="img" aria-label="Aufguss 2 von 3"/);
   card._onLive(at(44, { water: 97, flow: 0 }));
-  assert.match(stateText(card), /Pause/);
   assert.match(stats(card), /Nächstes Ziel 225 g Aufguss 3 · ab 1:00/);
   assert.match(stats(card), /Gegossen 97 g Ziel erreicht/);
-  card._onLive(at(41, { water: 82, flow: 3, flow_state: "slow", elapsed: 41 }));
-  assert.match(stateText(card), /▼ Zu langsam/);
-  card._onLive(at(30, { water: 45, flow: 7, flow_state: "ok" }));
-  assert.match(stateText(card), /✓ Tempo passt/);
   card._onLive(at(85, { pour: 3, next_in: null, water: 233, flow: 0 }));
   assert.match(stats(card), /Durchlaufen lassen 0:35 bis Zielzeit/);
   assert.match(stats(card), /Endstand/);
   assert.match(stats(card), /\+8 g zum Ziel/);
-  assert.match(stateText(card), /Gießen beendet Wasser läuft durch/);
   card._onLive(ready({ discarded: "too_short" }));
   assert.match(card._els.note.textContent, /Letzter Bezug nicht gespeichert: zu kurz/);
   // The stored brew, German.
@@ -1084,13 +1036,8 @@ let scenarios = 0;
   h._brews = [POUR_BREW({ duration: 101 })];
   h._renderContent();
   assert.match(stats(h), /Dosis 15,0 g Wasser 231,0 g Ziel 225 g · \+6 g Ratio 1:15,4 Zeit 1:41/);
-  assert.match(text(h._els.pourHist.innerHTML), /! Zu früh Zielzeit 2:00–2:30/);
-  h._brews = [POUR_BREW({ duration: 160 })];
-  h._renderContent();
-  assert.match(h._els.pourHist.innerHTML, /! Zu spät/);
-  h._brews = [POUR_BREW()];
-  h._renderContent();
-  assert.match(h._els.pourHist.innerHTML, /✓ In der Zielzeit/);
+  assert.equal(h._els.pourHist.hidden, true, "1.1.0b3: no target time chip (Zu früh / Zu spät / In der Zielzeit)");
+  assert.doesNotMatch(h._els.stats.innerHTML, /Zu früh|Zu spät|In der Zielzeit/);
   const c2 = makeCard({ language: "de", fail: { code: "pour_not_running" } });
   c2._onLive(running());
   await c2._finishPour();
@@ -1117,8 +1064,8 @@ let scenarios = 0;
   // Every key used in the code exists.
   const used = new Set([...src.matchAll(/["'`](pv_[a-z_]+)["'`]/g)].map((m) => m[1]));
   for (const k of used) assert.ok(ke.has(k), `used key ${k}`);
-  // No unused pv_ key is left behind (dynamic ones: pv_slow / ok / fast, discard, end reasons).
-  const dynamic = /^pv_(slow|ok|fast|discard_.*|end_.*)$/;
+  // No unused pv_ key is left behind (dynamic ones: discard, end reasons).
+  const dynamic = /^pv_(discard_.*|end_.*)$/;
   for (const k of ke.keys()) if (k.startsWith("pv_")) assert.ok(used.has(k) || dynamic.test(k), `unused key ${k}`);
   // The terms: "Tempo" (not "Fluss") in the German pour-over texts, "Ratio", "Ziel".
   for (const [k, v] of kd) if (k.startsWith("pv_")) assert.doesNotMatch(v, /Fluss|Verhältnis/, k);
@@ -1182,19 +1129,23 @@ let scenarios = 0;
   assert.doesNotMatch(svg, /#[0-9a-fA-F]{3,8}["']|rgba?\(|hsla?\(|fill="(red|green|blue|black|white)"/);
   for (const m of svg.matchAll(/var\((--[a-z-]+)/g)) assert.ok(allowed.includes(m[1]) || m[1] === "--ha-card-background", `chart token ${m[1]}`);
   // The markup of the figures and panels sets only widths inline.
-  assert.doesNotMatch(card._els.stats.innerHTML + state(card), /style="[^"]*(#|rgb|color)/);
-  // Status carries a symbol and words, not colour alone.
-  card._onLive(running({ flow_state: "slow", flow: 3 }));
-  assert.match(stateText(card), /▼ Too slow/);
+  assert.doesNotMatch(card._els.stats.innerHTML, /style="[^"]*(#|rgb|color)/);
+  // The countdown's chart (1.1.0b3): the tint is a colour-mix of a Theme token.
+  card._onLive(ready({ countdown: true, countdown_left: 3.2, countdown_total: 5 }));
+  const cdSvg = svgOf(card);
+  assert.match(cdSvg, /data-role="countdown"[^>]*fill="color-mix\(in srgb, var\(--primary-text-color\) 14%, transparent\)"/);
+  assert.doesNotMatch(cdSvg, /#[0-9a-fA-F]{3,8}["']|rgba?\(|hsla?\(/);
+  // Status carries words / numbers, not colour alone: the shortfall is a sentence.
+  card._onLive(running({ elapsed: 4, water: 0, flow: 0, point: [4, 0, 0] }));
+  assert.match(stats(card), /behind plan/);
   scenarios++;
 }
 
 // 22. Narrow cards: figures in two columns that wrap, pace and action
-//     stacked, the legend wrapping, nothing wider than the card (rules
+//     (pace and action panels are gone, 1.1.0b3), the legend wrapping, nothing wider than the card (rules
 //     present; the measured render is in the T3c report).
 {
   const src = fs.readFileSync(CARD, "utf8");
-  assert.match(src, /@container \(max-width: 640px\) \{\s*\.pv-state \{ flex-direction: column; height: auto/);
   assert.match(src, /@container \(max-width: 528px\) \{\s*\.stats\.pv \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(src, /\.pv-note1, \.pv-plan \{ white-space: normal; \}/);
   assert.match(src, /\.legend\.pv \{ flex-wrap: wrap;/);
@@ -1291,10 +1242,8 @@ r2("F2-3", () => {
   const card = makeCard();
   card._onLive(dosePhase({ armed: true, weight: 30.4, dose: 15, dose_source: "measured" }));
   assert.match(stats(card), /Poured 15 g/);
-  assert.equal(card._els.pourState.innerHTML.includes('data-act="running"'), true, "pouring is seen");
   card._onLive(dosePhase({ armed: true, weight: 15.3, dose: 15, dose_source: "measured" }));
   assert.match(stats(card), /Poured 0 g/);
-  assert.equal(card._els.pourState.innerHTML.includes('data-act="now"'), true);
   // After a tare (the dose remembered): counted from 0.
   card._onLive(dosePhase({ armed: true, weight: 12.4, dose: 15, dose_source: "remembered" }));
   assert.match(stats(card), /Poured 12 g/);
@@ -1313,13 +1262,10 @@ r2("F2-3", () => {
 r2("F2-4", () => {
   const card = makeCard();
   card._onLive(at(80, { pour: 3, next_in: null, water: 151, flow: 0 }));
-  assert.equal(card._els.pourState.innerHTML.includes('data-act="done"'), false);
-  assert.match(stateText(card), /Pour now · to 225 g/);
   assert.match(stats(card), /Poured 151 g 74 g to go/);
   assert.doesNotMatch(stats(card), /Final weight|Let it drain/);
-  assert.match(card._els.pourState.innerHTML, /pv-tempo quiet|pv-tempo/);
   card._onLive(at(80, { pour: 3, next_in: null, water: 224.6, flow: 0 }));
-  assert.equal(card._els.pourState.innerHTML.includes('data-act="done"'), true, "224.6 rounds to 225");
+  assert.doesNotMatch(stats(card), /to go/, "224.6 rounds to 225");
   assert.match(stats(card), /Final weight/);
   // A pour that is not the last still ends with the pause.
   card._onLive(at(10, { water: 30, flow: 0 }));
@@ -1339,24 +1285,18 @@ r2("F2-6", () => {
   assert.match(stats(de), /Durchlaufen lassen 0:10 Zielzeit läuft/);
 });
 
-// D122: the pace verdict stays while water flows, also after the target.
+// D122 / F3-1 (removed in 1.1.0b3, decision 0063): the pace verdict and its
+// holding after the target are gone with the pace field; what the figures say
+// after the target does not depend on any verdict (the words are not there).
 r2("D122", () => {
   const card = makeCard();
   card._onLive(at(70, { pour: 3, next_in: null, water: 200, flow: 11, flow_state: "fast" }));
   card._onLive(at(72, { pour: 3, next_in: null, water: 226, flow: 11, flow_state: "fast" }));
-  assert.match(stateText(card), /▲ Too fast/);
-  assert.match(stateText(card), /Target reached Stop pouring/);
-  // The backend rates below the target only: its last verdict is kept while the flow lasts.
-  card._onLive(at(73, { pour: 3, next_in: null, water: 230, flow: 11, flow_state: null }));
-  assert.match(stateText(card), /▲ Too fast/);
-  assert.equal(card._els.pourState.innerHTML.includes('data-tempo="fast"'), true);
-  // Neutral without flow (a pause) and without any verdict.
-  const c2 = makeCard();
-  c2._onLive(at(70, { pour: 3, next_in: null, water: 226, flow: 11, flow_state: null }));
-  assert.equal(c2._els.pourState.innerHTML.includes('data-tempo="none"'), true, "no verdict yet");
-  const c3 = makeCard();
-  c3._onLive(at(50, { water: 70, flow: 0, flow_state: null }));
-  assert.equal(c3._els.pourState.innerHTML.includes('data-tempo="none"'), true, "pause");
+  assert.match(stats(card), /Poured 226 g Target reached/);
+  card._onLive(at(73, { pour: 3, next_in: null, water: 230, flow: 11 }));
+  assert.match(stats(card), /Poured 230 g Target reached/);
+  assert.doesNotMatch(stats(card), /Too fast|catching up/);
+  assert.equal(card._pourTempo, undefined);
 });
 
 // F2-5 (card): the first running message's profile is the curve from t0; the
@@ -1401,7 +1341,7 @@ r2("T2-4", () => {
   card._width = 600;
   const pts = [];
   for (let t = 0; t <= 3600; t += 8) pts.push([t, Math.min(225, t), 1]);
-  card._onLive(running({ elapsed: 3600, water: 225, pour: 3, flow: 0, flow_state: null, point: pts[pts.length - 1], profile: pts, next_in: null }));
+  card._onLive(running({ elapsed: 3600, water: 225, pour: 3, flow: 0, point: pts[pts.length - 1], profile: pts, next_in: null }));
   const svg = svgOf(card);
   const H = 300;
   const ticks = [...svg.matchAll(new RegExp(`<text x="([\\d.]+)" y="${H - 8}\\.0" text-anchor="middle"[^>]*>([^<]*)<`, "g"))].map((m) => ({ x: +m[1], t: m[2] }));
@@ -1467,17 +1407,167 @@ r2("D120", () => {
   assert.equal(de2._els.when.textContent, "Tarieren, dann losgießen");
   assert.equal(Card.prototype._pourHint.call({ _ready: false, _t: (k) => k }, { phase: "ready" }), "pv_hint_filter");
 });
-// F3-1 / F3-2 (1.1.0b2): no "too slow" held past the target; the server's
-// pour_end (a pause up to 3 g below the final target) ends the pouring.
+// F3-2 (1.1.0b2): the server's pour_end (a pause up to 3 g below the final
+// target) ends the pouring. (F3-1, "no too slow held past the target", is gone
+// with the pace verdict, 1.1.0b3.)
 {
   const card = makeCard();
-  card._onLive(at(20, { water: 45, flow: 3, flow_state: "slow" }));
-  assert.match(stateText(card), /Too slow/);
-  card._onLive(at(21, { water: 47, flow: 2, flow_state: null }));
-  assert.doesNotMatch(stateText(card), /Too slow/, "target reached: the old slow is not held");
+  card._onLive(at(90, { pour: 3, water: 222, flow: 0 }));
+  assert.match(stats(card), /3 g to go/);
   card._onLive(at(90, { pour: 3, water: 222, flow: 0, pour_end: true }));
-  assert.match(stateText(card), /Pouring finished/);
+  assert.match(stats(card), /Final weight/);
   assert.doesNotMatch(stats(card), /3 g to go/);
+  scenarios++;
+}
+
+// 27. The countdown before the brew time (1.1.0b3, decision 0063, backend
+//     D202): in phase ready / dose with countdown true the card shows the live
+//     layout (not the ready table), the chart gets an empty phase before 0:00
+//     (the time axis starts at minus the countdown) with the seconds left; the
+//     clock runs on between messages (never more than 1 s); the figures say
+//     the time as minus and the first pour as the next one; no LIVE, no Done;
+//     water going in (a weight rising over the countdown's lowest) hides it
+//     before the backend ends it; the end (running, no water) is LIVE.
+{
+  const cd = (left, o = {}) => ready({ countdown: true, countdown_left: left, countdown_total: 5, ...o });
+  const card = makeCard({ realChart: true });
+  arm(card);
+  card._onLive(cd(3.2));
+  assert.equal(card._pourView(), true);
+  assert.equal(card._els.pourHist.hidden, true, "no ready table while the countdown runs");
+  assert.equal(card._els.badge.hidden, true, "no LIVE before the brew time");
+  assert.equal(card._els.pourFinish.hidden, true);
+  assert.match(stats(card), /Poured 0 g 45 g to go on plan Target 45 g Next pour 0:04 from 0:00 Time −0:04 Countdown/);
+  assert.match(card._els.stats.innerHTML, /pv-hot/, "the first pour is due: highlighted");
+  const spec = card._pourChartSpec();
+  assert.equal(spec.mode, "live");
+  assert.equal(spec.pre, 5);
+  assert.ok(Math.abs(spec.preLeft - 3.2) < 0.05);
+  assert.deepEqual(spec.pts, []);
+  assert.ok(Math.abs(spec.now[0] + 3.2) < 0.05, "the line stands at minus the seconds left");
+  let svg = svgOf(card);
+  assert.match(svg, /data-role="countdown"/);
+  assert.match(svg, /data-role="countdown-left"[^>]*>4 s</, "whole seconds, rounded up");
+  assert.match(svg, /data-role="now"/);
+  assert.match(svg, /data-role="zone"/, "the target time zone stays");
+  // The axis: 0 is where the brew time begins, the countdown lies left of it.
+  const ax = Card.pourChart.axes(spec);
+  assert.equal(ax.tMin, -5);
+  const xs = (t) => [...svg.matchAll(/<text x="([\d.]+)"[^>]*>(\d+:\d\d)</g)].filter((m) => m[2] === t).map((m) => +m[1]);
+  const x0 = xs("0:00")[0];
+  const xr = +/data-role="countdown" x="([\d.]+)" y="[\d.]+" width="([\d.]+)"/.exec(svg)[1];
+  assert.ok(Math.abs(xr + +/data-role="countdown" x="[\d.]+" y="[\d.]+" width="([\d.]+)"/.exec(svg)[1] - x0) < 0.1, "the empty phase ends at 0:00");
+  // Without a countdown the axis starts at 0 and nothing of it is drawn.
+  card._onLive(ready());
+  assert.equal(Card.pourChart.axes(card._pourChartSpec()).tMin, 0);
+  assert.doesNotMatch(svgOf(card), /data-role="countdown"/);
+  assert.equal(card._els.pourHist.hidden, false, "the ready table is back");
+  // The clock runs on between messages, but never more than 1 s.
+  card._onLive(cd(3.2));
+  card._pour.recvAt -= 600;
+  assert.equal(card._pourCountdown().left.toFixed(1), "2.6");
+  card._pour.recvAt -= 10000;
+  assert.equal(card._pourCountdown().left.toFixed(1), "2.2");
+  card._renderPourView(true);
+  assert.match(stats(card), /Time −0:03/);
+  assert.equal(card._pourClock != null, true, "the clock ticks during the countdown");
+  card._onLive(cd(0.1));
+  card._pour.recvAt -= 900;
+  assert.equal(card._pourCountdown().left, 0, "never below 0");
+  card._renderPourView(true);
+  assert.match(svgOf(card), /data-role="countdown-left"[^>]*>0 s</);
+  // Pouring into the countdown: the weight rises over its lowest -> hidden.
+  const c2 = makeCard({ realChart: true });
+  arm(c2);
+  c2._onLive(cd(4, { weight: 0, armed: true }));
+  c2._onLive(cd(3.5, { weight: 1.2, armed: true }));
+  assert.notEqual(c2._pourCountdown(), null, "1.2 g is noise");
+  c2._onLive(cd(3.2, { weight: 6, armed: true }));
+  assert.equal(c2._pourCountdown(), null, "water is going in: no countdown");
+  assert.doesNotMatch(svgOf(c2), /data-role="countdown"/);
+  assert.equal(c2._pourChartSpec().mode, "live");
+  assert.equal(c2._els.pourHist.hidden, true, "still the live layout, not the ready table");
+  // A scale that already carries a dose (15 g) is no pouring: relative to the lowest.
+  const c3 = makeCard({ realChart: true });
+  c3._onLive(cd(4, { weight: 15.2, armed: false }));
+  c3._onLive(cd(3.7, { weight: 15.3, armed: false }));
+  assert.notEqual(c3._pourCountdown(), null);
+  // A tare during the countdown lowers the base.
+  c3._onLive(cd(3.2, { weight: 0, armed: true }));
+  c3._onLive(cd(2.9, { weight: 0.1, armed: true }));
+  assert.notEqual(c3._pourCountdown(), null);
+  // Incomplete messages never break it: no total, no left, no weight, not boolean true.
+  for (const o of [{ countdown_total: null }, { countdown_left: null }, { weight: null }, { countdown: "yes" }, { countdown_total: 0 }]) {
+    const c = makeCard({ realChart: true });
+    c._onLive(cd(2, o));
+    assert.doesNotThrow(() => c._renderPourView(true));
+  }
+  // Dose phase: the same view; an old backend (no countdown fields): none.
+  const c4 = makeCard({ realChart: true });
+  arm(c4);
+  c4._onLive(dosePhase({ countdown: true, countdown_left: 2, countdown_total: 5 }));
+  assert.match(svgOf(c4), /data-role="countdown-left"[^>]*>2 s</);
+  assert.equal(c4._pourCountdown().total, 5);
+  c4._onLive(dosePhase());
+  assert.equal(c4._pourCountdown(), null);
+  // German.
+  const de = makeCard({ language: "de", realChart: true });
+  arm(de);
+  de._onLive(cd(3.2));
+  assert.match(stats(de), /Zeit −0:04 Countdown/);
+  assert.match(stats(de), /Nächster Aufguss 0:04 ab 0:00/);
+  scenarios++;
+}
+
+// 28. The end of the countdown (backend D211): phase running from 0:00 without
+//     water. LIVE and Done are there at once (the brew time runs); no first
+//     water is waited for (_pourSeen empty); actual_start null on the first
+//     step and profile [] (the first running message) break nothing; the chart
+//     shows the plan running and the weight at 0 (the shortfall); a late first
+//     pour shows up as it comes; a run that ended without water (phase ready,
+//     discarded null) goes back to the history without a note.
+{
+  const card = makeCard({ realChart: true });
+  arm(card);
+  card._onLive(ready({ countdown: true, countdown_left: 0.2, countdown_total: 5 }));
+  const first = running({
+    elapsed: 0, water: 0, flow: 0, pour: 1, next_in: 30, point: [0, 0, 0], profile: [], countdown: false, countdown_left: null, countdown_total: null,
+    steps: STEPS_READY.map((s, i) => ({ ...s, state: i ? "pending" : "current", actual_start: null, end_weight: null, flow_mean: null })),
+  });
+  card._onLive(first);
+  assert.equal(card._pourCountdown(), null);
+  assert.equal(card._els.badge.hidden, false, "LIVE at the end of the countdown");
+  assert.equal(card._els.pourFinish.hidden, false);
+  assert.deepEqual(card._pourSeen, {}, "no water seen yet, and nothing waits for it");
+  let svg = svgOf(card);
+  assert.doesNotMatch(svg, /data-role="countdown"/);
+  assert.match(svg, /data-role="now"/);
+  assert.match(svg, /data-role="now-weight"[^>]*>0 g</);
+  assert.match(stats(card), /Poured 0 g 45 g to go on plan/);
+  // 12 s on, still no water: the plan has run away, the shortfall says so.
+  const idle = (t) => running({
+    elapsed: t, water: 0, flow: 0, pour: 1, next_in: 30 - t, point: [t, 0, 0],
+    steps: STEPS_READY.map((s, i) => ({ ...s, state: i ? "pending" : "current", actual_start: null, end_weight: null, flow_mean: null })),
+  });
+  for (let t = 0.5; t <= 12; t += 0.5) card._onLive(idle(t));
+  assert.match(stats(card), /Poured 0 g 45 g to go 45 g behind plan/);
+  assert.match(card._els.stats.innerHTML, /pv-plan warn">45 g behind plan</);
+  svg = svgOf(card);
+  assert.match(svg, /data-role="ramp"/);
+  assert.match(svg, /data-role="weight"/, "the flat weight line is drawn (points every 0.5 s)");
+  assert.equal(card._els.badge.hidden, false);
+  // The water comes late (13 s): the line lifts off, nothing breaks.
+  card._onLive(running({ elapsed: 13, water: 8, flow: 7, point: [13, 8, 7], steps: stepsAt(STEPS_READY, 0).map((s, i) => (i ? s : { ...s, actual_start: 12.5 })) }));
+  assert.match(stats(card), /Poured 8 g 37 g to go/);
+  assert.equal(card._pourSeen[1], 13);
+  // The run ends without any water: back to the history, no note, no crash.
+  const c2 = makeCard();
+  c2._brews = [POUR_BREW()];
+  arm(c2);
+  c2._onLive(idle(0.5));
+  c2._onLive(ready({ discarded: null, brew_id: null, end_reason: "timer" }));
+  assert.equal(c2._els.note.textContent === "" || c2._els.note.hidden, true, "no note for a run without water");
+  assert.equal(c2._els.pourFinish.hidden, true);
   scenarios++;
 }
 

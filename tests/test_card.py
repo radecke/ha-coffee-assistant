@@ -299,11 +299,12 @@ def test_card_pour_profile_editor() -> None:
 @pytest.mark.usefixtures("_need_node")
 def test_card_pour_live() -> None:
     """1.1.0 (T3c): the brew card's pour-over views in the espresso frame
-    (ready; guidance with poured / target / next pour / time, the pace and
-    action panels, the target ramps and pace bands in the chart; the stored
-    brew with its chart; the title by kind of coffee; "Done"; the espresso
-    view comes back on idle; clocks run on between messages; German; theme
-    tokens)."""
+    (ready; guidance with poured / target / next pour / time, the target
+    ramps and pace bands in the chart; since 1.1.0b3 the countdown phase, a
+    run without water, and no pace / action panels and no target time chip;
+    the stored brew with its chart; the title by kind of coffee; "Done"; the
+    espresso view comes back on idle; clocks run on between messages; German;
+    theme tokens)."""
     out = subprocess.run(
         [NODE, str(HERE / "card_pour_live_test.mjs")],
         check=True,
@@ -311,4 +312,4 @@ def test_card_pour_live() -> None:
         text=True,
         timeout=60,
     )
-    assert "36 scenarios OK" in out.stdout
+    assert "37 scenarios OK" in out.stdout

@@ -168,13 +168,12 @@ const STRINGS = {
     pv_on_plan: "on plan",
     pv_behind: "{n} g behind plan",
     pv_ahead: "{n} g ahead of plan",
-    pv_catching_up: "catching up",
-    pv_evening_out: "evening out",
     pv_to_target: "{d} g to target",
     pv_next_target: "Next target",
     pv_next_pour_note: "Pour {n} · from {t}",
     pv_next_pour: "Next pour",
     pv_from: "from {t}",
+    pv_countdown: "Countdown",
     pv_drain: "Let it drain",
     pv_until_window: "until target time",
     pv_window_running: "Target time running",
@@ -188,21 +187,7 @@ const STRINGS = {
     pv_since: "since {t}",
     pv_flow: "Pace",
     pv_band: "Target pace",
-    pv_soll: "Target",
-    pv_no_band: "no target pace",
     pv_none: "none",
-    pv_slow: "Too slow",
-    pv_ok: "On pace",
-    pv_fast: "Too fast",
-    pv_act_pour: "Pour now · to {n} g",
-    pv_act_starts: "Pouring starts the clock",
-    pv_act_from: "Planned start {t}",
-    pv_act_running: "Pouring",
-    pv_act_reached: "Target reached",
-    pv_act_stop: "Stop pouring",
-    pv_act_pause: "Pause",
-    pv_act_done: "Pouring finished",
-    pv_act_draining: "Water runs through",
     pv_finish: "Done",
     pv_dose: "Dose",
     pv_dose_recipe_short: "recipe dose",
@@ -215,9 +200,6 @@ const STRINGS = {
     pv_dose_range: "That weight is not a dose for this recipe (about {ref} g expected). Check the coffee, or tare and start pouring to use the recipe dose.",
     pv_no_signal: "No scale signal",
     pv_window: "Target time",
-    pv_in_window: "In the target time",
-    pv_too_early: "Too early",
-    pv_too_late: "Too late",
     pv_ratio: "Ratio",
     pv_water: "Water",
     pv_water_note: "Target {t} g · {d} g",
@@ -383,13 +365,12 @@ const STRINGS = {
     pv_on_plan: "im Plan",
     pv_behind: "{n} g hinter Plan",
     pv_ahead: "{n} g voraus",
-    pv_catching_up: "holt auf",
-    pv_evening_out: "gleicht aus",
     pv_to_target: "{d} g zum Ziel",
     pv_next_target: "Nächstes Ziel",
     pv_next_pour_note: "Aufguss {n} · ab {t}",
     pv_next_pour: "Nächster Aufguss",
     pv_from: "ab {t}",
+    pv_countdown: "Countdown",
     pv_drain: "Durchlaufen lassen",
     pv_until_window: "bis Zielzeit",
     pv_window_running: "Zielzeit läuft",
@@ -403,21 +384,7 @@ const STRINGS = {
     pv_since: "seit {t}",
     pv_flow: "Tempo",
     pv_band: "Soll-Tempo",
-    pv_soll: "Soll",
-    pv_no_band: "ohne Soll-Tempo",
     pv_none: "ohne",
-    pv_slow: "Zu langsam",
-    pv_ok: "Tempo passt",
-    pv_fast: "Zu schnell",
-    pv_act_pour: "Jetzt gießen · bis {n} g",
-    pv_act_starts: "Das Gießen startet die Zeit",
-    pv_act_from: "Soll-Start {t}",
-    pv_act_running: "Gießen läuft",
-    pv_act_reached: "Ziel erreicht",
-    pv_act_stop: "Gießen stoppen",
-    pv_act_pause: "Pause",
-    pv_act_done: "Gießen beendet",
-    pv_act_draining: "Wasser läuft durch",
     pv_finish: "Fertig",
     pv_dose: "Dosis",
     pv_dose_recipe_short: "Rezeptdosis",
@@ -430,9 +397,6 @@ const STRINGS = {
     pv_dose_range: "Dieses Gewicht passt nicht als Dosis für dieses Rezept (erwartet etwa {ref} g). Kaffee prüfen, oder tarieren und losgießen, dann gilt die Rezeptdosis.",
     pv_no_signal: "Kein Signal von der Waage",
     pv_window: "Zielzeit",
-    pv_in_window: "In der Zielzeit",
-    pv_too_early: "Zu früh",
-    pv_too_late: "Zu spät",
     pv_ratio: "Ratio",
     pv_water: "Wasser",
     pv_water_note: "Ziel {t} g · {d} g",
@@ -970,7 +934,10 @@ function pourAxes(spec) {
   }
   const wStep = niceStep(Math.max(wPeak, 1) / 3);
   const fStep = niceStep(Math.max(3, fPeak) / 3);
-  return { tMax, wStep, fStep, wMax: wStep * 3, fMax: fStep * 3 };
+  // The countdown (live, before 0:00) is an empty phase: the time axis then
+  // starts at minus its length.
+  const tMin = spec.pre > 0 ? -spec.pre : 0;
+  return { tMin, tMax, wStep, fStep, wMax: wStep * 3, fMax: fStep * 3 };
 }
 
 // The pour-over curve as the backend keeps it: one point per step (0.5 s),
@@ -1015,7 +982,7 @@ function pourChartSvg(spec, W, H, labels, fmt) {
   const P = POUR_PAD;
   const plotW = Math.max(10, W - P.left - P.right);
   const plotH = Math.max(10, H - P.top - P.bottom);
-  const x = (v) => P.left + (v / ax.tMax) * plotW;
+  const x = (v) => P.left + ((v - ax.tMin) / (ax.tMax - ax.tMin)) * plotW;
   const yF = (v) => P.top + plotH - (Math.max(0, v) / ax.fMax) * plotH;
   const yW = (v) => P.top + plotH - (Math.max(0, v) / ax.wMax) * plotH;
   const base = P.top + plotH;
@@ -1037,8 +1004,18 @@ function pourChartSvg(spec, W, H, labels, fmt) {
     s += text(P.left + plotW + 6, y + 4, "start", fmt(ax.wStep * i, ax.wStep % 1 ? 1 : 0));
   }
   // Time axis in m:ss, every 30 s (every minute when that would crowd).
-  const tStep = pourTimeStep(plotW, ax.tMax);
+  const tStep = pourTimeStep(plotW, ax.tMax - ax.tMin);
   for (let v = 0; v <= ax.tMax + 1e-6; v += tStep) s += text(x(v), H - 8, "middle", mmssOf(v));
+  // Countdown (live, before 0:00): an empty phase, tinted from the Theme's
+  // text colour, with the seconds left beside it (the zone itself is narrow:
+  // its width follows the axis, 5 s of a brew's minutes).
+  if (mode === "live" && spec.pre > 0) {
+    s += `<rect data-role="countdown" x="${n1(x(-spec.pre))}" y="${P.top}" width="${n1(x(0) - x(-spec.pre))}" height="${n1(plotH)}" fill="color-mix(in srgb, var(--primary-text-color) 14%, transparent)"/>`;
+    if (finiteNum(spec.preLeft)) {
+      // At the top of the plot, above the first pour's pace band.
+      s += text(x(0) + 10, P.top + 26, "start", `${fmt(Math.max(0, Math.ceil(spec.preLeft - 1e-6)), 0)} s`, 26, "var(--primary-text-color)", 700, `data-role="countdown-left" ${halo}`);
+    }
+  }
   // Target time: a tinted zone, begin and end marked, named.
   if (spec.zeit) {
     const [z0, z1] = spec.zeit;
@@ -1968,7 +1945,22 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _pourView() {
     const p = this._pour;
     if (!this._pourChosen() || this._live) return false;
-    return p.phase === "running" || p.phase === "dose" || (p.phase === "ready" && this._ready);
+    return p.phase === "running" || p.phase === "dose" || (p.phase === "ready" && (this._ready || p.countdown === true));
+  }
+
+  // The countdown before the brew time (1.1.0b3): {left, total} in seconds,
+  // the left run on from the message's arrival; null without one, and once
+  // water goes in (a weight rising over the countdown's lowest by 2 g: the
+  // backend ends the countdown only with the run's detection).
+  _pourCountdown(p = this._pour) {
+    if (!p || p.countdown !== true || p.phase === "running" || p.phase === "idle") return null;
+    const total = Number(p.countdown_total);
+    const left0 = Number(p.countdown_left);
+    if (!(total > 0) || !Number.isFinite(left0)) return null;
+    if (finiteNum(p.weight) && finiteNum(this._cdMinW) && p.weight - this._cdMinW >= 2) return null;
+    // Like the running clock: never more than 1 s ahead of the last message.
+    const left = Math.max(0, left0 - Math.min(1, Math.max(0, (performance.now() - (p.recvAt || 0)) / 1000)));
+    return { left, total };
   }
 
   // Counts as "active" (expand_when_active): the guidance is showing.
@@ -1977,13 +1969,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   _syncPourClock() {
-    const want = this._pourView() && this._pour.phase === "running";
+    const want = this._pourView() && (this._pour.phase === "running" || !!this._pourCountdown());
     if (want && !this._pourClock) {
       // The chart follows the clock once a second (the now-line stands at the
       // running clock, also when no message arrives).
       this._pourClock = setInterval(() => {
         const p = this._pour;
-        const sec = p ? Math.floor((Number(p.elapsed) || 0) + (performance.now() - (p.recvAt || 0)) / 1000) : 0;
+        const cd = this._pourCountdown();
+        const sec = cd ? -Math.ceil(cd.left * 10) : p ? Math.floor((Number(p.elapsed) || 0) + (performance.now() - (p.recvAt || 0)) / 1000) : 0;
         const chart = sec !== this._pourChartSec;
         this._pourChartSec = sec;
         this._renderPourView(chart);
@@ -2010,6 +2003,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // water was first seen flowing in each pour (the clock of "paused" and
   // "LIVE").
   _trackPour(msg, was) {
+    // The lowest weight seen during the countdown: pouring into it shows as a
+    // rise over that (the backend ends the countdown only ~2.5 s later).
+    if (msg.countdown === true && msg.phase !== "running" && finiteNum(msg.weight)) {
+      this._cdMinW = finiteNum(this._cdMinW) ? Math.min(this._cdMinW, msg.weight) : msg.weight;
+    } else {
+      this._cdMinW = null;
+    }
     if (msg.phase !== "running") {
       this._pourPts = [];
       this._pourSeen = {};
@@ -2166,7 +2166,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const steps = this._pourPlan(p.steps);
       if (!steps.length) return null;
       const zeit = this._pourZeit(p.time_window);
-      if (p.phase === "ready") return { mode: "ready", steps, zeit, pts: [] };
+      const cd = this._pourCountdown(p);
+      // (A countdown hidden because water goes in keeps the live layout: no flicker back to the ready table.)
+      if (p.phase === "ready" && p.countdown !== true) return { mode: "ready", steps, zeit, pts: [] };
       const running = p.phase === "running";
       const pts = running ? this._pourPts : [];
       const last = pts.length ? pts[pts.length - 1] : null;
@@ -2176,6 +2178,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const now = last
         ? [Math.max(clock, last[0]), last[1], last[2], last[0]]
         : [clock, running ? Number(p.water) || 0 : 0, running && finiteNum(p.flow) ? p.flow : 0];
+      // The countdown: an empty phase before 0:00, the line standing at minus the seconds left.
+      if (cd) return { mode: "live", steps, zeit, pts: [], now: [-cd.left, 0, 0], cur: 0, pre: cd.total, preLeft: cd.left };
       return { mode: "live", steps, zeit, pts, now, cur: running && p.pour ? p.pour - 1 : 0 };
     }
     if (this._live || this._readyView()) return null;
@@ -2209,22 +2213,20 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const p = this._pour;
     if (!e || !p || !this._pourView()) return;
     const t = (k) => this._t(k);
-    const ready = p.phase === "ready";
+    const ready = p.phase === "ready" && p.countdown !== true;
     const running = p.phase === "running";
     for (const el of [e.message, e.confirm, e.nav]) if (el) el.classList.add("hidden");
     for (const el of [e.stats, e.legend, this._chartBox]) if (el) el.classList.remove("hidden");
     e.stats.classList.add("live", "pv");
     e.legend.classList.add("pv");
-    e.pourState.classList.toggle("hidden", ready);
     e.pourHist.classList.toggle("hidden", !ready);
     this._hover = null;
     if (this._confirm && !this._confirm.busy) this._confirm = null;
-    // Header: recipe chip, LIVE from the first flow, Done while a run goes on.
+    // Header: recipe chip, LIVE while the brew time runs (from the end of the countdown, with or without water), Done while a run goes on.
     this._renderRecipeChip({ recipe: p.recipe, profile_name: p.profile_name, profile: p.profile, method: "pourover" });
-    const started = running && Object.keys(this._pourSeen || {}).length > 0;
     e.badgeText.textContent = t("live");
     e.badge.classList.remove("parked", "tail");
-    e.badge.classList.toggle("hidden", !started);
+    e.badge.classList.toggle("hidden", !running);
     e.pourFinish.classList.toggle("hidden", !running);
     e.pourFinish.disabled = this._pourBusy;
     e.pourFinishText.textContent = t("pv_finish");
@@ -2272,7 +2274,6 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       e.pourNo.classList.toggle("hidden", !plan.length);
       this._setHtml(e.pourNo, "_pvNo", this._pourSegsHtml(m.k, plan.length));
       this._setHtml(e.stats, "_pvStats", m.stats);
-      this._setHtml(e.pourState, "_pvState", m.state);
       this._setHtml(e.legend, "_pvLegend", this._pourLegendHtml(plan));
     }
     if (chart) this._renderChart();
@@ -2335,14 +2336,17 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return `<table class="pv-steps"><thead><tr><th>${t("pv_pour")}</th><th>${t("pv_start")}</th><th>${t("pv_target")}</th><th>${t("pv_band")}</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
   }
 
-  // Figures and the two fixed panels of a pour that waits for the dose to be
-  // poured or runs (D95-D101).
+  // The four figures of a pour that waits for the dose to be poured, counts
+  // down or runs (D95-D101). 1.1.0b3 (decision 0063): no pace verdict and no
+  // action panel; the chart carries it.
   _pourLive(p, plan) {
     const t = (k) => this._t(k);
     const running = p.phase === "running";
-    if (!plan.length) return { k: 0, stats: "", state: "" };
+    if (!plan.length) return { k: 0, stats: "" };
     const ahead = running ? Math.min(1, Math.max(0, (performance.now() - (p.recvAt || 0)) / 1000)) : 0;
-    const elapsed = running ? (Number(p.elapsed) || 0) + ahead : 0;
+    const cd = running ? null : this._pourCountdown(p);
+    // In the countdown the brew clock stands below zero.
+    const elapsed = running ? (Number(p.elapsed) || 0) + ahead : cd ? -cd.left : 0;
     const k = Math.max(0, Math.min(plan.length - 1, running && p.pour ? p.pour - 1 : 0));
     const s = plan[k];
     const nxt = plan[k + 1];
@@ -2355,15 +2359,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // plateau (not armed) there is no basis: 0.
     let w = running ? Number(p.water) || 0 : 0;
     let provisional = false;
-    if (!running && p.armed && finiteNum(p.weight)) {
+    if (!running && !cd && p.armed && finiteNum(p.weight)) {
       const baseW = p.dose_source === "measured" && finiteNum(p.dose) ? p.dose : 0;
       w = Math.max(0, p.weight - baseW);
       provisional = w >= 2;
     }
     const f = running && finiteNum(p.flow) ? p.flow : null;
-    const fz = f == null ? (provisional ? POUR_FLOW_ACTIVE : 0) : f;
     const seen = (this._pourSeen || {})[k + 1];
-    const started = Object.keys(this._pourSeen || {}).length > 0;
     const stopped = seen != null && elapsed > seen + 1 && f != null && f < 0.2;
     const wr = Math.round(w);
     const goal = Math.round(s.target);
@@ -2376,16 +2378,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const upNext = reached && !!nxt;
     const rest = Math.max(0, goal - wr);
     const dev = provisional ? 0 : wr - Math.round(pourTargetAt(ramps, elapsed));
-    // The pace verdict (D122) stays while water flows, also after the target;
-    // the backend rates only below the target, so once the target is reached
-    // the last verdict of this pour is kept as long as the flow lasts. None
-    // without flow (pause) and before the first verdict.
-    let tempo = ["slow", "ok", "fast"].includes(p.flow_state) ? p.flow_state : null;
-    if (tempo) this._pourTempo = { pour: k, tempo };
-    else if (running && wr >= goal && fz >= POUR_FLOW_ACTIVE && this._pourTempo && this._pourTempo.pour === k && this._pourTempo.tempo !== "slow") tempo = this._pourTempo.tempo; // F3-1: no "slow" held past the target
-    else if (!running || fz < POUR_FLOW_ACTIVE || wr < goal) this._pourTempo = null;
-    // Distance to the plan in words; coloured only when action is needed and
-    // not contradicting the pace verdict.
+    // Distance to the plan in words; coloured when action is needed. Water
+    // that does not come at all (the brew time runs, the weight stands) shows
+    // here as the growing shortfall.
     let plan_ = "";
     let planWarn = false;
     if (done) {
@@ -2395,12 +2390,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       plan_ = t("pv_on_plan");
     } else if (dev < 0) {
       plan_ = t("pv_behind").replace("{n}", String(Math.abs(dev)));
-      if (tempo === "fast") plan_ += ` · ${t("pv_catching_up")}`;
-      else planWarn = true;
+      planWarn = true;
     } else {
       plan_ = t("pv_ahead").replace("{n}", String(dev));
-      if (tempo === "slow") plan_ += ` · ${t("pv_evening_out")}`;
-      else planWarn = dev > 12;
+      planWarn = dev > 12;
     }
     const pct = goal > 0 ? Math.max(0, Math.min(100, Math.round((wr / goal) * 100))) : 0;
     const note1 = done ? t("pv_final") : rest > 0 ? t("pv_to_go").replace("{n}", String(rest)) : t("pv_reached");
@@ -2419,7 +2412,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     let nVal;
     let nNote;
     let hot = false;
-    if (nxt) {
+    if (cd) {
+      // Counting down: the first pour is the next one, due at the countdown's end.
+      nLabel = t("pv_next_pour");
+      nVal = this._mmss(Math.ceil(cd.left + plan[0].start - 1e-6));
+      nNote = t("pv_from").replace("{t}", this._mmss(plan[0].start));
+      hot = true;
+    } else if (nxt) {
       const left = running && p.next_in != null ? Math.max(0, p.next_in - ahead) : Math.max(0, nxt.start - elapsed);
       nLabel = t("pv_next_pour");
       nVal = this._mmss(Math.ceil(left));
@@ -2439,40 +2438,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       nNote = t("pv_since").replace("{t}", this._mmss(s.start));
     }
     const nStat = this._pourStat("big", nLabel, nVal, "", nNote, hot ? "pv-hot" : "");
-    const tStat = this._pourStat("big", t("time"), this._mmss(elapsed), "", "");
-    // Pace panel: a verdict with symbol and words, else the neutral figure;
-    // gone (its place stays) once the pouring has ended.
-    const band = this._bandText(s.min, s.max);
-    let tempoHtml;
-    if (done) {
-      tempoHtml = `<div class="pv-panel pv-tempo hide"></div>`;
-    } else if (tempo) {
-      const sym = tempo === "fast" ? "▲" : tempo === "slow" ? "▼" : "✓";
-      tempoHtml =
-        `<div class="pv-panel pv-tempo ${tempo === "ok" ? "ok" : "warn"}${tempo === "slow" ? " slow" : ""}" data-tempo="${tempo}">` +
-        `<div class="pv-p1">${sym} ${t(`pv_${tempo}`)}</div>` +
-        `<div class="pv-p2">${f == null ? "–" : this._fmt(f, 1)} g/s${band ? ` · ${t("pv_soll")} ${escapeHtml(band)}` : ""}</div></div>`;
-    } else {
-      tempoHtml =
-        `<div class="pv-panel pv-tempo quiet" data-tempo="none">` +
-        `<div class="pv-p1">${t("pv_flow")} ${f == null ? "–" : this._fmt(f, 1)} g/s</div>` +
-        `<div class="pv-p2">${band ? `${t("pv_soll")} ${escapeHtml(band)}` : t("pv_no_band")}</div></div>`;
-    }
-    // Action panel.
-    let act;
-    if (fz < POUR_FLOW_ACTIVE && !reached) {
-      act = ["now", t("pv_act_pour").replace("{n}", this._g(s.target)), k === 0 && !started ? t("pv_act_starts") : t("pv_act_from").replace("{t}", this._mmss(s.start)), "now"];
-    } else if (done) {
-      act = ["quiet", t("pv_act_done"), t("pv_act_draining"), "done"];
-    } else if (fz >= POUR_FLOW_ACTIVE && !reached) {
-      act = ["quiet", t("pv_act_running"), "&nbsp;", "running"];
-    } else if (fz >= POUR_FLOW_ACTIVE) {
-      act = ["quiet", t("pv_act_reached"), t("pv_act_stop"), "stop"];
-    } else {
-      act = ["quiet", t("pv_act_pause"), "&nbsp;", "pause"];
-    }
-    const actHtml = `<div class="pv-panel pv-act ${act[0]}" data-act="${act[3]}"><div class="pv-p1">${act[1]}</div><div class="pv-p2">${act[2]}</div></div>`;
-    return { k, stats: gStat + zStat + nStat + tStat, state: tempoHtml + actHtml };
+    const tStat = cd
+      ? this._pourStat("big", t("time"), `${cd.left > 1e-6 ? "−" : ""}${this._mmss(Math.ceil(cd.left - 1e-6))}`, "", t("pv_countdown"))
+      : this._pourStat("big", t("time"), this._mmss(elapsed), "", "");
+    return { k, stats: gStat + zStat + nStat + tStat };
   }
 
   // "Done": ends the run by hand (no confirmation). A pour that already ended
@@ -2505,27 +2474,6 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // A stored brew is a pour-over brew (D17: method "pourover").
   _isPourBrew(summary) {
     return !!summary && summary.method === "pourover";
-  }
-
-  // Under / within / over the stored target window; null without one.
-  _windowStateOf(duration, w) {
-    if (duration == null || !w || w.min == null || w.max == null) return null;
-    return duration < w.min ? "under" : duration > w.max ? "over" : "within";
-  }
-
-  // History of a pour-over brew: total time against the target time as a
-  // chip with a symbol and words (D100: no list of pours; the chart carries
-  // them). "" without a target time or a duration.
-  _pourBrewHtml(summary) {
-    const w = summary.time_window;
-    const ws = this._windowStateOf(summary.duration, w);
-    if (!ws) return "";
-    const word =
-      ws === "within" ? `✓ ${this._t("pv_in_window")}` : `! ${this._t(ws === "under" ? "pv_too_early" : "pv_too_late")}`;
-    return (
-      `<div class="pv-hist-win"><span class="pv-chip ${ws === "within" ? "ok" : "off"}">${word}</span>` +
-      `<span class="pv-sub">${this._t("pv_window")} ${this._mmss(w.min)}–${this._mmss(w.max)}</span></div>`
-    );
   }
 
   // The Brew switch control: shown when the station's Brew switch exists;
@@ -3683,7 +3631,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         ha-card.fill .stats.live .stat.big .value { font-size: 2.75rem; font-size: clamp(1.1rem, 8.3cqw, 2.75rem); }
         ha-card.fill .stats.live .stat.big .unit { font-size: 1.1rem; font-size: clamp(0.7rem, 3cqw, 1.1rem); }
         ha-card.fill .stats.live .stat.big .label { font-size: 0.85rem; }
-        /* Pour-over guidance (1.1.0): the espresso live frame (head, big figures, legend, chart) plus two fixed panels, pace and action. Theme tokens only: surfaces by color-mix, status = token + symbol + words. Sizes follow the card width (cqw). */
+        /* Pour-over guidance (1.1.0): the espresso live frame (head, big figures, legend, chart); 1.1.0b3: no pace and action panels. Theme tokens only: surfaces by color-mix, status = token + symbol + words. Sizes follow the card width (cqw). */
         .stats.pv { align-items: start; }
         .pv-note1 { font-size: 0.8rem; line-height: 1.3; min-height: 1.3em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .pv-bar { height: 6px; border-radius: 3px; background: var(--divider-color); margin: 4px 0 6px; overflow: hidden; max-width: 220px; }
@@ -3692,17 +3640,6 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .pv-plan.warn { color: var(--warning-color, var(--primary-text-color)); font-weight: 600; }
         .stats.live .stat.big .value.txt { font-size: 1.4rem; font-size: clamp(0.95rem, 5cqw, 2rem); line-height: 1.3; }
         .stats.live .stat.big .value.pv-hot { color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-color) 24%, transparent); border-radius: 10px; padding: 0 10px; margin-left: -10px; display: inline-block; font-weight: 700; }
-        .pv-state { display: flex; gap: 12px; height: 80px; }
-        .pv-panel { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: center; box-sizing: border-box; border-radius: 10px; padding: 0 18px; border: 2px solid transparent; background: var(--secondary-background-color); }
-        .pv-tempo { max-width: 440px; }
-        .pv-p1 { font-size: 1.75rem; font-size: clamp(1.1rem, 3.2cqw, 1.75rem); font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-        .pv-p2 { font-size: 0.9rem; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-        .pv-panel.hide { visibility: hidden; }
-        .pv-panel.warn { background: color-mix(in srgb, var(--warning-color, var(--secondary-text-color)) 24%, transparent); border-color: var(--warning-color, var(--secondary-text-color)); }
-        .pv-panel.slow { border-style: dashed; }
-        .pv-panel.ok { background: color-mix(in srgb, var(--success-color, var(--primary-color)) 24%, transparent); border-color: var(--success-color, var(--primary-color)); }
-        .pv-panel.now { background: color-mix(in srgb, var(--primary-color) 22%, transparent); border-color: var(--primary-color); }
-        .pv-panel.quiet .pv-p1 { color: var(--secondary-text-color); font-weight: 500; }
         .legend.pv { flex-wrap: wrap; gap: 2px 14px; white-space: normal; overflow: visible; }
         .legend.pv .key { flex: none; }
         .legend.pv .weight .swatch { border-color: var(--primary-text-color); border-top-style: solid; border-top-width: 3px; }
@@ -3715,21 +3652,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .pv-segs i.done { background: color-mix(in srgb, var(--primary-color) 55%, transparent); }
         .pv-segs i.cur { background: var(--primary-color); }
         .head-row .pour-finish { width: auto; padding: 0 12px; gap: 6px; }
-        .pv-sub { font-size: 0.85rem; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
         .pv-steps { width: 100%; border-collapse: collapse; font-size: 0.9rem; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
         ha-card.fill .pv-steps { font-size: 1rem; }
         .pv-steps th { text-align: left; font-size: 0.7rem; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; color: var(--secondary-text-color); padding: 2px 6px 4px 0; }
         .pv-steps td { padding: 4px 6px 4px 0; border-top: 1px solid color-mix(in srgb, var(--primary-text-color) 12%, transparent); white-space: nowrap; }
         .pour-hist { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 8px 0 4px; }
-        .pv-hist-win { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-        .pv-chip { display: inline-block; font-size: 0.9rem; font-weight: 600; padding: 2px 10px; border-radius: 12px; color: var(--primary-text-color); border: 2px solid var(--primary-color); }
-        .pv-chip.off { border-color: var(--warning-color, var(--secondary-text-color)); background: color-mix(in srgb, var(--warning-color, var(--secondary-text-color)) 16%, transparent); }
-        /* Narrow card: the figures in two columns, wrapping; pace and action stacked. */
-        @container (max-width: 640px) {
-          .pv-state { flex-direction: column; height: auto; gap: 8px; }
-          .pv-panel { flex: none; min-height: 64px; max-width: none; }
-          .pv-p1 { font-size: clamp(1.1rem, 5cqw, 1.75rem); }
-        }
+        /* Narrow card: the figures in two columns, wrapping. */
         @container (max-width: 528px) {
           .stats.pv { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 8px; }
           .pv-note1, .pv-plan { white-space: normal; }
@@ -3767,7 +3695,6 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         <div class="basic-hint hidden" role="note"></div>
         <div class="stats"></div>
         <div class="pour-hist hidden"></div>
-        <div class="pv-state hidden"></div>
         <div class="legend"></div>
         <div class="chart"></div>
         <div class="confirm hidden" role="alertdialog" aria-modal="true">
@@ -3813,7 +3740,6 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       stats: $(".stats"),
       pourHist: $(".pour-hist"),
       legend: $(".legend"),
-      pourState: $(".pv-state"),
       pourNo: $(".pv-no"),
       pourFinish: $(".pour-finish"),
       pourFinishText: $(".pour-finish-text"),
@@ -3884,10 +3810,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const pourView = this._pourView();
     e.stats.classList.remove("pv");
     e.legend.classList.remove("pv");
-    if (e.pourState) e.pourState.classList.add("hidden");
     if (e.pourNo) e.pourNo.classList.add("hidden");
     if (e.pourFinish) e.pourFinish.classList.add("hidden");
-    if (!pourView) this._pvStats = this._pvState = this._pvLegend = this._pvTable = this._pvNo = null;
+    if (!pourView) this._pvStats = this._pvLegend = this._pvTable = this._pvNo = null;
     if (pourView) {
       this._lastStatsHtml = null;
       this._renderPourView();
@@ -4002,10 +3927,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         : stat(this._t("yield"), this._fmt(summary.yield, 1), "g", this._targetText(summary.target, summary.target_source))) +
       stat(this._t(pourBrew ? "pv_ratio" : "ratio"), ratio, "") +
       timeStat;
+    // (1.1.0b3, decision 0063: no target-time chip under a stored pour-over brew; the chart carries it.)
     if (e.pourHist) {
-      const hist = pourBrew ? this._pourBrewHtml(summary) : "";
-      e.pourHist.innerHTML = hist;
-      e.pourHist.classList.toggle("hidden", !hist);
+      e.pourHist.innerHTML = "";
+      e.pourHist.classList.add("hidden");
     }
 
     this._renderLegend();
