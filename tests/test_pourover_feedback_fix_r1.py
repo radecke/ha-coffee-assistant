@@ -46,8 +46,10 @@ def test_a_quick_jump_in_the_countdown_is_water_not_more_coffee(wait) -> None:
 
 def test_without_the_timer_a_standing_jump_is_still_more_coffee() -> None:
     s = Stream()
-    s.hold(2.5, 0.0)  # no dose known yet (D301: with one a standing jump is water)
-    s.pour(26, 22.0)
+    s.hold(2.5, 0.0)  # no dose known yet
+    for _ in range(12):  # 26 g in 1.2 s, then the weight stands
+        s.w += 2.2
+        s.frame(22.0)
     s.hold(3.0)
     state = s.state()
     assert state["phase"] == "dose" and state["dose"] == pytest.approx(26.4, abs=0.2)
@@ -88,7 +90,6 @@ def test_the_water_test_with_the_timer_started_anywhere_counts_all_its_water(rec
     session = pv.PourSession()
     session.frames_expected = False
     session.configure(json.loads(json.dumps(recipe)))
-    session.set_prepared(True)
     base, nxt, done = 1000.0, 1000.0, False
     for t, w in _fixture_10hz():
         while nxt < base + t:
@@ -210,24 +211,12 @@ async def test_the_countdown_run_names_the_timer_as_its_start(
     assert hass.states.get(BREW).attributes["start_source"] == "timer"
 
 
-async def test_a_run_from_the_first_pour_still_names_the_weight(
-    hass: HomeAssistant, entry, clock
-) -> None:
-    station = await _setup_fresh(hass, entry)
-    station._created -= 100  # noqa: SLF001
-    scale = Scale(station, clock)
-    pour = Pour(scale, clock, station)
-    pour.weigh()
-    pour.pour(45, 7.5)
-    assert hass.states.get(BREW).attributes["start_source"] == "weight"
-
-
 def test_the_run_from_the_countdown_keeps_its_start_source_over_a_reload() -> None:
     s = Stream()
     s.weigh()
     s.session.timer(s.t, True)
     s.hold(CD + 1.0)
-    assert s.session.by_timer
+    assert s.session.start_source == "timer"
     other = pv.PourSession()
     assert other.restore(json.loads(json.dumps(s.session.export(s.t))), s.t + 1)
-    assert other.by_timer
+    assert other.start_source == "timer"

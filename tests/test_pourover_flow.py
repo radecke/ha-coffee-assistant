@@ -60,9 +60,15 @@ class Stream:
             self.frame(0.0)
 
     def pour(self, grams, rate):
-        """Pour ``grams`` at ``rate`` g/s (the first frame is the first rise)."""
+        """Pour ``grams`` at ``rate`` g/s (the first frame is the first rise).
+        A run starts only with the scale timer (ADR 0065): the first pour
+        presses it, so the run begins where the pour does."""
         if self.t_pour is None:
             self.t_pour = self.t
+            if self.session.phase in (pv.PHASE_READY, pv.PHASE_DOSE) and not (
+                self.session.counting
+            ):
+                self.session.timer(self.t, True)
         step = rate / 10
         for _ in range(round(grams / step)):
             self.w += step
@@ -131,15 +137,14 @@ def test_dose_range_follows_the_recipe_not_the_options() -> None:
     assert s.state()["phase"] == "dose"
 
 
-def test_dose_outside_the_range_never_starts_a_run() -> None:
-    s = Stream(ONE)
-    s.weigh(3.0)
-    s.pour(100, 8.0)
-    assert s.state()["phase"] == "ready"  # no dose, no start
-    s = Stream(ONE)
-    s.weigh(40.0)
-    s.pour(100, 8.0)
-    assert s.state()["phase"] == "ready"
+def test_dose_outside_the_range_is_no_dose_and_pouring_starts_no_run() -> None:
+    for grams in (3.0, 40.0):
+        s = Stream(ONE)
+        s.weigh(grams)
+        assert s.state()["phase"] == "ready" and s.state()["dose"] is None
+        s.hold(1.0, grams + 30)  # water without the timer or the switch: nothing
+        s.hold(8.0, grams + 100)
+        assert s.state()["phase"] == "ready" and not s.session.running
 
 
 def test_a_tare_after_the_dose_keeps_it_but_a_lifted_dripper_forgets_it() -> None:
@@ -161,9 +166,7 @@ def test_a_tare_after_the_dose_keeps_it_but_a_lifted_dripper_forgets_it() -> Non
     s.hold(2.5, 0.0)  # put the empty scale back to 0: no dose remembered
     state = s.state()
     assert state["phase"] == "ready" and state["dose"] is None
-    assert state["armed"] is False  # D120: not without "Prepare brew"
-    s.session.set_prepared(True)
-    assert s.state()["armed"] is True
+    assert state["armed"] is True  # the zero plateau is the level the water counts from
 
 
 def test_a_remembered_dose_is_forgotten_after_a_long_wait() -> None:
@@ -171,10 +174,34 @@ def test_a_remembered_dose_is_forgotten_after_a_long_wait() -> None:
     s.weigh()
     s.hold(2.5, 0.0)
     assert s.state()["dose"] == 15.0
-    s.t += pv.DOSE_MEMORY + 1
+    s.t += pv.DEFAULT_DOSE_MEMORY + 1
     s.hold(0.5)
     state = s.state()
     assert state["dose"] is None and state["phase"] == "ready"
+    # The period is the config's ``dose_memory`` (the option
+    # ``dose_lookback_minutes``, D322): a short one forgets sooner ...
+    s = Stream(dose_memory=120.0)
+    s.weigh()
+    s.hold(2.5, 0.0)
+    s.t += 100
+    s.hold(0.5)
+    assert s.state()["dose"] == 15.0
+    s.t += 30
+    s.hold(0.5)
+    assert s.state()["dose"] is None and s.state()["phase"] == "ready"
+    # ... and the default (30 min) keeps it that long.
+    s = Stream()
+    s.weigh()
+    s.hold(2.5, 0.0)
+    s.t += 1700
+    s.hold(0.5)
+    assert s.state()["dose"] == 15.0
+    # A dose that only stands on the scale needs no memory (it is measured).
+    s = Stream(dose_memory=60.0)
+    s.weigh()
+    s.t += 500
+    s.hold(0.5)
+    assert s.state()["dose"] == 15.0
     s = Stream()
     s.hold(2.5, 0.0)
     s.hold(2.5, 55.0)  # no dose known: something heavy that is no dose
@@ -196,18 +223,18 @@ def test_unavailable_is_no_zero() -> None:
 # -------------------------------------------------------------- start
 
 
-def test_start_needs_a_rise_that_goes_on_and_t0_is_the_onset() -> None:
-    """D58: the rise must go on for START_SUSTAIN; the wait only delays the
-    recognition, t0 is the first frame that left the plateau."""
+def test_a_rise_in_the_countdown_must_hold_and_t0_is_the_onset() -> None:
+    """D58/D250: after the timer start the rise must hold for COUNTDOWN_HOLD;
+    the wait only delays the recognition, t0 is the first frame that left the
+    level. Without the timer the same rise starts nothing (ADR 0065)."""
     s = Stream()
-    s.session.set_prepared(True)
-    s.hold(2.5, 0.0)  # no dose known (zero plateau): the sustain time counts
+    s.hold(2.5, 0.0)
+    s.session.timer(s.t, True)
     onset = s.t
-    s.w = 0.0
-    for i in range(1, 22):  # 2.1 s at 7 g/s: not yet
+    for i in range(1, 10):  # 0.9 s at 7 g/s: over START_RISE but not yet held
         s.w += 0.7
         s.frame(7.0)
-        assert s.state()["phase"] == "ready", i
+        assert s.state()["phase"] == "ready" and s.state()["countdown"], i
     for _ in range(6):
         s.w += 0.7
         s.frame(7.0)
@@ -217,6 +244,12 @@ def test_start_needs_a_rise_that_goes_on_and_t0_is_the_onset() -> None:
     assert state["elapsed"] == pytest.approx(s.t - onset, abs=0.05)
     # The frames since the onset are part of the run (nothing was lost).
     assert state["water"] == pytest.approx(s.w, abs=0.01)
+    s = Stream()
+    s.hold(2.5, 0.0)
+    for _ in range(80):
+        s.w += 0.7
+        s.frame(7.0)
+    assert s.state()["phase"] == "ready" and not s.session.running
 
 
 def test_a_jump_after_which_the_weight_stands_is_more_coffee_not_a_start() -> None:
@@ -254,7 +287,9 @@ def test_a_slow_gentle_pour_starts_and_a_stall_before_the_wait_does_not() -> Non
     assert s.session._run.t0 == pytest.approx(s.t_pour, abs=0.35)  # noqa: SLF001
     s = Stream()
     s.weigh()
-    s.pour(2.5, 2.0)  # a few beans more, then it stands
+    for _ in range(25):  # a few beans more, then it stands
+        s.w += 0.1
+        s.frame(2.0)
     s.hold(1.0)
     assert s.state()["phase"] == "dose" and s.state()["dose"] == pytest.approx(17.5, abs=0.2)
 
@@ -262,11 +297,10 @@ def test_a_slow_gentle_pour_starts_and_a_stall_before_the_wait_does_not() -> Non
 def test_pouring_from_a_zero_plateau_uses_the_reference_dose() -> None:
     """D57: coffee weighed beforehand / the scale tared after filling."""
     s = Stream()
-    s.session.set_prepared(True)  # D120: "Prepare brew"
     s.hold(2.5, 0.0)
     state = s.state()
     assert state["phase"] == "ready" and state["armed"] is True and state["dose"] is None
-    s.pour(45, 7.5)
+    s.pour(45, 7.5)  # the first pour presses the timer
     state = s.state()
     assert state["phase"] == "running" and state["dose_known"] is False
     assert state["dose"] == 15.0 and state["water"] == pytest.approx(45.0, abs=0.5)
@@ -294,7 +328,7 @@ def test_a_new_dose_weighed_after_a_tare_replaces_the_remembered_one() -> None:
     s = Stream()
     s.weigh(15.0)
     s.hold(2.5, 0.0)
-    s.t += pv.DOSE_MEMORY + 1
+    s.t += pv.DEFAULT_DOSE_MEMORY + 1
     s.hold(2.5, 0.0)
     s.weigh(20.0)
     assert s.state()["dose"] == 20.0 and s.state()["dose_source"] == "measured"
@@ -474,9 +508,11 @@ def test_no_flow_at_all_is_no_flow() -> None:
     """One frame (or frames too close) give nothing to derive a flow from."""
     session = pv.PourSession()
     session.configure(config())
+    session.feed(1000.0, 15.0, None)
     session.start_manual(1000.0, 15.0)
-    session.feed(1000.1, 15.5, None)
-    state = session.state(1000.2)
+    session.tick(1005.1)  # the countdown ends: the run begins
+    session.feed(1005.2, 15.5, None)
+    state = session.state(1005.3)
     assert state["phase"] == "running" and state["flow"] is None
 
 
@@ -548,6 +584,8 @@ def test_lost_link_for_good_ends_the_run_with_what_there_is() -> None:
 def test_timer_stop_ends_only_a_timer_that_ran() -> None:
     s = Stream()
     s.weigh()
+    s.session.start_manual(s.t, s.w)  # the Brew switch, the timer never ran
+    s.hold(5.5)
     s.pour(45, 7.5)
     s.session.timer(s.t, False)  # a stop with no run of the timer before
     assert s.state()["phase"] == "running"
@@ -597,13 +635,19 @@ def test_manual_start_with_and_without_a_dose() -> None:
     s = Stream()
     s.weigh()
     assert s.session.start_manual(s.t, 15.0) is True
+    state = s.state()  # the countdown first (D321), the brew time after it
+    assert state["phase"] == "dose" and state["countdown"] is True
+    assert s.session.start_source == "switch"
+    assert s.session.start_manual(s.t, 15.0) is True  # counting already: nothing new
+    s.hold(5.2)
     state = s.state()
     assert state["phase"] == "running" and state["dose_known"] is True and state["water"] == 0.0
-    assert s.session.manual is True
+    assert s.session.start_source == "switch"
     assert s.session.start_manual(s.t, 15.0) is False  # runs already
     s = Stream()  # no dose weighed: the reference dose, water from the weight now
     s.hold(2, 250.0)  # an unusual cup
     s.session.start_manual(s.t, s.w)
+    s.hold(5.2)
     s.pour(30, 6.0)
     state = s.state()
     assert state["dose_known"] is False and state["dose"] == 15.0

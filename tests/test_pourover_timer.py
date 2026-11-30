@@ -66,11 +66,14 @@ async def test_the_timer_start_during_a_running_pour_does_nothing(
     scale = Scale(station, clock)
     pour = Pour(scale, clock, station)
     pour.weigh()
+    await station.async_start_brew()  # the Brew switch: countdown, then the run
+    pour.hold(5.3)
     pour.pour(45, 7.5)
     assert station.pour.state(clock.t)["phase"] == "running"
     assert station._cancel_ready_timeout is None  # noqa: SLF001
     scale.status(DeviceState.TIMING)
-    assert station.brew_ready is False
+    assert station.pour.state(clock.t)["phase"] == "running"
+    assert station.pour.start_source == "switch"
     assert station._cancel_ready_timeout is None  # noqa: SLF001
 
 

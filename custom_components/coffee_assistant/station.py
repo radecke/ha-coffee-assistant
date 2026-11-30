@@ -150,7 +150,7 @@ class Station:
         self._pour_basic_down = False
         self._pour_meta: dict[str, Any] | None = None
         self._pour_brew_id: str | None = None
-        self.autostop.recipes.async_add_listener(self._refresh_pour_config)
+        self.autostop.recipes.async_add_listener(self.refresh_pour_config)
         # Throttled error logging per handler (_guarded).
         self._error_logged: dict[str, float] = {}
         self._error_repeats: dict[str, int] = {}
@@ -449,7 +449,7 @@ class Station:
                 self.address,
                 "timer start (countdown)" if self.pour.phase != PHASE_RUNNING else "run in progress",
             )
-        self._refresh_pour_config()
+        self.refresh_pour_config()
         if (active := self.brews.take_active()) is None:
             return
         if self.brew_tracker.restore_active(active):
@@ -629,19 +629,19 @@ class Station:
     @property
     def brew_running(self) -> bool:
         """A brew runs (the Brew switch is on): brewing, or parked by a gap
-        in the scale data. Off from its stop (the capture tail follows)."""
-        return self.brew_tracker.running or self.pour.running
+        in the scale data. Off from its stop (the capture tail follows). A
+        pour-over: from the start of its countdown (D330)."""
+        return (
+            self.brew_tracker.running or self.pour.running or self.pour.counting
+        )
 
     @property
     def brew_start_source(self) -> str | None:
         """``switch`` or ``timer`` while a brew is active, else None. A
-        pour-over run: ``switch`` (the Brew switch), ``timer`` (the end of the
-        scale timer's countdown) or ``weight`` (the first pour was
-        recognised)."""
-        if self.pour.running and not self.brew_tracker.active:
-            if self.pour.manual:
-                return "switch"
-            return "timer" if self.pour.by_timer else "weight"
+        pour-over: what started its countdown and run (the Brew switch or the
+        scale's timer, D330)."""
+        if (self.pour.running or self.pour.counting) and not self.brew_tracker.active:
+            return self.pour.start_source
         return self.brew_tracker.start_source
 
     @callback
@@ -686,7 +686,8 @@ class Station:
 
     async def async_start_brew(self) -> None:
         """Brew switch on: start a brew without the scale timer, then turn
-        the machine switch on (if configured). A running brew: nothing.
+        the machine switch on (if configured). A running brew: nothing. A
+        pour-over starts its 5 s countdown (never the machine).
 
         Only with a scale that delivers weight (ADR 0059, 6): otherwise the
         start is refused with an error, the switch stays off and the machine
@@ -694,7 +695,12 @@ class Station:
         the machine switch cannot be turned on the brew is ended again (a
         short run is discarded), the machine switch is told to go off again
         in case the call did get through, and an error is raised."""
-        if self._unloading or self.brew_tracker.running or self.pour.running:
+        if (
+            self._unloading
+            or self.brew_tracker.running
+            or self.pour.running
+            or self.pour.counting
+        ):
             return
         if (error := self._brew_start_error()) is not None:
             raise error
@@ -761,6 +767,9 @@ class Station:
         if self.pour.running:
             self._guarded("pour-over", self._pour_finish, END_SWITCH)
             return
+        if self.pour.counting:
+            self._guarded("pour-over", self._pour_cancel_countdown)
+            return
         if not self.brew_tracker.running:
             return
         self._guarded("auto-stop", self.autostop.hand_stop)
@@ -819,10 +828,17 @@ class Station:
         dose number's; without one the middle of the dose range of the
         options."""
         low, high, _ = dose_config(self.config_entry.options)
-        return self.autostop.recipes.pour_config(round((low + high) / 2, 1))
+        config = self.autostop.recipes.pour_config(round((low + high) / 2, 1))
+        if config is not None:
+            # A remembered dose expires like an espresso dose (D322).
+            config["dose_memory"] = (
+                brew_config_from_options(self.config_entry.options).dose_lookback_minutes
+                * 60.0
+            )
+        return config
 
     @callback
-    def _refresh_pour_config(self) -> None:
+    def refresh_pour_config(self) -> None:
         """The chosen recipe (or its ratio / temperature) changed."""
         if self._unloading:
             return
@@ -858,8 +874,17 @@ class Station:
         self._pour_after(now)
 
     def _pour_start_manual(self) -> None:
+        """The Brew switch: the countdown, like the timer's start (D321)."""
         now = self._now()
         if self.pour.start_manual(now, self.pour.weight):
+            self.async_set_brew_ready(True)
+            self._pour_after(now)
+
+    def _pour_cancel_countdown(self) -> None:
+        """The Brew switch went off in the countdown: dropped (D330)."""
+        now = self._now()
+        if self.pour.cancel_countdown():
+            self.async_set_brew_ready(False)
             self._pour_after(now)
 
     def _pour_finish(self, reason: str) -> None:
@@ -1037,8 +1062,6 @@ class Station:
             return
         self.brew_ready = ready
         _LOGGER.debug("%s: brew ready %s", self.address, ready)
-        # The pour-over start from a tared scale needs it (decision D120).
-        self.pour.set_prepared(ready)
         self._ready_dose = self.ready_dose() if ready else None
         self._ready_target = (
             self.autostop.target_for_dose(self._ready_dose) if ready else None

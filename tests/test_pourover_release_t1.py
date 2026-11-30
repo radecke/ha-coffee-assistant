@@ -1,8 +1,9 @@
-"""Release run ``pourover-release``, task T1 (1.1.0b4, ADR 0064): a source that
-writes only on a change does not hold the countdown at 0 (T4-1), a bloom
-without the timer is water once a dose is known, without a dose there is no
-guidance, the hand choice of a bean in the pour-over mode sets the bean only,
-the brew-profile select is named "Brew profile" and keeps its entity id."""
+"""Release run ``pourover-release`` (1.1.0, ADR 0064, ADR 0065): a source that
+writes only on a change does not hold the countdown at 0 (T4-1), nothing in the
+weight starts a run (timer or Brew switch only, each with the countdown),
+without a dose there is no guidance, the hand choice of a bean in the pour-over
+mode sets the bean only, the brew-profile select is named "Brew profile" and
+keeps its entity id."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import pytest
 
 pytest.importorskip("pytest_homeassistant_custom_component")
 
-from fakes import WEIGHT, basic_entry, set_scale_entities  # noqa: E402
+from fakes import basic_entry, set_scale_entities  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
@@ -50,7 +51,7 @@ def _ticks(s: Stream, seconds: float, step: float = 0.1) -> None:
 
 @pytest.mark.parametrize("recipe,dose", RECIPES, ids=_ids)
 @pytest.mark.parametrize("frames_expected", [False, True])
-def test_t41_a_gain_before_the_timer_and_no_frame_after_starts_the_run_one_second_after_the_end(
+def test_a_gain_before_the_timer_and_no_frame_after_starts_the_run_one_second_after_the_end(
     recipe, dose, frames_expected
 ) -> None:
     """Plateau, a last write 0.8 g above it, the timer starts, then only ticks
@@ -77,7 +78,7 @@ def test_t41_a_gain_before_the_timer_and_no_frame_after_starts_the_run_one_secon
     assert state["dose"] == dose and state["dose_known"] is True
 
 
-def test_t41_with_the_onset_known_the_wait_is_unchanged() -> None:
+def test_with_the_onset_known_the_wait_is_unchanged() -> None:
     """A frame after the end that leaves the level is still judged for its own
     COUNTDOWN_HOLD (D251/D262): the wait is not cut to the end + HOLD."""
     s = Stream(ONE)
@@ -93,7 +94,7 @@ def test_t41_with_the_onset_known_the_wait_is_unchanged() -> None:
     assert state["phase"] == "running" and state["water"] == pytest.approx(0.0, abs=0.2)
 
 
-async def test_t41_basic_mode_entity_that_writes_on_change_does_not_hang_at_zero(
+async def test_basic_mode_entity_that_writes_on_change_does_not_hang_at_zero(
     hass: HomeAssistant, clock
 ) -> None:
     """The entity adapter (Basic mode) end to end: the weight is written once
@@ -130,88 +131,23 @@ async def test_t41_basic_mode_entity_that_writes_on_change_does_not_hang_at_zero
     assert clock.t - started < CD + HOLD + 1.0 + 0.5
 
 
-# ---------------------------------------------------- Bloom without the timer
+# ------------------------------------------- No start from the weight (ADR 0065)
 
 
-def _bloom(s: Stream, grams: float = 33.0) -> float:
+def _water(s: Stream, grams: float, rate: float = 22.0) -> float:
+    """Water poured with neither the timer nor the switch: a quick pour (a
+    bloom), then the weight stands."""
     start = s.t
-    s.pour(grams, 22.0)  # a quick pour, then the weight stands
+    step = rate / 10
+    for _ in range(round(grams / step)):
+        s.w += step
+        s.frame(rate)
     return start
 
 
-@pytest.mark.parametrize("recipe,dose", RECIPES, ids=_ids)
-def test_a_bloom_without_the_timer_starts_the_run_when_the_dose_is_weighed(recipe, dose) -> None:
-    s = Stream(recipe)
-    s.weigh(dose)
-    start = _bloom(s)
-    s.hold(2.0)
-    state = s.state()
-    assert state["phase"] == "running"
-    assert state["dose"] == dose and state["dose_known"] is True
-    assert s.session._run.t0 == pytest.approx(start, abs=0.15)  # noqa: SLF001 - D58
-    assert state["water"] == pytest.approx(33.0, abs=0.3)  # the frames are replayed
-    assert state["steps"][0]["actual_start"] == pytest.approx(0.0, abs=0.3)
-
-
-@pytest.mark.parametrize("recipe,dose", RECIPES, ids=_ids)
-def test_a_bloom_without_the_timer_starts_the_run_when_the_dose_is_remembered(recipe, dose) -> None:
-    s = Stream(recipe)
-    s.weigh(dose)
-    s.hold(1.0, 0.0)  # tared
-    assert s.state()["dose_source"] == "remembered"
-    start = _bloom(s)
-    s.hold(2.0)
-    state = s.state()
-    assert state["phase"] == "running" and state["dose"] == dose and state["dose_known"] is True
-    assert s.session._run.t0 == pytest.approx(start, abs=0.15)  # noqa: SLF001
-    assert state["water"] == pytest.approx(33.0, abs=0.3)
-
-
-def test_a_bloom_that_stands_is_still_the_dose_while_none_is_known() -> None:
-    s = Stream(ONE)
-    s.hold(2.5, 0.0)  # a zero plateau: no dose weighed
-    _bloom(s, 26.4)
-    s.hold(2.0)
-    state = s.state()
-    assert state["phase"] == "dose" and state["dose"] == pytest.approx(26.4, abs=0.2)
-    assert state["dose_source"] == "measured"
-
-
-def test_a_few_beans_more_are_still_more_coffee_with_a_dose_known() -> None:
-    s = Stream(ONE)
-    s.weigh()
-    s.pour(2.5, 2.0)
-    s.hold(2.0)
-    state = s.state()
-    assert state["phase"] == "dose" and state["dose"] == pytest.approx(17.5, abs=0.2)
-
-
-@pytest.mark.parametrize("seconds", [0.3, 0.6, 0.9])
-def test_a_spike_that_goes_back_is_no_start_and_no_water_with_the_dose_known(seconds) -> None:
-    """T2-1/D250 without the timer: a knock on the scale is no pour."""
-    s = Stream(ONE)
-    s.weigh()
-    s.w = 15.0 + 40.0
-    s.hold(seconds)
-    s.hold(3.0, 15.0)
-    state = s.state()
-    assert state["phase"] == "dose" and state["dose"] == 15.0
-    s.pour(45, 7.5)
-    state = s.state()
-    assert state["phase"] == "running"
-    assert state["water"] == pytest.approx(45.0, abs=0.5)  # the spike is no water
-
-
-@pytest.mark.parametrize("name", list(PRESS))
-def test_the_recorder_key_presses_are_no_bloom_without_the_timer_either(name) -> None:
-    """The real sequences around a key press (47/87/10 g for 0.3-0.6 s) with a
-    dose known and nothing counting down: no start, no water."""
+def _knock(s: Stream, name: str) -> None:
+    """The recorder's key-press sequence around a stood weight (D250)."""
     base, seq = PRESS[name]
-    s = Stream(ONE)
-    s.weigh(base if base > 0 else 15.0)
-    if base == 0.0:
-        s.hold(1.0, 0.0)  # tared: the dose is remembered
-    assert s.state()["dose"] is not None
     t_press = round(s.t + 0.5, 3)
     s.hold(0.5)
     while s.t < t_press + 3.0:
@@ -222,54 +158,140 @@ def test_the_recorder_key_presses_are_no_bloom_without_the_timer_either(name) ->
                 w = v
         s.w = w
         s.frame()
+
+
+@pytest.mark.parametrize("recipe,dose", RECIPES, ids=_ids)
+@pytest.mark.parametrize("how", ["weighed", "remembered", "number"])
+def test_water_without_the_timer_or_the_switch_never_starts_a_run(recipe, dose, how) -> None:
+    """The dose is weighed, remembered over a tare or a number, and 33 g, a
+    long pour or an untared dripper go on the scale: no run, nothing stored."""
+    s = Stream(recipe, **({"dose_source": "setting"} if how == "number" else {}))
+    if how == "weighed":
+        s.weigh(dose)
+    elif how == "remembered":
+        s.weigh(dose)
+        s.hold(1.0, 0.0)  # tared
+        assert s.state()["dose_source"] == "remembered"
+    else:
+        s.hold(2.5, 0.0)
+    _water(s, 33.0)
+    s.hold(5.0)
+    _water(s, 120.0, 8.0)
+    s.hold(10.0)
+    s.hold(5.0, 350.0)  # the dripper put on
     state = s.state()
-    assert state["phase"] == "dose" and s.session._run is None  # noqa: SLF001
+    assert state["phase"] in ("ready", "dose") and state["countdown"] is False
+    assert not s.session.running and s.session.take_ended() is None
+
+
+@pytest.mark.parametrize("name", list(PRESS))
+@pytest.mark.parametrize("how", ["weighed", "number"])
+def test_the_recorder_key_presses_never_start_a_run_without_the_timer(name, how) -> None:
+    """The real sequences around a key press (47/87/10 g for 0.3-0.6 s): no
+    start, no water, with a dose weighed or set."""
+    base, _ = PRESS[name]
+    s = Stream(ONE, **({"dose_source": "setting"} if how == "number" else {}))
+    if how == "weighed":
+        s.weigh(base if base > 0 else 15.0)
+        if base == 0.0:
+            s.hold(1.0, 0.0)  # tared: the dose is remembered
+    else:
+        s.hold(4.0, base)
+    _knock(s, name)
+    assert not s.session.running and s.session.take_ended() is None
+    # The same sequence with the timer in a countdown is no water either
+    # (test_pourover_feedback_fix_r2); a pour after it counts exactly.
+    s.session.timer(s.t, True)
     s.pour(45, 7.5)
     assert s.state()["phase"] == "running"
     assert s.state()["water"] == pytest.approx(45.0, abs=0.5)
 
 
-def test_a_gain_that_holds_is_water_with_the_dose_known_the_kettle_resting() -> None:
+def test_a_bloom_that_stands_is_still_the_dose_while_none_is_known() -> None:
+    s = Stream(ONE)
+    s.hold(2.5, 0.0)  # a zero plateau: no dose weighed
+    _water(s, 26.4)
+    s.hold(2.0)
+    state = s.state()
+    assert state["phase"] == "dose" and state["dose"] == pytest.approx(26.4, abs=0.2)
+    assert state["dose_source"] == "measured"
+
+
+def test_a_few_beans_more_are_still_more_coffee_with_a_dose_known() -> None:
+    s = Stream(ONE)
+    s.weigh()
+    _water(s, 2.5, 2.0)
+    s.hold(2.0)
+    state = s.state()
+    assert state["phase"] == "dose" and state["dose"] == pytest.approx(17.5, abs=0.2)
+
+
+@pytest.mark.parametrize("seconds", [0.3, 0.6, 0.9])
+def test_a_spike_that_goes_back_is_no_water_in_the_countdown(seconds) -> None:
+    """T2-1/D250: a knock on the scale is no pour."""
     s = Stream(ONE)
     s.weigh()
     s.w = 15.0 + 40.0
-    s.hold(1.5)  # the kettle rests on the dripper
+    s.hold(seconds)
+    s.hold(3.0, 15.0)
+    state = s.state()
+    assert state["phase"] == "dose" and state["dose"] == 15.0 and not s.session.running
+    s.session.timer(s.t, True)
+    s.hold(0.5)
+    s.w = 15.0 + 40.0
+    s.hold(seconds)
+    s.hold(0.2, 15.0)
+    s.pour(45, 7.5)
+    state = s.state()
+    assert state["phase"] == "running"
+    assert state["water"] == pytest.approx(45.0, abs=0.5)  # the spike is no water
+
+
+def test_a_gain_that_holds_is_water_only_after_a_start() -> None:
+    s = Stream(ONE)
+    s.weigh()
+    s.w = 15.0 + 40.0
+    s.hold(1.5)  # the kettle rests on the dripper: no start without the timer
+    assert s.state()["phase"] != "running"
+    s = Stream(ONE)
+    s.weigh()
+    s.session.timer(s.t, True)
+    s.w = 15.0 + 40.0
+    s.hold(1.5)
     assert s.state()["phase"] == "running"
     assert s.state()["water"] == pytest.approx(40.0, abs=0.3)
 
 
-def test_a_bloom_that_writes_once_is_judged_on_the_held_frame() -> None:
-    """A source that writes on change: the jump is one write, the stand sends
-    nothing; the tick judges the held weight."""
-    s = Stream(ONE)
-    s.weigh()
-    onset = s.t
-    s.session.feed(s.t, 48.0, None)  # one write, +33 g
-    _ticks(s, 0.8)
-    assert s.state()["phase"] == "dose"  # not held for COUNTDOWN_HOLD yet
-    _ticks(s, 0.5)
-    state = s.state()
-    assert state["phase"] == "running" and state["water"] == pytest.approx(33.0, abs=0.1)
-    assert s.session._run.t0 == pytest.approx(onset, abs=0.001)  # noqa: SLF001
-
-
-async def test_a_bloom_without_the_timer_in_the_station_difluid_source(
+async def test_pouring_without_the_timer_in_the_station_difluid_source(
     hass: HomeAssistant, entry, clock
 ) -> None:
     station = await _setup_station(hass, entry, "Two and Done")
     pour = Pour(Scale(station, clock), clock, station)
     pour.weigh(30.0)
+    pour.t_pour = clock.t  # no timer press: only water
     pour.pour(33, 22.0)
+    pour.hold(8.0)
+    state = station.pour.state(clock.t)
+    assert state["phase"] in ("ready", "dose") and not station.pour.running
+    assert state["countdown"] is False
+    assert shown(hass, BREW) == "off" and station.brews.brews == []
+    # The Brew switch: the countdown first, the run begins with its end (D321).
+    pour.hold(2.0, 0.0)
+    pour.weigh(30.0)
+    await press(hass, BREW, True)
+    assert shown(hass, BREW) == "on" and station.pour.state(clock.t)["countdown"] is True
+    pour.pour(33, 22.0)  # a bloom in the countdown is water
     pour.hold(2.0)
     state = station.pour.state(clock.t)
     assert state["phase"] == "running" and state["dose"] == 30.0
     assert state["water"] == pytest.approx(33.0, abs=0.4)
-    assert shown(hass, BREW) == "on" and hass.states.get(BREW).attributes["start_source"] == "weight"
+    assert hass.states.get(BREW).attributes["start_source"] == "switch"
 
 
-async def test_a_bloom_without_the_timer_in_the_station_basic_mode(
+async def test_pouring_without_the_switch_in_the_station_basic_mode(
     hass: HomeAssistant, clock
 ) -> None:
+    """No timer entity: only the Brew switch starts a run, with the countdown."""
     set_scale_entities(hass)
     hass.states.async_set(PLUG, "on", PLUG_ATTRS)
     entry = basic_entry(stop_switch=PLUG)
@@ -277,6 +299,12 @@ async def test_a_bloom_without_the_timer_in_the_station_basic_mode(
     station = entry.runtime_data
     await _select(hass, _eid(hass, "select", "pump_profile"), "Two and Done")
     bench = Bench(hass, clock, station)
+
+    async def ticks(seconds: float) -> None:
+        for _ in range(round(seconds / 0.25)):
+            clock.t = round(clock.t + 0.25, 3)
+            station._async_pour_tick(None)  # noqa: SLF001
+
     await bench.hold(2, 0.0)
     for i in range(1, 11):
         await bench.frame(3.0 * i)
@@ -284,12 +312,18 @@ async def test_a_bloom_without_the_timer_in_the_station_basic_mode(
     assert station.pour.state(clock.t)["dose"] == 30.0
     for i in range(1, 12):
         await bench.frame(30.0 + 3.0 * i)  # 33 g, then the entity writes nothing
-    for _ in range(round(3.0 / 0.25)):
-        clock.t = round(clock.t + 0.25, 3)
-        station._async_pour_tick(None)  # noqa: SLF001
+    await ticks(8.0)
+    assert station.pour.state(clock.t)["phase"] == "dose" and not station.pour.running
+    await bench.hold(2, 30.0)
+    await press(hass, "switch.kitchen_brew", True)
+    assert station.pour.state(clock.t)["countdown"] is True
+    for i in range(1, 12):
+        await bench.frame(30.0 + 3.0 * i)  # a bloom in the countdown
+    await ticks(3.0)
     state = station.pour.state(clock.t)
     assert state["phase"] == "running" and state["dose_known"] is True
     assert state["water"] == pytest.approx(33.0, abs=0.2)
+    assert hass.states.get("switch.kitchen_brew").attributes["start_source"] == "switch"
 
 
 # ------------------------------------------------ Without a dose, no guidance
@@ -331,7 +365,6 @@ def test_without_a_dose_the_timer_start_has_no_countdown_and_no_run(recipe, dose
 
 def test_without_a_dose_pouring_starts_no_run_and_stores_nothing() -> None:
     s = _range()
-    s.session.set_prepared(True)  # "Prepare brew" on, a tared scale
     s.hold(3.0, 0.0)
     s.pour(45, 7.5)
     s.hold(5.0)
@@ -363,7 +396,7 @@ def test_a_dose_that_is_forgotten_brings_the_hint_back() -> None:
     s = _range()
     s.weigh(15.0)
     s.hold(2.5, 0.0)
-    s.t += pv.DOSE_MEMORY + 1
+    s.t += pv.DEFAULT_DOSE_MEMORY + 1
     s.hold(0.5)
     assert s.state()["dose_missing"] is True
 
@@ -376,15 +409,32 @@ def test_a_dose_set_while_the_countdown_runs_does_not_matter_and_one_removed_end
     cfg = json.loads(json.dumps(s.session.config))
     cfg["dose_source"] = "range"
     s.session.configure(cfg)  # the dose number was cleared
+    assert s.state()["countdown"] is False and not s.session.counting  # at once (T1-5)
     _ticks(s, CD + 2.0)
     assert s.session._run is None and s.state()["countdown"] is False  # noqa: SLF001
 
 
-def test_a_run_that_began_keeps_its_dose_when_the_source_changes_and_reports_no_hint() -> None:
+def test_the_dose_number_going_away_in_a_run_does_not_touch_the_run() -> None:
+    """T1-4: the run goes on, is stored with the dose it began with, and only
+    afterwards the ready view asks for a dose again."""
     s = Stream(ONE, dose_source="setting")
-    s.weigh()
+    s.hold(2.5, 0.0)
+    s.session.timer(s.t, True)
     s.pour(45, 7.5)
-    assert s.state()["phase"] == "running" and s.state()["dose_missing"] is False
+    state = s.state()
+    assert state["phase"] == "running" and state["dose_missing"] is False
+    s.session.configure({**s.session.config, "dose_source": "range"})  # the number was cleared
+    s.hold(8.0)
+    state = s.state()
+    assert state["phase"] == "running" and state["dose_missing"] is False
+    assert state["dose"] == 15.0 and state["water"] == pytest.approx(45.0, abs=0.5)
+    s.session.finish(s.t)
+    ended = s.session.take_ended()
+    assert ended["dose"] == 15.0 and ended["dose_known"] is False and "discard" not in ended
+    assert s.state()["phase"] == "done" and s.state()["dose_missing"] is False
+    s.session.reset()
+    state = s.state()
+    assert state["phase"] == "ready" and state["dose_missing"] is True and state["steps"] == []
 
 
 async def test_the_brew_switch_without_a_dose_is_refused(hass: HomeAssistant, entry, clock) -> None:
@@ -400,10 +450,12 @@ async def test_the_brew_switch_without_a_dose_is_refused(hass: HomeAssistant, en
     pour.hold(5)
     assert not station.pour.running
     assert station.brews.brews == [] and station.brews.brew_count == 0
-    # A dose number set: the switch starts the run.
+    # A dose number set: the switch starts the countdown, then the run.
     await _number(hass, _eid(hass, "number", "dose"), 15)
     await press(hass, BREW, True)
-    assert shown(hass, BREW) == "on" and station.pour.running
+    assert shown(hass, BREW) == "on" and station.pour.state(clock.t)["countdown"] is True
+    pour.hold(CD + 0.3)
+    assert station.pour.running
 
 
 async def test_the_timer_start_without_a_dose_has_no_countdown_difluid_source(
@@ -470,6 +522,39 @@ async def test_the_hand_choice_of_a_bean_in_the_pour_over_mode_sets_the_bean_onl
     assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "2.2"
 
 
+async def test_the_service_path_of_a_bean_choice_in_the_pour_over_mode_sets_the_bean_only(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    """T1-6: ``add_bean`` activates the new bean through the same place as the
+    hand choice; with a pour-over profile chosen the machine settings stay."""
+    beans = migrate_bean_ratios(OLD)["beans"]
+    await _setup_beans(hass, entry, beans)
+    autostop = entry.runtime_data.autostop
+    await _select(hass, BEAN, "Kenia")
+    await _select(hass, PROFILE, "One and Done")
+    assert autostop.recipes.pour_profile_id is not None
+    before = (autostop.throttle.profiles.active.id, _state(hass, RATIO))
+    resp = await hass.services.async_call(
+        "coffee_assistant", "add_bean",
+        {"name": "Guji", "ratio": 2.4, "profile": "allonge"},
+        blocking=True, return_response=True,
+    )
+    await hass.async_block_till_done()
+    assert resp["active"] is True and autostop.active_bean_name == "Guji"
+    assert (autostop.throttle.profiles.active.id, _state(hass, RATIO)) == before
+    assert _state(hass, PROFILE) == "One and Done"
+    # Espresso again: the same service takes over the bean's profile and ratio.
+    await _select(hass, PROFILE, "standard")
+    resp = await hass.services.async_call(
+        "coffee_assistant", "add_bean",
+        {"name": "Sidamo", "ratio": 2.1, "profile": "allonge"},
+        blocking=True, return_response=True,
+    )
+    await hass.async_block_till_done()
+    assert autostop.active_bean_name == "Sidamo"
+    assert autostop.throttle.profiles.active.id == "allonge" and _state(hass, RATIO) == "2.1"
+
+
 # ---------------------------------------------------------- Select name
 
 
@@ -502,81 +587,56 @@ def test_the_select_name_is_in_all_translation_files_with_the_same_keys() -> Non
     assert keys(files["strings.json"]) == keys(files["translations/en.json"]) == keys(files["translations/de.json"])
 
 
-# ------------------------- D306: the dose number is a dose for a bloom without the timer
+# ------------------------------ The dose number with the timer or the switch
 
 
 def _set_stream(recipe=TWO, source="setting") -> Stream:
     s = Stream(recipe, dose_source=source)
-    s.session.set_prepared(True)  # a tared scale, as in the water test
     s.hold(2.5, 0.0)
     return s
 
 
 @pytest.mark.parametrize("source", ["setting", "recipe"])
-def test_a_bloom_without_the_timer_starts_the_run_with_the_dose_number(source) -> None:
+@pytest.mark.parametrize("start", ["timer", "switch"])
+def test_a_bloom_in_the_countdown_is_water_and_the_dose_is_the_number(source, start) -> None:
     s = _set_stream(source=source)
     assert s.state()["dose"] is None and s.state()["dose_missing"] is False
-    start = _bloom(s)
+    if start == "timer":
+        s.session.timer(s.t, True)
+    else:
+        assert s.session.start_manual(s.t, s.w)
+    begin = _water(s, 33.0)
     s.hold(2.0)
     state = s.state()
-    assert state["phase"] == "running"
-    assert s.session._run.t0 == pytest.approx(start, abs=0.15)  # noqa: SLF001
+    assert state["phase"] == "running" and s.session.start_source == start
+    assert s.session._run.t0 == pytest.approx(begin, abs=0.15)  # noqa: SLF001
     assert state["dose"] == 30.0 and state["dose_known"] is False  # the number, not the bloom
     assert state["water"] == pytest.approx(33.0, abs=0.3)
     assert state["steps"][0]["target"] == 90.0
 
 
-def test_with_the_dose_number_a_spike_that_goes_back_and_a_few_beans_are_no_start() -> None:
-    s = _set_stream(ONE)
-    s.w = 40.0
-    s.hold(0.6)
-    s.hold(3.0, 0.0)
-    assert s.state()["phase"] != "running"
-    s.pour(2.5, 2.0)
-    s.hold(2.0)
-    assert s.state()["phase"] != "running"  # a few beans are no pour
-
-
-def test_without_a_dose_number_the_stand_rule_is_unchanged() -> None:
+def test_without_a_dose_number_the_stand_rule_is_the_dose() -> None:
     s = _set_stream(ONE, source="range")
-    s.session.set_prepared(False)
-    s.hold(2.5, 0.0)
     assert s.state()["dose_missing"] is True
-    _bloom(s, 26.4)
+    _water(s, 26.4)
     s.hold(2.0)
     assert s.state()["phase"] == "dose" and s.state()["dose"] == pytest.approx(26.4, abs=0.2)
 
 
-@pytest.mark.parametrize("name", list(PRESS))
-def test_the_recorder_key_presses_are_no_bloom_with_the_dose_number_either(name) -> None:
-    base, seq = PRESS[name]
-    s = Stream(ONE, dose_source="setting")
-    s.session.set_prepared(True)
-    s.hold(4.0, base)
-    t_press = round(s.t + 0.5, 3)
-    s.hold(0.5)
-    while s.t < t_press + 3.0:
-        rel = s.t - t_press
-        w = base
-        for r, v in seq:
-            if rel >= r - 1e-9:
-                w = v
-        s.w = w
-        s.frame()
-    assert s.session._run is None  # noqa: SLF001
-    s.pour(45, 7.5)
-    assert s.state()["phase"] == "running"
-    assert s.state()["water"] == pytest.approx(45.0, abs=0.5)
-
-
-async def test_a_bloom_with_the_dose_number_in_the_station_difluid_source(
+async def test_the_dose_number_in_the_station_difluid_source(
     hass: HomeAssistant, entry, clock
 ) -> None:
     station = await _setup_station(hass, entry, "Two and Done")
     await _number(hass, _eid(hass, "number", "dose"), 20)
-    station.async_set_brew_ready(True)
     pour = Pour(Scale(station, clock), clock, station)
     pour.hold(3.0, 0.0)
+    pour.t_pour = clock.t  # water without the timer: nothing
+    pour.pour(22, 22.0)
+    pour.hold(8.0)
+    assert not station.pour.running
+    pour.hold(2.0, -160.0)  # the dripper lifted: nothing is remembered
+    pour.hold(3.0, 0.0)
+    await press(hass, BREW, True)
     start = clock.t
     pour.pour(22, 22.0)
     pour.hold(2.0)
@@ -586,7 +646,7 @@ async def test_a_bloom_with_the_dose_number_in_the_station_difluid_source(
     assert state["water"] == pytest.approx(22.0, abs=0.4)
 
 
-async def test_a_bloom_with_the_dose_number_in_the_station_basic_mode(
+async def test_the_dose_number_in_the_station_basic_mode(
     hass: HomeAssistant, clock
 ) -> None:
     set_scale_entities(hass)
@@ -596,9 +656,9 @@ async def test_a_bloom_with_the_dose_number_in_the_station_basic_mode(
     station = entry.runtime_data
     await _select(hass, _eid(hass, "select", "pump_profile"), "Two and Done")
     await _number(hass, _eid(hass, "number", "dose"), 20)
-    station.async_set_brew_ready(True)
     bench = Bench(hass, clock, station)
     await bench.hold(3, 0.0)
+    await press(hass, "switch.kitchen_brew", True)
     start = clock.t
     for i in range(1, 12):
         await bench.frame(2.0 * i)  # 22 g, then the entity writes nothing
@@ -611,10 +671,109 @@ async def test_a_bloom_with_the_dose_number_in_the_station_basic_mode(
     assert state["water"] == pytest.approx(22.0, abs=0.3)
 
 
-def test_with_the_dose_number_an_untared_dripper_that_holds_counts_as_water() -> None:
-    """The price of D306, as a test: a gain of 3 g or more that holds for
-    COUNTDOWN_HOLD s is the first pour, whatever is put on the scale."""
+def test_an_untared_dripper_put_on_after_the_start_is_water() -> None:
+    """A gain of 3 g or more that holds after the start is the first pour,
+    whatever is put on the scale; before the start nothing counts."""
     s = _set_stream(ONE)
+    s.hold(1.5, 350.0)
+    assert not s.session.running
+    s.hold(3.0, 0.0)
+    s.session.timer(s.t, True)
     s.hold(1.5, 350.0)
     assert s.state()["phase"] == "running"
     assert s.state()["water"] == pytest.approx(350.0, abs=0.5)
+
+
+# -------------------------------- D322: the remembered dose follows the lookback option
+
+
+def test_the_remembered_dose_expires_by_the_configured_memory_alone() -> None:
+    """Two values in the config: the period is ``dose_memory`` s, not a
+    constant; a dose that stands on the scale is measured and needs none."""
+    for memory, kept, gone in ((1800.0, 1700.0, 1900.0), (120.0, 100.0, 140.0)):
+        s = Stream(dose_memory=memory)
+        s.weigh()
+        s.hold(2.5, 0.0)  # tared: remembered from here on
+        mark = s.t
+        s.t = mark + kept
+        s.hold(0.5)
+        assert s.state()["dose"] == 15.0 and s.state()["dose_source"] == "remembered"
+        s.t = mark + gone
+        s.hold(0.5)
+        assert s.state()["dose"] is None and s.state()["phase"] == "ready"
+    # A tick alone (a source that writes on change) forgets it too.
+    s = Stream(dose_memory=120.0)
+    s.weigh()
+    s.hold(2.5, 0.0)
+    _ticks(s, 125.0, step=5.0)
+    assert s.state()["dose"] is None
+    # Still forgotten by the other rules: the dripper lifted, a recipe change.
+    s = Stream(dose_memory=1800.0)
+    s.weigh()
+    s.hold(2.5, 0.0)
+    s.hold(1.0, -160.0)
+    assert s.state()["dose"] is None
+
+
+async def test_the_station_hands_the_lookback_option_to_the_pour_session_difluid_source(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _setup_station(hass, entry)
+    pour = Pour(Scale(station, clock), clock, station)
+    assert station.pour_config()["dose_memory"] == 30.0 * 60  # the espresso default
+    assert station.pour.config["dose_memory"] == 30.0 * 60
+    pour.weigh()
+    pour.hold(2.5, 0.0)
+    clock.t += 25 * 60
+    pour.hold(0.5)
+    assert station.pour.state(clock.t)["dose"] == 15.0  # 25 min: still remembered
+    clock.t += 6 * 60
+    pour.hold(0.5)
+    assert station.pour.state(clock.t)["dose"] is None  # 31 min: gone
+    # An option changed at run time applies to the next frames, no reload.
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "dose_lookback_minutes": 5.0}
+    )
+    await hass.async_block_till_done()
+    assert entry.runtime_data is station
+    assert station.pour.config["dose_memory"] == 5.0 * 60
+    pour.weigh()
+    pour.hold(2.5, 0.0)
+    clock.t += 4 * 60
+    pour.hold(0.5)
+    assert station.pour.state(clock.t)["dose"] == 15.0
+    clock.t += 2 * 60
+    pour.hold(0.5)
+    assert station.pour.state(clock.t)["dose"] is None
+
+
+async def test_the_station_hands_the_lookback_option_to_the_pour_session_basic_mode(
+    hass: HomeAssistant, clock
+) -> None:
+    set_scale_entities(hass)
+    hass.states.async_set(PLUG, "on", PLUG_ATTRS)
+    entry = basic_entry(stop_switch=PLUG)
+    await _setup_basic(hass, entry)
+    station = entry.runtime_data
+    await _select(hass, _eid(hass, "select", "pump_profile"), "One and Done")
+    bench = Bench(hass, clock, station)
+    assert station.pour.config["dose_memory"] == 30.0 * 60
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "dose_lookback_minutes": 5.0}
+    )
+    await hass.async_block_till_done()
+    assert station.pour.config["dose_memory"] == 5.0 * 60
+    await bench.hold(2, 0.0)
+    for i in range(1, 11):
+        await bench.frame(1.5 * i)
+    await bench.hold(3, 15.0)
+    await bench.hold(2.5, 0.0)  # tared
+    assert station.pour.state(clock.t)["dose"] == 15.0
+    for _ in range(round(4 * 60 / 0.25)):  # 4 min: kept
+        clock.t = round(clock.t + 0.25, 3)
+        station._async_pour_tick(None)  # noqa: SLF001
+    assert station.pour.state(clock.t)["dose"] == 15.0
+    for _ in range(round(2 * 60 / 0.25)):  # 6 min: gone, by the tick alone
+        clock.t = round(clock.t + 0.25, 3)
+        station._async_pour_tick(None)  # noqa: SLF001
+    assert station.pour.state(clock.t)["dose"] is None

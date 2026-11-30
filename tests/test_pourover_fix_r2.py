@@ -1,6 +1,5 @@
-"""Pour-over fix round 2 (backend): a start from the zero plateau without a
-known dose needs "Prepare brew" (D120), a tare from a stable weight is the
-start point at once while it is on, a source that only writes on change
+"""Pour-over fix round 2 (backend): nothing in the weight starts a run (the
+zero plateau, a tare, "Prepare brew", ADR 0065), a source that only writes on change
 does not lose its run by silence (D130), the curve step survives a reload,
 the first running message carries the curve since t0."""
 
@@ -19,7 +18,7 @@ from fakes import WEIGHT, basic_entry, set_scale_entities  # noqa: E402
 from scale_sim import Scale  # noqa: E402
 from test_basic_mode import Bench, _setup as _setup_basic  # noqa: E402
 from test_integration import PLUG, PLUG_ATTRS  # noqa: E402
-from test_pourover_brew import Pour, _collect_live, _setup_station  # noqa: E402
+from test_pourover_brew import Pour, _collect_live, _setup_station, press  # noqa: E402
 from test_pourover_flow import Stream  # noqa: E402
 from test_recipes import _eid, _number, _select  # noqa: E402
 
@@ -42,116 +41,110 @@ def test_filling_a_tared_cup_starts_no_run_without_prepare_brew() -> None:
     assert s.session.take_ended() is None
 
 
-def test_the_zero_plateau_starts_a_run_with_prepare_brew() -> None:
+def _water_without_the_timer(s: Stream, grams: float, rate: float) -> None:
+    """Water poured with neither the timer nor the switch pressed."""
+    step = rate / 10
+    for _ in range(round(grams / step)):
+        s.w += step
+        s.frame(rate)
+
+
+def test_pouring_from_the_zero_plateau_starts_no_run_without_the_timer_or_the_switch() -> None:
+    """ADR 0065: nothing in the weight starts a run (the zero plateau, a dose
+    seen before the tare, a long pour); "Prepare brew" changes nothing."""
+    for armed in (False, True):
+        s = Stream()
+        if armed:
+            s.session.timer(s.t, True)
+            s.session.timer(s.t, False)  # a stopped timer arms nothing
+        s.hold(3.0, 0.0)
+        assert s.state()["armed"] is True
+        _water_without_the_timer(s, 45, 7.5)
+        s.hold(10.0)
+        assert s.state()["phase"] == "ready" and not s.session.running
+        assert s.session.take_ended() is None
     s = Stream()
-    s.session.set_prepared(True)
+    s.weigh()
+    s.hold(0.5, 0.0)  # tared: the dose is remembered
+    assert s.state()["armed"] is True and s.state()["dose_source"] == "remembered"
+    _water_without_the_timer(s, 45, 7.5)
+    s.hold(10.0)
+    assert not s.session.running and s.session.take_ended() is None
+
+
+def test_the_timer_after_the_tare_starts_the_countdown_and_the_run_from_the_remembered_dose() -> None:
+    s = Stream()
+    s.weigh()
+    s.hold(0.5, 0.0)  # tared
+    s.session.timer(s.t, True)
+    s.pour(45, 7.5)
+    state = s.state()
+    assert state["phase"] == "running" and state["dose_known"] is True
+    assert state["dose"] == 15.0 and state["water"] == pytest.approx(45.0, abs=0.5)
+    # Without a dose seen before: the reference dose, as ever.
+    s = Stream()
     s.hold(3.0, 0.0)
-    assert s.state()["armed"] is True
+    s.session.timer(s.t, True)
     s.pour(45, 7.5)
     state = s.state()
     assert state["phase"] == "running" and state["dose_known"] is False
     assert state["dose"] == 15.0
 
 
-def test_the_zero_plateau_is_not_armed_without_prepare_brew() -> None:
-    s = Stream()
-    s.hold(3.0, 0.0)
-    assert s.state()["armed"] is False
-    s.pour(45, 7.5)
-    assert s.state()["phase"] == "ready"
-    s.session.set_prepared(True)
-    assert s.state()["armed"] is True
-
-
-def test_a_tare_after_a_recognised_dose_starts_without_prepare_brew() -> None:
-    s = Stream()
-    s.weigh()
-    s.hold(0.5, 0.0)  # tared
-    assert s.state()["armed"] is True and s.state()["dose_source"] == "remembered"
-    s.pour(45, 7.5)
-    state = s.state()
-    assert state["phase"] == "running" and state["dose_known"] is True
-    assert state["dose"] == 15.0
-
-
-async def test_the_station_passes_prepare_brew_on(
+async def test_prepare_brew_on_or_off_starts_no_run_in_the_station(
     hass: HomeAssistant, entry, clock
 ) -> None:
     station = await _setup_station(hass, entry)
-    await _number(hass, _eid(hass, "number", "dose"), 15)  # D300: a dose to guide by
+    await _number(hass, _eid(hass, "number", "dose"), 15)  # a dose to guide by
     pour = Pour(Scale(station, clock), clock, station)
     pour.hold(3.0, 0.0)
-    pour.pour(45, 7.5)
-    assert station.pour.state(clock.t)["phase"] == "ready"  # no run
+    for armed in (False, True, False):
+        station.async_set_brew_ready(armed)
+        pour.t_pour = pour.clock.t  # no timer press: Pour.pour only pours
+        pour.pour(45, 7.5)
+        pour.hold(8.0)
+        assert station.pour.state(clock.t)["phase"] == "ready" and not station.pour.running
+        pour.hold(3.0, 0.0)
+        pour.w = 0.0
+        pour.t_pour = None
+    # The timer is what starts it: the first pour presses it.
     pour.hold(3.0, 0.0)
-    pour.w = 0.0
-    station.async_set_brew_ready(True)
-    pour.hold(3.0, 0.0)
-    pour.t_pour = None
     pour.pour(45, 7.5)
     assert station.pour.state(clock.t)["phase"] == "running"
     await station.async_finish_pour()
     assert station.brew_ready is False
-    # Off again: the next tared cup starts nothing.
-    pour.hold(3.0, 0.0)
-    pour.pour(45, 7.5)
-    assert station.pour.state(clock.t)["phase"] == "ready"
 
 
-# --------------------------------------- F2-2: a tare starts at once
+# --------------------------------------- F2-2: an untared dripper, then a tare
 
 
-@pytest.mark.parametrize("pause", [0.5, 1.0])
-def test_a_tare_from_an_untared_dripper_is_the_start_point_with_prepare_brew(
-    pause: float,
-) -> None:
+def test_an_untared_dripper_and_a_tare_start_nothing_and_the_timer_afterwards_does() -> None:
     s = Stream()
-    s.session.set_prepared(True)
     s.hold(3.0, 0.0)
     s.hold(3.0, 350.0)  # the dripper with the coffee on an untared scale
-    s.hold(pause, 0.0)  # tared, the pour starts right after
+    s.hold(0.5, 0.0)  # tared
+    _water_without_the_timer(s, 45, 7.5)
+    assert s.state()["phase"] == "ready" and not s.session.running
+    s.hold(8.0, 0.0)
+    s.session.timer(s.t, True)
     s.pour(45, 7.5)
     state = s.state()
     assert state["phase"] == "running"
-    assert s.session._run.t0 == pytest.approx(s.t_pour, abs=0.35)  # noqa: SLF001
     assert state["water"] == pytest.approx(45.0, abs=0.5)
 
 
-async def test_the_station_starts_at_once_after_a_tare_with_prepare_brew(
+async def test_the_timer_after_a_tare_starts_at_once_in_the_station(
     hass: HomeAssistant, entry, clock
 ) -> None:
     station = await _setup_station(hass, entry)
     pour = Pour(Scale(station, clock), clock, station)
-    station.async_set_brew_ready(True)
     pour.hold(3.0, 0.0)
     pour.hold(3.0, 350.0)
     pour.hold(0.5, 0.0)  # tared, the pour follows after half a second
-    # The dose number is set after the tare: with it set before, the untared
-    # dripper (a gain that holds) would count as water (D306).
     await _number(hass, _eid(hass, "number", "dose"), 15)
-    pour.pour(45, 7.5)
+    pour.pour(45, 7.5)  # the first pour presses the timer
     assert station.pour.state(clock.t)["phase"] == "running"
     assert station.pour._run.t0 == pytest.approx(pour.t_pour, abs=0.35)  # noqa: SLF001
-
-
-def test_a_tare_from_an_untared_dripper_without_prepare_brew_starts_nothing() -> None:
-    s = Stream()
-    s.hold(3.0, 0.0)
-    s.hold(3.0, 350.0)
-    s.hold(0.5, 0.0)
-    s.pour(45, 7.5)
-    assert s.state()["phase"] == "ready"
-
-
-def test_a_slow_drain_to_zero_is_no_tare() -> None:
-    s = Stream()
-    s.session.set_prepared(True)
-    s.hold(3.0, 350.0)
-    for i in range(1, 61):  # 6 s down to 0 g
-        s.w = 350.0 - 350.0 * i / 60
-        s.frame()
-    s.hold(0.3, 0.0)
-    assert s.state()["armed"] is False
 
 
 # ----------------------------------- D130: silence is no lost link
@@ -187,6 +180,7 @@ async def test_basic_mode_run_survives_a_silent_entity_and_ends_when_it_is_gone(
     for i in range(1, 11):
         await bench.frame(1.5 * i)
     await bench.hold(3, 15.0)
+    await press(hass, "switch.kitchen_brew", True)  # no timer entity: the switch
     water = 0.0
     for _ in range(28):
         water += 1.5

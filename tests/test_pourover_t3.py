@@ -57,9 +57,8 @@ def test_a_dose_that_was_not_weighed_uses_the_reference_dose() -> None:
     """D57: tared, then pouring: the water counts against the reference."""
     recipe = run_config(BUILTIN_PROFILES[0], 18.5, 16.0)
     s = stream(recipe)
-    s.session.set_prepared(True)
     s.hold(3.0, 0.0)
-    s.pour(40, 8.0)
+    s.pour(40, 8.0)  # the first pour presses the timer
     state = s.state()
     assert state["phase"] == "running" and state["dose"] == 18.5
     assert state["dose_known"] is False
@@ -178,18 +177,21 @@ def test_a_drop_that_stays_somewhere_else_is_not_water_but_no_tare() -> None:
     assert s.session.take_ended()["tares"] == 0
 
 
-def _replay(recipe, frames, *, tick=0.25, prepared=True) -> pv.PourSession:
+def _replay(recipe, frames, *, tick=0.25, timer_at=57.0) -> pv.PourSession:
     """A change-only source (the sensor's state history): frames when the
-    weight changes, the clock ticks between."""
+    weight changes, the clock ticks between. The scale's timer is started at
+    ``timer_at`` (a run starts only with it, ADR 0065)."""
     session = pv.PourSession()
     session.frames_expected = False
     session.configure(copy.deepcopy(recipe))
-    session.set_prepared(prepared)
-    base, nxt = 1000.0, 1000.0
+    base, nxt, pressed = 1000.0, 1000.0, False
     for t, w in frames:
         while nxt < base + t:
             session.tick(nxt)
             nxt += tick
+        if not pressed and t >= timer_at:
+            session.timer(base + timer_at, True)
+            pressed = True
         session.feed(base + t, w, None)
     return session
 

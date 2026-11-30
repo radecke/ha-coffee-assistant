@@ -27,6 +27,7 @@ from custom_components.coffee_assistant.const import (  # noqa: E402
     EVENT_BREW_COMPLETED,
     SIGNAL_LIVE,
 )
+from custom_components.coffee_assistant.station import TIMER_INITIAL_WINDOW  # noqa: E402
 from scale_sim import DeviceState, Scale  # noqa: E402
 
 BREW = "switch.microbalance_brew"
@@ -59,6 +60,13 @@ class Pour:
     def pour(self, grams: float, rate: float) -> None:
         if self.t_pour is None:
             self.t_pour = self.clock.t
+            # A run starts only with the scale's timer (ADR 0065).
+            if not self.station.pour.running and not self.station.pour.counting:
+                # The timer start of a test is no state found at setup (D241).
+                self.station._created -= TIMER_INITIAL_WINDOW + 1  # noqa: SLF001
+                if self.station._timer_running:  # noqa: SLF001
+                    self.scale.status(DeviceState.TIMER_READY)  # stopped before
+                self.scale.status(DeviceState.TIMING)
         for _ in range(round(grams / (rate / 10))):
             self.w += rate / 10
             self.frame(rate)
@@ -136,7 +144,7 @@ async def test_pour_over_run_is_stored_counted_and_switches_nothing(
     scale.timer_start = clock.t
     pour.pour(45, 7.5)
     assert shown(hass, BREW) == "on"
-    assert hass.states.get(BREW).attributes["start_source"] == "weight"
+    assert hass.states.get(BREW).attributes["start_source"] == "timer"
     pour.hold(30 - (clock.t - pour.t_pour))
     pour.pour(45, 7.5)
     pour.hold(60 - (clock.t - pour.t_pour))
@@ -211,9 +219,9 @@ async def test_the_pour_over_flow_holds_the_machine_and_pump_logic_off(
     station = await _setup_station(hass, entry)
     scale = Scale(station, clock)
     pour = Pour(scale, clock, station)
+    pour.weigh()
     scale.status(DeviceState.TIMING)
     scale.timer_start = clock.t
-    pour.weigh()
     pour.pour(60, 8.0)
     assert not station.brew_tracker.active and station.brew_tracker.last_sample is None
     assert station.live_snapshot()["type"] == "live_idle"
@@ -235,9 +243,16 @@ async def test_brew_switch_starts_and_ends_only_the_flow(
     events = _events(hass)
     pour.weigh()
     await press(hass, BREW, True)
+    # The switch is on from the countdown on (D330); the brew time begins
+    # with its end (D321).
     assert shown(hass, BREW) == "on"
     assert hass.states.get(BREW).attributes["start_source"] == "switch"
-    assert station.pour.state(clock.t)["dose"] == 15.0
+    state = station.pour.state(clock.t)
+    assert state["dose"] == 15.0 and state["countdown"] is True and not station.pour.running
+    pour.hold(5.3)
+    assert station.pour.state(clock.t)["phase"] == "running"
+    assert shown(hass, BREW) == "on"
+    assert hass.states.get(BREW).attributes["start_source"] == "switch"
     pour.pour(45, 7.5)
     pour.hold(20)
     await press(hass, BREW, False)
@@ -250,9 +265,40 @@ async def test_brew_switch_starts_and_ends_only_the_flow(
     # run is gone, so a dose is weighed again (D300: none, no run).
     pour.weigh()
     await press(hass, BREW, True)
+    pour.hold(5.3)
     assert shown(hass, BREW) == "on" and station.pour.state(clock.t)["phase"] == "running"
     await press(hass, BREW, False)  # no water: not kept
     assert len(station.brews.brews) == 1 and station.brews.brew_count == 1
+
+
+async def test_brew_switch_off_in_the_countdown_drops_it(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    """D330: the switch is on during the countdown; off there drops it: no
+    run, nothing stored, the switch and "Prepare brew" go off."""
+    station = await _setup_station(hass, entry)
+    pour = Pour(Scale(station, clock), clock, station)
+    events = _events(hass)
+    pour.weigh()
+    await press(hass, BREW, True)
+    assert shown(hass, BREW) == "on" and station.pour.state(clock.t)["countdown"] is True
+    assert station.brew_ready is True
+    pour.hold(2)
+    await press(hass, BREW, False)
+    state = station.pour.state(clock.t)
+    assert shown(hass, BREW) == "off" and state["countdown"] is False
+    assert state["phase"] == "dose" and not station.pour.running
+    assert station.brew_ready is False
+    pour.hold(6)  # the end of the old countdown passes: still no run
+    assert not station.pour.running and shown(hass, BREW) == "off"
+    assert events == [] and station.brews.brews == []
+    # The dose stays: the next press counts down again.
+    await press(hass, BREW, True)
+    assert station.pour.state(clock.t)["countdown"] is True
+    await press(hass, BREW, True)  # a second press changes nothing
+    assert station.pour.state(clock.t)["countdown"] is True
+    pour.hold(5.3)
+    assert station.pour.running
 
 
 async def test_brew_switch_needs_a_scale_that_delivers_weight(
@@ -319,6 +365,7 @@ async def test_finish_command_and_live_snapshot(
     pour.hold(1, 0.0)
     pour.weigh(30.0)
     await press(hass, BREW, True)
+    pour.hold(5.3)
     msg = await send(7, {"type": f"{DOMAIN}/pourover/finish"})
     assert msg["success"] and msg["result"]["brew_id"] is None
 
@@ -470,6 +517,9 @@ async def test_basic_mode_without_a_flow_sensor(hass: HomeAssistant, clock) -> N
     await bench.hold(3, 15.0)
     await tick()
     assert station.pour.state(clock.t)["phase"] == "dose"
+    # No timer entity: only the Brew switch starts a run, with the countdown.
+    await press(hass, "switch.kitchen_brew", True)
+    assert station.pour.state(clock.t)["countdown"] is True
     water = 0.0
     for _ in range(28):  # 5.6 s at 7.5 g/s, a frame every 0.2 s
         water += 1.5

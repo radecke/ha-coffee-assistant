@@ -24,7 +24,7 @@ from custom_components.coffee_assistant.station import TIMER_INITIAL_WINDOW
 from scale_sim import DeviceState, Scale  # noqa: E402
 from test_pourover_brew import Pour, _collect_live, _setup_station as _setup_fresh  # noqa: E402
 from test_recipes import _eid, _number  # noqa: E402
-from test_pourover_flow import ONE, TWO, Stream  # noqa: E402
+from test_pourover_flow import ONE, TWO, Stream, config  # noqa: E402
 
 CD = pv.COUNTDOWN_SECONDS
 
@@ -96,14 +96,80 @@ def test_pouring_in_the_countdown_ends_it_at_once_and_loses_nothing() -> None:
     assert first and first[0][0] <= 0.5  # the curve starts at t0
 
 
-def test_the_manual_start_ends_the_countdown() -> None:
+def test_the_switch_while_the_timer_counts_down_changes_nothing() -> None:
+    """D321: the switch starts the countdown, never a second one or an
+    immediate run; one that already counts goes on."""
     s = Stream()
     s.weigh()
     s.session.timer(s.t, True)
-    assert s.state()["countdown"] is True
+    s.hold(2.0)
+    left = s.state()["countdown_left"]
     assert s.session.start_manual(s.t, s.w)
     state = s.state()
+    assert state["phase"] == "dose" and state["countdown"] is True
+    assert state["countdown_left"] == left and s.session.start_source == "timer"
+
+
+def test_the_switch_starts_the_countdown_and_the_run_begins_with_its_end() -> None:
+    s = Stream()
+    s.weigh()
+    assert s.session.start_manual(s.t, s.w)
+    assert _countdown(s.state()) == (True, CD, CD) and s.session.start_source == "switch"
+    s.hold(CD + 0.3)
+    state = s.state()
     assert state["phase"] == "running" and state["countdown"] is False
+    assert state["elapsed"] == pytest.approx(0.3, abs=0.2) and state["water"] == 0.0
+    assert s.session.start_source == "switch"
+
+
+def test_cancelling_the_countdown_drops_it_whoever_started_it() -> None:
+    for start in ("switch", "timer"):
+        s = Stream()
+        s.weigh()
+        if start == "switch":
+            s.session.start_manual(s.t, s.w)
+        else:
+            s.session.timer(s.t, True)
+        s.hold(2.0)
+        assert s.session.counting and s.session.cancel_countdown()
+        assert s.session.start_source is None and not s.session.cancel_countdown()
+        s.hold(CD + 1)
+        assert s.state()["phase"] == "dose" and not s.session.running
+
+
+def test_the_timer_stopping_or_resetting_leaves_the_switchs_countdown() -> None:
+    """The switch's countdown is the switch's: only the switch ends it."""
+    s = Stream()
+    s.weigh()
+    s.session.start_manual(s.t, s.w)
+    s.session.timer(s.t, False, reset=True)
+    s.hold(CD + 0.3)
+    assert s.state()["phase"] == "running" and s.session.start_source == "switch"
+
+
+def test_a_countdown_that_holds_a_rise_starts_the_run_with_the_source_that_began_it() -> None:
+    for start in ("switch", "timer"):
+        s = Stream()
+        s.weigh()
+        if start == "switch":
+            s.session.start_manual(s.t, s.w)
+        else:
+            s.session.timer(s.t, True)
+        s.pour(20, 7.0)  # water before the countdown ends (D230)
+        assert s.session.running and s.session.start_source == start
+        assert s.state()["water"] == pytest.approx(20.0, abs=0.5)
+
+
+def test_without_the_dose_the_switch_starts_no_countdown_and_losing_it_drops_it() -> None:
+    s = Stream(dose_source="range")
+    assert s.session.start_manual(s.t, 0.0) is False and not s.session.counting
+    s = Stream(dose_source="setting")
+    assert s.session.start_manual(s.t, 0.0) is True and s.session.counting
+    # T1-5: the dose number goes away: the countdown is dropped at once, not
+    # at the next tick.
+    s.session.configure({**config(dose_source="range")})
+    assert not s.session.counting and s.state()["countdown"] is False
+    assert s.state()["dose_missing"] is True
 
 
 @pytest.mark.parametrize("reset", [False, True])
@@ -377,6 +443,7 @@ async def test_a_reload_in_the_countdown_keeps_it_and_does_not_start_it_again(
     hass: HomeAssistant, entry, clock
 ) -> None:
     station = await _setup_station(hass, entry)
+    station.autostop.recipes.set_dose(15.0)  # a weighed dose is not kept over a reload
     scale = Scale(station, clock)
     pour = Pour(scale, clock, station)
     pour.weigh()
@@ -605,3 +672,34 @@ async def test_a_reload_right_after_the_countdown_continues_the_run(
     assert state["elapsed"] == pytest.approx(clock.t - started - CD, abs=0.3)
     pour.pour(45, 7.5)
     assert station.pour.state(clock.t)["water"] == pytest.approx(45.0, abs=0.5)
+
+
+def test_a_switch_countdown_and_a_switch_run_keep_their_source_over_a_reload() -> None:
+    s = Stream()
+    s.weigh()
+    s.session.start_manual(s.t, s.w)
+    s.hold(2.0)
+    other = pv.PourSession()
+    assert other.restore(json.loads(json.dumps(s.session.export(s.t))), s.t + 1)
+    other.configure(copy.deepcopy(s.session.config))
+    assert other.counting and other.start_source == "switch"
+    s.hold(CD)
+    assert s.session.running and s.session.start_source == "switch"
+    third = pv.PourSession()
+    assert third.restore(json.loads(json.dumps(s.session.export(s.t))), s.t + 1)
+    assert third.start_source == "switch"
+
+
+def test_an_export_of_a_run_from_a_beta_without_a_source_is_still_restored() -> None:
+    s = Stream()
+    s.weigh()
+    s.session.start_manual(s.t, s.w)
+    s.hold(CD + 1.0)
+    data = json.loads(json.dumps(s.session.export(s.t)))
+    del data["source"]
+    data["manual"], data["by_timer"] = True, False
+    other = pv.PourSession()
+    assert other.restore(data, s.t + 1) and other.start_source == "switch"
+    data["manual"] = False
+    other = pv.PourSession()
+    assert other.restore(data, s.t + 1) and other.start_source == "timer"
