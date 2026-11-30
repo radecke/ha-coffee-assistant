@@ -63,7 +63,7 @@ An import never overwrites anything: it always creates a **new** station. If ano
 | number | `fallback_dose` | Dose | `number.<old device>_dose` | `number.<station>_dose` |
 | select | `bean` | Bean | `select.<old device>_bean` | `select.<station>_bean` |
 | select | `throttle_mode` | Pump throttle | `select.<old device>_pump_throttle` | `select.<station>_pump_throttle` |
-| select | `pump_profile` | Pump profile | `select.<old device>_pump_profile` | `select.<station>_pump_profile` |
+| select | `pump_profile` | Brew profile | `select.<old device>_pump_profile` | `select.<station>_pump_profile` |
 | select | `recipe` | Recipe | `select.<old device>_recipe` | `select.<station>_recipe` |
 | switch | `brew_ready` | Prepare brew | `switch.<old device>_prepare_brew` | `switch.<station>_prepare_brew` |
 | switch | `throttle_learning` | Pump throttle learning | `switch.<old device>_pump_throttle_learning` | `switch.<station>_pump_throttle_learning` |
@@ -172,14 +172,14 @@ Backups are the safe way back. What happens without one:
 
 ## From Coffee Assistant 1.0.x to 1.1.0 (pour-over)
 
-1.1.0 adds [pour-over profiles and recipes](../README.md#pour-over). Nothing has to be changed: espresso recipes, brews and options are used as they are, and the data format only gained optional fields. The *Pump profile* select now also lists the pour-over profiles (after the pump profiles); its entity ID and the existing options are unchanged.
+1.1.0 adds [pour-over profiles and recipes](../README.md#pour-over). Nothing has to be changed: espresso recipes, brews and options are used as they are, and the data format only gained optional fields. The select for the profile (since 1.1.0 named *Brew profile*, before *Pump profile*) now also lists the pour-over profiles (after the pump profiles); its entity ID and the existing options are unchanged.
 
 ### From 1.1.0b1 to 1.1.0b2
 
 1.1.0b1 (a pre-release) had two built-in pour-over *recipes*. In 1.1.0b2 they are built-in pour-over *profiles* (One and Done, Two and Done) and a pour-over recipe is made like an espresso recipe: bean, grind setting, dose and a profile. What happens when you update:
 
 - Your espresso recipes, beans and brews stay as they are.
-- If a built-in pour-over recipe was chosen, no recipe is chosen afterwards and the *Pump profile* select shows the pour-over profile of the same name. The ratio and temperature you changed on it are dropped (they need a recipe).
+- If a built-in pour-over recipe was chosen, no recipe is chosen afterwards and the *Brew profile* select shows the pour-over profile of the same name. The ratio and temperature you changed on it are dropped (they need a recipe).
 - Your own pour-over recipes from 1.1.0b1, if you made any, are converted without loss: each becomes an own pour-over profile (shares computed from its target weights) and a recipe with the same name that uses it.
 - The card `custom:coffee-assistant-pourover-editor` no longer edits anything and shows a note; use the [profile editor](card.md#pour-over-profiles-in-the-profile-editor) instead.
 - Stored brews are kept.
@@ -189,9 +189,21 @@ Backups are the safe way back. What happens without one:
 1.1.0b3 (a pre-release) changes how a pour-over brew is guided. Nothing has to be changed: recipes, profiles and stored brews are used as they are, and the profiles' pace ranges stay.
 
 - **Countdown.** Starting the scale's timer with a pour-over profile chosen now starts a 5-second countdown (an empty phase before 0:00 in the chart, the time reads −0:04 …). The brew time begins at 0:00 when it ends, also if you have not poured yet; pour 1 is then due and the card shows how far you are behind the plan. Pouring during the countdown ends it and the brew time begins where the weight left its level (a gain of at least 3 g that holds for a second); a weight that jumps and comes back, such as the knock of the scale's timer button or a tap, is no gain: the countdown goes on and nothing is counted. Without a timer start the brew time still begins with the first pour. A brew into which no water ever came is not stored; a timer that nobody stops ends it after 5 minutes if less than 5 g of water has come. See [How a pour-over brew goes](../README.md#how-a-pour-over-brew-goes).
-- **Every gain after the timer start is water.** In 1.1.0b2 a quick jump of the weight with the timer running was still taken for more coffee. From the timer start on, 1.1.0b3 counts every gain as water, in the countdown and after it: the dripper, the cup or more coffee put on the scale count too, so **weigh the dose before you start the timer**. Without the timer the earlier rules hold (a quick jump that stands is more coffee).
+- **Every gain after the timer start is water.** In 1.1.0b2 a quick jump of the weight with the timer running was still taken for more coffee. From the timer start on, 1.1.0b3 counts every gain as water, in the countdown and after it: the dripper, the cup or more coffee put on the scale count too, so **weigh the dose before you start the timer**. Without the timer the earlier rules held (a quick jump that stands is more coffee); 1.1.0b4 changes that, see below.
 - **No verdict on the pace any more.** The *Too slow* / *On pace* / *Too fast* rating, the action line (*Pour now …*), the notes *catching up* / *evening out* and, in the history, the chip for the time against the target time (and its text) are gone. The chart carries the information: the weight line against the target ramps. The pace ranges of the pours stay in the profile and set the slope of the target ramp.
 - **For your own cards and automations.** The live field `flow_state` of the `live_pour` message is gone (it is not null, the key is missing). New are `countdown`, `countdown_left` and `countdown_total`; the stored brew, the event and the entities are unchanged. See [Live state of a pour-over](brews.md#websocket-api).
+
+### From 1.1.0b3 to 1.1.0b4
+
+1.1.0b4 (a pre-release) refines how a pour-over brew starts and what the card shows without a dose. Nothing has to be changed: recipes, profiles and stored brews are used as they are.
+
+- **A bloom starts the brew without the timer.** With a dose known, a gain in weight that holds counts as water and starts the brew, also without the scale's timer. A dose is known when you weighed it in the filter, when it is remembered after a tare, or when the dose is set as a number (the *Dose* number or the recipe's dose). Before, such a bloom was taken for more coffee. Only while no dose is known can a jump that stands still be coffee.
+- **Topping up the coffee.** With a dose known, a small top-up stays coffee and raises the dose; a larger portion counts as the first pour.
+- **No dose, no guidance.** The middle of the dose range of the options no longer serves as the dose for the guidance. Without a dose (none weighed or remembered, none set) the card shows a hint instead of the plan and the chart; starting the scale's timer starts no countdown, pouring starts no brew, and the *Brew* switch refuses to start with an error that says to weigh the coffee or set the dose.
+- **Choosing a bean.** With a pour-over profile chosen, a bean sets only the bean, not the pump profile or the espresso ratio.
+- **Renamed select.** The select that chooses the profile is now called *Brew profile*; its entity ID (`select.<station>_pump_profile`) is unchanged.
+- **Countdown.** The countdown no longer stays at 0 with scales that report only on change.
+- **For your own cards and automations.** `live_pour` has a new field `dose_missing`. See [Live state of a pour-over](brews.md#websocket-api).
 
 ### Going back from 1.1.0b2
 

@@ -55,7 +55,7 @@ The profile of the running shot counts: a profile chosen during a brew applies t
 
 An **own** profile (imported, made in the editor with **New**, or a copy) whose last phase has **no** *weight ≥* or *ratio ≥* exit is stopped **by hand**:
 
-- The auto-stop has no target for its shots: the target ratio does not apply, also without a dose. This is on purpose, so it is not reported as [no target](#no-target). There is no cut and therefore nothing is learned from such a shot; stored brews have no `target`. The *Pump profile* select's attribute `auto_stop_target` is `false` while it is active, and the [diagnostics](#notes) show the auto-stop as not enabled.
+- The auto-stop has no target for its shots: the target ratio does not apply, also without a dose. This is on purpose, so it is not reported as [no target](#no-target). There is no cut and therefore nothing is learned from such a shot; stored brews have no `target`. The *Brew profile* select's attribute `auto_stop_target` is `false` while it is active, and the [diagnostics](#notes) show the auto-stop as not enabled.
 - The target ratio does not apply to it: the bean memory keeps no ratio for it, a recipe for it stores the current target ratio as a number but ignores it.
 - The recipe tile shows a read-only row **Manual** instead of the Brew Ratio row; the previews draw no *Target weight*.
 - The pump does what the profile says. When the last phase ends by its maximum duration the pump goes back to **100 %**, as for every profile, and keeps running until you stop the machine. The integration adds no time limit of its own.
