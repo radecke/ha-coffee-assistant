@@ -37,7 +37,7 @@ def test_filling_a_tared_cup_starts_no_run_without_prepare_brew() -> None:
     s.hold(8.0)
     state = s.state()
     assert state["phase"] == "dose" and state["dose"] == 15.0
-    assert state["dose_source"] == "measured"
+    assert state["dose_source"] == "auto"  # the espresso detection's name (D323)
     assert s.session.take_ended() is None
 
 
@@ -58,15 +58,15 @@ def test_pouring_from_the_zero_plateau_starts_no_run_without_the_timer_or_the_sw
             s.session.timer(s.t, True)
             s.session.timer(s.t, False)  # a stopped timer arms nothing
         s.hold(3.0, 0.0)
-        assert s.state()["armed"] is True
+        assert s.state()["dose"] is None
         _water_without_the_timer(s, 45, 7.5)
         s.hold(10.0)
         assert s.state()["phase"] == "ready" and not s.session.running
         assert s.session.take_ended() is None
     s = Stream()
     s.weigh()
-    s.hold(0.5, 0.0)  # tared: the dose is remembered
-    assert s.state()["armed"] is True and s.state()["dose_source"] == "remembered"
+    s.hold(0.5, 0.0)  # tared: the weighed dose stays valid (D323)
+    assert s.state()["dose"] == 15.0 and s.state()["dose_source"] == "auto"
     _water_without_the_timer(s, 45, 7.5)
     s.hold(10.0)
     assert not s.session.running and s.session.take_ended() is None

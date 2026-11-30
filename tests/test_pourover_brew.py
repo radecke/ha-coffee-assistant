@@ -76,7 +76,7 @@ class Pour:
         for i in range(1, 11):
             self.w = dose * i / 10
             self.frame()
-        self.hold(3.0)
+        self.hold(3.5)  # the espresso detection needs 3 s of a stable weight
 
     def one_and_done(self) -> None:
         self.weigh()
@@ -107,11 +107,17 @@ def _service_calls(hass: HomeAssistant) -> list[tuple[str, str]]:
     return calls
 
 
-async def _setup_station(hass: HomeAssistant, entry, recipe: str | None = "One and Done"):
+async def _setup_station(
+    hass: HomeAssistant, entry, recipe: str | None = "One and Done", **options
+):
     """A station on the fake provider with a machine switch; the pour-over
-    profile ``recipe`` is chosen (1.1.0b2: a brew profile, no recipe)."""
+    profile ``recipe`` is chosen (1.1.0b2: a brew profile, no recipe).
+    ``options``: more entry options (Two and Done's 30 g needs a wider
+    ``dose_max`` than the espresso default of 25 g, D323)."""
     hass.states.async_set(PLUG, "on", PLUG_ATTRS)
-    hass.config_entries.async_update_entry(entry, options=dict(OPTIONS, stop_switch=PLUG))
+    hass.config_entries.async_update_entry(
+        entry, options=dict(OPTIONS, stop_switch=PLUG, **options)
+    )
     await _setup(hass, entry)
     if recipe is not None:
         await _select(hass, _eid(hass, "select", "pump_profile"), recipe)
@@ -363,7 +369,7 @@ async def test_finish_command_and_live_snapshot(
     # A too short run through the command is not kept: brew_id null.
     await _select(hass, _eid(hass, "select", "pump_profile"), "Two and Done")
     pour.hold(1, 0.0)
-    pour.weigh(30.0)
+    pour.weigh(20.0)  # in the espresso dose range (12-25 g, D323)
     await press(hass, BREW, True)
     pour.hold(5.3)
     msg = await send(7, {"type": f"{DOMAIN}/pourover/finish"})

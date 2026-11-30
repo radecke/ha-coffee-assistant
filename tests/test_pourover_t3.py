@@ -14,7 +14,7 @@ import pytest
 
 from custom_components.coffee_assistant import pourover as pv
 from custom_components.coffee_assistant.pourover_profiles import BUILTIN_PROFILES, run_config
-from test_pourover_flow import ONE, TWO, Stream
+from test_pourover_flow import ONE, TWO, Stream, wide
 
 FIXTURE = Path(__file__).parent / "fixtures" / "pourover_watertest_2026-11-29.json"
 
@@ -22,7 +22,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "pourover_watertest_2026-11-29.js
 def stream(recipe=ONE, **kw) -> Stream:
     """A stream whose session runs ``recipe`` as it is (the flow tests'
     ``config`` keeps only the fields they use: no profile name)."""
-    s = Stream(recipe, **kw)
+    s = Stream(recipe, doses=wide(), **kw)  # 26.7 / 30 g: a wider espresso range
     s.session.configure(copy.deepcopy(recipe))
     return s
 

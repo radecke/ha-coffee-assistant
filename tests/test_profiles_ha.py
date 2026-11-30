@@ -197,7 +197,12 @@ async def test_bean_default_profile(
     autostop = entry.runtime_data.autostop
     res = await _call(hass, "add_bean", {"name": "Kenia", "ratio": 2.2, "profile": "blooming"})
     assert res["profile"] == "blooming"
-    assert _state(hass, SELECT) == "blooming"  # activated with the bean
+    # D324: the bean is activated, its profile is not selected with it.
+    assert autostop.active_bean["name"] == "Kenia" and _state(hass, SELECT) == "standard"
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": SELECT, "option": "blooming"}, blocking=True
+    )
+    assert autostop.active_bean["profile"] == "blooming"
     await _call(hass, "add_bean", {"name": "Brasil", "ratio": 2.0, "activate": False})
     # A bean without a profile leaves the active one (0.7.0b6: until a
     # profile is chosen while it is active, which it then remembers).
@@ -215,13 +220,16 @@ async def test_bean_default_profile(
         "select", "select_option", {"entity_id": "select.microbalance_bean", "option": "Kenia"},
         blocking=True,
     )
-    assert _state(hass, SELECT) == "blooming"
+    # Choosing a bean never changes the pump profile (D324); each bean
+    # remembers its own.
+    assert _state(hass, SELECT) == "target_time"
     assert autostop.active_bean["profile"] == "blooming"
     await hass.services.async_call(
         "select", "select_option", {"entity_id": "select.microbalance_bean", "option": "Brasil"},
         blocking=True,
     )
     assert _state(hass, SELECT) == "target_time"
+    assert autostop.active_bean["profile"] == "target_time"
     with pytest.raises(ServiceValidationError) as err:
         await _call(hass, "add_bean", {"name": "X", "ratio": 2.0, "profile": "Nope"})
     assert err.value.translation_key == "profile_unknown"
@@ -619,7 +627,10 @@ async def test_deleted_profile_leaves_beans(
     await _setup_profiles(hass, entry, mode="observe")
     await _call(hass, "import_profile", {"profile": MINE}, response=False)
     await _call(hass, "add_bean", {"name": "A", "ratio": 2.0, "profile": "Mein Profil"})
-    assert _state(hass, SELECT) == "Mein Profil"
+    assert _state(hass, SELECT) == "standard"  # D324: not selected with the bean
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": SELECT, "option": "Mein Profil"}, blocking=True
+    )
     await _call(hass, "delete_profile", {"label": "Mein Profil"})
     assert "profile" not in entry.options["beans"][0]
     assert _state(hass, SELECT) == "standard"
@@ -644,14 +655,14 @@ async def test_deleted_profile_leaves_beans(
     )
     assert result["type"] == "create_entry"
     assert "profile" not in entry.options["beans"][0]
-    # Newest bean becomes active after deleting the active one: its profile too.
+    # Newest bean becomes active after deleting the active one: only the bean.
     await _call(
         hass, "add_bean", {"name": "B", "ratio": 2.0, "profile": "allonge", "activate": False}
     )
     await _call(hass, "delete_bean", {"name": "A"})
     await hass.async_block_till_done()
     assert entry.runtime_data.autostop.active_bean["name"] == "B"
-    assert _state(hass, SELECT) == "allonge"
+    assert _state(hass, SELECT) == "standard"
 
 
 # ------------------------------------------------- review round 1 (0.7.0b1)

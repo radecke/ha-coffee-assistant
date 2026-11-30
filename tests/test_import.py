@@ -651,7 +651,9 @@ async def test_entry_1_3_migrates_and_old_format_still_read(
     )
     await hass.async_block_till_done()
     await _select(hass, BEAN, "Kenia")
-    assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "2.2"
+    # D324: the bean choice takes over neither its profile nor its ratio.
+    assert entry.runtime_data.autostop.active_bean["name"] == "Kenia"
+    assert _state(hass, PROFILE) == "standard" and _state(hass, RATIO) == "0.0"
 
 
 async def test_migration_1_4_to_1_5_without_store_file(
@@ -674,9 +676,10 @@ async def test_migration_1_4_to_1_5_without_store_file(
     assert "beans" not in hass_storage[STOP_STORAGE_KEY.format(entry.entry_id)]["data"] if (
         STOP_STORAGE_KEY.format(entry.entry_id) in hass_storage
     ) else True
-    # Behaviour unchanged: the bean brings its profile and ratio.
+    # D324: choosing the bean changes only the bean.
     await _select(hass, BEAN, "Pacandé")
-    assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "5.0"
+    assert entry.runtime_data.autostop.active_bean["name"] == "Pacandé"
+    assert _state(hass, PROFILE) == "standard" and _state(hass, RATIO) == "0.0"
     # A reload (setup again): the same, nothing written to the entry.
     writes = _EntryWrites(hass, entry)
     assert await hass.config_entries.async_reload(entry.entry_id)
@@ -703,14 +706,15 @@ async def test_migration_repeated_after_a_crash(
     # B2's options name no profile: the stored one stays.
     assert entry.runtime_data.autostop.bean_states == states
     await _select(hass, BEAN, "Kenia")
-    assert _state(hass, PROFILE) == "blooming" and _state(hass, RATIO) == "2.0"
+    assert entry.runtime_data.autostop.active_bean["name"] == "Kenia"
+    assert _state(hass, PROFILE) == "standard" and _state(hass, RATIO) == "0.0"
 
 
 async def test_entry_1_2_bean_profiles_migrate(
     hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
 ) -> None:
     """An entry written by 0.7.0b4 (1.2): bean defaults by German label become
-    ids; selecting the bean still selects that profile."""
+    ids; the bean keeps the profile (choosing the bean does not select it, D324)."""
     hass.states.async_set(PLUG, "off", PLUG_ATTRS)
     beans = [
         {"id": "b1", "name": "Brasil", "ratio": 2.0, "profile": "Sanfte Vorbrühung"},
@@ -728,7 +732,7 @@ async def test_entry_1_2_bean_profiles_migrate(
     assert all("profile" not in b and "ratios" not in b for b in entry.options["beans"])
     assert [b["name"] for b in entry.options["beans"]] == ["Brasil", "Kenia"]
     await _select(hass, BEAN, "Kenia")
-    assert _state(hass, PROFILE) == "target_time"
+    assert _state(hass, PROFILE) == "standard"
 
 
 async def test_tare_window_option_migrated_away(

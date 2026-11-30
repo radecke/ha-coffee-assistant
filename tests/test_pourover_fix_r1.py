@@ -124,7 +124,7 @@ async def test_a_stored_pour_over_brew_gets_no_metrics_after_a_reload(
 async def test_a_pour_over_dose_is_no_stepper_dose(
     hass: HomeAssistant, entry, clock
 ) -> None:
-    station = await _setup_station(hass, entry, recipe="Two and Done")
+    station = await _setup_station(hass, entry, recipe="Two and Done", dose_max=35.0)
     pour = Pour(Scale(station, clock), clock, station)
     pour.weigh(30.0)
     pour.pour(90, 5.0)
@@ -260,7 +260,7 @@ async def test_pre_weighed_start_from_zero_uses_the_dose_number_as_reference_dos
 async def test_tare_after_the_dose_keeps_the_dose_in_the_station(
     hass: HomeAssistant, entry, clock
 ) -> None:
-    station = await _setup_station(hass, entry, recipe="Two and Done")
+    station = await _setup_station(hass, entry, recipe="Two and Done", dose_max=35.0)
     pour = Pour(Scale(station, clock), clock, station)
     pour.weigh(32.0)
     pour.hold(0.5, 0.0)  # tared

@@ -582,8 +582,9 @@ async def test_bean_profiles_options_flow_select_and_write_back(
     result = await _add_bean(hass, entry, "Kenya Kiambu", 2.2, "  light roast ")
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
-    # The first bean becomes active at once; "none" is gone.
-    assert _state(hass, BEAN_SELECT) == "Kenya Kiambu" and station.autostop.ratio == 2.2
+    # The first bean becomes active at once; "none" is gone. Only the bean
+    # (D324): its ratio is not the target.
+    assert _state(hass, BEAN_SELECT) == "Kenya Kiambu" and station.autostop.ratio == 0.0
     assert hass.states.get(BEAN_SELECT).attributes["options"] == ["Kenya Kiambu"]
     for name, error in (("kenya kiambu", "bean_name_taken"), ("None", "bean_name_reserved"),
                         ("   ", "bean_name_empty")):
@@ -610,7 +611,7 @@ async def test_bean_profiles_options_flow_select_and_write_back(
     hass.config_entries.options.async_abort(result["flow_id"])
 
     # Select: options follow the profiles (no "none"); a second bean does
-    # not take over; choosing sets the ratio.
+    # not take over; choosing sets only the bean (D324), not the ratio.
     assert hass.states.get(BEAN_SELECT).attributes["options"] == [
         "Kenya Kiambu", "Ethiopia Guji",
     ]
@@ -619,12 +620,12 @@ async def test_bean_profiles_options_flow_select_and_write_back(
         "select", "select_option",
         {"entity_id": BEAN_SELECT, "option": "Ethiopia Guji"}, blocking=True,
     )
-    assert _state(hass, RATIO) == "2.5"
+    assert _state(hass, BEAN_SELECT) == "Ethiopia Guji" and _state(hass, RATIO) == "0.0"
     await hass.services.async_call(
         "select", "select_option",
         {"entity_id": BEAN_SELECT, "option": "Kenya Kiambu"}, blocking=True,
     )
-    assert _state(hass, BEAN_SELECT) == "Kenya Kiambu" and _state(hass, RATIO) == "2.2"
+    assert _state(hass, BEAN_SELECT) == "Kenya Kiambu" and _state(hass, RATIO) == "0.0"
     # Ratio changed while the bean is active: written back to the profile.
     await hass.services.async_call(
         "number", "set_value", {"entity_id": RATIO, "value": 2.4}, blocking=True
@@ -681,11 +682,12 @@ async def test_bean_profiles_options_flow_select_and_write_back(
     await hass.config_entries.options.async_configure(result["flow_id"], {"id": guji})
     await hass.async_block_till_done()
     assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.3
-    # Deleting the active bean: the newest remaining (Brazil) takes over.
+    # Deleting the active bean: the newest remaining (Brazil) takes over as
+    # the bean only (D324), the ratio stays.
     result = await _options_step(hass, entry, "delete_bean")
     await hass.config_entries.options.async_configure(result["flow_id"], {"id": kenya})
     await hass.async_block_till_done()
-    assert _state(hass, BEAN_SELECT) == "Brazil" and station.autostop.ratio == 1.8
+    assert _state(hass, BEAN_SELECT) == "Brazil" and station.autostop.ratio == 2.3
     assert hass.states.get(BEAN_SELECT).attributes["options"] == ["Brazil"]
     # The last one: none active, "none" again, ratio stays.
     result = await _options_step(hass, entry, "delete_bean")
@@ -693,7 +695,7 @@ async def test_bean_profiles_options_flow_select_and_write_back(
         result["flow_id"], {"id": entry.options["beans"][0]["id"]}
     )
     await hass.async_block_till_done()
-    assert _state(hass, BEAN_SELECT) == "none" and station.autostop.ratio == 1.8
+    assert _state(hass, BEAN_SELECT) == "none" and station.autostop.ratio == 2.3
     assert hass.states.get(BEAN_SELECT).attributes["options"] == ["none"]
     assert station.autostop.bean_id is None
 
@@ -1030,11 +1032,11 @@ async def test_add_bean_service(
         assert resp["active"] is False and resp["ratio"] == 2.8
         assert _state(hass, BEAN_SELECT) == "Kenya Kiambu"
         assert station.autostop.ratio == 2.4
-        # Activated with its own ratio: the target follows.
+        # Activated with its own ratio: only the bean (D324), the target stays.
         await _bean_service(hass, "add_bean", name="Brazil", ratio=1.8)
         await hass.async_block_till_done()
-    assert _state(hass, BEAN_SELECT) == "Brazil" and station.autostop.ratio == 1.8
-    assert _state(hass, RATIO) == "1.8"
+    assert _state(hass, BEAN_SELECT) == "Brazil" and station.autostop.ratio == 2.4
+    assert _state(hass, RATIO) == "2.4"
     assert entry.runtime_data is station  # same instance: no reload
     ids = [b["id"] for b in entry.options["beans"]]
     assert len(set(ids)) == 3 and all(len(i) == 26 for i in ids)  # ULIDs
@@ -1160,7 +1162,7 @@ async def test_delete_bean_service(
         assert hass.states.get(BEAN_SELECT).attributes["options"] == [
             "Kenya", "Brazil",
         ]
-        assert _state(hass, BEAN_SELECT) == "Kenya" and station.autostop.ratio == 2.0
+        assert _state(hass, BEAN_SELECT) == "Kenya" and station.autostop.ratio == 2.4
         # By name (case-insensitive), non-active.
         await _bean_service(hass, "delete_bean", name="BRAZIL")
         # Nothing given: the active bean; none active after, ratio stays.
@@ -1168,7 +1170,7 @@ async def test_delete_bean_service(
         assert resp["name"] == "Kenya"
         assert hass.states.get(BEAN_SELECT).attributes["options"] == ["none"]
         assert _state(hass, BEAN_SELECT) == "none"
-        assert station.autostop.bean_id is None and station.autostop.ratio == 2.0
+        assert station.autostop.bean_id is None and station.autostop.ratio == 2.4
         await hass.async_block_till_done()
     assert entry.options["beans"] == [] and entry.runtime_data is station
 
@@ -1244,7 +1246,8 @@ async def test_add_bean_ratio_bounds_accepted(
 ) -> None:
     station = await _bean_setup(hass, entry)
     resp = await _bean_service(hass, "add_bean", name="Edge", ratio=ratio)
-    assert resp["ratio"] == ratio and station.autostop.ratio == ratio
+    # The bean's own ratio, the target stays (D324).
+    assert resp["ratio"] == ratio and station.autostop.ratio == 2.4
 
 
 async def test_add_bean_persists_across_restart(
@@ -1273,13 +1276,14 @@ async def test_add_bean_persists_across_restart(
         resp["bean_id"]: {"ratios": {"standard": 2.2}, "base": 2.2},
     }
     settings = hass_storage[STOP_STORAGE_KEY.format(entry.entry_id)]["data"]["settings"]
-    assert settings == {"target_ratio": 2.2, "bean_id": resp["bean_id"]}
+    # D324: the target ratio is the one set by hand, not the bean's.
+    assert settings == {"target_ratio": 2.4, "bean_id": resp["bean_id"]}
     # New start from what was stored.
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     hass.config_entries.async_update_entry(entry, options=stored["options"])
     await _setup(hass, entry)
-    assert _state(hass, BEAN_SELECT) == "Kenya" and _state(hass, RATIO) == "2.2"
+    assert _state(hass, BEAN_SELECT) == "Kenya" and _state(hass, RATIO) == "2.4"
     assert hass.states.get(BEAN_SELECT).attributes["options"] == ["Kenya"]
 
 
@@ -1293,21 +1297,21 @@ async def test_first_bean_always_active_and_service_delete_falls_back(
     # First bean: active although activate is false.
     resp = await _bean_service(hass, "add_bean", name="Kenya", ratio=2.0, activate=False)
     assert resp["active"] is True
-    assert _state(hass, BEAN_SELECT) == "Kenya" and station.autostop.ratio == 2.0
+    assert _state(hass, BEAN_SELECT) == "Kenya" and station.autostop.ratio == 2.4
     # With beans, activate false keeps the current one.
     await _bean_service(hass, "add_bean", name="Guji", ratio=2.5, activate=False)
     await _bean_service(hass, "add_bean", name="Brazil", ratio=1.8, activate=False)
     assert _state(hass, BEAN_SELECT) == "Kenya"
     # Non-active deleted: nothing changes.
     await _bean_service(hass, "delete_bean", name="guji")
-    assert _state(hass, BEAN_SELECT) == "Kenya" and station.autostop.ratio == 2.0
-    # Active deleted: the newest remaining (last created) takes over, with
-    # its ratio, at once.
+    assert _state(hass, BEAN_SELECT) == "Kenya" and station.autostop.ratio == 2.4
+    # Active deleted: the newest remaining (last created) takes over as the
+    # bean only (D324), the ratio stays.
     await _bean_service(hass, "delete_bean", active=True)
-    assert _state(hass, BEAN_SELECT) == "Brazil" and station.autostop.ratio == 1.8
-    assert _state(hass, RATIO) == "1.8"
+    assert _state(hass, BEAN_SELECT) == "Brazil" and station.autostop.ratio == 2.4
+    assert _state(hass, RATIO) == "2.4"
     assert hass.states.get(BEAN_SELECT).attributes["options"] == ["Brazil"]
-    # An options save later does not move the ratio again (applied = 1.8).
+    # An options save later does not move the ratio.
     await hass.services.async_call(
         "number", "set_value", {"entity_id": RATIO, "value": 0.3}, blocking=True
     )
@@ -1337,7 +1341,8 @@ async def test_setup_activates_newest_bean_when_none_stored(
     stored_bean,
 ) -> None:
     """Beans but no (valid) active one stored, e.g. 0.5.0b2 after "none":
-    the newest becomes active at setup and its ratio applies; saved."""
+    the newest becomes active at setup (only the bean, D324: the stored
+    ratio stays); saved."""
     key = STOP_STORAGE_KEY.format(entry.entry_id)
     hass_storage[key] = {
         "version": 1, "minor_version": 2, "key": key,
@@ -1351,7 +1356,7 @@ async def test_setup_activates_newest_bean_when_none_stored(
     )
     await _setup(hass, entry)
     autostop = entry.runtime_data.autostop
-    assert _state(hass, BEAN_SELECT) == "Guji" and autostop.ratio == 2.5
+    assert _state(hass, BEAN_SELECT) == "Guji" and autostop.ratio == 0.0
     async_fire_time_changed(hass, fire_all=True)
     await hass.async_block_till_done()
     assert hass_storage[key]["data"]["settings"]["bean_id"] == "01B"
@@ -1389,12 +1394,16 @@ async def test_restart_without_changes_keeps_a_manual_ratio(
 async def test_active_bean_deleted_during_brew(
     hass: HomeAssistant, entry, clock
 ) -> None:
-    """Like selecting another bean mid-brew: since 0.7.0b6 the running brew
-    keeps its target (the cut uses the old ratio), the new bean's ratio
-    applies once the brew has ended; the brew keeps the bean of its start."""
+    """Like selecting another bean mid-brew: the running brew keeps its
+    target (the cut uses the ratio it started with), the new bean takes over
+    as the bean only (D324: its ratio is not taken); the brew keeps the bean
+    of its start."""
     calls = await _setup_autostop(hass, entry, PLUG, 0.0)
     await _bean_service(hass, "add_bean", name="Kenya", ratio=2.4)
     await _bean_service(hass, "add_bean", name="Guji", ratio=2.0, activate=False)
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": RATIO, "value": 2.4}, blocking=True
+    )
     station = entry.runtime_data
     assert station.autostop.active_bean_name == "Kenya"
     events = _events(hass, AUTO_STOP_EVENT)
@@ -1415,7 +1424,7 @@ async def test_active_bean_deleted_during_brew(
     with patch.object(station.autostop, "feed_sample", _feed):
         assert await _auto_shot(hass, scale, dose=18.0) is not None
     assert deleted and station.autostop.active_bean_name == "Guji"
-    assert station.autostop.ratio == 2.0  # after the brew
+    assert station.autostop.ratio == 2.4  # after the brew: Guji's ratio is not taken
     cut = events[0].attributes
     assert cut["target"] == 43.2  # 2.4 x 18 g: the ratio the brew started with
     assert cut["bean"] == "Kenya"  # fixed at the brew start
@@ -1742,6 +1751,9 @@ async def test_autostop_event_cut_then_learned_with_bean_and_metrics(
         "select", "select_option",
         {"entity_id": BEAN_SELECT, "option": "Kenya Kiambu"}, blocking=True,
     )
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": RATIO, "value": 2.0}, blocking=True
+    )
     station = entry.runtime_data
     assert station.autostop.ratio == 2.0 and _state(hass, RATIO) == "2.0"
     events = _events(hass, AUTO_STOP_EVENT)
@@ -1847,8 +1859,8 @@ async def test_diagnostics(
     stop = diag["auto_stop"]
     assert stop["model"]["count"] == 5 and set(stop["model"]) == {"tau", "c", "p", "count"}
     assert stop["last"]["final_yield"] == 40.4
-    # The first bean became active: its ratio is the target.
-    assert stop["settings"]["target_ratio"] == 2.2
+    # The first bean became active: only the bean (D324), the target stays.
+    assert stop["settings"]["target_ratio"] == 2.6
     assert stop["active_bean"] == "Kenya Kiambu"
     assert [b["name"] for b in diag["beans"]] == ["Kenya Kiambu"]
     assert diag["entry"]["options"]["beans"][0]["note"] == "light roast"

@@ -144,7 +144,9 @@ class Station:
         self._clock_anchor: tuple[float, float] | None = None
         # Pour-over flow (1.1.0, decision 0061): follows the weight while a
         # pour-over recipe is chosen; the espresso logic does not see it then.
-        self.pour = PourSession()
+        # The weighed dose is the espresso detection's (D323): the same
+        # plateau detector as the brew tracker's.
+        self.pour = PourSession(self.brew_tracker.plateau)
         self._cancel_pour_tick: CALLBACK_TYPE | None = None
         self._pour_sent: dict[str, Any] | None = None
         self._pour_basic_down = False
@@ -710,7 +712,7 @@ class Station:
             # takes the espresso start path, also not while the tail of an
             # espresso brew is still being captured (then it does nothing).
             if self._pour_owns():
-                if self.pour.dose_missing:
+                if self.pour.lacks_dose(self._now()):
                     # ADR 0064, 4: no dose to guide by, no pour-over run.
                     raise self._scale_error("pour_dose_missing")
                 self._guarded("pour-over", self._pour_start_manual)
@@ -828,14 +830,7 @@ class Station:
         dose number's; without one the middle of the dose range of the
         options."""
         low, high, _ = dose_config(self.config_entry.options)
-        config = self.autostop.recipes.pour_config(round((low + high) / 2, 1))
-        if config is not None:
-            # A remembered dose expires like an espresso dose (D322).
-            config["dose_memory"] = (
-                brew_config_from_options(self.config_entry.options).dose_lookback_minutes
-                * 60.0
-            )
-        return config
+        return self.autostop.recipes.pour_config(round((low + high) / 2, 1))
 
     @callback
     def refresh_pour_config(self) -> None:

@@ -177,7 +177,6 @@ async def _async_options_updated(hass: HomeAssistant, entry: CoffeeConfigEntry) 
         return
     station.brew_tracker.set_config(brew_config_from_options(dict(entry.options)))
     station.autostop.async_options_updated()
-    station.refresh_pour_config()  # the dose memory follows dose_lookback_minutes
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> bool:

@@ -200,8 +200,8 @@ def test_a_pour_is_recognised_after_the_hold_and_loses_nothing() -> None:
 
 def test_an_untared_dripper_gives_the_countdown_its_level_from_the_standing_weight() -> None:
     s = Stream(ONE)
-    s.hold(4.0, 350.0)  # no dose, no zero: no plateau is known
-    assert s.session._base is None  # noqa: SLF001
+    s.hold(4.0, 350.0)  # no weighed dose (out of the dose range)
+    assert s.state()["dose"] is None
     s.session.timer(s.t, True)
     s.hold(2.0)
     s.pour(45, 7.5)

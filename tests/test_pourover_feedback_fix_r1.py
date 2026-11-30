@@ -44,15 +44,18 @@ def test_a_quick_jump_in_the_countdown_is_water_not_more_coffee(wait) -> None:
     assert state["steps"][0]["actual_start"] == pytest.approx(0.0, abs=0.3)
 
 
-def test_without_the_timer_a_standing_jump_is_still_more_coffee() -> None:
+def test_without_the_timer_a_standing_jump_is_the_dose_by_the_espresso_rule() -> None:
+    """D323: the weight that stands for 3 s in the dose range is the dose,
+    however it got there; a start needs the timer or the switch."""
     s = Stream()
     s.hold(2.5, 0.0)  # no dose known yet
-    for _ in range(12):  # 26 g in 1.2 s, then the weight stands
+    for _ in range(10):  # 22 g in 1 s, then the weight stands
         s.w += 2.2
         s.frame(22.0)
-    s.hold(3.0)
+    s.hold(3.5)
     state = s.state()
-    assert state["phase"] == "dose" and state["dose"] == pytest.approx(26.4, abs=0.2)
+    assert state["phase"] == "dose" and state["dose"] == pytest.approx(22.0, abs=0.2)
+    assert not s.session.running
 
 
 def test_a_small_gain_in_the_countdown_is_no_new_dose_and_counts_at_its_end() -> None:
@@ -152,7 +155,8 @@ def test_another_pour_over_profile_is_taken_over_when_a_waiting_run_ends() -> No
     s.session.configure(TWO)
     assert s.state()["phase"] == "running"  # kept; the new profile applies once it ended
     s.session.timer(s.t, False)
-    assert s.state()["phase"] == "ready" and s.session.config["name"] == TWO["name"]
+    # (the discarded run leaves the weighed dose: "dose", D323)
+    assert s.state()["phase"] == "dose" and s.session.config["name"] == TWO["name"]
 
 
 def test_a_run_with_water_keeps_running_when_the_recipe_is_unchosen() -> None:

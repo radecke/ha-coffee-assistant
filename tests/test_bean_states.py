@@ -279,7 +279,8 @@ async def test_choices_do_not_write_the_config_entry(
     await _select(hass, BEAN, "Kenia")
     await _select(hass, PROFILE, "allonge")
     await _select(hass, BEAN, "Pacandé")
-    assert _state(hass, PROFILE) == "blooming" and _state(hass, RATIO) == "2.9"
+    # D324: choosing the bean takes over neither its profile nor its ratio.
+    assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "2.2"
     assert writes.calls == []
     assert entry.options["beans"] == DEFINITIONS
     await _restart(hass, entry)
@@ -291,7 +292,7 @@ async def test_choices_do_not_write_the_config_entry(
     await _select(hass, BEAN, "Kenia")
     assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "2.2"
     await _select(hass, BEAN, "Pacandé")
-    assert _state(hass, PROFILE) == "blooming" and _state(hass, RATIO) == "2.9"
+    assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "2.2"
 
 
 async def test_options_flow_one_entry_write_and_delete(
@@ -489,6 +490,7 @@ async def test_options_flow_deleting_the_active_bean_no_intermediate_ratio(
     remaining bean takes over."""
     await _setup_live(hass, entry)
     await _select(hass, BEAN, "Pacandé")
+    await _select(hass, PROFILE, "allonge")  # D324: the bean choice does not
     assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "5.0"
     seen: list[str] = []
 
@@ -502,10 +504,11 @@ async def test_options_flow_deleting_the_active_bean_no_intermediate_ratio(
     await hass.config_entries.options.async_configure(result["flow_id"], {"id": B1})
     await hass.async_block_till_done()
     unsub()
-    assert "2.7" not in seen
     assert _state(hass, BEAN) == "Lungo-Bohne"
-    assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "3.0"
-    assert set(seen) <= {"3.0"}
+    # D324: the newest bean takes over as the bean only: profile and ratio
+    # stay (the ratio never changed, so no state change is seen at all).
+    assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "5.0"
+    assert seen == []
 
 
 async def test_options_flow_save_during_a_brew_waits(
@@ -543,7 +546,8 @@ async def test_options_flow_untouched_ratio_keeps_a_newer_one(
     the form with its ratio as shown keeps the newer one; a ratio typed in
     the form wins."""
     await _setup_live(hass, entry)
-    await _select(hass, BEAN, "Pacandé")  # Allongé 5.0
+    await _select(hass, BEAN, "Pacandé")
+    await _select(hass, PROFILE, "allonge")  # Allongé 5.0 (D324: not by the bean)
     result = await _options_step(hass, entry, "edit_bean")
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"id": B1})
     await _set_ratio(hass, 4.6)  # meanwhile, by hand

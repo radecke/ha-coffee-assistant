@@ -320,7 +320,7 @@
     "step": {
       "init": {
         "title": "Optionen",
-        "description": "Bezugserkennung und Maschinen-Schalter des Auto-Stopps, der Bereich des Mahlgrads, oder die Bohnenprofile. Ein Bohnenprofil merkt sich das Zielverhältnis je Bohne: Wähle die Bohne über die Entität „Bohne“, und das Zielverhältnis folgt; änderst du „Zielverhältnis“, während eine Bohne aktiv ist, wird ihr Profil angepasst.",
+        "description": "Bezugserkennung und Maschinen-Schalter des Auto-Stopps, der Bereich des Mahlgrads, oder die Bohnenprofile. Ein Bohnenprofil merkt sich das Zielverhältnis je Bohne: Änderst du „Zielverhältnis“, während eine Bohne aktiv ist, wird ihr Profil angepasst; die Bohne über die Entität „Bohne“ zu wählen ändert nur die Bohne.",
         "menu_options": {
           "scale": "Waagenquelle",
           "detection": "Bezugserkennung und Maschinen-Schalter",
@@ -384,10 +384,10 @@
         },
         "data_description": {
           "name": "Erscheint in der Entität „Bohne“, in der Bezugskarte und wird mit jedem Bezug gespeichert, der entsteht, während sie aktiv ist. Muss eindeutig sein.",
-          "ratio": "Ausbeute / Dosis für diese Bohne mit dem Brühprofil unten (ohne Profil: Standard), z. B. 2,0 für 18 g rein, 36 g raus. Die Bohne merkt sich je Brühprofil ein Verhältnis; die für andere Profile bleiben. Wählst du die Bohne, wird das Zielverhältnis des Auto-Stopps darauf gesetzt.",
+          "ratio": "Ausbeute / Dosis für diese Bohne mit dem Brühprofil unten (ohne Profil: Standard), z. B. 2,0 für 18 g rein, 36 g raus. Die Bohne merkt sich je Brühprofil ein Verhältnis; die für andere Profile bleiben. Es ist der Startwert, wenn du für diese Bohne ein Brühprofil wählst; die Bohne selbst zu wählen ändert nur die Bohne.",
           "note": "Optional, für dich (Rösterei, Röstdatum, Mahlgrad).",
           "shot_time": "Optional. Ziel-Bezugszeit der Pumpendrosselung für diese Bohne (Pumpe an bis Pumpe aus). Leer: die globale „Ziel-Bezugszeit“.",
-          "profile": "Optional. Wählst du die Bohne, wird auch dieses Brühprofil gewählt; wählst du bei aktiver Bohne ein anderes Profil, wird es ihres. Leer: das aktive Profil bleibt, bis eins gewählt wird."
+          "profile": "Optional. Das Brühprofil, das sich diese Bohne merkt: Wählst du bei aktiver Bohne ein anderes Profil, wird es ihres. Die Bohne zu wählen ändert das Brühprofil nicht."
         }
       },
       "edit_bean": {
@@ -409,15 +409,15 @@
         },
         "data_description": {
           "name": "Erscheint in der Entität „Bohne“, in der Bezugskarte und wird mit jedem Bezug gespeichert, der entsteht, während sie aktiv ist. Muss eindeutig sein.",
-          "ratio": "Ausbeute / Dosis für diese Bohne mit dem Brühprofil unten (ohne Profil: Standard), z. B. 2,0 für 18 g rein, 36 g raus. Die Bohne merkt sich je Brühprofil ein Verhältnis; die für andere Profile bleiben. Wählst du die Bohne, wird das Zielverhältnis des Auto-Stopps darauf gesetzt.",
+          "ratio": "Ausbeute / Dosis für diese Bohne mit dem Brühprofil unten (ohne Profil: Standard), z. B. 2,0 für 18 g rein, 36 g raus. Die Bohne merkt sich je Brühprofil ein Verhältnis; die für andere Profile bleiben. Es ist der Startwert, wenn du für diese Bohne ein Brühprofil wählst; die Bohne selbst zu wählen ändert nur die Bohne.",
           "note": "Optional, für dich (Rösterei, Röstdatum, Mahlgrad).",
           "shot_time": "Optional. Ziel-Bezugszeit der Pumpendrosselung für diese Bohne (Pumpe an bis Pumpe aus). Leer: die globale „Ziel-Bezugszeit“.",
-          "profile": "Optional. Wählst du die Bohne, wird auch dieses Brühprofil gewählt; wählst du bei aktiver Bohne ein anderes Profil, wird es ihres. Leer: das aktive Profil bleibt, bis eins gewählt wird."
+          "profile": "Optional. Das Brühprofil, das sich diese Bohne merkt: Wählst du bei aktiver Bohne ein anderes Profil, wird es ihres. Die Bohne zu wählen ändert das Brühprofil nicht."
         }
       },
       "delete_bean": {
         "title": "Bohnenprofil löschen",
-        "description": "Gespeicherte Bezüge behalten den Bohnennamen. Ist die gelöschte Bohne aktiv, wird die neueste verbleibende Bohne aktiv und ihr Verhältnis wird zum Zielverhältnis; nach der letzten ist keine Bohne aktiv (das Zielverhältnis bleibt).",
+        "description": "Gespeicherte Bezüge behalten den Bohnennamen. Ist die gelöschte Bohne aktiv, wird die neueste verbleibende Bohne aktiv (nur die Bohne: Brühprofil und Zielverhältnis bleiben); nach der letzten ist keine Bohne aktiv.",
         "data": {
           "id": "Bohne"
         }
@@ -1161,11 +1161,11 @@
         },
         "profile": {
           "name": "Brühprofil",
-          "description": "Optional: Brühprofil (Name), das mit dieser Bohne gewählt wird. Leer: das aktive bleibt."
+          "description": "Optional: das Brühprofil (Name), das sich die Bohne merkt. Die Bohne zu wählen wählt es nicht."
         },
         "activate": {
           "name": "Aktivieren",
-          "description": "Gleich zur aktiven Bohne machen, damit das Zielverhältnis folgt (Standard: an). Die erste Bohne wird immer aktiviert."
+          "description": "Gleich zur aktiven Bohne machen (Standard: an). Es ändert sich nur die Bohne, nicht das Brühprofil oder das Zielverhältnis. Die erste Bohne wird immer aktiviert."
         },
         "config_entry_id": {
           "name": "Station",
@@ -1175,7 +1175,7 @@
     },
     "delete_bean": {
       "name": "Bohnenprofil löschen",
-      "description": "Löscht ein Bohnenprofil: nach Name, nach ID oder die aktive Bohne mit active: true (genau eines davon). Gespeicherte Bezüge behalten den Bohnennamen; war es die aktive Bohne, wird die neueste verbleibende aktiv (ihr Verhältnis gilt); nach der letzten ist keine aktiv und das Zielverhältnis bleibt.",
+      "description": "Löscht ein Bohnenprofil: nach Name, nach ID oder die aktive Bohne mit active: true (genau eines davon). Gespeicherte Bezüge behalten den Bohnennamen; war es die aktive Bohne, wird die neueste verbleibende aktiv (nur die Bohne: Brühprofil und Zielverhältnis bleiben); nach der letzten ist keine aktiv.",
       "fields": {
         "name": {
           "name": "Name",

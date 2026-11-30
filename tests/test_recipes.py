@@ -421,9 +421,9 @@ async def test_choosing_a_recipe_applies_in_order(
         setattr(obj, name, _wrap)
     memory = copy.deepcopy(autostop.bean_states)
     await _select(hass, recipe, "Allongé El Pital")
-    # Bean (it selects its own profile), then the recipe's profile, then
-    # ratio and parameters.
-    assert order == ["bean", "profile", "profile", "ratio", "param"]
+    # Bean (only the bean, D324), then the recipe's profile, then ratio and
+    # parameters.
+    assert order == ["bean", "profile", "ratio", "param"]
     assert _state(hass, _eid(hass, "select", "bean")) == "Pacandé El Pital"
     assert _state(hass, _eid(hass, "select", "pump_profile")) == "allonge"
     assert _state(hass, _eid(hass, "number", "target_ratio")) == "4.8"

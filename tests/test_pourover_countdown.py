@@ -24,7 +24,7 @@ from custom_components.coffee_assistant.station import TIMER_INITIAL_WINDOW
 from scale_sim import DeviceState, Scale  # noqa: E402
 from test_pourover_brew import Pour, _collect_live, _setup_station as _setup_fresh  # noqa: E402
 from test_recipes import _eid, _number  # noqa: E402
-from test_pourover_flow import ONE, TWO, Stream, config  # noqa: E402
+from test_pourover_flow import ONE, TWO, Stream, config, wide  # noqa: E402
 
 CD = pv.COUNTDOWN_SECONDS
 
@@ -54,7 +54,7 @@ def test_the_timer_start_begins_the_countdown_and_the_run_begins_when_it_is_over
     """Both phases before the first pour (ready: nothing weighed, dose: a dose
     on the scale). D201: the brew time begins with the end of the countdown,
     with no water: running, elapsed from 0, the first pour is due."""
-    s = Stream(recipe)
+    s = Stream(recipe, doses=wide())  # Two and Done's 30 g: a wider espresso range
     if weighed:
         s.weigh(recipe["dose"])
     else:
@@ -570,7 +570,9 @@ def test_stopping_the_timer_after_the_countdown_without_water_keeps_nothing(stay
     assert s.state()["phase"] == "running"
     s.session.timer(s.t, False, reset)
     state = s.state()
-    assert state["phase"] == "ready" and state["discarded"] is None  # the dose is weighed again
+    # A discarded run does not use up the weighed dose (D323).
+    assert state["phase"] == "dose" and state["discarded"] is None
+    assert state["dose"] == 15.0
     ended = s.session.take_ended()
     assert ended["discard"] in ("too_short", "low_yield") and ended["water"] == 0.0
 

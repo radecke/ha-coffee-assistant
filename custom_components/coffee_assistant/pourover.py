@@ -10,10 +10,8 @@ measures and reports.
 Phases (``state()["phase"]``):
 
 - ``idle``: no pour-over recipe is chosen (nothing is followed);
-- ``ready``: waiting for the dose (no stable weight in the dose range);
-- ``dose``: the dose is known (a stable weight within 0.5 to 2 times the
-  recipe's reference dose, so Two and Done's 30 g works with a 12-25 g
-  espresso dose range in the options);
+- ``ready``: no coffee weighed (the recipe's dose or the dose number guides);
+- ``dose``: a weighed dose is known (the espresso detection, below);
 - ``running``: the first pour started, the clock runs;
 - ``done``: ended; the result stays until the weight is lifted or the scale
   timer is reset, a new run is started or another recipe is chosen.
@@ -21,19 +19,21 @@ Phases (``state()["phase"]``):
 Start (ADR 0065, decisions D320 and D321). A run starts only with the scale's
 timer or the Brew switch, like an espresso brew: nothing in the weight ever
 starts one. Both ways begin with the countdown (below); the brew time begins
-when it ends. Water poured = weight - plateau (the coffee stays on the scale).
+when it ends. Water poured = weight - level at the start (the coffee stays on the scale).
 A sudden drop of ``TARE_DROP`` g in one frame (the scale was tared) is not
 water: the weight is carried on.
 
-Dose (decisions D10, D57). The coffee is weighed in the filter on the scale (a
-stable weight within the dose range: the *dose*), or it was weighed beforehand
-/ the scale was tared after filling: a stable weight around 0 g (``ZERO_BAND``)
-is a plateau too. Then the dose is the one seen before the tare (kept for the
-``dose_lookback_minutes`` option, D322), else the recipe's reference dose
-(``dose_known`` false). A tare (the weight drops from a known dose to about
-0 g) keeps the dose; a weight that goes clearly below 0 (dripper lifted), a
-plateau out of range or a long wait forgets it. A jump after which the weight
-stands again (``STAND_SECONDS``) is more coffee: the dose follows.
+Dose (D323, D325, ADR 0065). The coffee is weighed on the scale exactly as
+for an espresso: the session reads the station's ``PlateauDetector`` (brew.py,
+the same instance the espresso tracker uses, fed with the frames while no run
+goes on) - the last stable weight within ``dose_min`` to ``dose_max`` seen up
+to ``dose_lookback_minutes`` before the start of the countdown (the timer start
+or the Brew switch), tared or not afterwards. One weighed dose belongs to one
+stored run (``consume``); a discarded run does not use it up. Without a weighed
+dose the recipe's dose or the dose number guides (``dose_known`` false); with
+none of them (``dose_source`` "range") there is no dose to guide by
+(``dose_missing``). The water is counted from the level the scale shows once
+the countdown has begun (the dose still on the scale, or 0 after a tare).
 
 Targets. The intermediate targets of the recipe scale with
 ``dose / reference dose``; the final target is always ``dose x ratio``. A
@@ -50,16 +50,16 @@ carries ``countdown`` / ``countdown_left`` / ``countdown_total`` while it
 counts. The brew time begins when it ends, with or without water: the run
 starts (``running``, ``t0`` = the end of the countdown) and the first pour is
 due at 0:00; a pour that comes later is behind (its ``actual_start`` says
-how much). A pour that began before the end (the weight left the plateau)
+how much). A pour that began before the end (the weight left the level)
 ends the countdown at once: ``t0`` is the moment it began (D58) and the
 frames since are part of the run, so there is no second start and nothing is
 lost. From the timer start on every gain is water (D230): the dose is the one
-known before the timer start, no stand is measured as a dose. In the
+known before the timer start. In the
 countdown only a rise that holds starts the run: the weight stays
 ``START_RISE`` above the level for ``COUNTDOWN_HOLD`` s (``t0`` is where it
 began, so nothing is lost). A rise that goes back (the knock of the timer
 key, a tap) is no gain: neither a start nor water. The level of the
-countdown is the plateau, else the weight that stands after the timer start
+countdown is the weight that stands after the start
 (``COUNTDOWN_SETTLE``). A timer found running at setup is no start
 (``initial``, D241). Stopping or resetting the timer ends only a countdown the
 timer started; the Brew switch off ends either (D330). A run with less than
@@ -76,6 +76,8 @@ from collections import deque
 import copy
 import math
 from typing import Any
+
+from .brew import BrewConfig, Plateau, PlateauDetector
 
 PHASE_IDLE = "idle"
 PHASE_READY = "ready"
@@ -99,28 +101,17 @@ WINDOW_UNDER = "under"
 WINDOW_WITHIN = "within"
 WINDOW_OVER = "over"
 
-# Dose plateau: within DOSE_FACTOR_MIN..MAX times the reference dose, stable
-# within PLATEAU_RANGE g for PLATEAU_SECONDS (a plateau out of that range is
-# no dose; decision D10).
-DOSE_FACTOR_MIN = 0.5
-DOSE_FACTOR_MAX = 2.0
-PLATEAU_RANGE = 0.5  # g, max - min of the frames of a plateau
-PLATEAU_SECONDS = 2.0
-# A rise is measured from the level by ONSET_BAND. A jump after which the
-# weight stands (STAND_SECONDS within PLATEAU_RANGE) is more coffee: the dose
-# follows. In the countdown START_RISE above the level that holds is the first
-# pour (D58).
+# The level of the countdown (the water counts from it): a weight is the same
+# level while it stays within PLATEAU_RANGE g.
+PLATEAU_RANGE = 0.5  # g, max - min of the frames of a level
+# A rise is measured from the level by ONSET_BAND. In the countdown START_RISE
+# above the level that holds is the first pour (D58).
 ONSET_BAND = 0.5  # g
 START_RISE = 3.0  # g
-STAND_SECONDS = 0.8  # s the weight stands after a jump
 RISE_MAX = 30.0  # s, a rise that never holds starts again
-# A zero plateau (decision D57): stable within ZERO_BAND of 0 g.
+# A weight within ZERO_BAND of 0 g is the scale tared (``_settle``).
 ZERO_BAND = 1.0  # g
-# A dose seen before a tare is remembered this long unless the config says
-# otherwise (``dose_memory`` in the config, s: the option
-# ``dose_lookback_minutes`` like espresso, D322).
-DEFAULT_DOSE_MEMORY = 1800.0  # s
-DOSE_LOST_DROP = 3.0  # g below the plateau: it was taken away
+DOSE_LOST_DROP = 3.0  # g below the level of the countdown: the scale was tared
 TARE_DROP = 5.0  # g in one frame: the scale was tared (or lifted)
 TARE_CONFIRM = 1.0  # s a drop must last before it counts (a frame that springs
 # back at once is a glitch of the reading, neither a tare nor water)
@@ -143,7 +134,7 @@ COUNTDOWN_SECONDS = 5.0
 # knock of the scale's timer key, a tap) is no gain at all: nothing starts.
 COUNTDOWN_HOLD = 1.0
 # The level of the countdown is the weight that has stood this long (within
-# PLATEAU_RANGE) since the timer start, when no plateau is known.
+# PLATEAU_RANGE) since the timer start.
 COUNTDOWN_SETTLE = 0.5
 # A run that began with the end of the countdown and has less than MIN_WATER
 # of water ends by itself after this long (a backstop for a timer nobody
@@ -282,18 +273,23 @@ class PourSession:
     """One station's pour-over flow. ``configure`` it with the chosen
     recipe, feed frames and timer events, read ``state``."""
 
-    def __init__(self) -> None:
-        """Initialize (idle)."""
+    def __init__(self, doses: PlateauDetector | None = None) -> None:
+        """Initialize (idle). ``doses`` is the espresso detection of the
+        weighed dose (the station hands over the brew tracker's, D323); a
+        session without one has a detector of its own with the default
+        options."""
         self.config: dict[str, Any] | None = None
         self.phase = PHASE_IDLE
         self.connected: bool | None = None
-        self._frames: deque[tuple[float, float]] = deque()
-        self._base: float | None = None  # the plateau the water is counted from
-        self._zero = False  # the plateau is the zero one (no dose measured)
-        self._dose: float | None = None  # measured, or remembered across a tare
-        self._mem: float | None = None
-        self._mem_t = 0.0
-        self._hint: str | None = None
+        self._doses = doses if doses is not None else PlateauDetector(BrewConfig())
+        # The newest time any call carried (the dose lookback is measured
+        # from it where a property has no time of its own).
+        self._t = 0.0
+        # The weighed dose of the counting countdown (taken at its start; a
+        # cancelled countdown gives it back) and of the running run (consumed
+        # when the run is stored).
+        self._taken: Plateau | None = None
+        self._run_dose: Plateau | None = None
         self._raw: float | None = None
         self._last_frame: float | None = None
         self._onset: float | None = None
@@ -305,8 +301,7 @@ class PourSession:
         # When the scale timer was started before the first pour (the
         # countdown counts from there); None: no countdown.
         self._countdown: float | None = None
-        # The level of the countdown while no plateau is known: the frames
-        # since the timer start (the first is the weight held at the start),
+        # The level of the countdown: the frames since the start (the first is the weight held at the start),
         # their level and whether it has stood (``COUNTDOWN_SETTLE``).
         self._cd_frames: deque[tuple[float, float]] = deque(maxlen=400)
         self._cd_base: float | None = None
@@ -349,19 +344,33 @@ class PourSession:
         run = self._run
         return run is not None and run.lost_since is not None
 
-    @property
-    def dose_missing(self) -> bool:
-        """No dose to guide by (ADR 0064, 4): none weighed or remembered
-        (``_dose``) and none set (the config's reference dose is only the
-        middle of the dose range, ``dose_source`` "range"). A config that
-        does not say where its dose comes from (None) has one. No plan, no
-        countdown, no run then (D300)."""
+    def weighed(self, t: float) -> Plateau | None:
+        """The weighed dose a start at ``t`` would take: the countdown's
+        (taken at its start) while one counts, the run's while one runs, else
+        the espresso detection's valid plateau (not consumed)."""
+        if self._run is not None:
+            return self._run_dose
+        if self._countdown is not None:
+            return self._taken
+        return self._doses.peek(t)
+
+    def lacks_dose(self, t: float) -> bool:
+        """No dose to guide by (ADR 0064, 4): none weighed within
+        ``dose_lookback_minutes`` and none set (the config's reference dose is
+        only the middle of the dose range, ``dose_source`` "range"). A config
+        that does not say where its dose comes from (None) has one. No plan,
+        no countdown, no run then (D300, D325)."""
         return (
             self.config is not None
             and self.config.get("dose_source") == "range"
-            and self._dose is None
             and self.phase != PHASE_RUNNING
+            and self.weighed(t) is None
         )
+
+    @property
+    def dose_missing(self) -> bool:
+        """``lacks_dose`` at the newest time this session was told."""
+        return self.lacks_dose(self._t)
 
     @property
     def counting(self) -> bool:
@@ -411,44 +420,28 @@ class PourSession:
         if config is None:
             self._clear_detection()
             self._countdown = None
+            self._taken = None
             self.phase = PHASE_IDLE
             return
         if self.phase in (PHASE_IDLE, PHASE_DONE):
             self._clear_detection()
             self.phase = PHASE_READY
-        else:
-            self._revalidate()
-        if self._countdown is not None and self.dose_missing:
-            self._countdown = None  # the dose is gone: no guidance, no countdown
+        self._sync_phase(self._t)
+        if self._countdown is not None and self.lacks_dose(self._t):
+            self._drop_countdown()  # the dose is gone: no guidance, no countdown
 
-    def _in_range(self, level: float) -> bool:
-        reference = float(self.config["dose"])
-        return DOSE_FACTOR_MIN * reference <= level <= DOSE_FACTOR_MAX * reference
+    def _sync_phase(self, t: float) -> None:
+        """``dose`` while a weighed dose is known, else ``ready``."""
+        if self.phase in (PHASE_READY, PHASE_DOSE):
+            self.phase = PHASE_DOSE if self.weighed(t) is not None else PHASE_READY
 
-    def _revalidate(self) -> None:
-        """Another recipe is chosen: the dose or remembered dose must fit
-        its range."""
-        if self._mem is not None and not self._in_range(self._mem):
-            self._mem = None
-        if self._zero:
-            self._dose = self._mem
-        elif self._base is not None and not self._in_range(self._base):
-            self._forget_base()
-        self.phase = PHASE_DOSE if self._dose is not None else PHASE_READY
-
-    def _forget_base(self) -> None:
-        self._base = None
-        self._dose = None
-        self._zero = False
-
-    def _forget_all(self) -> None:
-        self._forget_base()
-        self._mem = None
+    def _drop_countdown(self) -> None:
+        """The countdown is over without a run: its weighed dose is given back
+        (it stays valid for the next start, within the lookback)."""
+        self._countdown = None
+        self._taken = None
 
     def _clear_detection(self) -> None:
-        self._frames.clear()
-        self._forget_all()
-        self._hint = None
         self._cancel_rise()
         self._notice = None
 
@@ -476,6 +469,7 @@ class PourSession:
             return
         flow = _finite(flow)
         self._last_frame = t
+        self._t = t
         self._raw = weight
         self._expire_countdown(t)
         if self.phase == PHASE_RUNNING:
@@ -488,77 +482,22 @@ class PourSession:
                 return
         self._detect(t, weight, flow)
 
-    def _trailing(self) -> tuple[float, float]:
-        """Mean weight and span (s) of the newest frames that stay within
-        ``PLATEAU_RANGE``."""
-        frames = self._frames
-        low = high = frames[-1][1]
-        total, count, oldest = 0.0, 0, frames[-1][0]
-        for t, w in reversed(frames):
-            low, high = min(low, w), max(high, w)
-            if high - low > PLATEAU_RANGE:
-                break
-            total += w
-            count += 1
-            oldest = t
-        return total / count, frames[-1][0] - oldest
-
-    def _dose_memory(self) -> float:
-        """How long a dose seen before a tare is remembered (s)."""
-        value = _finite((self.config or {}).get("dose_memory"))
-        return DEFAULT_DOSE_MEMORY if value is None or value <= 0 else value
-
-    def _expire_memory(self, t: float) -> None:
-        """Nobody poured for long: the dose seen before a tare is forgotten."""
-        if self._mem is not None and t - self._mem_t > self._dose_memory():
-            self._mem = None
-            if self._zero:
-                self._dose = None
-                self.phase = PHASE_READY
-
     def _detect(self, t: float, w: float, flow: float | None) -> None:
-        frames = self._frames
-        if frames and t - frames[-1][0] > GAP_SECONDS:
-            frames.clear()  # a gap: the plateau starts again
-        frames.append((t, w))
-        while frames and t - frames[0][0] > 4 * PLATEAU_SECONDS:
-            frames.popleft()
-        self._expire_memory(t)
-        level, span = self._trailing()
-        # D230: from the timer start every gain is water. In the countdown a
-        # rise is no dose (no plateau measured, no stand): it starts the run
-        # only if it holds (``_held_start``).
-        base = self._base
-        if self._countdown is not None:
+        # The weighed dose: the espresso detection sees the frames while no
+        # countdown or run is going on (like the tracker while idle, D323).
+        if self._countdown is None:
+            self._doses.feed(t, w)
+            self._sync_phase(t)
+        else:
+            # D230: from the start every gain is water; a rise starts the run
+            # only if it holds (``_held_start``).
             self._cd_track(t, w)
-            if base is None:
-                base = self._cd_base
-        counting = self._countdown is not None and base is not None
-        if span >= PLATEAU_SECONDS and not (
-            counting and level - base > ONSET_BAND
-        ):
-            self._plateau(level, t)
-        base = self._cd_level() if self._countdown is not None else self._base
-        counting = self._countdown is not None and base is not None
+        base = self._cd_level() if self._countdown is not None else None
         if base is None:
             self._cancel_rise()
             return
-        if self._base is not None and w < base - DOSE_LOST_DROP:
-            self._dropped(w, t)
-            return
-        over = w - base
-        if over <= ONSET_BAND:
+        if w - base <= ONSET_BAND:
             self._cancel_rise()
-            return
-        if not counting:
-            # More coffee: a jump after which the weight stands is the dose
-            # (a pour of water without a start is no run, ADR 0065).
-            if (
-                span >= STAND_SECONDS
-                and level - base > ONSET_BAND
-                and self._in_range(level)
-            ):
-                self._measured(level, t)
             return
         if self._onset is None or t - self._onset > RISE_MAX:
             self._onset = t
@@ -567,9 +506,9 @@ class PourSession:
         # a rise that holds starts the run (``_expire_countdown``)
 
     def _cd_level(self) -> float | None:
-        """The weight the countdown counts from: the plateau, else the level
-        measured since the timer start."""
-        return self._base if self._base is not None else self._cd_base
+        """The weight the countdown counts from: the level measured since the
+        start (the dose on the scale, or 0 g after a tare)."""
+        return self._cd_base
 
     def _cd_track(self, t: float, w: float) -> None:
         """A frame in the countdown: the level since the timer start."""
@@ -580,7 +519,8 @@ class PourSession:
         """Until the weight has stood for ``COUNTDOWN_SETTLE`` s the level is
         the lowest seen since the timer start (a knock on the scale may
         throw the first readings up, a pour only raises it); then the level
-        is the weight that stood. The last frame holds until ``t`` (a source
+        is the weight that stood (not a rise of ``START_RISE`` or more over the
+        lowest: that is a pour). The last frame holds until ``t`` (a source
         that only writes on a change sends nothing while the weight stands)."""
         frames = self._cd_frames
         if not frames:
@@ -601,10 +541,15 @@ class PourSession:
                 break
             values.append(fw)
             oldest = ft
-        if t - oldest >= COUNTDOWN_SETTLE:
-            self._cd_base = round(sum(values) / len(values), 2)
+        level = sum(values) / len(values)
+        if t - oldest >= COUNTDOWN_SETTLE and (
+            self._cd_base is None or level - self._cd_base < START_RISE
+        ):
+            self._cd_base = round(level, 2)
             self._cd_settled = True
         else:
+            # Not settled yet, or a rise of START_RISE or more that stands: that
+            # is the first pour (a held start, D58), not the level.
             self._cd_base = w if self._cd_base is None else min(self._cd_base, w)
 
     def _held_start(self, t: float) -> bool:
@@ -629,9 +574,7 @@ class PourSession:
         ):
             return False
         rise = [f for f in self._rise if f[0] >= onset - 1e-9]
-        known = self._dose is not None
-        dose = float(self._dose if known else self.config["dose"])
-        self._begin(max(onset, self._countdown), base, dose, known, self._cd_source)
+        self._begin(max(onset, self._countdown), base, self._cd_source)
         for ft, fw, ff in rise:
             self._run_frame(ft, fw, ff)
         return True
@@ -660,54 +603,16 @@ class PourSession:
             i = m + 1
         return onset
 
-    def _measured(self, level: float, t: float) -> None:
-        """A dose weighed in the filter: the plateau the water counts from."""
-        level = round(level, 2)
-        self._base = self._dose = self._mem = level
-        self._mem_t = t
-        self._zero = False
-        self._hint = None
-        self.phase = PHASE_DOSE
-
-    def _plateau(self, level: float, t: float) -> None:
-        """A stable weight: a dose, the zero plateau, or neither."""
-        if self._in_range(level):
-            self._measured(level, t)
-        elif abs(level) <= ZERO_BAND:
-            self._base = round(level, 2)
-            self._zero = True
-            self._dose = self._mem
-            self._hint = None
-            self.phase = PHASE_DOSE if self._dose is not None else PHASE_READY
-        else:
-            self._forget_all()
-            self._hint = "out_of_range" if level >= 1.0 else None
-            self.phase = PHASE_READY
-
-    def _dropped(self, w: float, t: float) -> None:
-        """The weight fell below the plateau. Down to about 0 g from a known
-        dose it was a tare: the dose stays remembered and the start goes on
-        from 0. Below 0 the dripper (and the coffee) was lifted: everything
-        is forgotten. Anywhere between, the plateau is gone (the dose
-        stays remembered for a tare that follows)."""
-        self._cancel_rise()
-        if abs(w) <= ZERO_BAND:
-            self._base = round(w, 2)
-            self._zero = True
-            self._dose = self._mem
-            self._mem_t = t
-            self.phase = PHASE_DOSE if self._dose is not None else PHASE_READY
-        elif w < -ZERO_BAND:
-            self._forget_all()
-            self.phase = PHASE_READY
-        else:
-            self._forget_base()
-            self.phase = PHASE_READY
-
-    def _begin(self, t0: float, baseline: float, dose: float, known: bool,
-               source: str, waiting: bool = False) -> None:
+    def _begin(self, t0: float, baseline: float, source: str,
+               waiting: bool = False) -> None:
+        """The run starts (the countdown's end or a rise that holds): its dose
+        is the weighed one taken at the countdown's start, else the recipe's."""
         assert self.config is not None
-        self._run = _Run(self.config, t0, baseline, dose, known, waiting)
+        taken = self._taken
+        dose = taken.weight if taken is not None else float(self.config["dose"])
+        self._run = _Run(self.config, t0, baseline, dose, taken is not None, waiting)
+        self._run_dose = taken
+        self._taken = None
         self._countdown = None  # the first pour (or the switch) ends it
         self._cd_frames.clear()
         self._cd_base = None
@@ -717,19 +622,18 @@ class PourSession:
         self._result = None
         self._final_raw = None
         self._notice = None
-        self._forget_all()
         self._cancel_rise()
-        self._frames.clear()
 
     def start_manual(self, t: float, weight: float | None) -> bool:
         """The Brew switch: the 5 s countdown begins now, like after the
         scale timer's start (D321); the brew time begins when it ends. False
         when a run goes on, no pour-over recipe is chosen or no dose is known
-        (``dose_missing``); True also when a countdown already counts."""
+        (``lacks_dose``); True also when a countdown already counts."""
+        self._t = t
         if (
             self.phase in (PHASE_IDLE, PHASE_RUNNING)
             or self.config is None
-            or self.dose_missing
+            or self.lacks_dose(t)
         ):
             return False
         if self.phase == PHASE_DONE:
@@ -743,7 +647,7 @@ class PourSession:
         is started or stored (D330). False when none counts."""
         if not self.counting:
             return False
-        self._countdown = None
+        self._drop_countdown()
         return True
 
     # ------------------------------------------------------------- running
@@ -845,9 +749,9 @@ class PourSession:
     def tick(self, t: float) -> None:
         """Time passes (the pour changes, the link-lost and forgotten-run
         backstops, the end of the countdown)."""
+        self._t = t
         self._expire_countdown(t)
-        if self.phase in (PHASE_READY, PHASE_DOSE):
-            self._expire_memory(t)
+        self._sync_phase(t)
         if self.phase != PHASE_RUNNING:
             return
         run = self._run
@@ -881,6 +785,8 @@ class PourSession:
         """The scale (dis)connected. A running pour goes on by the clock
         (the hand pours on); the weight is unknown meanwhile."""
         self.connected = connected
+        if not connected:
+            self._doses.clear_window()  # a gap: the plateau starts again
         run = self._run
         if self.phase != PHASE_RUNNING or run is None:
             return
@@ -901,6 +807,7 @@ class PourSession:
         begins the countdown; stopping or resetting it ends the countdown.
         ``initial``: the state found at setup (a timer already running is no
         start: no countdown, D241)."""
+        self._t = t
         was_on, self._timer_on = self._timer_on, running
         if self.phase == PHASE_RUNNING and was_on and not running:
             self._finish(t, END_TIMER)
@@ -908,18 +815,22 @@ class PourSession:
             self.reset()
         if not running:
             if self._cd_source == SOURCE_TIMER:
-                self._countdown = None  # the switch's countdown is the switch's
+                self._drop_countdown()  # the switch's countdown is the switch's
         elif (
             not was_on
             and not initial
             and self._countdown is None
             and self.phase in (PHASE_READY, PHASE_DOSE)
-            and not self.dose_missing  # D300: no dose, no guidance, no countdown
+            and not self.lacks_dose(t)  # D300: no dose, no guidance, no countdown
         ):
             self._start_countdown(t, SOURCE_TIMER)
 
     def _start_countdown(self, t: float, source: str, weight: float | None = None) -> None:
-        """The countdown begins (timer start or Brew switch, one code)."""
+        """The countdown begins (timer start or Brew switch, one code). The
+        weighed dose is taken now (D323): what the espresso detection holds
+        up to this moment, as at the start of a brew."""
+        self._taken = self._doses.peek(t)
+        self._doses.clear_window()
         self._countdown = t
         self._cd_source = source
         # The weight before the start may be thrown by the key press itself:
@@ -945,8 +856,9 @@ class PourSession:
         start = self._countdown
         if start is None or self.config is None:
             return
-        if self.phase not in (PHASE_READY, PHASE_DOSE) or self.dose_missing:
-            self._countdown = None
+        self._t = t
+        if self.phase not in (PHASE_READY, PHASE_DOSE) or self.lacks_dose(t):
+            self._drop_countdown()
             return
         self._cd_settle(t)
         if self._held_start(t):
@@ -970,12 +882,10 @@ class PourSession:
             # COUNTDOWN_HOLD after the end (D302): a source that writes only
             # on a change sends no frame to set one, the held value counts.
             return
-        known = self._dose is not None
-        dose = float(self._dose if known else self.config["dose"])
         if weight is None:
             weight = 0.0
         self._begin(start + COUNTDOWN_SECONDS, base if base is not None else weight,
-                    dose, known, self._cd_source, waiting=True)
+                    self._cd_source, waiting=True)
         run = self._run
         assert run is not None
         run.last_raw = weight
@@ -1022,14 +932,20 @@ class PourSession:
             # user knows, no notice.
             self._notice = None if all(r["actual_start"] is None for r in run.records) else discard
             self._result = None
-            self._forget_all()
-            self._frames.clear()
             self.phase = PHASE_READY
         else:
             self._result = result
+            # One weighed dose, one stored run (D323): used up now; a
+            # discarded run leaves it. Like after an espresso, the weights
+            # that stay in the dose range are no new dose until the weight
+            # has left it once.
+            self._doses.consume(self._run_dose)
+            self._doses.suppress()
             self.phase = PHASE_DONE
         self._ended = result
         self._run = None
+        self._run_dose = None
+        self._sync_phase(t)
         if self._has_pending:
             self.config, self._pending, self._has_pending = self._pending, None, False
             if self.config is None:
@@ -1110,11 +1026,10 @@ class PourSession:
         message) and ``profile_id``, ``temperature``, ``ratio``, ``time_window`` ({min, max}),
         ``ref_dose`` and ``ref_dose_source`` (``recipe``: the chosen recipe's
         dose, ``setting``: the dose number, ``range``: the middle of the
-        dose range; None: unknown), ``dose`` (measured or, after a tare, remembered; else
-        None), ``dose_source`` (``measured`` / ``remembered`` / None),
-        ``armed`` (a plateau the water counts from is known and a dose to guide
-        by exists; it starts nothing, ADR 0065), ``dose_hint``
-        (``out_of_range`` for a stable weight that is no dose), ``total``
+        dose range; None: unknown), ``dose`` (the weighed one, as the espresso
+        detection holds it; else None), ``dose_source`` (``auto``: weighed,
+        like a stored brew's; None: none weighed), ``dose_missing`` (nothing
+        weighed, nothing set), ``total``
         (the final target, g), ``steps`` (each pour: ``n``, ``start``,
         ``target`` (scaled, g), ``flow_min``, ``flow_max``, ``last``,
         ``state`` ``pending`` / ``current`` / ``done`` and, once
@@ -1136,6 +1051,7 @@ class PourSession:
         ``discarded`` (a reason) once after a run that was not kept."""
         if self.phase == PHASE_IDLE:
             return {"phase": PHASE_IDLE}
+        self._t = t
         run = self._run
         if run is not None:
             config = run.config
@@ -1160,7 +1076,7 @@ class PourSession:
             "signal": signal,
             "discarded": self._notice,
             # No dose to guide by (D300): the card shows the hint, no plan.
-            "dose_missing": self.dose_missing and self.phase in (PHASE_READY, PHASE_DOSE),
+            "dose_missing": self.lacks_dose(t) and self.phase in (PHASE_READY, PHASE_DOSE),
         }
         left = self._countdown_left(t)
         out.update(
@@ -1169,15 +1085,12 @@ class PourSession:
             countdown_total=None if left is None else COUNTDOWN_SECONDS,
         )
         if self.phase in (PHASE_READY, PHASE_DOSE):
-            dose = self._dose
+            weighed = self.weighed(t)
+            dose = None if weighed is None else weighed.weight
             plan = [] if out["dose_missing"] else scaled_pours(config, dose)
             out.update(
                 dose=None if dose is None else _r1(dose),
-                dose_source=(
-                    None if dose is None else "remembered" if self._zero else "measured"
-                ),
-                armed=self._base is not None and not self.dose_missing,
-                dose_hint=self._hint,
+                dose_source=None if dose is None else "auto",
                 total=plan[-1]["target"] if plan else None,
                 steps=[{**p, "state": "pending"} for p in plan],
             )
@@ -1226,7 +1139,6 @@ class PourSession:
         out.update(
             dose=_r1(run.dose),
             dose_known=run.dose_known,
-            dose_hint=None,
             total=run.plan[-1]["target"],
             steps=steps,
             elapsed=_r1(elapsed),
@@ -1267,7 +1179,6 @@ class PourSession:
         out.update(
             dose=result.get("dose"),
             dose_known=result.get("dose_known"),
-            dose_hint=None,
             total=result.get("total"),
             steps=steps,
             elapsed=result.get("duration"),

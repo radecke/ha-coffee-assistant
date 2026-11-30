@@ -1044,66 +1044,45 @@ class AutoStop:
 
     @callback
     def select_bean(self, bean_id: str | None) -> None:
-        """Make a bean active; its ratio becomes the target (while a
-        pour-over profile is the brew profile: the bean alone).
+        """Make a bean active - only the bean, in every brew method (D324):
+        neither its pump profile nor its ratio is taken over; the profile and
+        the target ratio stay as they are (they come from the recipe or the
+        entities).
 
         With bean profiles one of them is always active: an unknown id or
         None then activates the newest bean (see ``_ensure_active_bean``).
         """
         bean = find_bean(self.beans, bean_id)
-        if bean is not None and self.recipes.pour_profile_id is not None:
-            # A pour-over profile is the brew profile (ADR 0064, 5): the pump
-            # profile and the espresso ratio of the bean mean nothing there
-            # and would only change the espresso state behind it.
-            self.select_bean_only(bean_id)
-            return
         self.bean_id = bean["id"] if bean else None
         if bean is not None:
-            # Its pump profile first, then its ratio for that profile.
-            self._select_bean_profile(bean)
-            self._apply_bean_ratio(bean)
-        else:
-            self._bean_ratio_applied = None
+            self._mark_bean_ratio_applied(bean)
         self._ensure_active_bean()
         self._async_changed()
 
     @callback
     def select_bean_only(self, bean_id: str | None) -> None:
-        """Make a bean active without taking over its pump profile or its
-        ratio (1.1.0: a pour-over recipe names a bean; the machine settings
-        stay as they are). What the bean has for the active profile counts
-        as applied, so a later options save moves nothing."""
+        """Make a bean active, an unknown id changes nothing (1.1.0: a
+        pour-over recipe names a bean)."""
         bean = find_bean(self.beans, bean_id)
         if bean is None:
             return
         self.bean_id = bean["id"]
+        self._mark_bean_ratio_applied(bean)
+        self._async_changed()
+
+    def _mark_bean_ratio_applied(self, bean: dict[str, Any]) -> None:
+        """What the bean has for the active profile counts as applied, so a
+        later options save moves nothing (only an edit of the bean's ratio
+        does)."""
         self._bean_ratio_applied = round(
             self._bean_ratio(bean, self._active_profile_label())[0], 2
         )
-        self._async_changed()
-
-    def _select_bean_profile(self, bean: dict[str, Any]) -> None:
-        """The bean's default pump profile becomes active (0.7.0); an unknown
-        one (deleted) is logged and the active profile stays."""
-        label = bean.get(BEAN_PROFILE)
-        if not label:
-            return
-        library = self.throttle.profiles.library
-        if library.get(label) is None:
-            _LOGGER.warning(
-                "%s: bean %s: pump profile %s does not exist; the active "
-                "profile stays", self.station.address, bean.get("name"), label,
-            )
-            return
-        # Set by the bean: not a user choice (no write back).
-        self.throttle.select_profile(label, chosen=False)
 
     def _ensure_active_bean(self) -> bool:
         """With bean profiles, one is always active.
 
         If none is (none stored yet, or the active one was deleted) the
-        newest bean becomes active and its ratio the target, like selecting
-        it. "Newest" = the last profile in the options list: profiles are
+        newest bean becomes active (only the bean, D324). "Newest" = the last profile in the options list: profiles are
         appended when created and keep their place when edited. Without
         profiles no bean is active (the ratio stays). Returns True when the
         active bean changed.
@@ -1112,14 +1091,12 @@ class AutoStop:
         if not beans:
             changed = self.bean_id is not None
             self.bean_id = None
-            self._bean_ratio_applied = None
             return changed
         if find_bean(beans, self.bean_id) is not None:
             return False
         newest = beans[-1]
         self.bean_id = newest["id"]
-        self._select_bean_profile(newest)  # like selecting it
-        self._apply_bean_ratio(newest)
+        self._mark_bean_ratio_applied(newest)
         return True
 
     @callback

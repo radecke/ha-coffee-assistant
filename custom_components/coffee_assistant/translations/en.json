@@ -320,7 +320,7 @@
     "step": {
       "init": {
         "title": "Options",
-        "description": "Brew detection and the machine switch, the grind setting range, or the bean profiles. A bean profile stores a target ratio per bean: choose the bean with the entity 'Bean' and the target ratio follows; changing 'Target ratio' while a bean is active updates its profile.",
+        "description": "Brew detection and the machine switch, the grind setting range, or the bean profiles. A bean profile stores a target ratio per bean: changing 'Target ratio' while a bean is active updates its profile; choosing the bean with the entity 'Bean' changes only the bean.",
         "menu_options": {
           "scale": "Scale source",
           "detection": "Brew detection and machine switch",
@@ -384,10 +384,10 @@
         },
         "data_description": {
           "name": "Shown in the entity 'Bean', in the brew card and saved with every brew made while it is active. Must be unique.",
-          "ratio": "Yield / dose for this bean with the pump profile below (Standard without one), e.g. 2.0 for 18 g in, 36 g out. The bean keeps a ratio per pump profile: its ratios for other profiles stay. Selecting the bean sets the target ratio of the auto-stop to it.",
+          "ratio": "Yield / dose for this bean with the pump profile below (Standard without one), e.g. 2.0 for 18 g in, 36 g out. The bean keeps a ratio per pump profile: its ratios for other profiles stay. It is the starting value when you choose a pump profile for this bean; choosing the bean itself changes only the bean.",
           "note": "Optional, for yourself (roaster, roast date, grind setting).",
           "shot_time": "Optional. Target shot time of the pump throttle for this bean (pump on to pump off). Empty: the global 'Target shot time'.",
-          "profile": "Optional. Selecting this bean also selects this pump profile; choosing another profile while the bean is active makes that one the bean's. Empty: the active profile stays until one is chosen."
+          "profile": "Optional. The pump profile this bean remembers: choosing another profile while the bean is active makes that one the bean's. Choosing the bean itself does not change the pump profile."
         }
       },
       "edit_bean": {
@@ -409,15 +409,15 @@
         },
         "data_description": {
           "name": "Shown in the entity 'Bean', in the brew card and saved with every brew made while it is active. Must be unique.",
-          "ratio": "Yield / dose for this bean with the pump profile below (Standard without one), e.g. 2.0 for 18 g in, 36 g out. The bean keeps a ratio per pump profile: its ratios for other profiles stay. Selecting the bean sets the target ratio of the auto-stop to it.",
+          "ratio": "Yield / dose for this bean with the pump profile below (Standard without one), e.g. 2.0 for 18 g in, 36 g out. The bean keeps a ratio per pump profile: its ratios for other profiles stay. It is the starting value when you choose a pump profile for this bean; choosing the bean itself changes only the bean.",
           "note": "Optional, for yourself (roaster, roast date, grind setting).",
           "shot_time": "Optional. Target shot time of the pump throttle for this bean (pump on to pump off). Empty: the global 'Target shot time'.",
-          "profile": "Optional. Selecting this bean also selects this pump profile; choosing another profile while the bean is active makes that one the bean's. Empty: the active profile stays until one is chosen."
+          "profile": "Optional. The pump profile this bean remembers: choosing another profile while the bean is active makes that one the bean's. Choosing the bean itself does not change the pump profile."
         }
       },
       "delete_bean": {
         "title": "Delete bean profile",
-        "description": "Stored brews keep the bean name. If the deleted bean is active, the newest remaining bean becomes active and its ratio the target; after the last one no bean is active (the target ratio stays).",
+        "description": "Stored brews keep the bean name. If the deleted bean is active, the newest remaining bean becomes active (only the bean: pump profile and target ratio stay); after the last one no bean is active.",
         "data": {
           "id": "Bean"
         }
@@ -1161,11 +1161,11 @@
         },
         "profile": {
           "name": "Pump profile",
-          "description": "Optional: pump profile (label) selected together with this bean. Empty: the active profile stays."
+          "description": "Optional: the pump profile (label) the bean remembers. Choosing the bean does not select it."
         },
         "activate": {
           "name": "Activate",
-          "description": "Make it the active bean right away, so the target ratio follows (default: on). The first bean is always activated."
+          "description": "Make it the active bean right away (default: on). Only the bean changes, not the pump profile or the target ratio. The first bean is always activated."
         },
         "config_entry_id": {
           "name": "Station",
@@ -1175,7 +1175,7 @@
     },
     "delete_bean": {
       "name": "Delete bean profile",
-      "description": "Deletes a bean profile: by name, by ID, or the active bean with active: true (exactly one of them). Stored brews keep the bean name; if it was the active bean, the newest remaining bean becomes active (its ratio applies); after the last one none is active and the target ratio stays.",
+      "description": "Deletes a bean profile: by name, by ID, or the active bean with active: true (exactly one of them). Stored brews keep the bean name; if it was the active bean, the newest remaining bean becomes active (only the bean: pump profile and target ratio stay); after the last one none is active.",
       "fields": {
         "name": {
           "name": "Name",

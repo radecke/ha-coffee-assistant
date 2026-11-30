@@ -11,6 +11,7 @@ import copy
 import pytest
 
 from custom_components.coffee_assistant import pourover as pv
+from custom_components.coffee_assistant.brew import BrewConfig, PlateauDetector
 from custom_components.coffee_assistant.pourover_profiles import BUILTIN_PROFILES, run_config
 
 # The built-in profiles as the flow runs them (1.1.0b2): One and Done with
@@ -38,8 +39,8 @@ class Stream:
     """A scale at 10 Hz (0.1 g steps like the DiFluid protocol); ``flow``
     False: the scale sends no flow (None)."""
 
-    def __init__(self, recipe=ONE, flow=True, t=1000.0, **changes):
-        self.session = pv.PourSession()
+    def __init__(self, recipe=ONE, flow=True, t=1000.0, doses=None, **changes):
+        self.session = pv.PourSession(doses)
         self.session.configure(config(recipe, **changes))
         self.t = t
         self.w = 0.0
@@ -79,10 +80,17 @@ class Stream:
         for i in range(1, 11):  # beans poured into the cup in a second
             self.w = dose * i / 10
             self.frame()
-        self.hold(3.0)
+        self.hold(3.5)  # the espresso detection needs 3 s of a stable weight
 
     def state(self):
         return self.session.state(self.t)
+
+
+def wide(**options) -> PlateauDetector:
+    """The espresso detection with another range / lookback (the station
+    hands over the options' ``BrewConfig``): Two and Done's 28-32 g is no
+    espresso dose (12-25 g by default)."""
+    return PlateauDetector(BrewConfig(**{"dose_max": 35.0, **options}))
 
 
 def one_and_done(s: Stream, *, end=True):
@@ -112,29 +120,31 @@ def test_dose_is_a_plateau_not_a_ramp() -> None:
     s.hold(1.5)
     assert s.state()["phase"] == "ready"
     s.hold(1.0)
+    assert s.state()["phase"] == "ready", "2.5 s is not yet the espresso's 3 s"
+    s.hold(1.0)
     state = s.state()
     assert state["phase"] == "dose" and state["dose"] == 15.0
-    assert state["dose_hint"] is None
+    assert state["dose_source"] == "auto"
     # The recipe is shown for this dose: 15 g = the reference, no scaling.
     assert [step["target"] for step in state["steps"]] == [45.0, 90.0, 225.0]
 
 
-def test_dose_range_follows_the_recipe_not_the_options() -> None:
-    """Two and Done: 30 g is no espresso dose (12-25 g) but a dose here."""
+def test_dose_range_is_the_espresso_options_range() -> None:
+    """D323: ``dose_min`` to ``dose_max`` of the options (12-25 g by default)
+    for every recipe: Two and Done's 30 g is no dose with them (the recipe's
+    dose guides, ``dose_known`` false), with a wider range it is."""
     s = Stream(TWO)
     s.weigh(30.0)
-    assert s.state()["phase"] == "dose" and s.state()["dose"] == 30.0
-    s = Stream(TWO)
-    s.weigh(14.0)  # below half the reference
     state = s.state()
-    assert state["phase"] == "ready" and state["dose"] is None
-    assert state["dose_hint"] == "out_of_range"
-    s = Stream(TWO)
-    s.weigh(61.0)  # above twice
-    assert s.state()["phase"] == "ready" and s.state()["dose_hint"] == "out_of_range"
-    s = Stream(ONE)
-    s.weigh(7.5)  # exactly half is still a dose
-    assert s.state()["phase"] == "dose"
+    assert state["phase"] == "ready" and state["dose"] is None and state["dose_source"] is None
+    assert "dose_hint" not in state  # espresso has no such hint
+    s = Stream(TWO, doses=wide())
+    s.weigh(30.0)
+    assert s.state()["phase"] == "dose" and s.state()["dose"] == 30.0
+    for grams, known in ((11.5, False), (12.0, True), (25.0, True), (25.5, False)):
+        s = Stream(ONE)
+        s.weigh(grams)
+        assert (s.state()["phase"] == "dose") is known, grams
 
 
 def test_dose_outside_the_range_is_no_dose_and_pouring_starts_no_run() -> None:
@@ -147,40 +157,28 @@ def test_dose_outside_the_range_is_no_dose_and_pouring_starts_no_run() -> None:
         assert s.state()["phase"] == "ready" and not s.session.running
 
 
-def test_a_tare_after_the_dose_keeps_it_but_a_lifted_dripper_forgets_it() -> None:
-    """D57: the weight falling to about 0 g from a known dose is a tare (the
-    dose stays, the start goes on from 0); below 0 the dripper and the coffee
-    were lifted: forgotten."""
+def test_a_tare_after_the_dose_keeps_it_and_so_does_a_lifted_dripper() -> None:
+    """D323: like espresso, no special case: the plateau stays valid for
+    ``dose_lookback_minutes``, tared, lifted or not; the next weighing
+    replaces it."""
     s = Stream()
     s.weigh()
-    assert s.state()["phase"] == "dose"
     s.hold(0.5, 0.0)  # tared
     state = s.state()
     assert state["phase"] == "dose" and state["dose"] == 15.0
-    assert state["dose_source"] == "remembered" and state["armed"] is True
-    s = Stream()
-    s.weigh()
+    assert state["dose_source"] == "auto"
     s.hold(0.5, -160.0)  # the dripper with the coffee lifted off a tared scale
-    state = s.state()
-    assert state["phase"] == "ready" and state["dose"] is None and state["armed"] is False
-    s.hold(2.5, 0.0)  # put the empty scale back to 0: no dose remembered
-    state = s.state()
-    assert state["phase"] == "ready" and state["dose"] is None
-    assert state["armed"] is True  # the zero plateau is the level the water counts from
-
-
-def test_a_remembered_dose_is_forgotten_after_a_long_wait() -> None:
-    s = Stream()
-    s.weigh()
     s.hold(2.5, 0.0)
-    assert s.state()["dose"] == 15.0
-    s.t += pv.DEFAULT_DOSE_MEMORY + 1
-    s.hold(0.5)
     state = s.state()
-    assert state["dose"] is None and state["phase"] == "ready"
-    # The period is the config's ``dose_memory`` (the option
-    # ``dose_lookback_minutes``, D322): a short one forgets sooner ...
-    s = Stream(dose_memory=120.0)
+    assert state["phase"] == "dose" and state["dose"] == 15.0
+    s.weigh(18.0)  # weighed again: the last stable weight counts
+    assert s.state()["dose"] == 18.0
+
+
+def test_a_weighed_dose_expires_with_the_lookback_option() -> None:
+    """The espresso option ``dose_lookback_minutes`` (D322/D323), tared or
+    not: a short one forgets sooner, the default (30 min) keeps it that long."""
+    s = Stream(doses=wide(dose_lookback_minutes=2.0))
     s.weigh()
     s.hold(2.5, 0.0)
     s.t += 100
@@ -189,15 +187,18 @@ def test_a_remembered_dose_is_forgotten_after_a_long_wait() -> None:
     s.t += 30
     s.hold(0.5)
     assert s.state()["dose"] is None and s.state()["phase"] == "ready"
-    # ... and the default (30 min) keeps it that long.
     s = Stream()
     s.weigh()
     s.hold(2.5, 0.0)
     s.t += 1700
     s.hold(0.5)
     assert s.state()["dose"] == 15.0
-    # A dose that only stands on the scale needs no memory (it is measured).
-    s = Stream(dose_memory=60.0)
+    s.t += 120
+    s.hold(0.5)
+    assert s.state()["dose"] is None
+    # A dose that only stands on the scale needs no memory (the plateau
+    # goes on with every frame).
+    s = Stream(doses=wide(dose_lookback_minutes=1.0))
     s.weigh()
     s.t += 500
     s.hold(0.5)
@@ -252,9 +253,10 @@ def test_a_rise_in_the_countdown_must_hold_and_t0_is_the_onset() -> None:
     assert s.state()["phase"] == "ready" and not s.session.running
 
 
-def test_a_jump_after_which_the_weight_stands_is_more_coffee_not_a_start() -> None:
-    """D58: dosing in two portions raises the dose - as long as no dose is
-    known yet (the first portion is under half the reference dose, D301)."""
+def test_dosing_in_portions_the_last_stable_weight_is_the_dose() -> None:
+    """Like espresso (D323): the last stable weight in the range counts - a
+    first portion under ``dose_min`` is none, a second one that stands is the
+    dose, a later addition replaces it. A pour needs the timer (ADR 0065)."""
     s = Stream()
     s.weigh(5.0)
     s.hold(3.0)
@@ -262,21 +264,18 @@ def test_a_jump_after_which_the_weight_stands_is_more_coffee_not_a_start() -> No
     for _ in range(10):  # 10 g in a second
         s.w += 1.0
         s.frame()
-    s.hold(2.5)
+    s.hold(3.5)
     state = s.state()
     assert state["phase"] == "dose" and state["dose"] == 15.0
+    for _ in range(20):  # 2 g more
+        s.w += 0.1
+        s.frame()
+    s.hold(3.5)
+    assert s.state()["dose"] == pytest.approx(17.0, abs=0.1)
     s.pour(45, 7.5)
     state = s.state()
-    assert state["phase"] == "running" and state["dose"] == 15.0
+    assert state["phase"] == "running" and state["dose"] == pytest.approx(17.0, abs=0.1)
     assert state["water"] == pytest.approx(45.0, abs=0.5)
-    # Two and Done: 16 g and 14 g in two seconds each.
-    s = Stream(TWO)
-    s.weigh(10.0)
-    for _ in range(20):
-        s.w += 1.0
-        s.frame()
-    s.hold(2.5)
-    assert s.state()["phase"] == "dose" and s.state()["dose"] == 30.0
 
 
 def test_a_slow_gentle_pour_starts_and_a_stall_before_the_wait_does_not() -> None:
@@ -290,7 +289,9 @@ def test_a_slow_gentle_pour_starts_and_a_stall_before_the_wait_does_not() -> Non
     for _ in range(25):  # a few beans more, then it stands
         s.w += 0.1
         s.frame(2.0)
-    s.hold(1.0)
+    s.hold(1.0)  # not yet stable: the last stable weight is still the dose
+    assert s.state()["phase"] == "dose" and s.state()["dose"] == pytest.approx(15.0, abs=0.3)
+    s.hold(3.5)
     assert s.state()["phase"] == "dose" and s.state()["dose"] == pytest.approx(17.5, abs=0.2)
 
 
@@ -299,7 +300,7 @@ def test_pouring_from_a_zero_plateau_uses_the_reference_dose() -> None:
     s = Stream()
     s.hold(2.5, 0.0)
     state = s.state()
-    assert state["phase"] == "ready" and state["armed"] is True and state["dose"] is None
+    assert state["phase"] == "ready" and state["dose"] is None
     s.pour(45, 7.5)  # the first pour presses the timer
     state = s.state()
     assert state["phase"] == "running" and state["dose_known"] is False
@@ -311,7 +312,7 @@ def test_pouring_from_a_zero_plateau_uses_the_reference_dose() -> None:
 
 
 def test_a_tare_after_the_dose_then_the_pour_keeps_the_measured_dose() -> None:
-    s = Stream(TWO)
+    s = Stream(TWO, doses=wide())
     s.weigh(32.0)
     s.hold(0.1, 0.0)  # tare
     s.hold(1.0)  # pours right after the tare, no plateau yet
@@ -324,14 +325,16 @@ def test_a_tare_after_the_dose_then_the_pour_keeps_the_measured_dose() -> None:
 
 
 def test_a_new_dose_weighed_after_a_tare_replaces_the_remembered_one() -> None:
-    # With no dose known (the memory is gone) the next weighed one is the dose.
+    # With no dose valid any more (the lookback is over) the next weighed one
+    # is the dose; within it the last stable weight counts.
     s = Stream()
     s.weigh(15.0)
     s.hold(2.5, 0.0)
-    s.t += pv.DEFAULT_DOSE_MEMORY + 1
+    s.t += 1801
     s.hold(2.5, 0.0)
+    assert s.state()["dose"] is None
     s.weigh(20.0)
-    assert s.state()["dose"] == 20.0 and s.state()["dose_source"] == "measured"
+    assert s.state()["dose"] == 20.0 and s.state()["dose_source"] == "auto"
 
 
 def test_a_kettle_set_down_is_no_start() -> None:
@@ -352,9 +355,10 @@ def test_a_kettle_set_down_is_no_start() -> None:
 def test_a_few_beans_added_is_no_start() -> None:
     s = Stream()
     s.weigh(14.5)
-    s.hold(2.5, 15.1)  # 0.6 g more, stable
+    s.hold(3.5, 15.1)  # 0.6 g more, stable
     state = s.state()
-    assert state["phase"] == "dose" and state["dose"] == 15.1
+    assert state["phase"] == "dose" and state["dose"] == pytest.approx(15.0, abs=0.4)
+    assert not s.session.running
 
 
 # ---------------------------------------------------- guidance while running
@@ -608,7 +612,8 @@ def test_a_short_run_is_not_kept() -> None:
     ended = s.session.take_ended()
     assert ended["discard"] == "too_short"
     state = s.state()
-    assert state["phase"] == "ready" and state["discarded"] == "too_short"
+    # A discarded run does not use up the weighed dose (D323).
+    assert state["phase"] == "dose" and state["discarded"] == "too_short"
     # Enough time but hardly any water.
     s = Stream()
     s.weigh()
@@ -679,7 +684,7 @@ def test_not_a_pour_over_session_is_idle() -> None:
     (TWO, 28.0, [84.0, 144.7, 191.3, 420.0]),
 ])
 def test_both_built_in_recipes_scale_with_the_measured_dose(recipe, dose, targets) -> None:
-    s = Stream(recipe)
+    s = Stream(recipe, doses=wide())
     s.weigh(dose)
     state = s.state()
     assert state["phase"] == "dose" and state["dose"] == dose

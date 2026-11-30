@@ -21,14 +21,15 @@ from homeassistant.helpers import entity_registry as er  # noqa: E402
 
 from custom_components.coffee_assistant import pourover as pv  # noqa: E402
 from custom_components.coffee_assistant.beans import migrate_bean_ratios  # noqa: E402
+from custom_components.coffee_assistant.brew import BrewConfig  # noqa: E402
 from scale_sim import DeviceState, Scale  # noqa: E402
 from test_basic_mode import Bench, _setup as _setup_basic  # noqa: E402
-from test_bean_profiles import BEAN, OLD, PROFILE, RATIO, _setup_beans  # noqa: E402
+from test_bean_profiles import BEAN, OLD, PROFILE, RATIO, _set_ratio, _setup_beans  # noqa: E402
 from test_brew_switch import press, shown  # noqa: E402
 from test_integration import PLUG, PLUG_ATTRS, _state  # noqa: E402
 from test_pourover_brew import BREW, Pour, _setup_station  # noqa: E402
 from test_pourover_feedback_fix_r2 import PRESS  # noqa: E402
-from test_pourover_flow import ONE, TWO, Stream  # noqa: E402
+from test_pourover_flow import ONE, TWO, Stream, wide  # noqa: E402
 from test_recipes import _eid, _number, _select  # noqa: E402
 
 CD = pv.COUNTDOWN_SECONDS
@@ -51,13 +52,14 @@ def _ticks(s: Stream, seconds: float, step: float = 0.1) -> None:
 
 @pytest.mark.parametrize("recipe,dose", RECIPES, ids=_ids)
 @pytest.mark.parametrize("frames_expected", [False, True])
-def test_a_gain_before_the_timer_and_no_frame_after_starts_the_run_one_second_after_the_end(
+def test_a_gain_before_the_timer_is_the_level_and_the_run_starts_at_the_end_of_the_countdown(
     recipe, dose, frames_expected
 ) -> None:
-    """Plateau, a last write 0.8 g above it, the timer starts, then only ticks
-    (the entity writes nothing while the weight stands): the countdown ends
-    and the excursion is judged for COUNTDOWN_HOLD s at most."""
-    s = Stream(recipe)
+    """Weighed dose, a last write 0.8 g above it, the timer starts, then only
+    ticks (the entity writes nothing while the weight stands): the weight
+    that stands at the start is the level the water counts from (D323), so
+    nothing is left to judge: the countdown ends at its end (T4-1: no hang)."""
+    s = Stream(recipe, doses=wide())
     s.session.frames_expected = frames_expected
     s.weigh(dose)
     s.w = dose + 0.8
@@ -66,11 +68,34 @@ def test_a_gain_before_the_timer_and_no_frame_after_starts_the_run_one_second_af
     start = s.t
     _ticks(s, CD - 0.2)
     assert s.state()["countdown"] is True and s.state()["phase"] != "running"
-    _ticks(s, 0.2 + HOLD - 0.3)  # inside the judging time after the end
+    _ticks(s, 0.4)
     state = s.state()
-    assert state["phase"] != "running"
-    assert state["countdown"] is True and state["countdown_left"] == 0.0  # D260
-    _ticks(s, 0.5)  # past end + COUNTDOWN_HOLD
+    assert state["phase"] == "running" and state["countdown"] is False
+    assert s.session._run.t0 == pytest.approx(start + CD, abs=0.001)  # noqa: SLF001
+    assert state["water"] == pytest.approx(0.0, abs=0.05)
+    assert state["dose"] == dose and state["dose_known"] is True
+
+
+@pytest.mark.parametrize("recipe,dose", RECIPES, ids=_ids)
+@pytest.mark.parametrize("frames_expected", [False, True])
+def test_a_gain_after_the_timer_and_no_frame_after_it_starts_the_run_one_second_after_the_end(
+    recipe, dose, frames_expected
+) -> None:
+    """The timer starts, one write 0.8 g above the level follows, then only
+    ticks: the excursion is judged for COUNTDOWN_HOLD s from its onset, the
+    run begins with the end of the countdown and the held weight is water
+    (T4-1, D230)."""
+    s = Stream(recipe, doses=wide())
+    s.session.frames_expected = frames_expected
+    s.weigh(dose)
+    s.session.timer(s.t, True)
+    start = s.t
+    _ticks(s, 4.0)
+    s.w = dose + 0.8
+    s.frame()  # the last write
+    _ticks(s, CD - 4.0 - 0.1 - 0.2)
+    assert s.state()["countdown"] is True and s.state()["phase"] != "running"
+    _ticks(s, 0.2 + HOLD)  # the judging time of the excursion's onset
     state = s.state()
     assert state["phase"] == "running" and state["countdown"] is False
     assert s.session._run.t0 == pytest.approx(start + CD, abs=0.001)  # noqa: SLF001
@@ -165,13 +190,13 @@ def _knock(s: Stream, name: str) -> None:
 def test_water_without_the_timer_or_the_switch_never_starts_a_run(recipe, dose, how) -> None:
     """The dose is weighed, remembered over a tare or a number, and 33 g, a
     long pour or an untared dripper go on the scale: no run, nothing stored."""
-    s = Stream(recipe, **({"dose_source": "setting"} if how == "number" else {}))
+    s = Stream(recipe, doses=wide(), **({"dose_source": "setting"} if how == "number" else {}))
     if how == "weighed":
         s.weigh(dose)
     elif how == "remembered":
         s.weigh(dose)
         s.hold(1.0, 0.0)  # tared
-        assert s.state()["dose_source"] == "remembered"
+        assert s.state()["dose_source"] == "auto"
     else:
         s.hold(2.5, 0.0)
     _water(s, 33.0)
@@ -207,21 +232,30 @@ def test_the_recorder_key_presses_never_start_a_run_without_the_timer(name, how)
     assert s.state()["water"] == pytest.approx(45.0, abs=0.5)
 
 
-def test_a_bloom_that_stands_is_still_the_dose_while_none_is_known() -> None:
+def test_a_weight_that_stands_in_the_dose_range_is_the_dose_and_one_outside_is_none() -> None:
+    """D323 (the stand rule of D331 is gone): the espresso detection takes
+    the stable weight within ``dose_min`` to ``dose_max`` as the dose, however
+    it got there; a bloom of 26.4 g is out of the default range 12-25 g."""
     s = Stream(ONE)
     s.hold(2.5, 0.0)  # a zero plateau: no dose weighed
-    _water(s, 26.4)
-    s.hold(2.0)
+    _water(s, 22.0)
+    s.hold(3.5)
     state = s.state()
-    assert state["phase"] == "dose" and state["dose"] == pytest.approx(26.4, abs=0.2)
-    assert state["dose_source"] == "measured"
+    assert state["phase"] == "dose" and state["dose"] == pytest.approx(22.0, abs=0.2)
+    assert state["dose_source"] == "auto"
+    s = Stream(ONE)
+    s.hold(2.5, 0.0)
+    _water(s, 26.4)
+    s.hold(3.5)
+    state = s.state()
+    assert state["phase"] == "ready" and state["dose"] is None
 
 
-def test_a_few_beans_more_are_still_more_coffee_with_a_dose_known() -> None:
+def test_a_few_beans_more_replace_the_dose_with_the_last_stable_weight() -> None:
     s = Stream(ONE)
     s.weigh()
     _water(s, 2.5, 2.0)
-    s.hold(2.0)
+    s.hold(3.5)
     state = s.state()
     assert state["phase"] == "dose" and state["dose"] == pytest.approx(17.5, abs=0.2)
 
@@ -265,7 +299,7 @@ def test_a_gain_that_holds_is_water_only_after_a_start() -> None:
 async def test_pouring_without_the_timer_in_the_station_difluid_source(
     hass: HomeAssistant, entry, clock
 ) -> None:
-    station = await _setup_station(hass, entry, "Two and Done")
+    station = await _setup_station(hass, entry, "Two and Done", dose_max=35.0)
     pour = Pour(Scale(station, clock), clock, station)
     pour.weigh(30.0)
     pour.t_pour = clock.t  # no timer press: only water
@@ -294,7 +328,7 @@ async def test_pouring_without_the_switch_in_the_station_basic_mode(
     """No timer entity: only the Brew switch starts a run, with the countdown."""
     set_scale_entities(hass)
     hass.states.async_set(PLUG, "on", PLUG_ATTRS)
-    entry = basic_entry(stop_switch=PLUG)
+    entry = basic_entry(stop_switch=PLUG, dose_max=35.0)  # Two and Done's 30 g
     await _setup_basic(hass, entry)
     station = entry.runtime_data
     await _select(hass, _eid(hass, "select", "pump_profile"), "Two and Done")
@@ -338,7 +372,7 @@ def test_without_a_dose_the_state_has_no_plan_and_a_hint(recipe, dose) -> None:
     s = _range(recipe)
     state = s.state()
     assert state["dose_missing"] is True and state["steps"] == [] and state["total"] is None
-    assert state["dose"] is None and state["armed"] is False
+    assert state["dose"] is None and "armed" not in state
     s.hold(3.0, 0.0)
     assert s.state()["dose_missing"] is True
 
@@ -396,7 +430,7 @@ def test_a_dose_that_is_forgotten_brings_the_hint_back() -> None:
     s = _range()
     s.weigh(15.0)
     s.hold(2.5, 0.0)
-    s.t += pv.DEFAULT_DOSE_MEMORY + 1
+    s.t += 30 * 60 + 1  # the espresso default of dose_lookback_minutes
     s.hold(0.5)
     assert s.state()["dose_missing"] is True
 
@@ -495,64 +529,94 @@ async def test_the_timer_start_without_a_dose_has_no_countdown_basic_mode(
 # --------------------------------------------------------------- Bean choice
 
 
-async def test_the_hand_choice_of_a_bean_in_the_pour_over_mode_sets_the_bean_only(
+async def test_the_hand_choice_of_a_bean_sets_the_bean_only_in_every_brew_method(
     hass: HomeAssistant, entry, clock
 ) -> None:
+    """D324 (ADR 0064, 5): espresso and pour-over alike - neither the pump
+    profile nor the ratio of the bean is taken over."""
     beans = migrate_bean_ratios(OLD)["beans"]
     beans[0] = {**beans[0], "profile": "standard"}
     await _setup_beans(hass, entry, beans)
     autostop = entry.runtime_data.autostop
-    # Espresso: unchanged, the bean sets its pump profile and its ratio.
+    # Espresso: the machine settings stay.
+    before = (_state(hass, PROFILE), _state(hass, RATIO))
     await _select(hass, BEAN, "Kenia")
-    assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "2.2"
-    # A pour-over profile is the brew profile: the machine settings stay.
+    assert autostop.active_bean_name == "Kenia"
+    assert (_state(hass, PROFILE), _state(hass, RATIO)) == before
+    # A pour-over profile is the brew profile: the same.
     await _select(hass, PROFILE, "One and Done")
     assert autostop.recipes.pour_profile_id is not None
-    assert autostop.throttle.profiles.active.id == "allonge"
+    active = autostop.throttle.profiles.active.id
     before_ratio = _state(hass, RATIO)
     await _select(hass, BEAN, "Pacandé")  # its profile is Standard, its ratio 2.7
     assert _state(hass, BEAN) == "Pacandé" and autostop.active_bean_name == "Pacandé"
-    assert autostop.throttle.profiles.active.id == "allonge"
+    assert autostop.throttle.profiles.active.id == active
     assert _state(hass, RATIO) == before_ratio
     assert _state(hass, PROFILE) == "One and Done"  # still the pour-over mode
-    # Back to an espresso profile: the choice of a bean applies again.
+    # Back to an espresso profile: the choice of a bean changes only the bean.
     await _select(hass, PROFILE, "standard")
     assert autostop.recipes.pour_profile_id is None
+    before = (_state(hass, PROFILE), _state(hass, RATIO))
     await _select(hass, BEAN, "Kenia")
-    assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "2.2"
+    assert autostop.active_bean_name == "Kenia"
+    assert (_state(hass, PROFILE), _state(hass, RATIO)) == before
 
 
-async def test_the_service_path_of_a_bean_choice_in_the_pour_over_mode_sets_the_bean_only(
+async def test_an_espresso_bean_choice_changes_neither_the_pump_profile_nor_the_ratio(
     hass: HomeAssistant, entry, clock
 ) -> None:
-    """T1-6: ``add_bean`` activates the new bean through the same place as the
-    hand choice; with a pour-over profile chosen the machine settings stay."""
+    """D324: the select, the service (``add_bean``, activating the new bean),
+    the newest bean after a delete and an options save - each sets only the
+    bean; what the user set stays."""
     beans = migrate_bean_ratios(OLD)["beans"]
+    beans[0] = {**beans[0], "profile": "allonge"}
     await _setup_beans(hass, entry, beans)
     autostop = entry.runtime_data.autostop
+    await _select(hass, PROFILE, "blooming")
+    await _set_ratio(hass, 3.3)
+    snapshot = (_state(hass, PROFILE), _state(hass, RATIO), autostop.ratio)
+    stored = autostop.bean_states
+
+    async def unchanged() -> None:
+        await hass.async_block_till_done()
+        assert (_state(hass, PROFILE), _state(hass, RATIO), autostop.ratio) == snapshot
+        assert autostop.throttle.profiles.active.id == "blooming"
+
+    await _select(hass, BEAN, "Pacandé")  # a bean with its own profile and ratio
+    assert autostop.active_bean_name == "Pacandé"
+    await unchanged()
     await _select(hass, BEAN, "Kenia")
-    await _select(hass, PROFILE, "One and Done")
-    assert autostop.recipes.pour_profile_id is not None
-    before = (autostop.throttle.profiles.active.id, _state(hass, RATIO))
+    assert autostop.active_bean_name == "Kenia"
+    await unchanged()
+    autostop.select_bean("no-such-bean")  # unknown: the newest, only the bean
+    assert autostop.active_bean_name == "Kenia"
+    await unchanged()
+    # The service path.
     resp = await hass.services.async_call(
         "coffee_assistant", "add_bean",
         {"name": "Guji", "ratio": 2.4, "profile": "allonge"},
         blocking=True, return_response=True,
     )
-    await hass.async_block_till_done()
     assert resp["active"] is True and autostop.active_bean_name == "Guji"
-    assert (autostop.throttle.profiles.active.id, _state(hass, RATIO)) == before
-    assert _state(hass, PROFILE) == "One and Done"
-    # Espresso again: the same service takes over the bean's profile and ratio.
-    await _select(hass, PROFILE, "standard")
-    resp = await hass.services.async_call(
-        "coffee_assistant", "add_bean",
-        {"name": "Sidamo", "ratio": 2.1, "profile": "allonge"},
-        blocking=True, return_response=True,
+    await unchanged()
+    # The active bean deleted: the newest remaining one takes over.
+    await hass.services.async_call(
+        "coffee_assistant", "delete_bean", {"name": "Guji"}, blocking=True,
+        return_response=True,
     )
+    assert autostop.active_bean_name == "Kenia"
+    await unchanged()
+    # An options save (a detection option): the bean stays, nothing moves.
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    hass.config_entries.options.async_abort(result["flow_id"])
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "tail_seconds": 4})
     await hass.async_block_till_done()
-    assert autostop.active_bean_name == "Sidamo"
-    assert autostop.throttle.profiles.active.id == "allonge" and _state(hass, RATIO) == "2.1"
+    assert autostop.active_bean_name == "Kenia"
+    await unchanged()
+    # The stored per-profile memory of the beans is untouched by all of it.
+    assert autostop.bean_states[stored and next(iter(stored))]["ratios"] == stored[
+        next(iter(stored))
+    ]["ratios"]
 
 
 # ---------------------------------------------------------- Select name
@@ -615,14 +679,6 @@ def test_a_bloom_in_the_countdown_is_water_and_the_dose_is_the_number(source, st
     assert state["steps"][0]["target"] == 90.0
 
 
-def test_without_a_dose_number_the_stand_rule_is_the_dose() -> None:
-    s = _set_stream(ONE, source="range")
-    assert s.state()["dose_missing"] is True
-    _water(s, 26.4)
-    s.hold(2.0)
-    assert s.state()["phase"] == "dose" and s.state()["dose"] == pytest.approx(26.4, abs=0.2)
-
-
 async def test_the_dose_number_in_the_station_difluid_source(
     hass: HomeAssistant, entry, clock
 ) -> None:
@@ -631,10 +687,11 @@ async def test_the_dose_number_in_the_station_difluid_source(
     pour = Pour(Scale(station, clock), clock, station)
     pour.hold(3.0, 0.0)
     pour.t_pour = clock.t  # water without the timer: nothing
-    pour.pour(22, 22.0)
+    pour.pour(40, 22.0)  # (40 g stands out of the dose range: no weighed dose)
     pour.hold(8.0)
     assert not station.pour.running
-    pour.hold(2.0, -160.0)  # the dripper lifted: nothing is remembered
+    assert station.pour.state(clock.t)["dose"] is None
+    pour.hold(2.0, -160.0)  # the dripper lifted
     pour.hold(3.0, 0.0)
     await press(hass, BREW, True)
     start = clock.t
@@ -687,46 +744,43 @@ def test_an_untared_dripper_put_on_after_the_start_is_water() -> None:
 # -------------------------------- D322: the remembered dose follows the lookback option
 
 
-def test_the_remembered_dose_expires_by_the_configured_memory_alone() -> None:
-    """Two values in the config: the period is ``dose_memory`` s, not a
-    constant; a dose that stands on the scale is measured and needs none."""
-    for memory, kept, gone in ((1800.0, 1700.0, 1900.0), (120.0, 100.0, 140.0)):
-        s = Stream(dose_memory=memory)
+def test_the_weighed_dose_expires_by_the_configured_lookback_alone() -> None:
+    """Two values of the espresso option ``dose_lookback_minutes`` (D322,
+    D323): the period is the option's, not a constant of the pour-over; a
+    dose that stands on the scale needs none."""
+    for minutes, kept, gone in ((30.0, 1700.0, 1900.0), (2.0, 100.0, 140.0)):
+        s = Stream(doses=wide(dose_lookback_minutes=minutes))
         s.weigh()
-        s.hold(2.5, 0.0)  # tared: remembered from here on
+        s.hold(2.5, 0.0)  # tared: the plateau is valid from here on
         mark = s.t
         s.t = mark + kept
         s.hold(0.5)
-        assert s.state()["dose"] == 15.0 and s.state()["dose_source"] == "remembered"
+        assert s.state()["dose"] == 15.0 and s.state()["dose_source"] == "auto"
         s.t = mark + gone
         s.hold(0.5)
         assert s.state()["dose"] is None and s.state()["phase"] == "ready"
     # A tick alone (a source that writes on change) forgets it too.
-    s = Stream(dose_memory=120.0)
+    s = Stream(doses=wide(dose_lookback_minutes=2.0))
     s.weigh()
     s.hold(2.5, 0.0)
     _ticks(s, 125.0, step=5.0)
     assert s.state()["dose"] is None
-    # Still forgotten by the other rules: the dripper lifted, a recipe change.
-    s = Stream(dose_memory=1800.0)
-    s.weigh()
-    s.hold(2.5, 0.0)
-    s.hold(1.0, -160.0)
-    assert s.state()["dose"] is None
 
 
-async def test_the_station_hands_the_lookback_option_to_the_pour_session_difluid_source(
+async def test_the_station_shares_the_espresso_detection_and_its_lookback_difluid_source(
     hass: HomeAssistant, entry, clock
 ) -> None:
     station = await _setup_station(hass, entry)
     pour = Pour(Scale(station, clock), clock, station)
-    assert station.pour_config()["dose_memory"] == 30.0 * 60  # the espresso default
-    assert station.pour.config["dose_memory"] == 30.0 * 60
+    # One detector for both brew methods: the tracker's (D323).
+    assert station.pour._doses is station.brew_tracker.plateau  # noqa: SLF001
+    assert station.brew_tracker.plateau.config.dose_lookback_minutes == 30.0
+    assert "dose_memory" not in station.pour_config()
     pour.weigh()
     pour.hold(2.5, 0.0)
     clock.t += 25 * 60
     pour.hold(0.5)
-    assert station.pour.state(clock.t)["dose"] == 15.0  # 25 min: still remembered
+    assert station.pour.state(clock.t)["dose"] == 15.0  # 25 min: still valid
     clock.t += 6 * 60
     pour.hold(0.5)
     assert station.pour.state(clock.t)["dose"] is None  # 31 min: gone
@@ -736,7 +790,8 @@ async def test_the_station_hands_the_lookback_option_to_the_pour_session_difluid
     )
     await hass.async_block_till_done()
     assert entry.runtime_data is station
-    assert station.pour.config["dose_memory"] == 5.0 * 60
+    assert station.brew_tracker.plateau.config.dose_lookback_minutes == 5.0
+    assert station.pour._doses is station.brew_tracker.plateau  # noqa: SLF001
     pour.weigh()
     pour.hold(2.5, 0.0)
     clock.t += 4 * 60
@@ -747,7 +802,7 @@ async def test_the_station_hands_the_lookback_option_to_the_pour_session_difluid
     assert station.pour.state(clock.t)["dose"] is None
 
 
-async def test_the_station_hands_the_lookback_option_to_the_pour_session_basic_mode(
+async def test_the_station_shares_the_espresso_detection_and_its_lookback_basic_mode(
     hass: HomeAssistant, clock
 ) -> None:
     set_scale_entities(hass)
@@ -757,16 +812,17 @@ async def test_the_station_hands_the_lookback_option_to_the_pour_session_basic_m
     station = entry.runtime_data
     await _select(hass, _eid(hass, "select", "pump_profile"), "One and Done")
     bench = Bench(hass, clock, station)
-    assert station.pour.config["dose_memory"] == 30.0 * 60
+    assert station.pour._doses is station.brew_tracker.plateau  # noqa: SLF001
+    assert station.brew_tracker.plateau.config.dose_lookback_minutes == 30.0
     hass.config_entries.async_update_entry(
         entry, options={**entry.options, "dose_lookback_minutes": 5.0}
     )
     await hass.async_block_till_done()
-    assert station.pour.config["dose_memory"] == 5.0 * 60
+    assert station.brew_tracker.plateau.config.dose_lookback_minutes == 5.0
     await bench.hold(2, 0.0)
     for i in range(1, 11):
         await bench.frame(1.5 * i)
-    await bench.hold(3, 15.0)
+    await bench.hold(4, 15.0)
     await bench.hold(2.5, 0.0)  # tared
     assert station.pour.state(clock.t)["dose"] == 15.0
     for _ in range(round(4 * 60 / 0.25)):  # 4 min: kept

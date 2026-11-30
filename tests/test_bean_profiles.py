@@ -189,7 +189,9 @@ async def test_bean_remembers_profile_and_ratio_per_profile(
     client = station.source.provider
     autostop = station.autostop
     await _select(hass, BEAN, "Pacandé")
-    assert _state(hass, PROFILE) == "standard" and _state(hass, RATIO) == "2.7"
+    # D324: the bean choice sets only the bean (profile and ratio stay).
+    assert _state(hass, PROFILE) == "standard" and _state(hass, RATIO) == "0.0"
+    assert autostop.active_bean["id"] == "b1"
     writes = _Writes(hass, entry)
     # A profile chosen with the bean active: the bean's profile from now
     # on; no ratio for it yet -> the bean's ratio as a start, remembered.
@@ -209,14 +211,15 @@ async def test_bean_remembers_profile_and_ratio_per_profile(
     assert _state(hass, RATIO) == "2.7" and _bean(entry, "b1")["profile"] == "standard"
     await _select(hass, PROFILE, "allonge")
     assert _state(hass, RATIO) == "5.0"
-    # Switching beans: the other bean's profile, then its ratio for it.
+    # Switching beans changes only the bean (D324): profile and ratio stay,
+    # nothing is written for either bean.
     before = writes.count
     await _select(hass, BEAN, "Kenia")
-    assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "2.2"
-    # No echo: the profile set by the bean is not written back (Kenia had
-    # it and its ratio for it), and nothing else changed.
+    assert autostop.active_bean["id"] == "b2"
+    assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "5.0"
     assert writes.count == before
     assert _bean(entry, "b2") == beans[1]
+    assert _bean(entry, "b1")["ratios"] == {"standard": 2.7, "allonge": 5.0}
     await _select(hass, BEAN, "Pacandé")
     assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "5.0"
     assert writes.count == before
@@ -271,13 +274,13 @@ async def test_bean_without_profile_keeps_the_active_one(
 ) -> None:
     await _setup_beans(hass, entry, migrate_bean_ratios(OLD)["beans"])
     await _select(hass, BEAN, "Kenia")
-    assert _state(hass, PROFILE) == "allonge"
+    assert _state(hass, PROFILE) == "standard"  # D324: Kenia's profile is not taken
+    await _select(hass, PROFILE, "allonge")
     await _select(hass, BEAN, "Pacandé")  # no profile of its own
     assert _state(hass, PROFILE) == "allonge"
     assert "profile" not in _bean(entry, "b1")
-    # Its ratio as the start for that profile, remembered for it.
-    assert _state(hass, RATIO) == "2.7"
-    assert _bean(entry, "b1")["ratios"] == {"standard": 2.7, "allonge": 2.7}
+    # Nothing of the bean is taken over or remembered by choosing it.
+    assert _bean(entry, "b1")["ratios"] == {"standard": 2.7}
 
 
 async def test_profile_choice_without_bean_writes_nothing(
@@ -358,6 +361,7 @@ async def test_choice_during_a_brew_waits_for_the_next(
     await _setup_beans(hass, entry, beans)
     autostop = entry.runtime_data.autostop
     await _select(hass, BEAN, "Pacandé")
+    await _set_ratio(hass, 2.0)  # D324: the bean choice does not set it
     assert autostop.ratio == 2.0
     last = await _shot_with(hass, entry, clock, lambda: _select(hass, PROFILE, "allonge"))
     assert last["target"] == 36.0  # 2.0 x 18 g: the ratio the brew started with
@@ -367,7 +371,8 @@ async def test_choice_during_a_brew_waits_for_the_next(
     # A bean chosen mid-brew: the same.
     last = await _shot_with(hass, entry, clock, lambda: _select(hass, BEAN, "Kenia"))
     assert last["target"] == 54.0  # 3.0 x 18 g
-    assert autostop.ratio == 2.2
+    assert autostop.ratio == 3.0  # D324: Kenia's ratio is not taken
+    assert autostop.active_bean["id"] == "b2"
     # By hand mid-brew: at once (the cut uses it).
     await _select(hass, BEAN, "Pacandé")
     assert autostop.ratio == 3.0
@@ -441,6 +446,7 @@ async def test_options_flow_ratio_mid_brew_waits_newest_wins(
     await _setup_beans(hass, entry, beans)
     autostop = entry.runtime_data.autostop
     await _select(hass, BEAN, "Pacandé")
+    await _set_ratio(hass, 2.0)  # D324: the bean choice does not set it
 
     async def _choose_then_edit() -> None:
         autostop.throttle.select_profile("allonge")  # defers 3.0
