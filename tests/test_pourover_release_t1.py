@@ -500,3 +500,121 @@ def test_the_select_name_is_in_all_translation_files_with_the_same_keys() -> Non
     assert files["translations/en.json"]["entity"]["select"]["pump_profile"]["name"] == "Brew profile"
     assert files["translations/de.json"]["entity"]["select"]["pump_profile"]["name"] == "Brühprofil"
     assert keys(files["strings.json"]) == keys(files["translations/en.json"]) == keys(files["translations/de.json"])
+
+
+# ------------------------- D306: the dose number is a dose for a bloom without the timer
+
+
+def _set_stream(recipe=TWO, source="setting") -> Stream:
+    s = Stream(recipe, dose_source=source)
+    s.session.set_prepared(True)  # a tared scale, as in the water test
+    s.hold(2.5, 0.0)
+    return s
+
+
+@pytest.mark.parametrize("source", ["setting", "recipe"])
+def test_a_bloom_without_the_timer_starts_the_run_with_the_dose_number(source) -> None:
+    s = _set_stream(source=source)
+    assert s.state()["dose"] is None and s.state()["dose_missing"] is False
+    start = _bloom(s)
+    s.hold(2.0)
+    state = s.state()
+    assert state["phase"] == "running"
+    assert s.session._run.t0 == pytest.approx(start, abs=0.15)  # noqa: SLF001
+    assert state["dose"] == 30.0 and state["dose_known"] is False  # the number, not the bloom
+    assert state["water"] == pytest.approx(33.0, abs=0.3)
+    assert state["steps"][0]["target"] == 90.0
+
+
+def test_with_the_dose_number_a_spike_that_goes_back_and_a_few_beans_are_no_start() -> None:
+    s = _set_stream(ONE)
+    s.w = 40.0
+    s.hold(0.6)
+    s.hold(3.0, 0.0)
+    assert s.state()["phase"] != "running"
+    s.pour(2.5, 2.0)
+    s.hold(2.0)
+    assert s.state()["phase"] != "running"  # a few beans are no pour
+
+
+def test_without_a_dose_number_the_stand_rule_is_unchanged() -> None:
+    s = _set_stream(ONE, source="range")
+    s.session.set_prepared(False)
+    s.hold(2.5, 0.0)
+    assert s.state()["dose_missing"] is True
+    _bloom(s, 26.4)
+    s.hold(2.0)
+    assert s.state()["phase"] == "dose" and s.state()["dose"] == pytest.approx(26.4, abs=0.2)
+
+
+@pytest.mark.parametrize("name", list(PRESS))
+def test_the_recorder_key_presses_are_no_bloom_with_the_dose_number_either(name) -> None:
+    base, seq = PRESS[name]
+    s = Stream(ONE, dose_source="setting")
+    s.session.set_prepared(True)
+    s.hold(4.0, base)
+    t_press = round(s.t + 0.5, 3)
+    s.hold(0.5)
+    while s.t < t_press + 3.0:
+        rel = s.t - t_press
+        w = base
+        for r, v in seq:
+            if rel >= r - 1e-9:
+                w = v
+        s.w = w
+        s.frame()
+    assert s.session._run is None  # noqa: SLF001
+    s.pour(45, 7.5)
+    assert s.state()["phase"] == "running"
+    assert s.state()["water"] == pytest.approx(45.0, abs=0.5)
+
+
+async def test_a_bloom_with_the_dose_number_in_the_station_difluid_source(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _setup_station(hass, entry, "Two and Done")
+    await _number(hass, _eid(hass, "number", "dose"), 20)
+    station.async_set_brew_ready(True)
+    pour = Pour(Scale(station, clock), clock, station)
+    pour.hold(3.0, 0.0)
+    start = clock.t
+    pour.pour(22, 22.0)
+    pour.hold(2.0)
+    state = station.pour.state(clock.t)
+    assert state["phase"] == "running" and state["dose"] == 20.0
+    assert station.pour._run.t0 == pytest.approx(start, abs=0.2)  # noqa: SLF001
+    assert state["water"] == pytest.approx(22.0, abs=0.4)
+
+
+async def test_a_bloom_with_the_dose_number_in_the_station_basic_mode(
+    hass: HomeAssistant, clock
+) -> None:
+    set_scale_entities(hass)
+    hass.states.async_set(PLUG, "on", PLUG_ATTRS)
+    entry = basic_entry(stop_switch=PLUG)
+    await _setup_basic(hass, entry)
+    station = entry.runtime_data
+    await _select(hass, _eid(hass, "select", "pump_profile"), "Two and Done")
+    await _number(hass, _eid(hass, "number", "dose"), 20)
+    station.async_set_brew_ready(True)
+    bench = Bench(hass, clock, station)
+    await bench.hold(3, 0.0)
+    start = clock.t
+    for i in range(1, 12):
+        await bench.frame(2.0 * i)  # 22 g, then the entity writes nothing
+    for _ in range(round(3.0 / 0.25)):
+        clock.t = round(clock.t + 0.25, 3)
+        station._async_pour_tick(None)  # noqa: SLF001
+    state = station.pour.state(clock.t)
+    assert state["phase"] == "running" and state["dose"] == 20.0
+    assert station.pour._run.t0 == pytest.approx(start, abs=0.5)  # noqa: SLF001
+    assert state["water"] == pytest.approx(22.0, abs=0.3)
+
+
+def test_with_the_dose_number_an_untared_dripper_that_holds_counts_as_water() -> None:
+    """The price of D306, as a test: a gain of 3 g or more that holds for
+    COUNTDOWN_HOLD s is the first pour, whatever is put on the scale."""
+    s = _set_stream(ONE)
+    s.hold(1.5, 350.0)
+    assert s.state()["phase"] == "running"
+    assert s.state()["water"] == pytest.approx(350.0, abs=0.5)

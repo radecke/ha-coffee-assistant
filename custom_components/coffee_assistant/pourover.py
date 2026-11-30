@@ -384,6 +384,18 @@ class PourSession:
             return False
         return not self._zero or self._dose is not None or self._prepared
 
+    def _dose_given(self) -> bool:
+        """A dose is known for a bloom without the timer (D301, D306): one
+        weighed or remembered, or the dose number (``dose_source`` "setting" /
+        "recipe") on a plateau a run may start from."""
+        if self._dose is not None:
+            return True
+        return (
+            self.config is not None
+            and self.config.get("dose_source") in ("setting", "recipe")
+            and self._may_start()
+        )
+
     @property
     def dose_missing(self) -> bool:
         """No dose to guide by (ADR 0064, 4): none weighed or remembered
@@ -582,7 +594,7 @@ class PourSession:
         self._rise.append((t, w, flow))
         if counting:
             return  # a rise that holds starts the run (``_expire_countdown``)
-        known = self._dose is not None
+        known = self._dose_given()
         if known and self._held_start(t):
             return  # D301: a bloom without the timer, the dose is known
         if (
@@ -605,8 +617,9 @@ class PourSession:
         ):
             return
         rise, onset = self._rise, self._onset
-        dose = self._dose if known else float(self.config["dose"])
-        self._begin(onset, base, float(dose), known, manual=False)
+        measured = self._dose is not None
+        dose = self._dose if measured else float(self.config["dose"])
+        self._begin(onset, base, float(dose), measured, manual=False)
         for ft, fw, ff in rise:
             self._run_frame(ft, fw, ff)
 
@@ -658,7 +671,7 @@ class PourSession:
         since are part of it. In the countdown (D230) and, with a dose known,
         without the timer (D301, a bloom). A rise that goes back is nothing
         (D250)."""
-        if self._countdown is None and self._dose is None:
+        if self._countdown is None and not self._dose_given():
             return False
         base = self._cd_level() if self._countdown is not None else self._base
         raw, onset = _finite(self._raw), self._onset

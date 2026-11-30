@@ -121,12 +121,14 @@ async def test_the_station_starts_at_once_after_a_tare_with_prepare_brew(
     hass: HomeAssistant, entry, clock
 ) -> None:
     station = await _setup_station(hass, entry)
-    await _number(hass, _eid(hass, "number", "dose"), 15)
     pour = Pour(Scale(station, clock), clock, station)
     station.async_set_brew_ready(True)
     pour.hold(3.0, 0.0)
     pour.hold(3.0, 350.0)
     pour.hold(0.5, 0.0)  # tared, the pour follows after half a second
+    # The dose number is set after the tare: with it set before, the untared
+    # dripper (a gain that holds) would count as water (D306).
+    await _number(hass, _eid(hass, "number", "dose"), 15)
     pour.pour(45, 7.5)
     assert station.pour.state(clock.t)["phase"] == "running"
     assert station.pour._run.t0 == pytest.approx(pour.t_pour, abs=0.35)  # noqa: SLF001
