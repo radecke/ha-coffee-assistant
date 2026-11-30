@@ -166,6 +166,9 @@ class PourProfileStore:
 
     def _new_id(self, name: str) -> str:
         taken = {p["id"] for p in self.all} | {p.id for p in self._pump_library().profiles}
+        # Ids of skipped entries stay reserved: they are written back and may
+        # become valid again, so a new profile must not take their id.
+        taken |= {r["id"] for r in self._skipped if isinstance(r, dict) and isinstance(r.get("id"), str)}
         return profile_id_for(name, taken)
 
     def _own(self, ref: str) -> dict[str, Any]:

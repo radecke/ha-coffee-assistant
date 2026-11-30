@@ -196,4 +196,4 @@ Both older versions have the same effect on your pour-over recipes: they do not 
 
 ### Going back from 1.1.0
 
-Versions before 1.1.0 do not know pour-over and ignore it. The **next time the older version writes the recipe store**, your own pour-over recipes and the ratio and temperature you changed on them are gone. See above for what to delete first.
+Versions before 1.1.0 do not know pour-over and ignore it. The **next time the older version writes the recipe store**, your own pour-over recipes stay as espresso recipes without a pump profile; the ratio and temperature you changed on them are lost. See above for what to delete first.

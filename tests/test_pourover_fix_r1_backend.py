@@ -222,6 +222,32 @@ async def test_own_profiles_skipped_on_load_survive_the_next_save(
     assert [p["id"] for p in store.user] == ["u1", saved[1]["id"]]
 
 
+def _new_id_for(hass, name):
+    from custom_components.coffee_assistant.profiles import profile_id_for
+
+    return profile_id_for(name, set())
+
+
+async def test_a_new_profile_does_not_take_the_id_of_a_skipped_entry(
+    hass: HomeAssistant, hass_storage: dict[str, Any], entry, clock
+) -> None:
+    from custom_components.coffee_assistant.pourover_profiles import validate_profile
+
+    good = {"id": "u1", **validate_profile(GOOD)}
+    free_id = _new_id_for(hass, "Fresh")
+    junk = {**good, "id": free_id, "name": "Old", "ratio": 99}  # invalid, kept
+    _store(hass_storage, POUR_PROFILES_STORAGE_KEY.format(entry.entry_id),
+           {"profiles": [good, junk]})
+    autostop = await _setup(hass, hass_storage, entry)
+    store = autostop.pourover_profiles
+    created, _ = store.save({**GOOD, "name": "Fresh"})
+    assert created["id"] != free_id
+    await _flush(hass, entry)
+    saved = hass_storage[POUR_PROFILES_STORAGE_KEY.format(entry.entry_id)]["data"]["profiles"]
+    ids = [p["id"] for p in saved]
+    assert len(ids) == len(set(ids)) == 3
+
+
 # ------------------------------------------------------------ D113
 
 
