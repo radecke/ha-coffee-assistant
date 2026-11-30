@@ -2295,16 +2295,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // F1-2 (D131): what the reference dose (the dose shown before one is
   // weighed) is: a recipe's, the dose setting, the middle of the range. The
   // integration's source field is ``ref_dose_source`` ("recipe" | "setting" |
-  // "range_middle"); without it: "recipe" only while a pour-over recipe is
+  // "range"); without it: "recipe" only while a pour-over recipe is
   // chosen, else neutral "reference".
   _pourRefSource(p) {
     const v = p.ref_dose_source;
-    if (v === "recipe" || v === "setting" || v === "range_middle") return v;
+    if (v === "recipe" || v === "setting" || v === "range") return v;
     return p.recipe != null && p.recipe !== "" ? "recipe" : "reference";
   }
 
   _pourRefShort(p) {
-    const k = { recipe: "pv_dose_recipe_short", setting: "pv_dose_setting_short", range_middle: "pv_dose_mid_short" }[this._pourRefSource(p)] || "pv_dose_ref_short";
+    const k = { recipe: "pv_dose_recipe_short", setting: "pv_dose_setting_short", range: "pv_dose_mid_short" }[this._pourRefSource(p)] || "pv_dose_ref_short";
     return this._t(k);
   }
 

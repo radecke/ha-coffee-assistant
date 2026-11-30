@@ -121,7 +121,7 @@ async def test_a_lost_pourover_profile_never_becomes_the_espresso_target(
     # is no longer there.
     store["recipes"].append(
         {"id": "01KLOST0000000000000000001", "name": "Lost V60", "bean": None,
-         "profile": "u_lost", "ratio": 17.0, "params": {}}
+         "profile": "u_lost", "ratio": None, "pour_ratio": 17.0, "params": {}}
     )
     autostop = await _setup(hass, hass_storage, entry, store)
     ratio = _eid(hass, "number", "target_ratio")
@@ -130,6 +130,23 @@ async def test_a_lost_pourover_profile_never_becomes_the_espresso_target(
     await _select(hass, _eid(hass, "select", "recipe"), "Lost V60")
     assert _state(hass, ratio) == before
     assert autostop.recipes.active["name"] == "Lost V60"
+
+
+async def test_an_espresso_recipe_with_a_deleted_pump_profile_sets_its_ratio(
+    hass: HomeAssistant, hass_storage: dict[str, Any], entry, clock
+) -> None:
+    """D105: as in 1.0.1, the stored ratio is set although the pump profile
+    is gone (and no pour-over profile of that id exists)."""
+    store = copy.deepcopy(STORE_1_0_2B2)
+    store["recipes"].append(
+        {"id": "01KGONE0000000000000000001", "name": "Gone Pump", "bean": None,
+         "profile": "u_gone_pump", "ratio": 3.0, "params": {}}
+    )
+    await _setup(hass, hass_storage, entry, store)
+    ratio = _eid(hass, "number", "target_ratio")
+    assert _state(hass, ratio) != "3.0"
+    await _select(hass, _eid(hass, "select", "recipe"), "Gone Pump")
+    assert float(_state(hass, ratio)) == 3.0
 
 
 async def test_the_1_1_0b1_store_still_migrates_with_the_new_key(

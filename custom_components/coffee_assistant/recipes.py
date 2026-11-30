@@ -1273,13 +1273,10 @@ class RecipeManager:
             throttle.select_profile(profile.id, chosen=False)
         # No ratio for a profile that ends the shot by itself (1.0.0b3; one
         # stored before is ignored).
-        # None: the profile is unknown, e.g. a pour-over profile whose store
-        # was lost: whatever ratio the recipe holds is no espresso ratio
-        # (D111), the global target ratio stays.
-        if (
-            recipe[RECIPE_RATIO] is not None
-            and profile is not None
-            and not autostop.profile_sets_target(profile.id)
+        # An unknown profile (e.g. deleted) still sets the stored ratio, as
+        # in 1.0.1 (D105); a pour-over recipe holds ratio None (D110).
+        if recipe[RECIPE_RATIO] is not None and not (
+            profile is not None and autostop.profile_sets_target(profile.id)
         ):
             autostop.apply_recipe_ratio(recipe[RECIPE_RATIO])
         own: dict[str, float] = {}

@@ -1260,7 +1260,7 @@ let scenarios = 0;
   // With the source named by the integration.
   card._onLive(ready({ recipe: null, ref_dose_source: "setting" }));
   assert.match(stats(card), /Dose 15[.,]0 g dose setting/);
-  card._onLive(ready({ recipe: null, ref_dose_source: "range_middle", dose_hint: "out_of_range", weight: 90 }));
+  card._onLive(ready({ recipe: null, ref_dose_source: "range", dose_hint: "out_of_range", weight: 90 }));
   assert.match(stats(card), /range middle/);
   assert.match(card._els.note.textContent, /to use the range middle/);
   // A recipe: as before.
