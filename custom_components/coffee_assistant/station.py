@@ -441,7 +441,11 @@ class Station:
         pour = self.brews.take_pour_active()
         if pour is not None and self.pour.restore(pour.get("session") or {}, self._now()):
             self._pour_meta = pour.get("meta")
-            _LOGGER.debug("%s: pour-over run in progress restored", self.address)
+            _LOGGER.debug(
+                "%s: pour-over %s restored",
+                self.address,
+                "timer start (countdown)" if self.pour.phase != PHASE_RUNNING else "run in progress",
+            )
         self._refresh_pour_config()
         if (active := self.brews.take_active()) is None:
             return
@@ -867,7 +871,8 @@ class Station:
     def _pour_after(self, now: float) -> None:
         """After anything that may have changed the pour-over flow: keep the
         meta of the run, store an ended run, the Brew switch, the tick and
-        the live push (at once on a phase change)."""
+        the live push (at once on a phase change or when the countdown starts
+        or ends)."""
         if self.pour.running and self._pour_meta is None:
             self._pour_meta = self.autostop.pour_context()
             self._pour_brew_id = None
@@ -886,7 +891,11 @@ class Station:
         self._notify_brew_switch()
         state = self._pour_state(now)
         shown = self._pour_sent
-        if shown is None or shown["phase"] != state["phase"]:
+        if (
+            shown is None
+            or shown["phase"] != state["phase"]
+            or shown.get("countdown") != state.get("countdown")
+        ):
             self._push_pour(state)
 
     @callback

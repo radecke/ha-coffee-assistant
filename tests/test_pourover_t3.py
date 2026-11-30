@@ -1,8 +1,8 @@
 """Pour-over flow on profiles (1.1.0b2, T3): targets are the profile's shares
 of the final water, the scale's glitches are no tare and no water (real
-water-test history of 2026-11-29 and synthetic variants), no "too slow" after
-the target (F3-1), the pouring ends within 3 g of the final target (F3-2 /
-D123), the brew profile is named in the state and the result."""
+water-test history of 2026-11-29 and synthetic variants), the pouring ends
+within 3 g of the final target (F3-2 / D123), the brew profile is named in the
+state and the result. (The pace verdict of F3-1 / D122 is gone in 1.1.0b3.)"""
 
 from __future__ import annotations
 
@@ -231,7 +231,7 @@ def test_the_glitch_at_any_place_of_the_history_changes_nothing() -> None:
             assert water == pytest.approx(expected, abs=0.1), (recipe["name"], after)
 
 
-# ----------------------------------------------- F3-1: no "too slow" after
+# ------------------------------------------------ helpers of the pour end
 
 
 def _to_the_last_pour(s: Stream) -> None:
@@ -242,39 +242,10 @@ def _to_the_last_pour(s: Stream) -> None:
     s.hold(60 - (s.t - s.t_pour))
 
 
-def _verdicts(s: Stream, grams: float, rate: float) -> list[tuple[float, str | None]]:
-    seen = []
+def _pour_grams(s: Stream, grams: float, rate: float) -> None:
     for _ in range(round(grams / (rate / 10))):
         s.w += rate / 10
         s.frame(rate)
-        state = s.state()
-        seen.append((state.get("water", 0.0), state.get("flow_state")))
-    return seen
-
-
-def test_the_thinning_stream_after_the_target_is_not_too_slow() -> None:
-    s = Stream()
-    _to_the_last_pour(s)
-    _verdicts(s, 130, 9.5)  # to 220 g, in the band
-    tail = _verdicts(s, 12, 2.0)  # the kettle is set down: 2 g/s, below 9 g/s
-    before = [v for water, v in tail if water < 225]
-    after = [v for water, v in tail if water >= 225]
-    assert after and "slow" not in after
-    assert "slow" in before, "below the target the verdict stays"
-    # A pour that is too fast keeps saying so after the target.
-    s = Stream()
-    _to_the_last_pour(s)
-    _verdicts(s, 130, 9.5)
-    fast = _verdicts(s, 20, 16.0)
-    assert [v for water, v in fast if water >= 227][-1] == "fast"
-
-
-def test_no_too_slow_after_the_target_of_an_earlier_pour_either() -> None:
-    s = Stream()
-    s.weigh()
-    _verdicts(s, 40, 7.5)
-    tail = _verdicts(s, 8, 1.5)
-    assert "slow" not in [v for water, v in tail if water >= 45]
 
 
 # --------------------------------------- F3-2 / D123: the pouring has ended
@@ -283,7 +254,7 @@ def test_no_too_slow_after_the_target_of_an_earlier_pour_either() -> None:
 def _paused_at(total_water: float, recipe=ONE, quiet: float = 1.5) -> Stream:
     s = Stream(recipe)
     _to_the_last_pour(s)
-    _verdicts(s, total_water - s.state()["water"], 9.5)
+    _pour_grams(s, total_water - s.state()["water"], 9.5)
     s.hold(quiet)
     return s
 
@@ -292,7 +263,7 @@ def _paused_at(total_water: float, recipe=ONE, quiet: float = 1.5) -> Stream:
                                               (221.0, False), (200.0, False)])
 def test_a_pause_within_3_g_under_the_final_target_ends_the_pouring(water, ended) -> None:
     state = _paused_at(water).state()
-    assert state["target"] == 225.0 and state["flow_state"] is None
+    assert state["target"] == 225.0
     assert state["pour_end"] is ended
 
 

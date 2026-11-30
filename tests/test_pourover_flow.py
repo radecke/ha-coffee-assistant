@@ -332,7 +332,7 @@ def test_one_and_done_as_meant() -> None:
     assert state["target"] == 45.0 and state["water"] == pytest.approx(45.0, abs=0.2)
     assert state["deviation"] == pytest.approx(0.0, abs=0.2)
     assert state["next_in"] == pytest.approx(30 - (s.t - start), abs=0.2)
-    assert state["pour_start"] == 0.0 and state["flow_state"] is None  # not pouring
+    assert state["pour_start"] == 0.0
     assert [step["state"] for step in state["steps"]] == ["current", "pending", "pending"]
     # Second pour at 30 s by the clock, not by the weight.
     s.hold(30 - (s.t - start) + 0.2)
@@ -347,7 +347,6 @@ def test_one_and_done_as_meant() -> None:
     s.pour(135, 9.5)
     state = s.state()
     assert state["water"] == pytest.approx(225.0, abs=0.5)
-    assert state["flow_state"] == "ok"
     s.hold(50)
     assert s.state()["elapsed"] > 120
     s.session.finish(s.t)
@@ -416,45 +415,35 @@ def test_pouring_over_shows_the_deviation_and_keeps_the_targets() -> None:
     assert s.state()["steps"][-1]["target"] == 225.0
 
 
-def test_flow_too_slow_ok_and_too_fast() -> None:
-    def rating(rate: float, recipe=ONE, grams=36, **kw) -> str | None:
-        s = Stream(recipe, **kw)
+def test_there_is_no_verdict_on_the_pace_but_the_bands_stay() -> None:
+    """1.1.0b3 (decision 0063): the pace is no longer rated (no ``flow_state``
+    in any phase, whatever the stream does); the bands of a pour stay in the
+    steps and in the state (they shape the target ramp a client draws)."""
+    for rate, recipe in [(3.0, ONE), (7.0, ONE), (12.0, ONE), (5.0, TWO)]:
+        s = Stream(recipe)
         s.weigh(recipe["dose"])
-        s.pour(grams, rate)
-        return s.state()["flow_state"]
-
-    assert rating(3.0) == "slow"  # the band is 5-10 g/s
-    assert rating(7.0) == "ok"
-    assert rating(12.0) == "fast"
-    assert rating(5.0) == "ok" and rating(10.0) == "ok"  # the band's ends are in
-    # Not yet rated in the first moment of a pour (ramp-up).
+        assert "flow_state" not in s.state()  # ready / dose
+        s.pour(36, rate)
+        state = s.state()
+        assert state["phase"] == "running" and "flow_state" not in state
+        assert state["flow"] is not None
+        assert (state["flow_min"], state["flow_max"]) == (
+            state["steps"][0]["flow_min"], state["steps"][0]["flow_max"]
+        )
+        s.hold(3)
+        s.session.finish(s.t)
+        assert "flow_state" not in s.state() and s.state()["phase"] == "done"
+    # The bands of One and Done's pours are still there.
     s = Stream()
     s.weigh()
-    s.session.start_manual(s.t, s.w)
-    s.pour(15, 12.0)
-    assert s.state()["phase"] == "running" and s.state()["flow_state"] is None
-    # The last pour of One and Done: 9-10 g/s.
-    s = Stream()
-    s.weigh()
-    s.pour(45, 7.5)
-    s.hold(60 - (s.t - s.t_pour) + 0.1)
-    s.pour(40, 6.0)
-    assert s.state()["flow_state"] == "slow"
-    # A pour without a band (Two and Done's second pour): no rating.
+    s.pour(10, 7.5)
+    assert [(p["flow_min"], p["flow_max"]) for p in s.state()["steps"]][0] == (5.0, 10.0)
+    # A pour without a band (Two and Done's second pour) has none, as before.
     s = Stream(TWO)
     s.weigh(30.0)
     s.pour(90, 5.0)
     s.hold(21 - (s.t - s.t_pour))
-    s.pour(20, 3.0)
-    assert s.state()["pour"] == 2 and s.state()["flow_state"] is None
-    # D122: past the target the pace is still rated while water is poured,
-    # and neutral in a pause.
-    s = Stream()
-    s.weigh()
-    s.pour(50, 6.0)
-    assert s.state()["flow_state"] == "ok"
-    s.hold(1.5)
-    assert s.state()["flow_state"] is None
+    assert s.state()["pour"] == 2 and s.state()["flow_min"] is None
 
 
 def test_without_a_flow_sensor_the_flow_comes_from_the_weight() -> None:
@@ -463,21 +452,20 @@ def test_without_a_flow_sensor_the_flow_comes_from_the_weight() -> None:
     s.pour(20, 7.0)
     state = s.state()
     assert state["flow"] == pytest.approx(7.0, abs=0.7)
-    assert state["flow_state"] == "ok"
     s = Stream(flow=False)
     s.weigh()
     s.pour(20, 3.0)
-    assert s.state()["flow_state"] == "slow"
-    # Standing still: a flow of 0 (derived), no rating.
+    assert s.state()["flow"] == pytest.approx(3.0, abs=0.5)
+    # Standing still: a flow of 0 (derived).
     s.hold(3)
-    assert s.state()["flow"] == pytest.approx(0.0, abs=0.3) and s.state()["flow_state"] is None
+    assert s.state()["flow"] == pytest.approx(0.0, abs=0.3)
     s = Stream(flow=False)
     s.weigh()
     s.pour(40, 12.0)
-    assert s.state()["flow_state"] == "fast"
+    assert s.state()["flow"] == pytest.approx(12.0, abs=1.0)
 
 
-def test_no_flow_at_all_is_no_rating() -> None:
+def test_no_flow_at_all_is_no_flow() -> None:
     """One frame (or frames too close) give nothing to derive a flow from."""
     session = pv.PourSession()
     session.configure(config())
@@ -485,7 +473,6 @@ def test_no_flow_at_all_is_no_rating() -> None:
     session.feed(1000.1, 15.5, None)
     state = session.state(1000.2)
     assert state["phase"] == "running" and state["flow"] is None
-    assert state["flow_state"] is None
 
 
 # ---------------------------------------------------- the scale misbehaves
@@ -522,7 +509,7 @@ def test_lost_link_mid_run_goes_on_by_the_clock_and_resumes() -> None:
     s.t += 40
     s.session.tick(s.t)
     state = s.state()
-    assert state["pour"] == 2 and state["flow"] is None and state["flow_state"] is None
+    assert state["pour"] == 2 and state["flow"] is None
     assert state["elapsed"] == pytest.approx(s.t - start, abs=0.2)
     # Back: the weight is read again, the run is the same.
     s.session.connection(s.t, True)

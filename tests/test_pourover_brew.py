@@ -474,7 +474,7 @@ async def test_basic_mode_without_a_flow_sensor(hass: HomeAssistant, clock) -> N
         await bench.frame(15.0 + water)
         await tick()
     state = station.pour.state(clock.t)
-    assert state["phase"] == "running" and state["flow_state"] == "ok"
+    assert state["phase"] == "running"
     assert state["flow"] == pytest.approx(7.5, abs=1.0)
     await bench.hold(5, 15.0 + water)
     await press(hass, "switch.kitchen_brew", False)

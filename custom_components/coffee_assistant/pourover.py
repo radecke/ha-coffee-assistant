@@ -50,10 +50,16 @@ End. ``finish`` (the card's "Done", the Brew switch off, the scale timer
 stopped, the link lost for ``PARK_SECONDS``, ``MAX_RUN``). Nothing ends it
 by weight.
 
-Flow rating. ``flow_state`` is ``slow`` / ``ok`` / ``fast`` against the
-pour's band while water is being poured (also after the pour's target was
-reached, decision D122) and the pour has been going for ``FLOW_SETTLE`` s,
-else None (a pause, or before the first verdict).
+Countdown (1.1.0b3, decision 0063). Starting the scale's timer before the
+first pour gives ``COUNTDOWN_SECONDS`` s to get ready: ``state()`` carries
+``countdown`` / ``countdown_left`` / ``countdown_total`` while it counts. It
+only announces the start; it moves nothing: the run's clock still starts
+with the first pour (``t0`` is the moment the weight left the plateau, D58),
+so pouring during the countdown ends it at once and loses nothing. Stopping
+or resetting the timer ends it as well; a run that begins by any way ends it.
+
+There is no verdict on the pace: the flow bands of a pour only shape the
+target ramp a client draws (``flow_min`` / ``flow_max`` of each step).
 """
 
 from __future__ import annotations
@@ -68,10 +74,6 @@ PHASE_READY = "ready"
 PHASE_DOSE = "dose"
 PHASE_RUNNING = "running"
 PHASE_DONE = "done"
-
-FLOW_SLOW = "slow"
-FLOW_OK = "ok"
-FLOW_FAST = "fast"
 
 END_TIMER = "timer"  # the scale's timer was stopped
 END_FINISH = "finish"  # "Done" (card / command)
@@ -124,11 +126,16 @@ RESET_DROP = 5.0  # g below the final weight: the result is cleared
 FLOW_ACTIVE = 0.5  # g/s: water is being poured
 FLOW_WINDOW = 1.0  # s, the flow shown is the mean of this much
 DERIVED_WINDOW = 1.5  # s, the flow derived from the weight
-FLOW_SETTLE = 1.5  # s of pouring before the rating starts (ramp-up)
-FLOW_QUIET = 0.5  # s without flow that ends a pour for the rating
 POUR_END_QUIET = 1.0  # s without flow in the last pour: the pouring has ended
 POUR_END_TOLERANCE = 3.0  # g under the final target that still counts (D123)
 ACTUAL_START_RISE = 1.0  # g above the level at the pour's start
+
+# Seconds between the scale timer's start and the first pour that the card
+# shows as a countdown (a constant: no option, decision 0063).
+COUNTDOWN_SECONDS = 5.0
+# A timer seen running is remembered across a reload this long (a stale
+# memory must not swallow the countdown of a later start).
+TIMER_MEMORY = 60.0
 
 GAP_SECONDS = 3.0  # no frame for this long: no signal
 PARK_SECONDS = 60.0  # link lost this long: the run ends (nothing is lost)
@@ -184,19 +191,6 @@ def scaled_pours(config: dict[str, Any], dose: float | None) -> list[dict[str, A
     return out
 
 
-def flow_rating(flow: float | None, pour: dict[str, Any]) -> str | None:
-    """``slow`` / ``ok`` / ``fast`` of ``flow`` against the pour's band, None
-    without a flow or a band."""
-    low, high = pour.get("flow_min"), pour.get("flow_max")
-    if flow is None or (low is None and high is None):
-        return None
-    if low is not None and flow < low:
-        return FLOW_SLOW
-    if high is not None and flow > high:
-        return FLOW_FAST
-    return FLOW_OK
-
-
 def window_state(duration: float, config: dict[str, Any]) -> str:
     """The total time against the recipe's target window."""
     if duration < config["time_min"]:
@@ -228,9 +222,6 @@ class _Run:
         self.flows: deque[tuple[float, float]] = deque()
         self.weights: deque[tuple[float, float]] = deque()
         self.flow: float | None = None
-        self.rating_flow: float | None = None
-        self.pour_since: float | None = None
-        self.quiet_since: float | None = None
         self.profile: list[list[float]] = []
         self.profile_step = PROFILE_STEP
         self.lost_since: float | None = None
@@ -294,6 +285,9 @@ class PourSession:
         self._pending: dict[str, Any] | None = None
         self._has_pending = False
         self._timer_on = False
+        # When the scale timer was started before the first pour (the
+        # countdown counts from there); None: no countdown.
+        self._countdown: float | None = None
         self._final_raw: float | None = None
         self._result: dict[str, Any] | None = None
         self._ended: dict[str, Any] | None = None
@@ -380,6 +374,7 @@ class PourSession:
         self.config = copy.deepcopy(config) if config is not None else None
         if config is None:
             self._clear_detection()
+            self._countdown = None
             self.phase = PHASE_IDLE
             return
         if self.phase in (PHASE_IDLE, PHASE_DONE):
@@ -602,6 +597,7 @@ class PourSession:
                manual: bool) -> None:
         assert self.config is not None
         self._run = _Run(self.config, t0, baseline, dose, known)
+        self._countdown = None  # the first pour (or the switch) ends it
         self._manual = manual
         self.phase = PHASE_RUNNING
         self._result = None
@@ -695,19 +691,10 @@ class PourSession:
             run.flows.popleft()
         values = [f for _, f in run.flows]
         run.flow = sum(values) / len(values) if values else None
-        active = [f for f in values if f >= FLOW_ACTIVE]
-        run.rating_flow = sum(active) / len(active) if len(active) >= 3 else None
         if flow is not None and flow >= FLOW_ACTIVE:
-            run.quiet_since = None
             run.flow_t = t
-            if run.pour_since is None:
-                run.pour_since = t
             record["flow_sum"] += flow
             record["flow_n"] += 1
-        elif run.quiet_since is None:
-            run.quiet_since = t
-        elif t - run.quiet_since >= FLOW_QUIET:
-            run.pour_since = None
         if (
             record["actual_start"] is None
             and record["water_at_start"] is not None
@@ -736,11 +723,12 @@ class PourSession:
             run.records[run.idx]["end_weight"] = _r1(run.water)
             run.idx += 1
             run.records[run.idx]["water_at_start"] = run.water
-            run.pour_since = None
 
     def tick(self, t: float) -> None:
         """Time passes (the pour changes, the link-lost and forgotten-run
-        backstops)."""
+        backstops, the end of the countdown)."""
+        if self._countdown is not None and self._countdown_left(t) is None:
+            self._countdown = None
         if self.phase != PHASE_RUNNING:
             return
         run = self._run
@@ -779,17 +767,28 @@ class PourSession:
             run.pending = None
             run.flows.clear()
             run.weights.clear()
-            run.flow = run.rating_flow = None
-            run.pour_since = run.quiet_since = None
+            run.flow = None
 
     def timer(self, t: float, running: bool, reset: bool = False) -> None:
         """The scale's timer started / stopped. Stopping it ends a pour
-        (only a timer that was running)."""
+        (only a timer that was running). Starting it before the first pour
+        begins the countdown; stopping or resetting it ends the countdown."""
         was_on, self._timer_on = self._timer_on, running
         if self.phase == PHASE_RUNNING and was_on and not running:
             self._finish(t, END_TIMER)
         elif self.phase == PHASE_DONE and reset:
             self.reset()
+        if not running:
+            self._countdown = None
+        elif not was_on and self.phase in (PHASE_READY, PHASE_DOSE):
+            self._countdown = t
+
+    def _countdown_left(self, t: float) -> float | None:
+        """Seconds of the countdown left (None: none counts)."""
+        if self._countdown is None or self.phase not in (PHASE_READY, PHASE_DOSE):
+            return None
+        left = COUNTDOWN_SECONDS - (t - self._countdown)
+        return left if left > 0 else None
 
     def finish(self, t: float, reason: str = END_FINISH) -> bool:
         """End the running pour now. False when none runs."""
@@ -919,14 +918,16 @@ class PourSession:
         ``target`` (scaled, g), ``flow_min``, ``flow_max``, ``last``,
         ``state`` ``pending`` / ``current`` / ``done`` and, once
         started, ``actual_start``, ``end_weight``, ``flow_mean``),
-        ``weight`` (the scale's, g, or None), ``signal`` (frames arrive).
+        ``weight`` (the scale's, g, or None), ``signal`` (frames arrive),
+        ``countdown`` (true while the countdown after the timer start counts,
+        before the first pour), ``countdown_left`` and ``countdown_total`` (s;
+        None when ``countdown`` is false).
         While ``running`` / ``done`` also: ``elapsed`` (s), ``water`` (g
         poured), ``pour`` (the current one, from 1), ``pours`` (their number),
         ``target`` (the current pour's, g), ``deviation`` (water - target,
         g, + = over), ``progress`` (water / target, 0 to 1), ``pour_start``
         (s), ``next_in`` (s to the next pour, None in the last),
-        ``flow`` (g/s), ``flow_state`` (``slow`` / ``ok`` / ``fast`` / None;
-        never ``slow`` once the pour's target is reached), ``pour_end`` (the
+        ``flow`` (g/s), ``pour_end`` (the
         last pour has stopped within 3 g of the final target or above it),
         ``flow_min``, ``flow_max``, ``dose_known``, ``point`` (the newest
         ``[t, water, flow]`` of the curve, or None); and ``done``:
@@ -958,6 +959,12 @@ class PourSession:
             "signal": signal,
             "discarded": self._notice,
         }
+        left = self._countdown_left(t)
+        out.update(
+            countdown=left is not None,
+            countdown_left=None if left is None else _r1(left),
+            countdown_total=None if left is None else COUNTDOWN_SECONDS,
+        )
         if self.phase in (PHASE_READY, PHASE_DOSE):
             dose = self._dose
             plan = scaled_pours(config, dose)
@@ -989,19 +996,6 @@ class PourSession:
         target = current["target"]
         nxt = run.plan[run.idx + 1] if run.idx + 1 < len(run.plan) else None
         flow = run.flow if signal else None
-        state = None
-        if (
-            signal
-            and run.rating_flow is not None
-            and run.pour_since is not None
-            and t - run.pour_since >= FLOW_SETTLE
-        ):
-            state = flow_rating(run.rating_flow, current)
-            if state == FLOW_SLOW and water >= target:
-                # The target is reached: the stream thinning out while the
-                # kettle is set down is no "too slow" (only "too fast" or
-                # nothing says anything about a pour that is already full).
-                state = None
         # The pouring has ended (D123): the last pour, the water stopped for
         # POUR_END_QUIET s after it flowed, and the final target is reached
         # or missed by at most POUR_END_TOLERANCE g.
@@ -1042,7 +1036,6 @@ class PourSession:
             pour_start=current["start"],
             next_in=None if nxt is None else _r1(max(0.0, nxt["start"] - elapsed)),
             flow=None if flow is None else _r1(flow),
-            flow_state=state,
             pour_end=pour_end,
             flow_min=current["flow_min"],
             flow_max=current["flow_max"],
@@ -1079,7 +1072,6 @@ class PourSession:
             pours=len(pours),
             end_reason=result.get("end_reason"),
             window_state=result.get("window_state"),
-            flow_state=None,
             flow=None,
         )
         return out
@@ -1088,8 +1080,20 @@ class PourSession:
 
     def export(self, t: float) -> dict[str, Any] | None:
         """The running pour for the next instance (a reload); None when none
-        runs. JSON-safe."""
+        runs. JSON-safe. Before the first pour only the scale timer's start
+        is handed over (``wait``: the countdown that goes on, and a timer seen
+        running, so the next instance does not start the countdown again)."""
         run = self._run
+        if self.phase in (PHASE_READY, PHASE_DOSE) and (
+            self._timer_on or self._countdown is not None
+        ):
+            return {
+                "wait": {
+                    "timer_on": self._timer_on,
+                    "countdown": self._countdown,
+                    "exported": t,
+                }
+            }
         if self.phase != PHASE_RUNNING or run is None:
             return None
         return {
@@ -1118,6 +1122,8 @@ class PourSession:
         counts as lost since it was exported (it ends after ``PARK_SECONDS``
         without frames). False (the data is dropped) for anything that does
         not fit, whatever is wrong with it."""
+        if isinstance(data, dict) and "wait" in data:
+            return self._restore_wait(data["wait"], t)
         try:
             run = _Run(data["config"], float(data["t0"]), float(data["baseline"]),
                        float(data["dose"]), bool(data["dose_known"]))
@@ -1166,4 +1172,23 @@ class PourSession:
         self._timer_on = timer_on
         self.phase = PHASE_RUNNING
         self._clear_detection()
+        return True
+
+    def _restore_wait(self, data: Any, t: float) -> bool:
+        """Take over the timer start of a reload before the first pour: the
+        countdown goes on by the clock (an expired one is dropped); a timer
+        seen running a moment ago stays known as running. False for anything
+        that does not fit."""
+        try:
+            exported = float(data["exported"])
+            timer_on = bool(data["timer_on"])
+            start = _finite(data.get("countdown"))
+            if not math.isfinite(exported) or not 0 <= t - exported <= TIMER_MEMORY:
+                return False
+            if start is not None and not exported - COUNTDOWN_SECONDS <= start <= exported:
+                return False
+        except Exception:  # noqa: BLE001 - a damaged store never fails the setup
+            return False
+        self._timer_on = timer_on
+        self._countdown = start if start is not None and t - start < COUNTDOWN_SECONDS else None
         return True
