@@ -1598,6 +1598,102 @@ r2("D120", () => {
   scenarios++;
 }
 
+// T2 (release 1.1.0, ADR 0064 point 4, D300): "no dose, no guidance". The
+// backend sends dose_missing (ready / dose phase) with steps [], total null,
+// no countdown, no armed, dose null: the card shows the hint (note + state
+// line), no figures, no table, no chart, no legend, no countdown, no NaN /
+// null - and goes back to the guidance without a reload once a dose is there.
+{
+  const noDose = (o = {}) => ready({ dose_missing: true, dose: null, total: null, steps: [], armed: false, countdown: false, ref_dose_source: "range", ref_dose: 18.5, ...o });
+  const dosePh = (o = {}) => noDose({ phase: "dose", dose_source: null, ...o });
+  const withDose = (o = {}) => ready({ dose_missing: false, ref_dose_source: "setting", ref_dose: 15, ...o });
+  const clean = (card, what) => {
+    const all = [card._els.stats.innerHTML, card._els.pourHist.innerHTML, card._els.pourNo.innerHTML, card._els.legend.innerHTML, card._els.note.textContent, card._els.detail.innerHTML, card._els.when.textContent, card._chartBox.innerHTML].join("|");
+    assert.doesNotMatch(all, /NaN|null|undefined|Infinity/, `${what}: no NaN/null in the markup`);
+  };
+  for (const [name, mk] of [["ready", noDose], ["dose", dosePh]]) {
+    const card = makeCard({ realChart: true });
+    card._brews = [ESPRESSO_BREW()];
+    arm(card);
+    card._onLive(mk());
+    assert.equal(card._pourView(), true, `${name}: the pour-over view shows`);
+    // The hint: note and state line; no dose figure (the reference is only the range middle).
+    assert.equal(card._els.note.hidden, false);
+    assert.match(card._els.note.textContent, /No dose to guide the pour by\. Weigh the coffee into the filter or set the dose/);
+    assert.equal(card._els.when.textContent, "No dose yet");
+    assert.doesNotMatch(card._els.detail.innerHTML, /Dose|18\.5/, "no reference dose shown as a dose");
+    // No plan: no figures, no table, no segments, no legend, no chart.
+    for (const k of ["stats", "legend", "pourHist", "pourNo"]) {
+      assert.equal(card._els[k].hidden, true, `${name}: ${k} hidden`);
+      assert.equal(card._els[k].innerHTML, "", `${name}: ${k} empty`);
+    }
+    assert.equal(card._chartBox.hidden, true);
+    assert.equal(card._chartBox.innerHTML, "");
+    assert.equal(card._pourChartSpec(), null);
+    assert.equal(card._pourCountdown(), null, "no countdown without a dose");
+    assert.equal(card._pourClock, null, "no clock runs");
+    assert.doesNotMatch(card._els.note.textContent, /expected/, "not the out-of-range note");
+    clean(card, name);
+    // A stale countdown flag cannot start one: the card follows dose_missing.
+    card._onLive(mk({ countdown: true, countdown_left: 20, countdown_total: 30 }));
+    assert.equal(card._pourCountdown(), null);
+    assert.equal(card._pourClock, null);
+    assert.equal(card._els.when.textContent, "No dose yet");
+    // A dose arrives (weighed / set): the guidance is back, without a reload.
+    card._onLive(name === "ready" ? withDose() : dosePhase({ dose_missing: false }));
+    assert.equal(card._els.note.hidden || !/No dose to guide/.test(card._els.note.textContent), true, "hint gone");
+    for (const k of ["stats", "legend"]) assert.equal(card._els[k].hidden, false, `${name}: ${k} back`);
+    assert.equal(card._chartBox.hidden, false);
+    assert.match(stats(card), name === "ready" ? /Target 225 g/ : /Poured 0 g .*Target 45 g/);
+    assert.match(svgOf(card), /data-role="ramp"/, `${name}: the target curve is back`);
+    if (name === "ready") {
+      assert.equal(card._els.pourHist.hidden, false);
+      assert.match(card._els.pourHist.innerHTML, /pv-steps/);
+      assert.match(card._els.when.textContent, /Tare and pour/);
+    }
+    clean(card, `${name} back`);
+    // ... and away again (the dose is cleared): the hint returns.
+    card._onLive(mk());
+    assert.match(card._els.note.textContent, /No dose to guide/);
+    assert.equal(card._chartBox.hidden, true);
+    assert.equal(card._els.stats.innerHTML, "");
+  }
+  // German.
+  {
+    const card = makeCard({ language: "de", realChart: true });
+    arm(card);
+    card._onLive(noDose());
+    assert.match(card._els.note.textContent, /Keine Dosis, nach der der Aufguss geführt werden kann\. Den Kaffee in den Filter wiegen oder die Dosis setzen/);
+    assert.equal(card._els.when.textContent, "Noch keine Dosis");
+  }
+  // Other notes keep their place next to the hint.
+  {
+    const card = makeCard();
+    arm(card);
+    card._onLive(noDose({ signal: false }));
+    assert.match(card._els.note.textContent, /No scale signal · No dose to guide/);
+  }
+  // Empty steps / total null never crash a part view, whatever the phase flags say.
+  {
+    const card = makeCard({ realChart: true });
+    arm(card);
+    for (const o of [{ dose_missing: undefined }, { dose_missing: false }, { dose_missing: true }]) {
+      card._onLive(ready({ steps: [], total: null, ...o }));
+      card._renderContent();
+      card._renderChart();
+      clean(card, `empty steps ${JSON.stringify(o)}`);
+      assert.equal(card._pourChartSpec(), null);
+      assert.equal(card._els.pourHist.innerHTML, "", "no table with empty values");
+    }
+    card._onLive(dosePhase({ steps: [], total: null }));
+    card._renderContent();
+    clean(card, "dose phase empty steps");
+    assert.equal(card._chartBox.innerHTML, "");
+    assert.equal(card._pourChartSpec(), null);
+  }
+  scenarios++;
+}
+
 if (process.env.RED) {
   console.log(`RED: ${failedR2.length} fail: ${failedR2.join(", ")}`);
   process.exit(0);

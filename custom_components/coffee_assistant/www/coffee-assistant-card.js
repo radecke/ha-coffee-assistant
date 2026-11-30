@@ -181,6 +181,8 @@ const STRINGS = {
     pv_hint_filter: "Coffee in the dripper on the scale",
     pv_hint_tare: "Tare, then pour",
     pv_hint_pour: "Pour",
+    pv_dose_missing_when: "No dose yet",
+    pv_dose_missing: "No dose to guide the pour by. Weigh the coffee into the filter or set the dose, then the guidance starts.",
     pv_over_window: "over the target time",
     pv_last: "Last pour",
     pv_now: "Now",
@@ -378,6 +380,8 @@ const STRINGS = {
     pv_hint_filter: "Kaffee im Dripper auf die Waage",
     pv_hint_tare: "Tarieren, dann losgießen",
     pv_hint_pour: "Losgießen",
+    pv_dose_missing_when: "Noch keine Dosis",
+    pv_dose_missing: "Keine Dosis, nach der der Aufguss geführt werden kann. Den Kaffee in den Filter wiegen oder die Dosis setzen, dann beginnt die Führung.",
     pv_over_window: "über der Zielzeit",
     pv_last: "Letzter Aufguss",
     pv_now: "Jetzt",
@@ -1953,13 +1957,19 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // follows the backend: the countdown ends when the run starts (a rise that
   // holds), never on the weight alone (the knock of the timer key is one).
   _pourCountdown(p = this._pour) {
-    if (!p || p.countdown !== true || p.phase === "running" || p.phase === "idle") return null;
+    if (!p || p.countdown !== true || p.phase === "running" || p.phase === "idle" || this._pourNoDose(p)) return null;
     const total = Number(p.countdown_total);
     const left0 = Number(p.countdown_left);
     if (!(total > 0) || !Number.isFinite(left0)) return null;
     // Like the running clock: never more than 1 s ahead of the last message.
     const left = Math.max(0, left0 - Math.min(1, Math.max(0, (performance.now() - (p.recvAt || 0)) / 1000)));
     return { left, total };
+  }
+
+  // No dose to guide by (ADR 0064, 4; the backend's ``dose_missing``, ready or
+  // dose phase only): no plan, no targets, no countdown, only the hint.
+  _pourNoDose(p = this._pour) {
+    return !!p && p.dose_missing === true && (p.phase === "ready" || p.phase === "dose");
   }
 
   // Counts as "active" (expand_when_active): the guidance is showing.
@@ -2156,7 +2166,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (this._pourView()) {
       const p = this._pour;
       const steps = this._pourPlan(p.steps);
-      if (!steps.length) return null;
+      if (!steps.length || this._pourNoDose(p)) return null;
       const zeit = this._pourZeit(p.time_window);
       const cd = this._pourCountdown(p);
       // (A countdown hidden because water goes in keeps the live layout: no flicker back to the ready table.)
@@ -2223,10 +2233,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     e.pourFinish.disabled = this._pourBusy;
     e.pourFinishText.textContent = t("pv_finish");
     // Countdown: the state text of the espresso ready view, no hint (the tare is done).
-    e.when.textContent = running ? this._pourStartText() : p.countdown === true ? t("ready") : this._pourHint(p);
-    const plan = this._pourPlan(p.steps);
+    const noDose = this._pourNoDose(p);
+    e.when.textContent = running ? this._pourStartText() : noDose ? t("pv_dose_missing_when") : p.countdown === true ? t("ready") : this._pourHint(p);
+    const plan = noDose ? [] : this._pourPlan(p.steps);
     // Detail line: bean, grind, dose, ratio, temperature.
-    const dose = p.dose != null ? p.dose : p.ref_dose;
+    // No dose: the reference dose is only the middle of the range, no dose to show.
+    const dose = noDose ? null : p.dose != null ? p.dose : p.ref_dose;
     const doseText =
       dose == null
         ? ""
@@ -2251,13 +2263,21 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (this._pourNote) notes.push(this._pourNote);
     if (p.discarded) notes.push(t(`pv_discard_${p.discarded}`) || "");
     if (p.signal === false) notes.push(t("pv_no_signal"));
-    if (ready && p.dose_hint === "out_of_range") notes.push(this._pourRefSource(p) === "recipe"
+    if (noDose) notes.push(t("pv_dose_missing"));
+    if (ready && !noDose && p.dose_hint === "out_of_range") notes.push(this._pourRefSource(p) === "recipe"
       ? t("pv_dose_range").replace("{ref}", this._g(p.ref_dose))
       : t("pv_dose_range_ref").replace("{ref}", this._g(p.ref_dose)).replace("{src}", this._pourRefShort(p)));
     const noteText = notes.filter(Boolean).join(" · ");
     e.note.textContent = noteText;
     e.note.classList.toggle("hidden", !noteText);
-    if (ready) {
+    if (noDose) {
+      // No plan, no figures, no table, no chart: the hint (note) is the content.
+      for (const el of [e.stats, e.legend, e.pourHist, e.pourNo, this._chartBox]) if (el) el.classList.add("hidden");
+      this._setHtml(e.stats, "_pvStats", "");
+      this._setHtml(e.legend, "_pvLegend", "");
+      this._setHtml(e.pourHist, "_pvTable", "");
+      this._setHtml(e.pourNo, "_pvNo", "");
+    } else if (ready) {
       e.pourNo.classList.add("hidden");
       this._setHtml(e.stats, "_pvStats", this._pourReadyStatsHtml(p, plan));
       this._setHtml(e.pourHist, "_pvTable", this._pourTableHtml(plan));
@@ -4127,6 +4147,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // The pour-over chart has its own keys (and no hover readout).
     const pour = this._pourChartSpec();
     e.legend.classList.toggle("pv", !!pour);
+    if (!pour && this._pourView()) return; // guidance without a plan: no keys
     if (pour) {
       e.legend.innerHTML = this._pourLegendHtml(pour.steps);
       return;
@@ -4283,6 +4304,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const box = this._chartBox;
     if (!box) return;
     const pour = this._pourChartSpec();
+    if (!pour && this._pourView()) {
+      // Guidance without a plan (no dose): no chart, never the espresso one.
+      box.textContent = "";
+      return;
+    }
     if (pour) {
       const width = this._width || box.clientWidth || 300;
       box.innerHTML = pourChartSvg(pour, width, this._chartH, this._pourChartLabels(), (v, d) => this._fmt(v, d));
