@@ -1426,8 +1426,9 @@ r2("D120", () => {
 //     (the time axis starts at minus the countdown) with the seconds left; the
 //     clock runs on between messages (never more than 1 s); the figures say
 //     the time as minus and the first pour as the next one; no LIVE, no Done;
-//     water going in (a weight rising over the countdown's lowest) hides it
-//     before the backend ends it; the end (running, no water) is LIVE.
+//     the card follows the backend (F2-5): a weight that rises in the
+//     countdown (a pour, or the knock of the timer key) does not hide it, only
+//     the backend's end does; the end (running, no water) is LIVE.
 {
   const cd = (left, o = {}) => ready({ countdown: true, countdown_left: left, countdown_total: 5, ...o });
   const card = makeCard({ realChart: true });
@@ -1483,17 +1484,24 @@ r2("D120", () => {
   assert.equal(card._pourCountdown().left, 0, "never below 0");
   card._renderPourView(true);
   assert.match(svgOf(card), /data-role="countdown-left"[^>]*>0 s</);
-  // Pouring into the countdown: the weight rises over its lowest -> hidden.
+  // A weight that rises in the countdown does not hide it: the backend starts
+  // the run only for a rise that holds, so a spike (the key press) must not
+  // make the countdown flicker away. The backend's end does.
   const c2 = makeCard({ realChart: true });
   arm(c2);
   c2._onLive(cd(4, { weight: 0, armed: true }));
   c2._onLive(cd(3.5, { weight: 1.2, armed: true }));
   assert.notEqual(c2._pourCountdown(), null, "1.2 g is noise");
   c2._onLive(cd(3.2, { weight: 6, armed: true }));
-  assert.equal(c2._pourCountdown(), null, "water is going in: no countdown");
-  assert.doesNotMatch(svgOf(c2), /data-role="countdown"/);
+  assert.notEqual(c2._pourCountdown(), null, "a rise alone does not end the countdown");
+  c2._onLive(cd(3.0, { weight: 40, armed: true }));
+  c2._onLive(cd(2.8, { weight: 0, armed: true }));
+  assert.notEqual(c2._pourCountdown(), null, "a spike that went back: the countdown stays");
+  assert.match(svgOf(c2), /data-role="countdown"/);
   assert.equal(c2._pourChartSpec().mode, "live");
-  assert.equal(c2._els.pourHist.hidden, true, "still the live layout, not the ready table");
+  assert.equal(c2._els.pourHist.hidden, true, "the live layout, not the ready table");
+  c2._onLive({ ...cd(null), phase: "running", countdown: false, countdown_left: null, countdown_total: null, weight: 6, armed: true });
+  assert.equal(c2._pourCountdown(), null, "the backend started the run: no countdown");
   // A scale that already carries a dose (15 g) is no pouring: relative to the lowest.
   const c3 = makeCard({ realChart: true });
   c3._onLive(cd(4, { weight: 15.2, armed: false }));

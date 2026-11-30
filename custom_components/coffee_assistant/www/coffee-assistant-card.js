@@ -1949,15 +1949,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   // The countdown before the brew time (1.1.0b3): {left, total} in seconds,
-  // the left run on from the message's arrival; null without one, and once
-  // water goes in (a weight rising over the countdown's lowest by 2 g: the
-  // backend ends the countdown only with the run's detection).
+  // the left run on from the message's arrival; null without one. The card
+  // follows the backend: the countdown ends when the run starts (a rise that
+  // holds), never on the weight alone (the knock of the timer key is one).
   _pourCountdown(p = this._pour) {
     if (!p || p.countdown !== true || p.phase === "running" || p.phase === "idle") return null;
     const total = Number(p.countdown_total);
     const left0 = Number(p.countdown_left);
     if (!(total > 0) || !Number.isFinite(left0)) return null;
-    if (finiteNum(p.weight) && finiteNum(this._cdMinW) && p.weight - this._cdMinW >= 2) return null;
     // Like the running clock: never more than 1 s ahead of the last message.
     const left = Math.max(0, left0 - Math.min(1, Math.max(0, (performance.now() - (p.recvAt || 0)) / 1000)));
     return { left, total };
@@ -2003,13 +2002,6 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // water was first seen flowing in each pour (the clock of "paused" and
   // "LIVE").
   _trackPour(msg, was) {
-    // The lowest weight seen during the countdown: pouring into it shows as a
-    // rise over that (the backend ends the countdown only ~2.5 s later).
-    if (msg.countdown === true && msg.phase !== "running" && finiteNum(msg.weight)) {
-      this._cdMinW = finiteNum(this._cdMinW) ? Math.min(this._cdMinW, msg.weight) : msg.weight;
-    } else {
-      this._cdMinW = null;
-    }
     if (msg.phase !== "running") {
       this._pourPts = [];
       this._pourSeen = {};

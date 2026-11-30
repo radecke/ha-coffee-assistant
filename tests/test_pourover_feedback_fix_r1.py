@@ -56,12 +56,15 @@ def test_without_the_timer_a_standing_jump_is_still_more_coffee() -> None:
 def test_a_small_gain_in_the_countdown_is_no_new_dose_and_counts_at_its_end() -> None:
     s = Stream()
     s.weigh(15.0)
+    t_timer = s.t
     s.session.timer(s.t, True)
     s.hold(0.5)
     s.pour(2, 4.0)  # below the start rise, stands
     s.hold(CD)
     state = s.state()
     assert state["phase"] == "running" and state["dose"] == 15.0
+    # Round 2 (T2-2): a gain that starts nothing does not back-date the clock.
+    assert s.session._run.t0 == pytest.approx(t_timer + CD, abs=0.001)  # noqa: SLF001
     assert state["water"] == pytest.approx(2.0, abs=0.2)
 
 

@@ -59,13 +59,17 @@ due at 0:00; a pour that comes later is behind (its ``actual_start`` says
 how much). A pour that began before the end (the weight left the plateau)
 ends the countdown at once: ``t0`` is the moment it began (D58) and the
 frames since are part of the run, so there is no second start and nothing is
-lost. From the timer start on every gain is water (D230): in the countdown a
-rise over the plateau (``START_RISE``) starts the run at once, whether or not
-the weight stands afterwards, and no stand or plateau is measured as a dose
-(the dose is the one known before the timer start). A timer found running at
-setup is no start (``initial``, D241). Stopping or resetting the timer in the countdown ends it, like a stop
-before the first pour (D11). A run into which no water ever comes is not
-stored (``MIN_WATER``); it ends with the timer's stop or after
+lost. From the timer start on every gain is water (D230): the dose is the one
+known before the timer start, no stand is measured as a dose. In the
+countdown only a rise that holds starts the run: the weight stays
+``START_RISE`` above the level for ``COUNTDOWN_HOLD`` s (``t0`` is where it
+began, so nothing is lost). A rise that goes back (the knock of the timer
+key, a tap) is no gain: neither a start nor water. The level of the
+countdown is the plateau, else the weight that stands after the timer start
+(``COUNTDOWN_SETTLE``). A timer found running at setup is no start
+(``initial``, D241). Stopping or resetting the timer in the countdown ends
+it, like a stop before the first pour (D11). A run with less than
+``MIN_WATER`` of water is not stored; it ends with the timer's stop or after
 ``NO_WATER_TIMEOUT``, without a notice. Without a timer start there is no
 countdown and ``t0`` is the first pour as ever.
 
@@ -144,8 +148,16 @@ ACTUAL_START_RISE = 1.0  # g above the level at the pour's start
 # Seconds between the scale timer's start and the first pour that the card
 # shows as a countdown (a constant: no option, decision 0063).
 COUNTDOWN_SECONDS = 5.0
-# A run that began with the end of the countdown and has no water at all
-# ends by itself after this long (a backstop for a timer nobody stopped).
+# In the countdown a rise starts the run only if it holds: the weight stays
+# START_RISE above the level for COUNTDOWN_HOLD s. A rise that goes back (the
+# knock of the scale's timer key, a tap) is no gain at all: nothing starts.
+COUNTDOWN_HOLD = 1.0
+# The level of the countdown is the weight that has stood this long (within
+# PLATEAU_RANGE) since the timer start, when no plateau is known.
+COUNTDOWN_SETTLE = 0.5
+# A run that began with the end of the countdown and has less than MIN_WATER
+# of water ends by itself after this long (a backstop for a timer nobody
+# stopped, whatever was tapped on the scale).
 NO_WATER_TIMEOUT = 300.0
 # A timer seen running is remembered across a reload this long (a stale
 # memory must not swallow the countdown of a later start).
@@ -304,6 +316,12 @@ class PourSession:
         # When the scale timer was started before the first pour (the
         # countdown counts from there); None: no countdown.
         self._countdown: float | None = None
+        # The level of the countdown while no plateau is known: the frames
+        # since the timer start (the first is the weight held at the start),
+        # their level and whether it has stood (``COUNTDOWN_SETTLE``).
+        self._cd_frames: deque[tuple[float, float]] = deque(maxlen=400)
+        self._cd_base: float | None = None
+        self._cd_settled = False
         self._final_raw: float | None = None
         self._result: dict[str, Any] | None = None
         self._ended: dict[str, Any] | None = None
@@ -513,25 +531,28 @@ class PourSession:
                 self.phase = PHASE_READY
         level, span = self._trailing()
         # D230: from the timer start every gain is water. In the countdown a
-        # rise is no dose (no plateau measured, no stand) - it starts the run.
-        counting = (
-            self._countdown is not None
-            and t - self._countdown < COUNTDOWN_SECONDS
-            and self._base is not None
-        )
+        # rise is no dose (no plateau measured, no stand): it starts the run
+        # only if it holds (``_counting_start``).
+        base = self._base
+        if self._countdown is not None:
+            self._cd_track(t, w)
+            if base is None:
+                base = self._cd_base
+        counting = self._countdown is not None and base is not None
         if span >= PLATEAU_SECONDS and not (
-            counting and level - self._base > ONSET_BAND
+            counting and level - base > ONSET_BAND
         ):
             self._plateau(level, t)
         still = self._still
         if still is not None and abs(w - still[0]) <= PLATEAU_RANGE:
             self._still = (still[0], t)
-        base = self._base
+        base = self._cd_level() if self._countdown is not None else self._base
+        counting = self._countdown is not None and base is not None
         if base is None:
             self._cancel_rise()
             self._tared_from_still(w, t)
             return
-        if w < base - DOSE_LOST_DROP:
+        if self._base is not None and w < base - DOSE_LOST_DROP:
             self._dropped(w, t)
             return
         over = w - base
@@ -543,17 +564,7 @@ class PourSession:
             self._rise = []
         self._rise.append((t, w, flow))
         if counting:
-            if over >= START_RISE:
-                # The first gain in the countdown is the pour (t0 = its
-                # start, as in D58); the countdown ends with it.
-                rise, onset = self._rise, self._onset
-                known = self._dose is not None
-                dose = self._dose if known else float(self.config["dose"])
-                self._begin(max(onset, self._countdown), base, float(dose), known,
-                            manual=False)
-                for ft, fw, ff in rise:
-                    self._run_frame(ft, fw, ff)
-            return
+            return  # a rise that holds starts the run (``_expire_countdown``)
         if span >= STAND_SECONDS and level - base > ONSET_BAND:
             # A jump and the weight stands: more coffee, not a pour.
             self._cancel_rise()
@@ -573,6 +584,71 @@ class PourSession:
         self._begin(onset, base, float(dose), known, manual=False)
         for ft, fw, ff in rise:
             self._run_frame(ft, fw, ff)
+
+    def _cd_level(self) -> float | None:
+        """The weight the countdown counts from: the plateau, else the level
+        measured since the timer start."""
+        return self._base if self._base is not None else self._cd_base
+
+    def _cd_track(self, t: float, w: float) -> None:
+        """A frame in the countdown: the level since the timer start."""
+        self._cd_frames.append((t, w))
+        self._cd_settle(t)
+
+    def _cd_settle(self, t: float) -> None:
+        """Until the weight has stood for ``COUNTDOWN_SETTLE`` s the level is
+        the lowest seen since the timer start (a knock on the scale may
+        throw the first readings up, a pour only raises it); then the level
+        is the weight that stood. The last frame holds until ``t`` (a source
+        that only writes on a change sends nothing while the weight stands)."""
+        frames = self._cd_frames
+        if not frames:
+            return
+        w = frames[-1][1]
+        if self._cd_settled:
+            if self._cd_base is not None and w < self._cd_base - DOSE_LOST_DROP:
+                frames.clear()
+                frames.append((t, w))
+                self._cd_settled = False
+                self._cd_base = w
+            return
+        low = high = w
+        values, oldest = [], frames[-1][0]
+        for ft, fw in reversed(frames):
+            low, high = min(low, fw), max(high, fw)
+            if high - low > PLATEAU_RANGE:
+                break
+            values.append(fw)
+            oldest = ft
+        if t - oldest >= COUNTDOWN_SETTLE:
+            self._cd_base = round(sum(values) / len(values), 2)
+            self._cd_settled = True
+        else:
+            self._cd_base = w if self._cd_base is None else min(self._cd_base, w)
+
+    def _counting_start(self, t: float) -> bool:
+        """A rise in the countdown that holds (``START_RISE`` above the level
+        for ``COUNTDOWN_HOLD`` s) is the first pour: the run starts, ``t0`` is
+        where the rise began (D58) and the frames since are part of it."""
+        base, raw, onset = self._cd_level(), _finite(self._raw), self._onset
+        if (
+            self.config is None
+            or base is None
+            or raw is None
+            or onset is None
+            or not self._rise
+            or raw - base < START_RISE
+            or t - onset < COUNTDOWN_HOLD
+        ):
+            return False
+        assert self._countdown is not None
+        rise = self._rise
+        known = self._dose is not None
+        dose = float(self._dose if known else self.config["dose"])
+        self._begin(max(onset, self._countdown), base, dose, known, manual=False)
+        for ft, fw, ff in rise:
+            self._run_frame(ft, fw, ff)
+        return True
 
     def _still_rising(self, t: float) -> bool:
         """The weight gained ``RISING_MIN`` within the last
@@ -652,6 +728,9 @@ class PourSession:
         assert self.config is not None
         self._run = _Run(self.config, t0, baseline, dose, known, waiting)
         self._countdown = None  # the first pour (or the switch) ends it
+        self._cd_frames.clear()
+        self._cd_base = None
+        self._cd_settled = False
         self._manual = manual
         self._by_timer = by_timer
         self.phase = PHASE_RUNNING
@@ -788,7 +867,7 @@ class PourSession:
         run = self._run
         assert run is not None
         if (
-            all(r["actual_start"] is None for r in run.records)
+            run.water < MIN_WATER
             and t - run.t0 >= NO_WATER_TIMEOUT
         ):
             self._finish(t, END_TIMEOUT)  # nobody poured, nobody stopped the timer
@@ -845,34 +924,54 @@ class PourSession:
             self._countdown = None
         elif not was_on and not initial and self.phase in (PHASE_READY, PHASE_DOSE):
             self._countdown = t
+            # The weight before the start may be thrown by the key press
+            # itself: no rise counts from before it, and the level is the
+            # one that stands afterwards (``_cd_settle``).
+            self._cancel_rise()
+            self._cd_frames.clear()
+            self._cd_settled = False
+            self._cd_base = None
+            raw = _finite(self._raw)
+            if raw is not None:
+                self._cd_frames.append((t, raw))
+                self._cd_base = raw
 
     def _expire_countdown(self, t: float) -> None:
-        """The countdown is over: the brew time begins (D201). A pour that
-        began before (a rise in progress) gives ``t0``; else ``t0`` is the
-        end of the countdown and the run waits for its water."""
+        """Countdown housekeeping. A rise that holds starts the run (t0 = its
+        start). When the countdown is over the brew time begins (D201): ``t0``
+        is its end and the run waits for its water; a rise that has not shown
+        yet whether it holds (a spike that may go back) is waited for first,
+        so it is judged like any other (a gain that goes back is no water)."""
         start = self._countdown
         if start is None or self.config is None:
             return
         if self.phase not in (PHASE_READY, PHASE_DOSE):
             self._countdown = None
             return
+        self._cd_settle(t)
+        if self._counting_start(t):
+            return
         if t - start < COUNTDOWN_SECONDS:
             return
+        base, weight = self._cd_level(), _finite(self._raw)
+        if (
+            base is not None
+            and weight is not None
+            and self._onset is not None
+            and weight - base > ONSET_BAND
+            and t - self._onset < COUNTDOWN_HOLD
+        ):
+            return  # off the level for less than COUNTDOWN_HOLD s: not yet
         known = self._dose is not None
         dose = float(self._dose if known else self.config["dose"])
-        base, rise, onset = self._base, list(self._rise), self._onset
-        weight = _finite(self._raw)
-        if base is not None and onset is not None and rise:
-            self._begin(max(onset, start), base, dose, known, manual=False, by_timer=True)
-            for ft, fw, ff in rise:
-                self._run_frame(ft, fw, ff)
-            return
         if weight is None:
             weight = 0.0
         self._begin(start + COUNTDOWN_SECONDS, base if base is not None else weight,
                     dose, known, manual=False, waiting=True, by_timer=True)
-        assert self._run is not None
-        self._run.last_raw = weight
+        run = self._run
+        assert run is not None
+        run.last_raw = weight
+        run.water = weight - run.baseline
 
     def _countdown_left(self, t: float) -> float | None:
         """Seconds of the countdown left (None: none counts)."""
