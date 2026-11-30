@@ -243,6 +243,9 @@
     "brew_start_no_weight": {
       "message": "Die Waage liefert kein Gewicht, daher wurde der Bezug nicht gestartet und die Maschine nicht eingeschaltet. Prüfen, ob die Waage wach ist und ein Gewicht meldet (eine Waage mit pausiertem Timer sendet kein Gewicht: den Timer der Waage zurücksetzen), dann erneut versuchen."
     },
+    "pour_dose_missing": {
+      "message": "Es gibt keine Dosis, nach der der Pourover geführt werden kann, daher wurde er nicht gestartet. Den Kaffee in den Filter wiegen oder die Dosis setzen und erneut versuchen."
+    },
     "pour_not_running": {
       "message": "Es läuft kein Pourover, daher gibt es nichts zu beenden."
     },

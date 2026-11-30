@@ -176,9 +176,8 @@ def test_a_remembered_dose_is_forgotten_after_a_long_wait() -> None:
     state = s.state()
     assert state["dose"] is None and state["phase"] == "ready"
     s = Stream()
-    s.weigh()
     s.hold(2.5, 0.0)
-    s.hold(2.5, 55.0)  # something heavy that is no dose is put on
+    s.hold(2.5, 55.0)  # no dose known: something heavy that is no dose
     s.hold(2.5, 0.0)
     assert s.state()["dose"] is None
 
@@ -201,13 +200,14 @@ def test_start_needs_a_rise_that_goes_on_and_t0_is_the_onset() -> None:
     """D58: the rise must go on for START_SUSTAIN; the wait only delays the
     recognition, t0 is the first frame that left the plateau."""
     s = Stream()
-    s.weigh()
+    s.session.set_prepared(True)
+    s.hold(2.5, 0.0)  # no dose known (zero plateau): the sustain time counts
     onset = s.t
-    s.w = 15.0
+    s.w = 0.0
     for i in range(1, 22):  # 2.1 s at 7 g/s: not yet
         s.w += 0.7
         s.frame(7.0)
-        assert s.state()["phase"] == "dose", i
+        assert s.state()["phase"] == "ready", i
     for _ in range(6):
         s.w += 0.7
         s.frame(7.0)
@@ -216,18 +216,20 @@ def test_start_needs_a_rise_that_goes_on_and_t0_is_the_onset() -> None:
     assert s.session._run.t0 == pytest.approx(onset)  # noqa: SLF001
     assert state["elapsed"] == pytest.approx(s.t - onset, abs=0.05)
     # The frames since the onset are part of the run (nothing was lost).
-    assert state["water"] == pytest.approx(s.w - 15.0, abs=0.01)
+    assert state["water"] == pytest.approx(s.w, abs=0.01)
 
 
 def test_a_jump_after_which_the_weight_stands_is_more_coffee_not_a_start() -> None:
-    """D58: dosing in two portions raises the dose."""
+    """D58: dosing in two portions raises the dose - as long as no dose is
+    known yet (the first portion is under half the reference dose, D301)."""
     s = Stream()
-    s.weigh(8.0)
+    s.weigh(5.0)
     s.hold(3.0)
-    for _ in range(10):  # 7 g in a second
-        s.w += 0.7
+    assert s.state()["dose"] is None
+    for _ in range(10):  # 10 g in a second
+        s.w += 1.0
         s.frame()
-    s.hold(1.0)
+    s.hold(2.5)
     state = s.state()
     assert state["phase"] == "dose" and state["dose"] == 15.0
     s.pour(45, 7.5)
@@ -236,11 +238,11 @@ def test_a_jump_after_which_the_weight_stands_is_more_coffee_not_a_start() -> No
     assert state["water"] == pytest.approx(45.0, abs=0.5)
     # Two and Done: 16 g and 14 g in two seconds each.
     s = Stream(TWO)
-    s.weigh(16.0)
+    s.weigh(10.0)
     for _ in range(20):
-        s.w += 0.7
+        s.w += 1.0
         s.frame()
-    s.hold(1.0)
+    s.hold(2.5)
     assert s.state()["phase"] == "dose" and s.state()["dose"] == 30.0
 
 
@@ -252,9 +254,9 @@ def test_a_slow_gentle_pour_starts_and_a_stall_before_the_wait_does_not() -> Non
     assert s.session._run.t0 == pytest.approx(s.t_pour, abs=0.35)  # noqa: SLF001
     s = Stream()
     s.weigh()
-    s.pour(4, 2.0)  # 2 s, then it stands
+    s.pour(2.5, 2.0)  # a few beans more, then it stands
     s.hold(1.0)
-    assert s.state()["phase"] == "dose" and s.state()["dose"] == pytest.approx(19.0, abs=0.2)
+    assert s.state()["phase"] == "dose" and s.state()["dose"] == pytest.approx(17.5, abs=0.2)
 
 
 def test_pouring_from_a_zero_plateau_uses_the_reference_dose() -> None:
@@ -288,8 +290,11 @@ def test_a_tare_after_the_dose_then_the_pour_keeps_the_measured_dose() -> None:
 
 
 def test_a_new_dose_weighed_after_a_tare_replaces_the_remembered_one() -> None:
+    # With no dose known (the memory is gone) the next weighed one is the dose.
     s = Stream()
     s.weigh(15.0)
+    s.hold(2.5, 0.0)
+    s.t += pv.DOSE_MEMORY + 1
     s.hold(2.5, 0.0)
     s.weigh(20.0)
     assert s.state()["dose"] == 20.0 and s.state()["dose_source"] == "measured"

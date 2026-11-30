@@ -378,8 +378,25 @@ class PourSession:
 
     def _may_start(self) -> bool:
         """The plateau the water counts from can start a run (D120): a
-        dose is known, the plateau is no zero one, or "Prepare brew" is on."""
+        dose is known, the plateau is no zero one, or "Prepare brew" is on.
+        Never without a dose to guide by (``dose_missing``, D300)."""
+        if self.dose_missing:
+            return False
         return not self._zero or self._dose is not None or self._prepared
+
+    @property
+    def dose_missing(self) -> bool:
+        """No dose to guide by (ADR 0064, 4): none weighed or remembered
+        (``_dose``) and none set (the config's reference dose is only the
+        middle of the dose range, ``dose_source`` "range"). A config that
+        does not say where its dose comes from (None) has one. No plan, no
+        countdown, no run then (D300)."""
+        return (
+            self.config is not None
+            and self.config.get("dose_source") == "range"
+            and self._dose is None
+            and self.phase != PHASE_RUNNING
+        )
 
     @property
     def by_timer(self) -> bool:
@@ -532,7 +549,7 @@ class PourSession:
         level, span = self._trailing()
         # D230: from the timer start every gain is water. In the countdown a
         # rise is no dose (no plateau measured, no stand): it starts the run
-        # only if it holds (``_counting_start``).
+        # only if it holds (``_held_start``).
         base = self._base
         if self._countdown is not None:
             self._cd_track(t, w)
@@ -565,7 +582,16 @@ class PourSession:
         self._rise.append((t, w, flow))
         if counting:
             return  # a rise that holds starts the run (``_expire_countdown``)
-        if span >= STAND_SECONDS and level - base > ONSET_BAND:
+        known = self._dose is not None
+        if known and self._held_start(t):
+            return  # D301: a bloom without the timer, the dose is known
+        if (
+            span >= STAND_SECONDS
+            and level - base > ONSET_BAND
+            # With a dose known a jump that stands is the first pour (D301):
+            # only a small gain (a few beans more) is still more coffee.
+            and not (known and level - base >= START_RISE)
+        ):
             # A jump and the weight stands: more coffee, not a pour.
             self._cancel_rise()
             if self._in_range(level):
@@ -579,7 +605,6 @@ class PourSession:
         ):
             return
         rise, onset = self._rise, self._onset
-        known = self._dose is not None
         dose = self._dose if known else float(self.config["dose"])
         self._begin(onset, base, float(dose), known, manual=False)
         for ft, fw, ff in rise:
@@ -626,12 +651,18 @@ class PourSession:
         else:
             self._cd_base = w if self._cd_base is None else min(self._cd_base, w)
 
-    def _counting_start(self, t: float) -> bool:
-        """A rise in the countdown that holds (``START_RISE`` above the level
-        for ``COUNTDOWN_HOLD`` s) is the first pour: the run starts, ``t0`` is
-        where the rise began (D58) and the frames since are part of it."""
-        base, raw, onset = self._cd_level(), _finite(self._raw), self._onset
-        if onset is not None and raw is not None and self._rise:
+    def _held_start(self, t: float) -> bool:
+        """A rise that holds (``START_RISE`` above the level for
+        ``COUNTDOWN_HOLD`` s) is the first pour: the run starts, ``t0`` is
+        where the rise began (D58, not before the timer start) and the frames
+        since are part of it. In the countdown (D230) and, with a dose known,
+        without the timer (D301, a bloom). A rise that goes back is nothing
+        (D250)."""
+        if self._countdown is None and self._dose is None:
+            return False
+        base = self._cd_level() if self._countdown is not None else self._base
+        raw, onset = _finite(self._raw), self._onset
+        if base is not None and onset is not None and raw is not None and self._rise:
             onset = self._rise_onset(t, raw, base, onset)
         if (
             self.config is None
@@ -643,11 +674,11 @@ class PourSession:
             or t - onset < COUNTDOWN_HOLD
         ):
             return False
-        assert self._countdown is not None
         rise = [f for f in self._rise if f[0] >= onset - 1e-9]
         known = self._dose is not None
         dose = float(self._dose if known else self.config["dose"])
-        self._begin(max(onset, self._countdown), base, dose, known, manual=False)
+        t0 = onset if self._countdown is None else max(onset, self._countdown)
+        self._begin(t0, base, dose, known, manual=False)
         for ft, fw, ff in rise:
             self._run_frame(ft, fw, ff)
         return True
@@ -772,7 +803,11 @@ class PourSession:
         water is counted from it, else from the weight now and the dose is
         the recipe's reference dose (``dose_known`` false). False when a
         run is going on or no pour-over recipe is chosen."""
-        if self.phase in (PHASE_IDLE, PHASE_RUNNING) or self.config is None:
+        if (
+            self.phase in (PHASE_IDLE, PHASE_RUNNING)
+            or self.config is None
+            or self.dose_missing
+        ):
             return False
         weight = _finite(weight)
         if weight is None:
@@ -888,6 +923,8 @@ class PourSession:
         """Time passes (the pour changes, the link-lost and forgotten-run
         backstops, the end of the countdown)."""
         self._expire_countdown(t)
+        if self._countdown is None and self.phase in (PHASE_READY, PHASE_DOSE):
+            self._held_start(t)  # a bloom that stands: judged on the held frame
         if self.phase != PHASE_RUNNING:
             return
         run = self._run
@@ -948,7 +985,12 @@ class PourSession:
             self.reset()
         if not running:
             self._countdown = None
-        elif not was_on and not initial and self.phase in (PHASE_READY, PHASE_DOSE):
+        elif (
+            not was_on
+            and not initial
+            and self.phase in (PHASE_READY, PHASE_DOSE)
+            and not self.dose_missing  # D300: no dose, no guidance, no countdown
+        ):
             self._countdown = t
             # The weight before the start may be thrown by the key press
             # itself: no rise counts from before it, and the level is the
@@ -971,11 +1013,11 @@ class PourSession:
         start = self._countdown
         if start is None or self.config is None:
             return
-        if self.phase not in (PHASE_READY, PHASE_DOSE):
+        if self.phase not in (PHASE_READY, PHASE_DOSE) or self.dose_missing:
             self._countdown = None
             return
         self._cd_settle(t)
-        if self._counting_start(t):
+        if self._held_start(t):
             return
         if t - start < COUNTDOWN_SECONDS:
             return
@@ -984,11 +1026,17 @@ class PourSession:
             base is not None
             and weight is not None
             and weight - base > ONSET_BAND
-            and (self._onset is None or t - self._onset < COUNTDOWN_HOLD)
+            and (
+                t - start - COUNTDOWN_SECONDS < COUNTDOWN_HOLD
+                if self._onset is None
+                else t - self._onset < COUNTDOWN_HOLD
+            )
         ):
             # Off the level for less than COUNTDOWN_HOLD s (an excursion whose
             # first frame is this one has no onset yet: ``_detect`` sets it
-            # right after): not yet.
+            # right after): not yet. Without an onset the wait is bounded by
+            # COUNTDOWN_HOLD after the end (D302): a source that writes only
+            # on a change sends no frame to set one, the held value counts.
             return
         known = self._dose is not None
         dose = float(self._dose if known else self.config["dose"])
@@ -1180,6 +1228,8 @@ class PourSession:
             "weight": None if self._raw is None else _r1(self._raw),
             "signal": signal,
             "discarded": self._notice,
+            # No dose to guide by (D300): the card shows the hint, no plan.
+            "dose_missing": self.dose_missing and self.phase in (PHASE_READY, PHASE_DOSE),
         }
         left = self._countdown_left(t)
         out.update(
@@ -1189,7 +1239,7 @@ class PourSession:
         )
         if self.phase in (PHASE_READY, PHASE_DOSE):
             dose = self._dose
-            plan = scaled_pours(config, dose)
+            plan = [] if out["dose_missing"] else scaled_pours(config, dose)
             out.update(
                 dose=None if dose is None else _r1(dose),
                 dose_source=(
@@ -1197,7 +1247,7 @@ class PourSession:
                 ),
                 armed=self._base is not None and self._may_start(),
                 dose_hint=self._hint,
-                total=plan[-1]["target"],
+                total=plan[-1]["target"] if plan else None,
                 steps=[{**p, "state": "pending"} for p in plan],
             )
             return out

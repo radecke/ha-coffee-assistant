@@ -704,6 +704,9 @@ class Station:
             # takes the espresso start path, also not while the tail of an
             # espresso brew is still being captured (then it does nothing).
             if self._pour_owns():
+                if self.pour.dose_missing:
+                    # ADR 0064, 4: no dose to guide by, no pour-over run.
+                    raise self._scale_error("pour_dose_missing")
                 self._guarded("pour-over", self._pour_start_manual)
             return
         self._guarded(

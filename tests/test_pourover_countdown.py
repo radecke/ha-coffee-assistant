@@ -23,6 +23,7 @@ from custom_components.coffee_assistant import pourover as pv
 from custom_components.coffee_assistant.station import TIMER_INITIAL_WINDOW
 from scale_sim import DeviceState, Scale  # noqa: E402
 from test_pourover_brew import Pour, _collect_live, _setup_station as _setup_fresh  # noqa: E402
+from test_recipes import _eid, _number  # noqa: E402
 from test_pourover_flow import ONE, TWO, Stream  # noqa: E402
 
 CD = pv.COUNTDOWN_SECONDS
@@ -293,6 +294,7 @@ async def test_today_the_timer_start_only_arms_the_ready_view_no_run_no_clock(
     brew" and the card shows the pour-over view at once; no run, no clock, and
     the first rise starts the run. The countdown now rides on that message."""
     station = await _setup_station(hass, entry)
+    await _number(hass, _eid(hass, "number", "dose"), 15)  # D300: a dose to guide by
     live = _collect_live(hass, entry)
     scale = Scale(station, clock)
     pour = Pour(scale, clock, station)
@@ -312,6 +314,7 @@ async def test_the_countdown_counts_down_on_the_live_channel_and_ends(
     hass: HomeAssistant, entry, clock
 ) -> None:
     station = await _setup_station(hass, entry)
+    await _number(hass, _eid(hass, "number", "dose"), 15)
     live = _collect_live(hass, entry)
     scale = Scale(station, clock)
     pour = Pour(scale, clock, station)

@@ -121,6 +121,13 @@ class StationPumpProfileSelect(StationThrottleEntity, SelectEntity):
         )
 
     @property
+    def suggested_object_id(self) -> str | None:
+        """Keeps the entity id of every install: renaming the entity to
+        "Brew profile" (1.1.0) must not make a new install's id differ from
+        the ones that began with 0.7.0 (D303)."""
+        return "Pump profile"
+
+    @property
     def options(self) -> list[str]:
         """All profile names: pump profiles (built-ins first), then the
         pour-over profiles."""

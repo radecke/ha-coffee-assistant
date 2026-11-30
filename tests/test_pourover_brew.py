@@ -246,7 +246,9 @@ async def test_brew_switch_starts_and_ends_only_the_flow(
     assert len(events) == 1 and events[0]["method"] == "pourover"
     assert station.brews.brews[0]["yield"] == pytest.approx(45.0, abs=0.5)
     assert station.pour.state(clock.t)["end_reason"] == "switch"
-    # Another run (the result is cleared by the start).
+    # Another run (the result is cleared by the start): the dose of the last
+    # run is gone, so a dose is weighed again (D300: none, no run).
+    pour.weigh()
     await press(hass, BREW, True)
     assert shown(hass, BREW) == "on" and station.pour.state(clock.t)["phase"] == "running"
     await press(hass, BREW, False)  # no water: not kept

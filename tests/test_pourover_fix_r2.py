@@ -21,7 +21,7 @@ from test_basic_mode import Bench, _setup as _setup_basic  # noqa: E402
 from test_integration import PLUG, PLUG_ATTRS  # noqa: E402
 from test_pourover_brew import Pour, _collect_live, _setup_station  # noqa: E402
 from test_pourover_flow import Stream  # noqa: E402
-from test_recipes import _eid, _select  # noqa: E402
+from test_recipes import _eid, _number, _select  # noqa: E402
 
 
 # ----------------------------------------- D120: the zero plateau start
@@ -78,6 +78,7 @@ async def test_the_station_passes_prepare_brew_on(
     hass: HomeAssistant, entry, clock
 ) -> None:
     station = await _setup_station(hass, entry)
+    await _number(hass, _eid(hass, "number", "dose"), 15)  # D300: a dose to guide by
     pour = Pour(Scale(station, clock), clock, station)
     pour.hold(3.0, 0.0)
     pour.pour(45, 7.5)
@@ -120,6 +121,7 @@ async def test_the_station_starts_at_once_after_a_tare_with_prepare_brew(
     hass: HomeAssistant, entry, clock
 ) -> None:
     station = await _setup_station(hass, entry)
+    await _number(hass, _eid(hass, "number", "dose"), 15)
     pour = Pour(Scale(station, clock), clock, station)
     station.async_set_brew_ready(True)
     pour.hold(3.0, 0.0)

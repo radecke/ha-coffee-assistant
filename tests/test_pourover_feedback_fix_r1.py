@@ -46,11 +46,11 @@ def test_a_quick_jump_in_the_countdown_is_water_not_more_coffee(wait) -> None:
 
 def test_without_the_timer_a_standing_jump_is_still_more_coffee() -> None:
     s = Stream()
-    s.weigh(15.0)
-    s.pour(11, 22.0)
+    s.hold(2.5, 0.0)  # no dose known yet (D301: with one a standing jump is water)
+    s.pour(26, 22.0)
     s.hold(3.0)
     state = s.state()
-    assert state["phase"] == "dose" and state["dose"] == pytest.approx(26.0, abs=0.2)
+    assert state["phase"] == "dose" and state["dose"] == pytest.approx(26.4, abs=0.2)
 
 
 def test_a_small_gain_in_the_countdown_is_no_new_dose_and_counts_at_its_end() -> None:

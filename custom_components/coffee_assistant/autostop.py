@@ -1044,12 +1044,19 @@ class AutoStop:
 
     @callback
     def select_bean(self, bean_id: str | None) -> None:
-        """Make a bean active; its ratio becomes the target.
+        """Make a bean active; its ratio becomes the target (while a
+        pour-over profile is the brew profile: the bean alone).
 
         With bean profiles one of them is always active: an unknown id or
         None then activates the newest bean (see ``_ensure_active_bean``).
         """
         bean = find_bean(self.beans, bean_id)
+        if bean is not None and self.recipes.pour_profile_id is not None:
+            # A pour-over profile is the brew profile (ADR 0064, 5): the pump
+            # profile and the espresso ratio of the bean mean nothing there
+            # and would only change the espresso state behind it.
+            self.select_bean_only(bean_id)
+            return
         self.bean_id = bean["id"] if bean else None
         if bean is not None:
             # Its pump profile first, then its ratio for that profile.
