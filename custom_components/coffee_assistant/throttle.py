@@ -1820,17 +1820,15 @@ class ThrottleControl:
     def select_profile(self, label: str, chosen: bool = True) -> None:
         """Make a pump profile active (takes effect at the next relay start).
 
-        ``chosen``: the user chose it (select, card, service); with a bean
-        active it becomes the bean's profile (0.7.0b6). False for the
-        profile a bean selection sets."""
-        profile = self.profiles.library.select(label)
+        ``chosen``: the user chose it (select, card, service); a pour-over
+        profile is left then. The bean has no part in it (D347)."""
+        self.profiles.library.select(label)
         if chosen:
             # A pump profile chosen by hand is the brew profile again (a
             # pour-over profile was, 1.1.0b2).
             recipes = getattr(self.autostop, "recipes", None)
             if recipes is not None:
                 recipes.leave_pour_profile()
-            self.autostop.profile_chosen(profile.id)
         self._changed()
 
     @callback

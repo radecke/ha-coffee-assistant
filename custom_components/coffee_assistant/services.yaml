@@ -65,14 +65,6 @@ add_bean:
       example: "Kenya Kiambu"
       selector:
         text:
-    ratio:
-      example: 2.2
-      selector:
-        number:
-          min: 0.5
-          max: 5
-          step: 0.1
-          mode: box
     note:
       example: "Light roast, grind 12"
       selector:
@@ -87,10 +79,6 @@ add_bean:
           step: 1
           unit_of_measurement: s
           mode: box
-    profile:
-      example: "Blooming"
-      selector:
-        text:
     activate:
       default: true
       selector:

@@ -207,24 +207,25 @@ async def test_bean_add_edit_delete(hass: HomeAssistant) -> None:
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await _step(hass, result["flow_id"], {"next_step_id": "add_bean"})
     result = await _step(
-        hass, result["flow_id"], {"name": "Ethiopia", "ratio": 2.0, "note": "washed"}
+        hass, result["flow_id"], {"name": "Ethiopia", "note": "washed"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     (bean,) = entry.options[CONF_BEANS]
-    assert (bean["name"], bean["ratio"], bean["note"]) == ("Ethiopia", 2.0, "washed")
+    assert (bean["name"], bean["note"]) == ("Ethiopia", "washed")
+    assert "ratio" not in bean and "profile" not in bean  # D347
 
     # Name must be unique.
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await _step(hass, result["flow_id"], {"next_step_id": "add_bean"})
-    dup = await _step(hass, result["flow_id"], {"name": "Ethiopia", "ratio": 2.0})
+    dup = await _step(hass, result["flow_id"], {"name": "Ethiopia"})
     assert dup["errors"] == {"name": "bean_name_taken"}
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await _step(hass, result["flow_id"], {"next_step_id": "edit_bean"})
     result = await _step(hass, result["flow_id"], {"id": bean["id"]})
     assert result["step_id"] == "edit_bean_details"
-    result = await _step(hass, result["flow_id"], {"name": "Ethiopia 2", "ratio": 2.2})
+    result = await _step(hass, result["flow_id"], {"name": "Ethiopia 2"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert entry.options[CONF_BEANS][0]["name"] == "Ethiopia 2"

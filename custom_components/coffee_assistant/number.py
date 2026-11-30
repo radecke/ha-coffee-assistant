@@ -188,8 +188,7 @@ class StationTargetRatioNumber(StationStopEntity, NumberEntity):
     """Target brew ratio (yield / dose, 0 = off); integration state.
 
     With a dose for the running brew the auto-stop aims at ratio x dose;
-    without one there is no target (1.0.0b9). With a bean active, a new
-    ratio is written back to the bean's profile."""
+    without one there is no target (1.0.0b9). A bean has no ratio (D347)."""
 
     @property
     def native_value(self) -> float:

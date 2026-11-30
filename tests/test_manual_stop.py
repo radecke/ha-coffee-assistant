@@ -441,9 +441,8 @@ async def test_duplicate_and_export_use_the_originals_ratio(
 ) -> None:
     """Duplicate and export of a built-in: ratio >= the ratio the built-in
     would stop at if chosen now: (a) the chosen recipe's ratio when that
-    recipe uses exactly this profile, (b) the active bean's remembered
-    ratio for it, (c) the bean's starting value, (d) without a bean the
-    target ratio; 0: no exit (stopped by hand)."""
+    recipe uses exactly this profile, (b) otherwise the target ratio (the
+    bean has no part in it, D347); 0: no exit (stopped by hand)."""
     ws = await _editor(hass, hass_storage, entry, hass_ws_client)
     autostop = entry.runtime_data.autostop
     recipes = autostop.recipes
@@ -465,9 +464,9 @@ async def test_duplicate_and_export_use_the_originals_ratio(
     res = await ws("duplicate", profile="standard", language="en")
     assert exit_of(res["result"]["draft"]) == 3.3
     assert exit_of((await _call(hass, "export_profile", {"label": "standard"}))["profile"]) == 3.3
-    # A built-in that is not active: the order of choosing (here the bean).
-    assert autostop.original_ratio("lever") != 3.3
-    assert autostop.original_ratio("lever") == autostop._bean_ratio(autostop.active_bean, "lever")[0]
+    # A built-in that is not active, the recipe is for another profile: the
+    # target ratio (no bean ratio, D347).
+    assert autostop.original_ratio("lever") == 3.3
     recipes.active_id = None
 
     # (a) A recipe for Allongé with its own ratio is chosen.
@@ -489,41 +488,21 @@ async def test_duplicate_and_export_use_the_originals_ratio(
     recipes.recipes[0] = {**recipe, "profile": "lever", "ratio": 4.4}
     assert autostop.original_ratio("allonge") != 4.4
     recipes.active_id = None
-    # (b) The bean's remembered ratio for that profile.
+    # (b) A bean with ratios stored by an older version does not matter (D347).
     bean = autostop.active_bean
     assert bean is not None
-    autostop._write_bean(bean, ratio=4.2, ratio_profile="allonge")
-    assert autostop.original_ratio("allonge") == 4.2
+    autostop.bean_states[bean["id"]] = {"ratios": {"allonge": 4.2, "standard": 3.9}}
+    assert autostop.original_ratio("allonge") == 3.3
     res = await ws("duplicate", profile="allonge", language="en")
-    assert exit_of(res["result"]["draft"]) == 4.2
-    # (c) Allongé remembered with 5.0, Standard never ran with this bean,
-    # Standard not active: the bean's starting value, not 5.0.
-    autostop.throttle.profiles.library.select("lever")  # no bean write
-    assert autostop.throttle.profiles.active.id == "lever"
-    autostop._write_bean(autostop.active_bean, ratio=5.0, ratio_profile="allonge")
-    autostop.bean_states[bean["id"]].setdefault("ratios", {}).pop("standard", None)
-    start = autostop.active_bean["ratio"]
-    assert start != 5.0
-    assert autostop.original_ratio("standard") == start
-    res = await ws("duplicate", profile="standard", language="en")
-    assert exit_of(res["result"]["draft"]) == round(start, 2)
-    # Once Allongé is chosen with the bean it becomes the bean's profile and
-    # the bean's starting value follows it (5.0): choosing Standard then
-    # really sets 5.0, and original_ratio says the same (same logic).
+    assert exit_of(res["result"]["draft"]) == 3.3
+    # Choosing a profile with the bean active takes no ratio from it.
     await hass.services.async_call(
         "select", "select_option", {"entity_id": PROFILE_SELECT, "option": "allonge"},
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert autostop.active_bean["ratio"] == 5.0
-    assert autostop.original_ratio("standard") == 5.0
-    await hass.services.async_call(
-        "select", "select_option", {"entity_id": PROFILE_SELECT, "option": "standard"},
-        blocking=True,
-    )
-    await hass.async_block_till_done()
-    assert autostop.ratio == 5.0
-    # (d) No bean: the target ratio; at 0 no exit.
+    assert autostop.ratio == 3.3 and autostop.original_ratio("standard") == 3.3
+    # The target ratio; at 0 no exit.
     autostop.bean_id = None
     autostop.set_ratio(2.6)
     assert autostop.original_ratio("allonge") == 2.6

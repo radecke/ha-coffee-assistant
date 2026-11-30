@@ -120,9 +120,6 @@ def delete_profile(autostop: AutoStop, ref: str) -> Profile:
         if names := autostop.recipes.using_profile(found.id):
             raise ProfileInUse(found.label, names)
     profile = throttle.profiles.library.remove(ref)
-    # Beans that named it lose their profile (else the options flow could
-    # not show them); their ratio follows their Standard ratio.
-    autostop.profile_deleted(profile.id)
     throttle.profiles_changed()
     return profile
 

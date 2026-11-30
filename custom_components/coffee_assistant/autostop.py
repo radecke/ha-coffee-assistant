@@ -110,18 +110,10 @@ from homeassistant.util import dt as dt_util
 from .beans import (
     BEAN_ID,
     BEAN_NAME,
-    BEAN_PROFILE,
-    BEAN_RATIO,
-    bean_ratio_for,
-    absorb_bean_options,
     beans_with_state,
     parse_bean_states,
-    states_with_profile_ids,
-    states_without_profile,
+    pruned_states,
     with_shot_time,
-    with_state_update,
-    RATIO_MAX,
-    RATIO_MIN,
     find_bean,
 )
 from .profiles import Profile, manual_stop, stop_exits, stop_target
@@ -568,15 +560,13 @@ class AutoStop:
         self.ratio = 0.0
         # Active bean profile (id into the options' bean list), None = none.
         self.bean_id: str | None = None
-        # Runtime state of the beans (0.8.0b2): pump profile and ratios per
-        # profile, by bean id - kept here, not in the options (see beans.py).
+        # Runtime state of the beans (0.8.0b2): the target shot time set with
+        # the number, by bean id - kept here, not in the options (see
+        # beans.py); values of older versions in it are carried, not used.
         self.bean_states: dict[str, dict[str, Any]] = {}
-        # Ratio of the active bean last applied as the target: an options
-        # save only moves the target when the bean's ratio really changed.
-        self._bean_ratio_applied: float | None = None
-        # A bean's ratio chosen (bean or pump profile) while a brew runs:
-        # it becomes the target once that brew has ended (0.7.0b6); the
-        # running brew keeps the target it started with.
+        # A recipe's ratio chosen while a brew runs: it becomes the target
+        # once that brew has ended; the running brew keeps the target it
+        # started with.
         self._deferred_ratio: float | None = None
         # Bean of the running brew, taken once at its start.
         self._brew_bean_start: float | None = None
@@ -778,46 +768,13 @@ class AutoStop:
 
     @callback
     def set_ratio(self, ratio: float) -> None:
-        """Target brew ratio (yield / dose, 0 = off).
-
-        With a bean active and no recipe chosen a ratio inside the bean
-        form's range is written back to the bean, as its ratio for the
-        active pump profile (0.7.0b6); others (0 = off, 0.3) stay a live
-        value only. With a recipe chosen (1.0.0b9) it is a live value only
-        and shows the recipe as modified (``recipes.modified_fields``). During a
-        brew it applies at once (as before) and is the ratio of the bean and
-        profile that brew runs with; a bean or profile chosen during the
-        brew keeps its own ratio for after it.
-        """
+        """Target brew ratio (yield / dose, 0 = off): a live value. With a
+        recipe chosen (1.0.0b9) it shows the recipe as modified
+        (``recipes.modified_fields``); "Save" takes it over, choosing the
+        recipe again discards it. During a brew it applies at once (as before).
+        The bean has no part in it (D347)."""
         self.ratio = max(0.0, float(ratio))
-        bean = self.active_bean
-        label = self._active_profile_label()
-        # A recipe is chosen (1.0.0b9, decision 0057): like the grind
-        # setting, the ratio set by hand is live only and shows the recipe
-        # as modified; "Save" takes it over, choosing the recipe again
-        # discards it. The bean memory stays as it is.
-        recipe_chosen = self.recipes.active_espresso is not None
-        if self._brew_running():
-            bean = find_bean(self.beans, self._brew_bean_id)
-            label = self._brew_profile or label
-            if self.bean_id == self._brew_bean_id and (
-                self._active_profile_label() == label
-            ):
-                self._deferred_ratio = None  # nothing else chosen meanwhile
-        else:
-            self._deferred_ratio = None
-        if (
-            bean is not None
-            and not recipe_chosen
-            and label is not None
-            and not self.profile_sets_target(label)
-            and RATIO_MIN <= self.ratio <= RATIO_MAX
-            and bean_ratio_for(bean, label) != round(self.ratio, 2)
-        ):
-            if bean["id"] == self.bean_id and label == self._active_profile_label():
-                # The active bean's ratio for the active profile: no echo.
-                self._bean_ratio_applied = round(self.ratio, 2)
-            self._write_bean(bean, ratio=self.ratio, ratio_profile=label)
+        self._deferred_ratio = None  # nothing else chosen meanwhile
         self._async_changed()
 
     def _brew_running(self) -> bool:
@@ -839,13 +796,11 @@ class AutoStop:
         """The ratio the built-in profile ``label`` (an id) would stop at if
         it were chosen now (1.0.0b4: duplicate and export of a built-in).
         The ACTIVE profile: the ratio in use (``current_ratio``), also when
-        the chosen recipe is modified (a ratio set by hand). Another one, in
-        the order choosing applies them: (a) the chosen recipe's ratio
-        when that recipe uses exactly this profile (choosing the recipe
-        sets it last); (b) the active bean's remembered ratio for this
-        profile, else (c) the bean's starting value ``ratio`` - both as
-        ``_bean_ratio`` picks them when the profile is chosen; (d) without
-        a bean the target ratio (``current_ratio``). 0: the ratio is off."""
+        the chosen recipe is modified (a ratio set by hand). Another one: the
+        chosen recipe's ratio when that recipe uses exactly this profile
+        (choosing the recipe sets it), else the target ratio
+        (``current_ratio``). 0: the ratio is off. The bean has no part in it
+        (D347)."""
         if label == self._active_profile_label():
             return float(self.current_ratio)
         recipe = self.recipes.active
@@ -856,9 +811,6 @@ class AutoStop:
             and not isinstance(recipe.get(RECIPE_RATIO), bool)
         ):
             return float(recipe[RECIPE_RATIO])
-        bean = self.active_bean
-        if bean is not None:
-            return float(self._bean_ratio(bean, label)[0])
         return float(self.current_ratio)
 
     @property
@@ -869,24 +821,14 @@ class AutoStop:
 
     @callback
     def apply_recipe_ratio(self, ratio: float) -> None:
-        """A recipe's ratio becomes the target (0.9.0), without writing it
-        to the bean memory (the recipe lies on top of it). During a brew it
-        waits for the brew's end, like a bean's ratio."""
+        """A recipe's ratio becomes the target (0.9.0). During a brew it
+        waits for the brew's end."""
         ratio = max(0.0, float(ratio))
         if self.station.brew_tracker.active:
             self._deferred_ratio = ratio
         else:
             self.ratio = ratio
             self._deferred_ratio = None
-        # What the bean has for the now active profile counts as applied:
-        # a later options save (or a bean added or deleted) moves the
-        # target only when that ratio really changes, so the recipe's
-        # ratio stays.
-        bean = self.active_bean
-        if bean is not None:
-            self._bean_ratio_applied = round(
-                self._bean_ratio(bean, self._active_profile_label())[0], 2
-            )
         self._async_changed()
 
     def set_bean_shot_time(self, bean: dict[str, Any], value: float) -> None:
@@ -903,12 +845,6 @@ class AutoStop:
         self.bean_states = with_shot_time(self.bean_states, bean, value, options_bean)
         self._bean_states_changed()
         self._async_changed()
-
-    def _write_bean(self, bean: dict[str, Any], **changes: Any) -> None:
-        """Remember one bean's profile/ratio in the bean states (0.8.0b2:
-        the integration's store, no config entry write)."""
-        self.bean_states = with_state_update(self.bean_states, bean, **changes)
-        self._bean_states_changed()
 
     def _bean_states_changed(self) -> None:
         self._beans_dirty = True
@@ -934,91 +870,13 @@ class AutoStop:
             self._follow_active_bean()
             self._async_changed()
 
-    @callback
-    def profile_deleted(self, label: str) -> None:  # an id since 0.9.0
-        """A pump profile was deleted: beans that had it lose it (their
-        ratio follows their Standard ratio); their ratio for it is kept."""
-        states = states_without_profile(self.bean_states, label)
-        if states is not None:
-            self.bean_states = states
-            self._bean_states_changed()
-            self._async_changed()
-
-    @callback
-    def add_bean_state(self, bean: dict[str, Any]) -> None:
-        """State of a new bean (service), before its definition is written
-        to the options."""
-        self.bean_states = with_state_update(self.bean_states, bean)
-        self._bean_states_changed()
-
     def _absorb_options(self) -> None:
-        """Runtime values found in the options (options flow, an older
-        version) go to the bean states and out of the options; states of
-        deleted beans are dropped. Writes the options only when they
-        carried such values."""
-        entry = self.station.config_entry
-        states, options = absorb_bean_options(entry.options, self.bean_states)
+        """States of deleted beans are dropped (the bean store only; the
+        options are never written here, D347)."""
+        states = pruned_states(self.bean_states, self.beans)
         if states != self.bean_states:
             self.bean_states = states
             self._bean_states_changed()
-        if options is not None:
-            self.hass.config_entries.async_update_entry(entry, options=options)
-
-    def _bean_ratio(self, bean: dict[str, Any], label: str | None) -> tuple[float, bool]:
-        """The bean's ratio for profile ``label`` and whether the bean has
-        it: its own, else the bean's ratio (``ratio``) as a starting value.
-        Since 1.0.0b4 only built-ins get here (own profiles end the shot by
-        their last phase or are stopped by hand, ``profile_sets_target``);
-        the starting value from a profile's top-level ratio target (up to
-        1.0.0b3, ``beans.profile_ratio``) is gone: such a ratio is now the
-        profile's last-phase exit (``profiles.lift_top_ratio``) and no
-        built-in has one."""
-        if label is not None:
-            own = bean_ratio_for(bean, label)
-            if own is not None:
-                return own, True
-        return bean[BEAN_RATIO], False
-
-    @callback
-    def _apply_bean_ratio(self, bean: dict[str, Any], profile: str | None = None) -> None:
-        """Target ratio = the bean's ratio for the active profile; one it
-        did not have yet is remembered (with ``profile``: the bean's pump
-        profile too), in the bean states (no options write)."""
-        label = self._active_profile_label()
-        if self.profile_sets_target(label):
-            # The profile ends the shot (1.0.0b3): no ratio of the bean
-            # applies or is remembered for it; the target ratio stays.
-            if profile is not None and profile != bean.get(BEAN_PROFILE):
-                self._write_bean(bean, profile=profile)
-            return
-        ratio, known = self._bean_ratio(bean, label)
-        if self.station.brew_tracker.active:
-            # Not for the running brew: it keeps its target (0.7.0b6).
-            self._deferred_ratio = ratio
-        else:
-            self.ratio = ratio
-            self._deferred_ratio = None
-        self._bean_ratio_applied = round(ratio, 2)
-        changes: dict[str, Any] = {}
-        if profile is not None and profile != bean.get(BEAN_PROFILE):
-            changes["profile"] = profile
-        if not known and label is not None and RATIO_MIN <= ratio <= RATIO_MAX:
-            changes["ratio"] = ratio
-            changes["ratio_profile"] = label
-        if changes:
-            self._write_bean(bean, **changes)
-
-    @callback
-    def profile_chosen(self, label: str) -> None:
-        """A pump profile was chosen by the user (select, card, service):
-        with a bean active it becomes the bean's profile and the bean's
-        ratio for it the target (0.7.0b6). Not called for the profile a
-        bean selection sets (no echo)."""
-        bean = self.active_bean
-        if bean is None:
-            return
-        self._apply_bean_ratio(bean, profile=label)
-        self._async_changed()
 
     # ------------------------------------------------------------- beans
 
@@ -1044,18 +902,14 @@ class AutoStop:
 
     @callback
     def select_bean(self, bean_id: str | None) -> None:
-        """Make a bean active - only the bean, in every brew method (D324):
-        neither its pump profile nor its ratio is taken over; the profile and
-        the target ratio stay as they are (they come from the recipe or the
-        entities).
+        """Make a bean active - only the bean (D324, D347): a bean has no pump
+        profile and no ratio; those come from the recipe or the entities.
 
         With bean profiles one of them is always active: an unknown id or
         None then activates the newest bean (see ``_ensure_active_bean``).
         """
         bean = find_bean(self.beans, bean_id)
         self.bean_id = bean["id"] if bean else None
-        if bean is not None:
-            self._mark_bean_ratio_applied(bean)
         self._ensure_active_bean()
         self._async_changed()
 
@@ -1067,25 +921,16 @@ class AutoStop:
         if bean is None:
             return
         self.bean_id = bean["id"]
-        self._mark_bean_ratio_applied(bean)
         self._async_changed()
-
-    def _mark_bean_ratio_applied(self, bean: dict[str, Any]) -> None:
-        """What the bean has for the active profile counts as applied, so a
-        later options save moves nothing (only an edit of the bean's ratio
-        does)."""
-        self._bean_ratio_applied = round(
-            self._bean_ratio(bean, self._active_profile_label())[0], 2
-        )
 
     def _ensure_active_bean(self) -> bool:
         """With bean profiles, one is always active.
 
         If none is (none stored yet, or the active one was deleted) the
-        newest bean becomes active (only the bean, D324). "Newest" = the last profile in the options list: profiles are
-        appended when created and keep their place when edited. Without
-        profiles no bean is active (the ratio stays). Returns True when the
-        active bean changed.
+        newest bean becomes active. "Newest" = the last bean in the options
+        list: beans are appended when created and keep their place when
+        edited. Without beans none is active. Returns True when the active
+        bean changed.
         """
         beans = self.beans
         if not beans:
@@ -1096,7 +941,6 @@ class AutoStop:
             return False
         newest = beans[-1]
         self.bean_id = newest["id"]
-        self._mark_bean_ratio_applied(newest)
         return True
 
     @callback
@@ -1307,33 +1151,17 @@ class AutoStop:
     @callback
     def async_options_updated(self) -> None:
         """Options changed: follow bean edits, re-check the machine switch.
-
-        The target ratio only follows the active bean when that bean's ratio
-        changed; any other options save keeps a ratio set by hand.
-        """
+        The target ratio is not touched (D347)."""
         self._absorb_options()
         self._follow_active_bean()
         self.async_watch_switch()
         self._async_changed()
 
     def _follow_active_bean(self) -> None:
-        """The target ratio follows the active bean's ratio when it changed
-        (options flow); none active: the newest becomes active."""
-        bean = self.active_bean
-        if bean is None:
-            # Active one deleted (or first bean added): newest becomes active.
+        """None active (the active one deleted, the first one added): the
+        newest becomes active. An edit of a bean moves nothing else."""
+        if self.active_bean is None:
             self._ensure_active_bean()
-        elif not self.profile_sets_target(self._active_profile_label()):
-            ratio, _ = self._bean_ratio(bean, self._active_profile_label())
-            if round(ratio, 2) != self._bean_ratio_applied:
-                # Edited in the options flow (our own writes set
-                # _bean_ratio_applied first: no echo). During a brew it
-                # waits for its end like a bean choice; the newest wins.
-                if self.station.brew_tracker.active:
-                    self._deferred_ratio = ratio
-                else:
-                    self.ratio = ratio
-                self._bean_ratio_applied = round(ratio, 2)
 
     # ------------------------------------------------------ machine switch
 
@@ -2600,7 +2428,7 @@ class AutoStop:
     @callback
     def apply_deferred_ratio(self) -> None:
         """After a tracker step (the brew stored): once no brew is pending
-        any more, a bean's ratio chosen during it becomes the target."""
+        any more, a recipe's ratio chosen during it becomes the target."""
         if (
             self._deferred_ratio is not None
             and not self.station.brew_tracker.active
@@ -2928,12 +2756,6 @@ class AutoStop:
             # (stored before 1.0.0, when it was ignored).
             self._dirty = True
             self._store.async_delay_save(self._data_to_save, 1)
-        # The bean memory names imported profiles by their id (0.9.0), not
-        # their label (also after an older version wrote labels again).
-        states = states_with_profile_ids(self.bean_states, library.ref)
-        if states is not None:
-            self.bean_states = states
-            self._bean_states_changed()
         await self.pourover_profiles.async_load()
         await self.recipes.async_load()
         deviations = data.get("throttled_deviations")
@@ -2992,14 +2814,7 @@ class AutoStop:
         settings = data.get("settings")
         if isinstance(settings, Mapping):
             self._apply_settings(settings)
-            bean = self.active_bean
-            # The stored target ratio stays (also one set by hand): only
-            # what the bean has now counts as applied.
-            self._bean_ratio_applied = (
-                round(self._bean_ratio(bean, self._active_profile_label())[0], 2)
-                if bean
-                else None
-            )
+            # The stored target ratio stays (also one set by hand).
             recipe = self.recipes.active_espresso
             waiting = settings.get(SETTING_DEFERRED_VALUE)
             if (
@@ -3010,13 +2825,12 @@ class AutoStop:
             ):
                 waiting = None  # damaged or out of the number's range: fallback
             if settings.get(SETTING_DEFERRED) and (
-                waiting is not None or bean is not None or recipe is not None
+                waiting is not None or recipe is not None
             ):
                 # Stopped while a ratio waited for a brew end: the brew is
                 # gone; the waiting ratio applies (0.9.0: stored, whoever
                 # set it). Stored by an older version without it: the
-                # chosen recipe's ratio, else the bean's ratio for the
-                # active profile (not the one the brew ran with).
+                # chosen recipe's ratio (D347: not the bean's).
                 if waiting is not None:
                     self.ratio = float(waiting)
                 elif (
@@ -3025,15 +2839,9 @@ class AutoStop:
                     and not self.profile_sets_target(recipe["profile"])
                 ):
                     self.ratio = float(recipe["ratio"])
-                elif bean is not None and not self.profile_sets_target(
-                    self._active_profile_label()
-                ):
-                    self.ratio = self._bean_ratio(bean, self._active_profile_label())[0]
                 self._dirty = True
                 self._store.async_delay_save(self._data_to_save, 1)
-            # Beans but no (valid) active one: the newest becomes active and
-            # its ratio applies. With the stored bean still there the stored
-            # ratio stays as it was (also one set by hand).
+            # Beans but no (valid) active one: the newest becomes active.
             if self._ensure_active_bean():
                 self._dirty = True
                 self._store.async_delay_save(self._data_to_save, 1)
@@ -3100,7 +2908,7 @@ class AutoStop:
         if self._deferred_ratio is not None:
             # A ratio waiting for the brew end (0.7.0b6): after a restart
             # it applies as stored (0.9.0, ``ratio_deferred_value``; data
-            # without the value: the recipe's, else the bean's ratio).
+            # without the value: the recipe's).
             data[SETTING_DEFERRED] = True
             data[SETTING_DEFERRED_VALUE] = round(self._deferred_ratio, 4)
         return data

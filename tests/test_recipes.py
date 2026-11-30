@@ -22,7 +22,6 @@ from typing import Any
 
 import pytest
 
-from custom_components.coffee_assistant.beans import states_with_profile_ids
 from custom_components.coffee_assistant.profiles import (
     PARAM_ALLONGE_FLOW,
     PARAM_STANDARD_POWER,
@@ -146,28 +145,6 @@ def test_modified_fields() -> None:
     assert modified_fields({**R_ESPRESSO_PARSED, "bean": None}, {**current, "bean": B_PITAL}) == []
     assert recipes_using([R_ESPRESSO, R_ALLONGE], "bean", B_PITAL) == ["Allongé El Pital"]
     assert recipes_using([R_ESPRESSO, R_ALLONGE], "profile", "TARGET_TIME") == ["Morgen-Espresso"]
-
-
-def test_bean_memory_moves_to_profile_ids_idempotent() -> None:
-    library = ProfileLibrary()
-    library.load({"active": "standard", "user": [MINE]})
-    assert library.ids_added  # stored before 0.9.0
-    states = {
-        B_PITAL: {"ratios": {"standard": 2.7, "Mein Profil": 3.1}, "profile": "Mein Profil", "base": 2.7},
-        B_POTROS: {"ratios": {"Gone": 2.0, "allonge": 4.5}, "profile": "allonge"},
-    }
-    new = states_with_profile_ids(states, library.ref)
-    assert new[B_PITAL] == {"ratios": {"standard": 2.7, MINE_ID: 3.1}, "profile": MINE_ID, "base": 2.7}
-    # A deleted profile's ratio stays under its old key; built-ins unchanged.
-    assert new[B_POTROS] == states[B_POTROS]
-    assert states_with_profile_ids(new, library.ref) is None  # idempotent
-    # An older version wrote the label again after a downgrade: it wins.
-    again = copy.deepcopy(new)
-    again[B_PITAL]["ratios"]["Mein Profil"] = 3.3
-    again[B_PITAL]["profile"] = "Mein Profil"
-    fixed = states_with_profile_ids(again, library.ref)
-    assert fixed[B_PITAL]["ratios"] == {"standard": 2.7, MINE_ID: 3.3}
-    assert fixed[B_PITAL]["profile"] == MINE_ID
 
 
 def test_library_ids() -> None:
@@ -558,10 +535,10 @@ async def test_deleting_a_used_bean_or_profile_is_refused(
 async def test_label_keyed_profiles_migrate_to_ids(
     hass: HomeAssistant, hass_storage: dict[str, Any], entry, clock
 ) -> None:
-    """A 0.8.0 installation with an imported profile: its label in the
-    bean memory becomes its id, the id is stored with the profile and is the
-    same on every start; selecting the bean still selects it with its
-    ratio; import_profile over it keeps the id."""
+    """A 0.8.0 installation with an imported profile: the id is stored with
+    the profile and is the same on every start; the bean memory (a label in it,
+    from an older version) is not touched or used (D347); import_profile over
+    it keeps the id."""
     states = copy.deepcopy(FIXTURE["beans_store"]["data"]["beans"])
     states[B_PITAL]["profile"] = "Mein Profil"
     states[B_PITAL]["ratios"]["Mein Profil"] = 3.1
@@ -570,17 +547,17 @@ async def test_label_keyed_profiles_migrate_to_ids(
         profiles={"active": "Mein Profil", "user": [MINE]}, bean_states=states,
     )
     autostop = entry.runtime_data.autostop
-    assert autostop.bean_states[B_PITAL]["profile"] == MINE_ID
-    assert autostop.bean_states[B_PITAL]["ratios"][MINE_ID] == 3.1
-    assert "Mein Profil" not in autostop.bean_states[B_PITAL]["ratios"]
+    assert autostop.bean_states[B_PITAL] == states[B_PITAL]  # carried as it was
     # The select still shows labels.
     profile = _eid(hass, "select", "pump_profile")
     assert _state(hass, profile) == "Mein Profil"
     await _flush(hass, entry)
     stop = hass_storage[STOP_STORAGE_KEY.format(entry.entry_id)]["data"]
     assert stop["throttle"]["profiles"]["user"][0]["x_id"] == MINE_ID
-    beans = hass_storage[BEANS_STORAGE_KEY.format(entry.entry_id)]["data"]["beans"]
-    assert beans[B_PITAL]["profile"] == MINE_ID
+    assert BEANS_STORAGE_KEY.format(entry.entry_id) not in hass_storage or (
+        hass_storage[BEANS_STORAGE_KEY.format(entry.entry_id)]["data"]["beans"][B_PITAL]
+        == states[B_PITAL]
+    )
     # The bean selects its profile and its ratio for it.
     await _select(hass, _eid(hass, "select", "bean"), "Pacandé Caicedonia")
     ratio_before = _state(hass, _eid(hass, "number", "target_ratio"))
@@ -592,7 +569,7 @@ async def test_label_keyed_profiles_migrate_to_ids(
     # Imported over (same label): same id, the references hold.
     await _call(hass, "import_profile", {"profile": {**MINE, "description": "v2"}, "overwrite": True})
     assert autostop.throttle.profiles.library.get("Mein Profil").id == MINE_ID
-    # A downgrade wrote the label again: migrated at the next start.
+    # A downgrade wrote the label again: the bean file is carried as it is.
     await _flush(hass, entry)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -601,7 +578,7 @@ async def test_label_keyed_profiles_migrate_to_ids(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     autostop = entry.runtime_data.autostop
-    assert autostop.bean_states[B_PITAL]["ratios"][MINE_ID] == 3.3
+    assert autostop.bean_states[B_PITAL]["ratios"]["Mein Profil"] == 3.3
     assert autostop.throttle.profiles.library.get("Mein Profil").id == MINE_ID
     # A recipe names it by id.
     await _call(hass, "save_recipe", {"name": "Mit eigenem Profil"})

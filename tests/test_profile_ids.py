@@ -23,7 +23,6 @@ from test_profile_preview import _ws  # noqa: E402
 from test_profiles_ha import MINE, SELECT, _call, _setup_profiles, tclock  # noqa: E402,F401
 
 from custom_components.coffee_assistant import profiles as pf  # noqa: E402
-from custom_components.coffee_assistant.beans import migrate_bean_profiles  # noqa: E402
 from custom_components.coffee_assistant.const import STOP_STORAGE_KEY  # noqa: E402
 
 COMPONENT = Path(__file__).parents[1] / "custom_components" / "coffee_assistant"
@@ -64,8 +63,7 @@ def test_translations_match_the_names() -> None:
             k: v[lang] for k, v in pf.PHASE_NAMES.items()}
         for attr in ("running", "last_outcome_profile", "last_brew_profile"):
             assert sel["state_attributes"][attr]["state"] == sel["state"]
-        opts = tr["selector"]["bean_profile"]["options"]
-        assert {k: opts[k] for k in pf.BUILTIN_NAMES} == sel["state"]
+        assert "bean_profile" not in tr.get("selector", {})  # D347: a bean has no pump profile
     assert strings["entity"]["select"]["pump_profile"]["state"] == {
         k: v["en"] for k, v in pf.BUILTIN_NAMES.items()}
 
@@ -84,18 +82,6 @@ def test_migrate_profile_ids() -> None:
     new = pf.migrate_profile_ids({"profiles": {"active": "Mein Profil", "user": [MINE]}})
     assert new["profiles"]["active"] == "Mein Profil"
     assert pf.migrate_profile_ids({"settings": {}}) == {"settings": {}}
-
-
-def test_migrate_bean_profiles() -> None:
-    options = {"beans": [
-        {"id": "a", "name": "A", "ratio": 2.0, "profile": "Hebel-Annäherung"},
-        {"id": "b", "name": "B", "ratio": 2.0, "profile": "Mein Profil"},
-        {"id": "c", "name": "C", "ratio": 2.0},
-    ], "x": 1}
-    new = migrate_bean_profiles(options)
-    assert [b.get("profile") for b in new["beans"]] == ["lever", "Mein Profil", None]
-    assert new["x"] == 1
-    assert migrate_bean_profiles({"x": 1}) == {"x": 1}
 
 
 async def test_store_1_3_with_german_labels_migrates(

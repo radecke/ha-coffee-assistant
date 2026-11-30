@@ -190,49 +190,33 @@ async def test_import_export_delete_services(
     assert err.value.translation_key == "profile_unknown"
 
 
-async def test_bean_default_profile(
+async def test_a_bean_has_no_pump_profile(
     hass: HomeAssistant, entry, tclock
 ) -> None:
+    """D347: ``add_bean`` accepts a profile (v1.0.1) and ignores it; choosing a
+    bean or a pump profile never involves the other."""
     await _setup_profiles(hass, entry, mode="observe")
     autostop = entry.runtime_data.autostop
     res = await _call(hass, "add_bean", {"name": "Kenia", "ratio": 2.2, "profile": "blooming"})
-    assert res["profile"] == "blooming"
-    # D324: the bean is activated, its profile is not selected with it.
+    assert "profile" not in res
     assert autostop.active_bean["name"] == "Kenia" and _state(hass, SELECT) == "standard"
-    await hass.services.async_call(
-        "select", "select_option", {"entity_id": SELECT, "option": "blooming"}, blocking=True
-    )
-    assert autostop.active_bean["profile"] == "blooming"
-    await _call(hass, "add_bean", {"name": "Brasil", "ratio": 2.0, "activate": False})
-    # A bean without a profile leaves the active one (0.7.0b6: until a
-    # profile is chosen while it is active, which it then remembers).
-    await hass.services.async_call(
-        "select", "select_option", {"entity_id": "select.microbalance_bean", "option": "Brasil"},
-        blocking=True,
-    )
-    assert _state(hass, SELECT) == "blooming"
-    assert "profile" not in autostop.active_bean
-    await hass.services.async_call(
-        "select", "select_option", {"entity_id": SELECT, "option": "target_time"}, blocking=True
-    )
-    assert autostop.active_bean["profile"] == "target_time"
-    await hass.services.async_call(
-        "select", "select_option", {"entity_id": "select.microbalance_bean", "option": "Kenia"},
-        blocking=True,
-    )
-    # Choosing a bean never changes the pump profile (D324); each bean
-    # remembers its own.
-    assert _state(hass, SELECT) == "target_time"
-    assert autostop.active_bean["profile"] == "blooming"
+    assert "profile" not in autostop.active_bean and "profile" not in entry.options["beans"][0]
+    await _call(hass, "add_bean", {"name": "Brasil", "activate": False})
+    for option, bean in (("blooming", "Kenia"), ("target_time", "Brasil"), ("target_time", "Kenia")):
+        await hass.services.async_call(
+            "select", "select_option", {"entity_id": "select.microbalance_bean", "option": bean},
+            blocking=True,
+        )
+        await hass.services.async_call(
+            "select", "select_option", {"entity_id": SELECT, "option": option}, blocking=True
+        )
+        assert _state(hass, SELECT) == option
+        assert "profile" not in autostop.active_bean
     await hass.services.async_call(
         "select", "select_option", {"entity_id": "select.microbalance_bean", "option": "Brasil"},
         blocking=True,
     )
     assert _state(hass, SELECT) == "target_time"
-    assert autostop.active_bean["profile"] == "target_time"
-    with pytest.raises(ServiceValidationError) as err:
-        await _call(hass, "add_bean", {"name": "X", "ratio": 2.0, "profile": "Nope"})
-    assert err.value.translation_key == "profile_unknown"
 
 
 async def test_old_store_keeps_the_throttle(
@@ -410,17 +394,16 @@ async def test_relay_off_mid_bloom_restores_and_unload(
         await hass.async_block_till_done(wait_background_tasks=True)
     assert pump.percent == 0.0
     # Audit B4: options saved mid-shot that do not touch relay or pump
-    # (a detection threshold, a bean, the bean's ratio) keep the run.
+    # (a detection threshold, a bean, the target ratio) keep the run.
     autostop = entry.runtime_data.autostop
     hass.config_entries.async_update_entry(entry, options={**entry.options, "tail_seconds": 4.0})
     await hass.async_block_till_done(wait_background_tasks=True)
     await _call(hass, "add_bean", {"name": "Kenya", "ratio": 2.2}, response=False)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert autostop.active_bean is not None
-    autostop.set_ratio(2.4)  # written back into the bean's options
+    autostop.set_ratio(2.4)  # a live value; the bean has no part in it (D347)
     await hass.async_block_till_done(wait_background_tasks=True)
-    # As its ratio for the active profile (0.7.0b6).
-    assert autostop.active_bean["ratios"]["blooming"] == 2.4
+    assert autostop.ratio == 2.4 and "ratios" not in autostop.active_bean
     assert profiles.current is not None and not profiles.current.ended
     assert pump.percent == 0.0
     # Another pump entity in the options: the run ends, the pump goes back.
@@ -618,47 +601,33 @@ async def test_relay_unavailable_ends_the_run(
     assert profiles.last_run.end_reason == "relay_lost"
 
 
-async def test_deleted_profile_leaves_beans(
+async def test_deleting_a_profile_and_the_options_form_leave_the_beans_alone(
     hass: HomeAssistant, entry, tclock
 ) -> None:
-    """Deleting a profile clears it from beans; the options form offers
-    "none" and drops an unknown suggested profile; the newest bean's
-    profile applies when it becomes active by a delete."""
+    """D347: a bean named a pump profile in older versions (options and bean
+    store); deleting that profile changes nothing of the bean, and the options
+    form has no profile field."""
     await _setup_profiles(hass, entry, mode="observe")
     await _call(hass, "import_profile", {"profile": MINE}, response=False)
-    await _call(hass, "add_bean", {"name": "A", "ratio": 2.0, "profile": "Mein Profil"})
-    assert _state(hass, SELECT) == "standard"  # D324: not selected with the bean
-    await hass.services.async_call(
-        "select", "select_option", {"entity_id": SELECT, "option": "Mein Profil"}, blocking=True
-    )
-    await _call(hass, "delete_profile", {"label": "Mein Profil"})
-    assert "profile" not in entry.options["beans"][0]
-    assert _state(hass, SELECT) == "standard"
-    # Options flow: "none" offered; a stale label is not suggested.
-    beans = [dict(entry.options["beans"][0], profile="Gone")]
-    hass.config_entries.async_update_entry(entry, options={**entry.options, "beans": beans})
+    await _call(hass, "add_bean", {"name": "A"})
+    legacy = [dict(entry.options["beans"][0], profile="Mein Profil", ratio=2.0)]
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "beans": legacy})
     await hass.async_block_till_done()
+    await _call(hass, "delete_profile", {"label": "Mein Profil"})
+    assert entry.options["beans"] == legacy  # nothing cleared
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     flow = await hass.config_entries.options.async_configure(
         flow["flow_id"], {"next_step_id": "edit_bean"}
     )
     flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"id": beans[0]["id"]}
+        flow["flow_id"], {"id": legacy[0]["id"]}
     )
-    schema = flow["data_schema"].schema
-    key = next(k for k in schema if str(k) == "profile")
-    # 0.9.0: options with value (the stable id) and label.
-    assert "none" in [o["value"] for o in schema[key].config["options"]]
-    assert (key.description or {}).get("suggested_value") is None
-    result = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"name": "A", "ratio": 2.0, "profile": "none"}
-    )
+    assert {str(k) for k in flow["data_schema"].schema} == {"name", "note", "shot_time"}
+    result = await hass.config_entries.options.async_configure(flow["flow_id"], {"name": "A"})
     assert result["type"] == "create_entry"
-    assert "profile" not in entry.options["beans"][0]
-    # Newest bean becomes active after deleting the active one: only the bean.
-    await _call(
-        hass, "add_bean", {"name": "B", "ratio": 2.0, "profile": "allonge", "activate": False}
-    )
+    assert entry.options["beans"][0]["profile"] == "Mein Profil"  # still kept
+    # The newest bean becomes active after deleting the active one: only the bean.
+    await _call(hass, "add_bean", {"name": "B", "activate": False})
     await _call(hass, "delete_bean", {"name": "A"})
     await hass.async_block_till_done()
     assert entry.runtime_data.autostop.active_bean["name"] == "B"

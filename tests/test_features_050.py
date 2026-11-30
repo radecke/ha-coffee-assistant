@@ -146,9 +146,11 @@ def _events(hass: HomeAssistant, entity_id: str) -> list[State]:
     return states
 
 
-async def _add_bean(hass, entry, name: str, ratio: float, note: str | None = None):
+async def _add_bean(hass, entry, name: str, ratio: float | None = None, note: str | None = None):
+    """``ratio`` is not sent: a bean has none any more (D347); the argument is
+    kept so the calls read as before."""
     result = await _options_step(hass, entry, "add_bean")
-    data: dict[str, Any] = {"name": name, "ratio": ratio}
+    data: dict[str, Any] = {"name": name}
     if note is not None:
         data["note"] = note
     return await hass.config_entries.options.async_configure(result["flow_id"], data)
@@ -591,14 +593,15 @@ async def test_bean_profiles_options_flow_select_and_write_back(
         result = await _add_bean(hass, entry, name, 2.0)
         assert result["errors"] == {"name": error}, name
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"name": "Ethiopia Guji", "ratio": 2.5}
+        result["flow_id"], {"name": "Ethiopia Guji"}
     )
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     beans = entry.options["beans"]
-    assert [(b["name"], b["ratio"], b["note"]) for b in beans] == [
-        ("Kenya Kiambu", 2.2, "light roast"), ("Ethiopia Guji", 2.5, None),
+    assert [(b["name"], b["note"]) for b in beans] == [
+        ("Kenya Kiambu", "light roast"), ("Ethiopia Guji", None),
     ]
+    assert all("ratio" not in b for b in beans)  # D347: a bean has no ratio
     # Detection settings keep the beans; the menu now offers edit/delete.
     result = await _options_step(hass, entry, "detection")
     await hass.config_entries.options.async_configure(
@@ -626,17 +629,14 @@ async def test_bean_profiles_options_flow_select_and_write_back(
         {"entity_id": BEAN_SELECT, "option": "Kenya Kiambu"}, blocking=True,
     )
     assert _state(hass, BEAN_SELECT) == "Kenya Kiambu" and _state(hass, RATIO) == "0.0"
-    # Ratio changed while the bean is active: written back to the profile.
+    # Ratio changed while the bean is active: not written into the bean (D347).
     await hass.services.async_call(
         "number", "set_value", {"entity_id": RATIO, "value": 2.4}, blocking=True
     )
     await hass.async_block_till_done()
-    beans_now = station.autostop.beans
-    assert beans_now[0]["ratio"] == 2.4
-    assert beans_now[1]["ratio"] == 2.5
-    # 0.8.0b2: in the integration's store; the options keep the definition.
-    assert entry.options["beans"][0]["ratio"] == 2.2
-    # Edited in the options flow (rename, new ratio): the active bean follows.
+    assert all("ratio" not in b for b in station.autostop.beans)
+    assert entry.options["beans"] == beans
+    # Edited in the options flow (rename): the active bean follows, the ratio stays.
     result = await _options_step(hass, entry, "edit_bean")
     kenya = entry.options["beans"][0]["id"]
     result = await hass.config_entries.options.async_configure(
@@ -645,22 +645,22 @@ async def test_bean_profiles_options_flow_select_and_write_back(
     assert result["step_id"] == "edit_bean_details"
     assert result["description_placeholders"] == {"name": "Kenya Kiambu"}
     bad = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"name": "Ethiopia Guji", "ratio": 2.3}
+        result["flow_id"], {"name": "Ethiopia Guji"}
     )
     assert bad["errors"] == {"name": "bean_name_taken"}
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"name": "Kenya AA", "ratio": 2.3}
+        result["flow_id"], {"name": "Kenya AA"}
     )
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
-    assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.3
+    assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.4
     assert entry.options["beans"][0]["note"] is None  # note cleared
 
     # Active bean survives a reload.
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     station = entry.runtime_data
-    assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.3
+    assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.4
 
     # "none" cannot be chosen while beans exist (translated error).
     with pytest.raises(ServiceValidationError) as err:
@@ -676,18 +676,18 @@ async def test_bean_profiles_options_flow_select_and_write_back(
     # Deleting a non-active bean changes nothing.
     await _add_bean(hass, entry, "Brazil", 1.8)
     await hass.async_block_till_done()
-    assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.3
+    assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.4
     result = await _options_step(hass, entry, "delete_bean")
     guji = entry.options["beans"][1]["id"]
     await hass.config_entries.options.async_configure(result["flow_id"], {"id": guji})
     await hass.async_block_till_done()
-    assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.3
+    assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.4
     # Deleting the active bean: the newest remaining (Brazil) takes over as
     # the bean only (D324), the ratio stays.
     result = await _options_step(hass, entry, "delete_bean")
     await hass.config_entries.options.async_configure(result["flow_id"], {"id": kenya})
     await hass.async_block_till_done()
-    assert _state(hass, BEAN_SELECT) == "Brazil" and station.autostop.ratio == 2.3
+    assert _state(hass, BEAN_SELECT) == "Brazil" and station.autostop.ratio == 2.4
     assert hass.states.get(BEAN_SELECT).attributes["options"] == ["Brazil"]
     # The last one: none active, "none" again, ratio stays.
     result = await _options_step(hass, entry, "delete_bean")
@@ -695,7 +695,7 @@ async def test_bean_profiles_options_flow_select_and_write_back(
         result["flow_id"], {"id": entry.options["beans"][0]["id"]}
     )
     await hass.async_block_till_done()
-    assert _state(hass, BEAN_SELECT) == "none" and station.autostop.ratio == 2.3
+    assert _state(hass, BEAN_SELECT) == "none" and station.autostop.ratio == 2.4
     assert hass.states.get(BEAN_SELECT).attributes["options"] == ["none"]
     assert station.autostop.bean_id is None
 
@@ -730,9 +730,8 @@ async def test_brew_without_bean_and_learning_stays_shared(
 async def test_options_save_keeps_a_manual_ratio(
     hass: HomeAssistant, entry, clock
 ) -> None:
-    """An unrelated options save does not reset a ratio set by hand (0 =
-    off, or an out-of-form value) to the active bean's ratio; a real change
-    of that bean's ratio does."""
+    """An options save (detection, a bean edit) does not touch a ratio set by
+    hand (0 = off, or any value): no bean has a ratio (D347)."""
     hass.config_entries.async_update_entry(entry, options=dict(OPTIONS))
     await _setup(hass, entry)
     await _add_bean(hass, entry, "Kenya", 2.2)
@@ -753,28 +752,27 @@ async def test_options_save_keeps_a_manual_ratio(
         )
         await hass.async_block_till_done()
         assert autostop.ratio == manual and _state(hass, BEAN_SELECT) == "Kenya"
-        # Not written back: outside the bean form's range (0.5-5).
-        assert entry.options["beans"][0]["ratio"] == 2.2
+        assert "ratio" not in entry.options["beans"][0]  # a bean has none (D347)
     # Editing the other bean does not touch the target either.
     result = await _options_step(hass, entry, "edit_bean")
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"id": entry.options["beans"][1]["id"]}
     )
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {"name": "Guji", "ratio": 2.7}
+        result["flow_id"], {"name": "Guji", "note": "edited"}
     )
     await hass.async_block_till_done()
     assert autostop.ratio == 0.3
-    # Editing the active bean's ratio does.
+    # Editing the active bean does not either (D347: the bean has no ratio).
     result = await _options_step(hass, entry, "edit_bean")
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"id": entry.options["beans"][0]["id"]}
     )
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {"name": "Kenya", "ratio": 2.1}
+        result["flow_id"], {"name": "Kenya", "note": "edited"}
     )
     await hass.async_block_till_done()
-    assert autostop.ratio == 2.1
+    assert autostop.ratio == 0.3
     # Survives a reload: the stored manual value is not reset either.
     await hass.services.async_call(
         "number", "set_value", {"entity_id": RATIO, "value": 0.0}, blocking=True
@@ -798,7 +796,7 @@ async def test_bean_name_reserved_translated_none(
     result = await _add_bean(hass, entry, "x" * 61, 2.0)
     assert result["errors"] == {"name": "bean_name_too_long"}
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"name": "x" * 60, "ratio": 2.0}
+        result["flow_id"], {"name": "x" * 60}
     )
     assert result["type"] == "create_entry"
     for path in (COMPONENT / "strings.json", *COMPONENT.glob("translations/*.json")):
@@ -923,11 +921,11 @@ async def test_runtime_issue_survives_option_save_and_reload(
         "select", "select_option", {"entity_id": BEAN_SELECT, "option": "Kenya"},
         blocking=True,
     )
-    await hass.services.async_call(  # write-back = option save
+    await hass.services.async_call(
         "number", "set_value", {"entity_id": RATIO, "value": 2.3}, blocking=True
     )
     await hass.async_block_till_done()
-    assert station.autostop.beans[0]["ratio"] == 2.3
+    assert station.autostop.ratio == 2.3  # (a hand ratio no longer writes the options)
     assert _issue(hass, entry) is not None
     result = await _options_step(hass, entry, "detection")
     await hass.config_entries.options.async_configure(
@@ -1014,22 +1012,23 @@ async def test_add_bean_service(
     with patch.object(
         hass.config_entries, "async_reload", side_effect=AssertionError("reload")
     ):
-        # Without ratio: the current target ratio; activated by default.
+        # Activated by default; a bean has no ratio (D347).
         resp = await _bean_service(hass, "add_bean", name="  Kenya Kiambu ", note=" x ")
         # Select options updated at once (no block_till_done in between).
         assert hass.states.get(BEAN_SELECT).attributes["options"] == ["Kenya Kiambu"]
         assert _state(hass, BEAN_SELECT) == "Kenya Kiambu"
         assert resp == {
             "bean_id": entry.options["beans"][0]["id"], "name": "Kenya Kiambu",
-            "ratio": 2.4, "active": True,
-            "ratios": {"standard": 2.4},  # 0.7.0b6: per pump profile
+            "active": True,
         }
         assert entry.options["beans"][0]["note"] == "x"
-        # With ratio, not activated: the active bean and the target stay.
+        # A ratio is accepted and ignored (v1.0.1 calls keep working); not
+        # activated: the active bean and the target stay.
         resp = await _bean_service(
             hass, "add_bean", name="Guji", ratio=2.8, activate=False
         )
-        assert resp["active"] is False and resp["ratio"] == 2.8
+        assert resp["active"] is False and "ratio" not in resp
+        assert "ratio" not in entry.options["beans"][1]
         assert _state(hass, BEAN_SELECT) == "Kenya Kiambu"
         assert station.autostop.ratio == 2.4
         # Activated with its own ratio: only the bean (D324), the target stays.
@@ -1054,8 +1053,6 @@ async def test_add_bean_service(
         ({"name": None}, "bean_name_empty"),
         ({"name": "x" * 61}, "bean_name_too_long"),
         ({"name": "   "}, "bean_name_empty"),
-        ({"name": "Guji", "ratio": 0.3}, "bean_ratio_range"),
-        ({"name": "Guji", "ratio": 5.5}, "bean_ratio_range"),
     ],
 )
 async def test_add_bean_service_errors(
@@ -1069,14 +1066,18 @@ async def test_add_bean_service_errors(
     assert len(entry.options["beans"]) == 1
 
 
-async def test_add_bean_without_ratio_needs_a_valid_target_ratio(
+async def test_add_bean_accepts_an_out_of_range_ratio_and_a_profile_and_ignores_them(
     hass: HomeAssistant, entry, clock
 ) -> None:
+    """Calls written for v1.0.1 (ratio, profile) keep working (D347)."""
     await _bean_setup(hass, entry, ratio=0.0)
-    with pytest.raises(ServiceValidationError) as err:
-        await _bean_service(hass, "add_bean", name="Kenya")
-    assert err.value.translation_key == "bean_ratio_missing"
-    assert "beans" not in entry.options
+    resp = await _bean_service(
+        hass, "add_bean", name="Kenya", ratio=9.9, profile="no-such-profile"
+    )
+    assert resp["name"] == "Kenya" and set(resp) == {"bean_id", "name", "active"}
+    assert [(b["name"], "ratio" in b, "profile" in b) for b in entry.options["beans"]] == [
+        ("Kenya", False, False)
+    ]
 
 
 async def test_bean_services_need_entry_id_with_two_scales(
@@ -1182,7 +1183,7 @@ async def test_bean_service_strings() -> None:
             assert d["services"][service]["name"], (path, service)
         for key in (
             "bean_entry_unknown", "bean_entry_ambiguous", "bean_name_empty",
-            "bean_name_taken", "bean_ratio_range", "bean_ratio_missing",
+            "bean_name_taken",
             "bean_unknown", "bean_none_active", "bean_name_reserved",
             "bean_name_too_long", "bean_no_scale", "bean_delete_which",
         ):
@@ -1246,8 +1247,9 @@ async def test_add_bean_ratio_bounds_accepted(
 ) -> None:
     station = await _bean_setup(hass, entry)
     resp = await _bean_service(hass, "add_bean", name="Edge", ratio=ratio)
-    # The bean's own ratio, the target stays (D324).
-    assert resp["ratio"] == ratio and station.autostop.ratio == 2.4
+    # The ratio is accepted and ignored: no bean ratio, the target stays (D347).
+    assert "ratio" not in resp and station.autostop.ratio == 2.4
+    assert "ratio" not in entry.options["beans"][0]
 
 
 async def test_add_bean_persists_across_restart(
@@ -1267,16 +1269,14 @@ async def test_add_bean_persists_across_restart(
     # config entry store itself is HA's job and not mocked here).
     stored = entry.as_dict()
     assert stored["options"]["beans"] == [
-        # 0.8.0b2: the definition only ...
-        {"id": resp["bean_id"], "name": "Kenya", "ratio": 2.2, "note": None}
+        # the definition only (D347: no ratio, no pump profile) ...
+        {"id": resp["bean_id"], "name": "Kenya", "note": None}
     ]
-    # ... its ratio per pump profile in the integration's bean store.
-    beans_file = hass_storage[BEANS_STORAGE_KEY.format(entry.entry_id)]["data"]
-    assert beans_file["beans"] == {
-        resp["bean_id"]: {"ratios": {"standard": 2.2}, "base": 2.2},
-    }
+    # ... and nothing of the bean in the bean store (it keeps only a target
+    # shot time set with the number).
+    assert BEANS_STORAGE_KEY.format(entry.entry_id) not in hass_storage
     settings = hass_storage[STOP_STORAGE_KEY.format(entry.entry_id)]["data"]["settings"]
-    # D324: the target ratio is the one set by hand, not the bean's.
+    # The target ratio is the one set by hand (D347).
     assert settings == {"target_ratio": 2.4, "bean_id": resp["bean_id"]}
     # New start from what was stored.
     assert await hass.config_entries.async_unload(entry.entry_id)

@@ -11,9 +11,8 @@ Flow of an import
    never rewritten, not even to migrate it: ``Store.async_load`` saves a file
    again when its version differs), runs the stores' own minor migrations
    (``BrewStore``/``StopStore`` of this package: the code b9 ran at load) and
-   the idempotent option normalisers b9's entry migration ran (drop
-   ``tare_window``, ``migrate_bean_profiles``, ``migrate_bean_ratios``, then
-   ``absorb_bean_options``: store first, then options). The minor version of
+   the option normaliser b9's entry migration ran (drop ``tare_window``; the
+   bean values are not migrated since 1.1.0, D347). The minor version of
    the DiFluid entry is not used: since DiFluid 1.0.0b10 it no longer says in
    which layout the options are.
 2. The flow creates the station with the normalised options and
@@ -52,12 +51,6 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .autostop import StopStore
-from .beans import (
-    absorb_bean_options,
-    migrate_bean_profiles,
-    migrate_bean_ratios,
-    parse_bean_states,
-)
 from .brews import BrewStore
 from .provider_api import DATA_PROVIDERS
 from .const import (
@@ -296,10 +289,6 @@ async def async_build_plan(hass: HomeAssistant, source: ConfigEntry) -> ImportPl
         options = {
             k: deepcopy(v) for k, v in source.options.items() if k in CARRIED_OPTION_KEYS
         }
-        # b9's entry migration, step by step (all idempotent).
-        options = migrate_bean_profiles(options)
-        options = migrate_bean_ratios(options)
-
         plan = ImportPlan(options=options)
         brews = await _ReadBrewStore(
             hass,
@@ -321,18 +310,10 @@ async def async_build_plan(hass: HomeAssistant, source: ConfigEntry) -> ImportPl
         if recipes is not None:
             plan.stores["recipes"] = deepcopy(recipes)
 
-        # Runtime values of the beans: into the bean store first, then the
-        # options keep the definitions (b9 1.4 -> 1.5).
+        # The bean store is taken over as it is; the beans' ratios and pump
+        # profiles in it and in the options are ignored (D347), not migrated.
         beans = await _read_raw(hass, "beans", entry_id)
-        data = dict(beans or {})
-        states, absorbed = absorb_bean_options(
-            options, parse_bean_states(data.get("beans"))
-        )
-        if absorbed is not None:
-            data["beans"] = states
-            plan.stores["beans"] = data
-            plan.options = absorbed
-        elif beans is not None:
+        if beans is not None:
             plan.stores["beans"] = deepcopy(beans)
         return plan
     except ImportFailed:

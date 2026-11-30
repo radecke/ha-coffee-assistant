@@ -632,107 +632,55 @@ def _plain_options(**extra: Any) -> dict[str, Any]:
     return {**DETECTION, "stop_switch": PLUG, **extra}
 
 
-async def test_entry_1_3_migrates_and_old_format_still_read(
+async def test_old_beans_of_an_older_entry_are_imported_as_they_are_and_ignored(
     hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
 ) -> None:
-    """An entry of 0.7.0b5 (1.3): ratios added, nothing lost. A bean in the
-    old format (written by an older version after a downgrade) is still
-    read."""
+    """D347: a DiFluid entry with beans in an older format (a ratio, a pump
+    profile by its old German label, ``ratios``) is imported as it is - no
+    migration of the bean values any more - and the beans load: only their
+    name, note and target shot time are used."""
     hass.states.async_set(PLUG, "on", PLUG_ATTRS)
-    make_difluid(hass, hass_storage, _plain_options(beans=OLD["beans"]))
-    entry = await run_import(hass)
-    assert [_bean(entry, b)["ratios"] for b in ("b1", "b2")] == [
-        {"standard": 2.7}, {"allonge": 2.2},
+    beans = [
+        {"id": "b1", "name": "Brasil", "ratio": 2.0, "profile": "Sanfte Vorbrühung"},
+        {"id": "b2", "name": "Kenia", "ratio": 2.2, "note": "n", "ratios": {"allonge": 2.2}},
     ]
-    assert [b["ratio"] for b in entry.options["beans"]] == [2.7, 2.2]
-    # Old format at 1.4 (no "ratios"): read as the ratio of its profile.
-    hass.config_entries.async_update_entry(
-        entry, options=dict(entry.options, beans=OLD["beans"])
-    )
-    await hass.async_block_till_done()
+    make_difluid(hass, hass_storage, _plain_options(beans=beans))
+    entry = await run_import(hass)
+    assert entry.options["beans"] == beans  # nothing migrated, nothing deleted
+    assert entry.runtime_data.autostop.beans == [
+        {"id": "b1", "name": "Brasil", "note": None},
+        {"id": "b2", "name": "Kenia", "note": "n"},
+    ]
     await _select(hass, BEAN, "Kenia")
-    # D324: the bean choice takes over neither its profile nor its ratio.
     assert entry.runtime_data.autostop.active_bean["name"] == "Kenia"
     assert _state(hass, PROFILE) == "standard" and _state(hass, RATIO) == "0.0"
 
 
-async def test_migration_1_4_to_1_5_without_store_file(
+async def test_the_bean_file_of_the_difluid_entry_is_imported_as_it_is(
     hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
 ) -> None:
-    """0.8.0b1/0.7.0 data (1.4, values only in the options, no bean file): the
-    values go to the bean file, the options keep the definitions; the stop
-    learning store carries no beans; the beans are the same."""
+    """0.8.0b2+ data: the bean file with a ratio and a pump profile per bean is
+    taken over unchanged; a reload writes nothing to the entry."""
     hass.states.async_set(PLUG, "on", PLUG_ATTRS)
-    source = make_difluid(
+    make_difluid(
         hass, hass_storage, {"tail_seconds": 3, "stop_switch": PLUG, "beans": LIVE_070["beans"]},
+        {"beans": (1, {"beans": STATES})},
     )
-    assert f"difluid_scale.beans.{source.entry_id}" not in hass_storage
     before = beans_from_options(LIVE_070)
     entry = await run_import(hass)
-    assert entry.options["beans"] == DEFINITIONS
-    assert _bean_file(hass_storage, entry) == STATES  # written by the import
+    assert entry.options["beans"] == LIVE_070["beans"]
+    assert _bean_file(hass_storage, entry) == STATES
     assert entry.runtime_data.autostop.beans == before
     await _flush(hass, entry)
-    assert "beans" not in hass_storage[STOP_STORAGE_KEY.format(entry.entry_id)]["data"] if (
-        STOP_STORAGE_KEY.format(entry.entry_id) in hass_storage
-    ) else True
-    # D324: choosing the bean changes only the bean.
+    assert _bean_file(hass_storage, entry) == STATES
     await _select(hass, BEAN, "Pacandé")
     assert entry.runtime_data.autostop.active_bean["name"] == "Pacandé"
     assert _state(hass, PROFILE) == "standard" and _state(hass, RATIO) == "0.0"
-    # A reload (setup again): the same, nothing written to the entry.
     writes = _EntryWrites(hass, entry)
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert writes.calls == []
     assert entry.runtime_data.autostop.beans == before
-
-
-async def test_migration_repeated_after_a_crash(
-    hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
-) -> None:
-    """The bean file was written (by b9's migration), then HA stopped before
-    the entry was saved (full options): the import normalises again, nothing
-    is lost or doubled; a later change in the file survives too."""
-    hass.states.async_set(PLUG, "on", PLUG_ATTRS)
-    states = {**STATES, B2: {"ratios": {"standard": 2.2, "blooming": 2.0},
-                             "profile": "blooming", "base": 2.2}}
-    make_difluid(
-        hass, hass_storage, {"tail_seconds": 3, "stop_switch": PLUG, "beans": LIVE_070["beans"]},
-        {"beans": (1, {"beans": states})},
-    )
-    entry = await run_import(hass)
-    assert entry.options["beans"] == DEFINITIONS
-    # B2's options name no profile: the stored one stays.
-    assert entry.runtime_data.autostop.bean_states == states
-    await _select(hass, BEAN, "Kenia")
-    assert entry.runtime_data.autostop.active_bean["name"] == "Kenia"
-    assert _state(hass, PROFILE) == "standard" and _state(hass, RATIO) == "0.0"
-
-
-async def test_entry_1_2_bean_profiles_migrate(
-    hass: HomeAssistant, hass_storage: dict[str, Any], clock, reloads
-) -> None:
-    """An entry written by 0.7.0b4 (1.2): bean defaults by German label become
-    ids; the bean keeps the profile (choosing the bean does not select it, D324)."""
-    hass.states.async_set(PLUG, "off", PLUG_ATTRS)
-    beans = [
-        {"id": "b1", "name": "Brasil", "ratio": 2.0, "profile": "Sanfte Vorbrühung"},
-        {"id": "b2", "name": "Kenia", "ratio": 2.2, "profile": "Zielzeit"},
-    ]
-    make_difluid(
-        hass, hass_storage, _plain_options(pump_power=PUMP, beans=beans)
-    )
-    entry = await run_import(hass)
-    beans = entry.runtime_data.autostop.beans
-    assert [b["profile"] for b in beans] == ["soft_preinfusion", "target_time"]
-    assert [b["ratios"] for b in beans] == [
-        {"soft_preinfusion": 2.0}, {"target_time": 2.2},
-    ]
-    assert all("profile" not in b and "ratios" not in b for b in entry.options["beans"])
-    assert [b["name"] for b in entry.options["beans"]] == ["Brasil", "Kenia"]
-    await _select(hass, BEAN, "Kenia")
-    assert _state(hass, PROFILE) == "standard"
 
 
 async def test_tare_window_option_migrated_away(

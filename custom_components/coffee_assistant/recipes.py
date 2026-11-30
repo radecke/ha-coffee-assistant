@@ -1,9 +1,7 @@
 """Recipes (0.9.0, decision 0055): a named set of bean, pump profile, brew
 ratio and the values of the profile's parameters.
 
-A recipe lies on top of the bean memory: choosing one sets, in one go, the
-bean (which selects the bean's profile and its ratio, as choosing the bean
-does), then the recipe's pump profile, then its ratio and the values of
+Choosing a recipe sets, in one go, the bean (only the bean), then the recipe's pump profile, then its ratio and the values of
 that profile's parameters (``Profile.x_params``: the global settings of the
 same key, e.g. the target shot time). Without a recipe ("none") nothing
 changes: the global settings and the bean memory are what a brew uses.

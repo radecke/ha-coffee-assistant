@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -28,20 +29,13 @@ from .autostop import REASON_NO_SWITCH_LATENCY
 from .beans import (
     BEAN_ID,
     BEAN_NAME,
-    BEAN_PROFILE,
-    BEAN_RATIO,
-    BEAN_RATIOS,
     BEAN_SHOT_TIME,
-    RATIO_MAX,
-    RATIO_MIN,
     SHOT_TIME_MAX,
     SHOT_TIME_MIN,
     find_bean,
     NAME_MAX,
     find_bean_by_name,
     make_bean,
-    bean_definition,
-    options_ratio,
     name_error,
 )
 from .const import CONF_BEANS, DOMAIN
@@ -69,6 +63,8 @@ SERVICE_RENAME_RECIPE = "rename_recipe"
 SERVICE_DELETE_RECIPE = "delete_recipe"
 # 1.0.0b8: leave the grind setting or the dose without a value ("—").
 SERVICE_CLEAR_VALUE = "clear_value"
+
+_LOGGER = logging.getLogger(__name__)
 
 ATTR_ENTRY_ID = "entry_id"
 ATTR_DEVICE_ID = "device_id"
@@ -117,14 +113,14 @@ ADD_BEAN_SCHEMA = vol.Schema(
         # None (empty template) is checked in the handler: translated error.
         vol.Required(ATTR_NAME): vol.Any(None, cv.string),
         # Range checked in the handler (translated error).
-        vol.Optional(ATTR_RATIO): vol.Coerce(float),
+        vol.Optional(ATTR_RATIO): vol.Coerce(float),  # accepted, ignored (D347)
         vol.Optional(ATTR_NOTE): cv.string,
         # Pump throttle: target shot time for this bean (s).
         vol.Optional(ATTR_SHOT_TIME): vol.All(
             vol.Coerce(float), vol.Range(min=SHOT_TIME_MIN, max=SHOT_TIME_MAX)
         ),
         # Default pump profile of this bean (label, 0.7.0).
-        vol.Optional(ATTR_PROFILE): vol.Any(None, cv.string),
+        vol.Optional(ATTR_PROFILE): vol.Any(None, cv.string),  # accepted, ignored
         vol.Optional(ATTR_ACTIVATE, default=True): cv.boolean,
     }
 )
@@ -395,67 +391,36 @@ def async_register_services(hass: HomeAssistant) -> None:
         name = (call.data[ATTR_NAME] or "").strip()
         if error := name_error(beans, name):
             raise _bean_error(error, name=name, max=str(NAME_MAX))
-        ratio = call.data.get(ATTR_RATIO)
-        if ratio is None:
-            ratio = autostop.ratio  # the current target ratio
-            if not RATIO_MIN <= ratio <= RATIO_MAX:
-                raise _bean_error(
-                    "bean_ratio_missing",
-                    ratio=f"{ratio:g}",
-                    min=f"{RATIO_MIN:g}",
-                    max=f"{RATIO_MAX:g}",
-                )
-        elif not RATIO_MIN <= ratio <= RATIO_MAX:
-            raise _bean_error(
-                "bean_ratio_range",
-                ratio=f"{ratio:g}",
-                min=f"{RATIO_MIN:g}",
-                max=f"{RATIO_MAX:g}",
-            )
-        profile = (call.data.get(ATTR_PROFILE) or "").strip() or None
-        if profile is not None:
-            found = autostop.throttle.profiles.library.get(profile)
-            if found is None:
-                raise _bean_error("profile_unknown", label=profile)
-            profile = found.id  # referenced by its stable id (0.9.0)
+        if call.data.get(ATTR_RATIO) is not None or call.data.get(ATTR_PROFILE):
+            # Accepted so that existing automations keep working (v1.0.1);
+            # a bean has neither a ratio nor a pump profile any more (D347).
+            _LOGGER.debug("add_bean: ratio and profile are ignored (a bean is only a bean)")
         bean = make_bean(
             ulid_now(),
             name,
-            ratio,
             call.data.get(ATTR_NOTE),
             call.data.get(ATTR_SHOT_TIME),
-            profile,
         )
-        # Its profile and ratios go to the bean states, the options keep
-        # its definition (0.8.0b2).
-        autostop.add_bean_state(bean)
         hass.config_entries.async_update_entry(
             entry,
             options={
                 **entry.options,
-                CONF_BEANS: [
-                    *(entry.options.get(CONF_BEANS) or []),
-                    bean_definition(bean, options_ratio(bean)),
-                ],
+                CONF_BEANS: [*(entry.options.get(CONF_BEANS) or []), bean],
             },
         )
         # The first bean is always activated (with beans one is active).
         active = call.data[ATTR_ACTIVATE] or not beans
         if active:
-            autostop.select_bean(bean[BEAN_ID])  # the ratio follows
+            autostop.select_bean(bean[BEAN_ID])
         else:
             autostop.async_beans_changed()
         response = {
             "bean_id": bean[BEAN_ID],
             "name": bean[BEAN_NAME],
-            "ratio": bean[BEAN_RATIO],
             "active": active,
         }
         if BEAN_SHOT_TIME in bean:
             response["shot_time"] = bean[BEAN_SHOT_TIME]
-        if BEAN_PROFILE in bean:
-            response["profile"] = found.label
-        response["ratios"] = dict(bean[BEAN_RATIOS])  # per pump profile (0.7.0b6)
         return response
 
     @callback

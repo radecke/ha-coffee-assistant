@@ -20,7 +20,6 @@ from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
 
 from custom_components.coffee_assistant import pourover as pv  # noqa: E402
-from custom_components.coffee_assistant.beans import migrate_bean_ratios  # noqa: E402
 from custom_components.coffee_assistant.brew import BrewConfig  # noqa: E402
 from scale_sim import DeviceState, Scale  # noqa: E402
 from test_basic_mode import Bench, _setup as _setup_basic  # noqa: E402
@@ -534,7 +533,7 @@ async def test_the_hand_choice_of_a_bean_sets_the_bean_only_in_every_brew_method
 ) -> None:
     """D324 (ADR 0064, 5): espresso and pour-over alike - neither the pump
     profile nor the ratio of the bean is taken over."""
-    beans = migrate_bean_ratios(OLD)["beans"]
+    beans = OLD["beans"]
     beans[0] = {**beans[0], "profile": "standard"}
     await _setup_beans(hass, entry, beans)
     autostop = entry.runtime_data.autostop
@@ -568,7 +567,7 @@ async def test_an_espresso_bean_choice_changes_neither_the_pump_profile_nor_the_
     """D324: the select, the service (``add_bean``, activating the new bean),
     the newest bean after a delete and an options save - each sets only the
     bean; what the user set stays."""
-    beans = migrate_bean_ratios(OLD)["beans"]
+    beans = OLD["beans"]
     beans[0] = {**beans[0], "profile": "allonge"}
     await _setup_beans(hass, entry, beans)
     autostop = entry.runtime_data.autostop
@@ -613,10 +612,8 @@ async def test_an_espresso_bean_choice_changes_neither_the_pump_profile_nor_the_
     await hass.async_block_till_done()
     assert autostop.active_bean_name == "Kenia"
     await unchanged()
-    # The stored per-profile memory of the beans is untouched by all of it.
-    assert autostop.bean_states[stored and next(iter(stored))]["ratios"] == stored[
-        next(iter(stored))
-    ]["ratios"]
+    # The bean store is untouched by all of it.
+    assert autostop.bean_states == stored
 
 
 # ---------------------------------------------------------- Select name

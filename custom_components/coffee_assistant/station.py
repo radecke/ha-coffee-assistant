@@ -555,7 +555,7 @@ class Station:
         try:
             self._handle_brew_step(result)
         finally:
-            # A bean's ratio chosen during the brew applies from here on.
+            # A recipe's ratio chosen during the brew applies from here on.
             self.autostop.apply_deferred_ratio()
             self._track_manual_brew()
             self._notify_brew_switch()

@@ -1079,9 +1079,10 @@ async def test_b3_ratio_with_a_recipe_is_live_and_marks_it(
     assert autostop.recipes.find(R_ESPRESSO["name"])["ratio"] == 2.6
     assert _attrs(hass, recipe)["modified"] is False
     assert autostop.bean_states[B_CAICEDONIA] == bean_before
-    # Without a recipe the ratio goes into the bean as before.
+    # Without a recipe the ratio is a live value too: not into the bean (D347).
     await _select(hass, recipe, "none")
     await _number(hass, ratio, 2.9)
-    assert autostop.bean_states[B_CAICEDONIA]["ratios"]["target_time"] == 2.9
+    assert autostop.ratio == 2.9
+    assert autostop.bean_states[B_CAICEDONIA] == bean_before
     await _restart(hass, entry)
     assert entry.runtime_data.autostop.recipes.find(R_ESPRESSO["name"])["ratio"] == 2.6

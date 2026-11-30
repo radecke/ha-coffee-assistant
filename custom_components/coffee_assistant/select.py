@@ -56,8 +56,7 @@ class StationBeanSelect(StationStopEntity, SelectEntity):
     """Active bean profile; integration state.
 
     Options are the bean names; "none" only while there are no profiles
-    (with profiles one is always active). Selecting a bean sets the target
-    ratio to the bean's ratio.
+    (with profiles one is always active). Selecting a bean sets only the bean.
     """
 
     @property

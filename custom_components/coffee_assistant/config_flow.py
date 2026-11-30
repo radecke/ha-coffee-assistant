@@ -59,23 +59,17 @@ from .beans import (
     BEAN_ID,
     BEAN_NAME,
     BEAN_NOTE,
-    BEAN_PROFILE,
-    BEAN_RATIO,
-    BEAN_RATIOS,
     BEAN_SHOT_TIME,
-    RATIO_MAX,
-    RATIO_MIN,
     SHOT_TIME_MAX,
     SHOT_TIME_MIN,
-    bean_ratio_for,
     beans_from_options,
     find_bean,
+    definitions_of,
     make_bean,
-    split_beans,
+    pruned_states,
     name_error,
 )
 from .const import (
-    BEAN_NONE,
     CONF_BEANS,
     CONF_DOSE_LOOKBACK,
     CONF_DOSE_MAX,
@@ -113,7 +107,6 @@ from .importer import (
     async_unloaded_candidates,
     difluid_device_id,
 )
-from .profiles import BUILTIN_LABELS, PROFILE_STANDARD, label_key
 from .provider_api import DATA_PROVIDERS, ProviderError, check_provider
 from .recipes import grind_config, grind_error, round_grind
 from .source import entity_device_class, entity_exists
@@ -327,11 +320,6 @@ DETECTION_KEYS = {str(key) for key in OPTIONS_SCHEMA.schema}
 BEAN_SCHEMA = vol.Schema(
     {
         vol.Required(BEAN_NAME): TextSelector(),
-        vol.Required(BEAN_RATIO): NumberSelector(
-            NumberSelectorConfig(
-                min=RATIO_MIN, max=RATIO_MAX, step=0.1, mode=NumberSelectorMode.BOX
-            )
-        ),
         vol.Optional(BEAN_NOTE): TextSelector(TextSelectorConfig(multiline=True)),
         # Pump throttle: target shot time for this bean; empty = global.
         vol.Optional(BEAN_SHOT_TIME): _number(
@@ -340,27 +328,6 @@ BEAN_SCHEMA = vol.Schema(
     }
 )
 
-
-def bean_schema(profiles: list[str] | list[SelectOptionDict]) -> vol.Schema:
-    """BEAN_SCHEMA plus the bean's default pump profile (0.7.0): the
-    profiles of the library (0.9.0: value = the stable id, label = the
-    label; built-ins translated) and "none" (= no default, the active
-    profile stays)."""
-    options: list[SelectOptionDict] = [
-        p if isinstance(p, dict) else SelectOptionDict(value=p, label=p)
-        for p in profiles
-    ]
-    return BEAN_SCHEMA.extend(
-        {
-            vol.Optional(BEAN_PROFILE): SelectSelector(
-                SelectSelectorConfig(
-                    options=[SelectOptionDict(value=BEAN_NONE, label=BEAN_NONE), *options],
-                    mode=SelectSelectorMode.DROPDOWN,
-                    translation_key="bean_profile",
-                )
-            ),
-        }
-    )
 
 class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up a coffee station."""
@@ -674,33 +641,29 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
     def __init__(self) -> None:
         """Initialize."""
         self._bean_id: str | None = None
-        # The ratio the edit form showed when it was opened.
-        self._shown_ratio: float | None = None
 
     @property
     def _beans(self) -> list[dict[str, Any]]:
-        """With their state (profile, ratios: the integration's store,
-        0.8.0b2); not loaded: from the options only. What the flow saves
-        carries the state again; the integration takes it back out of the
-        options (``AutoStop.async_options_updated``)."""
+        """With the target shot time set at runtime (the integration's bean
+        store); not loaded: from the options only."""
         try:
             return self.config_entry.runtime_data.autostop.beans
         except AttributeError:
             return beans_from_options(self.config_entry.options)
 
     def _save_beans(self, beans: list[dict[str, Any]]) -> ConfigFlowResult:
-        """Loaded: the beans' profile and ratios go to the integration's
-        bean store, the options get their definitions (one options write,
-        0.8.0b2). Not loaded: all into the options; the integration takes
-        the runtime values over at its next start."""
+        """The beans' definitions go to the options (what the options held
+        for a bean besides these, also values of older versions, stays);
+        loaded, the bean store drops the states of deleted beans first."""
         options = self.config_entry.options
+        definitions = definitions_of(beans, options)
         try:
             autostop = self.config_entry.runtime_data.autostop
         except AttributeError:
-            return self.async_create_entry(data={**options, CONF_BEANS: beans})
-        states, definitions = split_beans(beans, options)
+            return self.async_create_entry(data={**options, CONF_BEANS: definitions})
         autostop.set_bean_states(
-            states, definitions != list(options.get(CONF_BEANS) or [])
+            pruned_states(autostop.bean_states, beans),
+            definitions != list(options.get(CONF_BEANS) or []),
         )
         return self.async_create_entry(data={**options, CONF_BEANS: definitions})
 
@@ -712,21 +675,8 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
             return False
         return True
 
-    def _profile_options(self) -> list[SelectOptionDict]:
-        """The pump profiles: id and label (0.9.0)."""
-        entry = self.config_entry
-        try:
-            profiles = entry.runtime_data.autostop.throttle.profiles.library.profiles
-        except AttributeError:  # not loaded: the built-ins only
-            return [SelectOptionDict(value=p, label=p) for p in BUILTIN_LABELS]
-        return [SelectOptionDict(value=p.id, label=p.label) for p in profiles]
-
-    def _profile_labels(self) -> list[str]:
-        """The pump profiles' ids (the option values)."""
-        return [o["value"] for o in self._profile_options()]
-
     def _bean_schema(self) -> vol.Schema:
-        return bean_schema(self._profile_options())
+        return BEAN_SCHEMA
 
     def _bean_select(self) -> SelectSelector:
         return SelectSelector(
@@ -904,46 +854,13 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
         return {BEAN_NAME: error} if error else {}
 
     @staticmethod
-    def _bean_from_input(
-        bean_id: str,
-        user_input: dict[str, Any],
-        old: dict[str, Any] | None = None,
-        shown: float | None = None,
-    ) -> dict[str, Any]:
-        """The bean from the form. ``ratio`` is its ratio for the profile
-        chosen in the form (Standard without one); its ratios for the other
-        profiles (edit: ``old``, the bean as it is now) are kept. A ratio
-        left as the form showed it when it was opened (``shown``) is not
-        written: neither for a new profile (it was the old profile's) nor
-        over a ratio changed while brewing since the form was opened."""
-        profile = (
-            None
-            if user_input.get(BEAN_PROFILE) in (None, BEAN_NONE)
-            else user_input.get(BEAN_PROFILE)
-        )
-        write_ratio = True
-        if old is not None:
-            moved = label_key(profile or PROFILE_STANDARD) != label_key(
-                old.get(BEAN_PROFILE) or PROFILE_STANDARD
-            )
-            untouched = round(float(user_input[BEAN_RATIO]), 2) == (
-                shown if shown is not None else old.get(BEAN_RATIO)
-            )
-            # Untouched: kept as it is now - except a profile the bean has
-            # no ratio for yet, which gets the shown one (as before).
-            write_ratio = not untouched or (
-                not moved
-                and bean_ratio_for(old, profile or PROFILE_STANDARD) is None
-            )
+    def _bean_from_input(bean_id: str, user_input: dict[str, Any]) -> dict[str, Any]:
+        """The bean from the form: name, note, target shot time."""
         return make_bean(
             bean_id,
             user_input[BEAN_NAME],
-            user_input[BEAN_RATIO],
             user_input.get(BEAN_NOTE),
             user_input.get(BEAN_SHOT_TIME),
-            profile,
-            None if old is None else old.get(BEAN_RATIOS),
-            write_ratio,
         )
 
     async def async_step_add_bean(
@@ -979,7 +896,7 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
     async def async_step_edit_bean_details(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Edit name, ratio and note of the chosen bean."""
+        """Edit name, note and target shot time of the chosen bean."""
         bean = find_bean(self._beans, self._bean_id)
         if bean is None:
             return self.async_abort(reason="unknown_bean")
@@ -987,23 +904,11 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
         if user_input is not None:
             errors = self._bean_errors(user_input, bean[BEAN_ID])
             if not errors:
-                new = self._bean_from_input(
-                    bean[BEAN_ID], user_input, bean, self._shown_ratio
-                )
-                if BEAN_PROFILE not in new and not self._loaded:
-                    # Cleared in the form, entry not loaded: said explicitly
-                    # (no key would keep the stored profile, see
-                    # ``absorb_bean_options``).
-                    new[BEAN_PROFILE] = None
+                new = self._bean_from_input(bean[BEAN_ID], user_input)
                 return self._save_beans(
                     [new if b[BEAN_ID] == bean[BEAN_ID] else b for b in self._beans]
                 )
         values = {k: v for k, v in bean.items() if v is not None}
-        if user_input is None:
-            self._shown_ratio = values.get(BEAN_RATIO)
-        # A profile deleted since cannot be suggested (not an option).
-        if values.get(BEAN_PROFILE) not in self._profile_labels():
-            values.pop(BEAN_PROFILE, None)
         return self.async_show_form(
             step_id="edit_bean_details",
             data_schema=self.add_suggested_values_to_schema(

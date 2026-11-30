@@ -472,11 +472,11 @@ async def test_recipes_and_bean_memory_take_no_ratio_for_it(
     await _ratio(hass, 2.8)
     await _import(hass, BLOOMING_RATIO)
     pid = autostop.throttle.profiles.active.id
-    # The bean memory: no ratio applied or remembered for this profile.
+    # No bean memory: no ratio applied or remembered for this profile.
     assert _state(hass, RATIO) == "2.8"
-    assert pid not in autostop.bean_states[bean_id].get("ratios", {})
-    await _ratio(hass, 3.1)  # by hand: not written to the bean for it
-    assert pid not in autostop.bean_states[bean_id].get("ratios", {})
+    assert pid not in autostop.bean_states.get(bean_id, {}).get("ratios", {})
+    await _ratio(hass, 3.1)  # by hand: not written to the bean (D347)
+    assert pid not in autostop.bean_states.get(bean_id, {}).get("ratios", {})
     # Save as new: the current ratio as a number (older versions read it),
     # ignored for this profile; the exit is a parameter.
     recipe, created = recipes.save("Bloom 2.7")
@@ -507,17 +507,18 @@ async def test_recipes_and_bean_memory_take_no_ratio_for_it(
     assert res["profile"]["stop_exits"] == [{"type": "ratio", "value": 2.5}]
     await ws.send_json({"id": 3, "type": f"{DOMAIN}/profile", "entity_id": PROFILE_SELECT, "label": "standard"})
     assert (await ws.receive_json())["result"]["profile"]["stop_exits"] == []
-    # Standard again: the bean's ratio applies as before, and the recipe
-    # (for Blooming Ratio) is modified in the profile only, not the ratio.
+    # Standard again: the target ratio stays what it was (no bean ratio,
+    # D347), and the recipe (for Blooming Ratio) is modified in the profile
+    # only, not the ratio.
     await hass.services.async_call(
         "select", "select_option", {"entity_id": PROFILE_SELECT, "option": "standard"},
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert recipes.current()["ratio"] == 2.8  # set by hand under Standard
+    assert recipes.current()["ratio"] == 2.5  # the last one set by hand
     assert "ratio" not in recipes.modified_fields()
     await ws.send_json({"id": 4, "type": f"{DOMAIN}/recipes", "entity_id": PROFILE_SELECT})
-    assert (await ws.receive_json())["result"]["current"]["ratio"] == 2.8
+    assert (await ws.receive_json())["result"]["current"]["ratio"] == 2.5
     # Edge case: the profile loses its stop exit (saved without it). Up to
     # 1.0.0b3 the recipe's stored ratio applied again; since 1.0.0b4 an own
     # profile without a stop exit is stopped by hand: no ratio, no target.
@@ -527,7 +528,7 @@ async def test_recipes_and_bean_memory_take_no_ratio_for_it(
     await _call(hass, "import_profile", {"profile": plain, "overwrite": True})
     recipes.select(recipe["id"])
     await hass.async_block_till_done()
-    assert _state(hass, RATIO) == "2.8"
+    assert _state(hass, RATIO) == "2.5"
     assert recipes.recipes[0]["ratio"] is not None  # still stored as a number
     assert "ratio" not in recipes.modified_fields()
     assert autostop.target_for_dose(18.0) is None
