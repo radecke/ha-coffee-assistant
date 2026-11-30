@@ -64,16 +64,15 @@ A stored profile keeps one point per 0.25 s, so a bad frame overwritten in its b
 | Field | Required | Meaning |
 |---|---|---|
 | `name` | yes | Unique (case-insensitive), at most 60 characters, not `none`, `Keine`, `unknown` or `unavailable` |
-| `ratio` | no | 0.5–5, the bean's ratio for its `profile` (*Standard* without one); default: the current target ratio (an error if that is outside 0.5–5) |
 | `note` | no | Free text |
 | `shot_time` | no | 10–90 s: the pump throttle's target shot time for this bean |
-| `profile` | no | The bean's [pump profile](pump-control.md#pump-profiles), a label; an unknown label is an error. Without one the bean takes the profile chosen while it is active ([bean profiles](../README.md#bean-profiles)) |
 | `activate` | no | Default true |
+| `ratio`, `profile` | no | Accepted and ignored, so that automations written for earlier versions keep working: a bean has neither (see [bean profiles](../README.md#bean-profiles)) |
 | `config_entry_id` | no | The station (coffee station) |
 
-Adds a bean profile exactly like the options do, without reloading the integration or touching a running brew. With `activate` it becomes the active bean and the target ratio follows; the first bean always becomes active; a bean with a `profile` makes that pump profile active too.
+Adds a bean profile exactly like the options do, without reloading the integration or touching a running brew. With `activate` it becomes the active bean; the first bean always becomes active.
 
-Returns `bean_id`, `name`, `ratio`, `ratios` (its ratio per pump profile, `{label: ratio}`), `active` (and `shot_time`, `profile` when set). Called from a dashboard button, an error (empty or taken name) shows up as a notification in the frontend.
+Returns `bean_id`, `name`, `active` (and `shot_time` when set). Called from a dashboard button, an error (empty or taken name) shows up as a notification in the frontend.
 
 ### `coffee_assistant.delete_bean`
 
@@ -85,7 +84,7 @@ Exactly one of:
 | `bean_id` | Bean id |
 | `active: true` | The active bean |
 
-plus optional `config_entry_id`. A bean a [recipe](#recipe-services) uses is not deleted (also not in the options): the error names the recipes. Like a delete in the options: saved brews keep the name; if it was the active one, the newest remaining bean becomes active and its ratio the target; after the last bean none is active and the target ratio stays. Returns `bean_id`, `name`.
+plus optional `config_entry_id`. A bean a [recipe](#recipe-services) uses is not deleted (also not in the options): the error names the recipes. Like a delete in the options: saved brews keep the name; if it was the active one, the newest remaining bean becomes active; after the last bean none is active. Returns `bean_id`, `name`.
 
 ## Pump profile services
 
@@ -109,7 +108,7 @@ Validates and stores a user profile. A label that exists (case-insensitive) is a
 | `label` | yes | A user profile (not a built-in) |
 | `config_entry_id` | no | The station (coffee station) |
 
-Deletes a user profile. If it was active, Standard becomes active. Beans that named it lose their default profile. A profile a [recipe](#recipe-services) uses is not deleted: the error names the recipes. Returns `label`, `active`.
+Deletes a user profile. If it was active, Standard becomes active. A profile a [recipe](#recipe-services) uses is not deleted: the error names the recipes. Returns `label`, `active`.
 
 ### `coffee_assistant.export_profile`
 
@@ -118,7 +117,7 @@ Deletes a user profile. If it was active, Standard becomes active. Beans that na
 | `label` | no | Default: the active profile |
 | `config_entry_id` | no | The station (coffee station) |
 
-Returns (response data only) `label`, `builtin`, `active` and `profile`: the JSON, with unknown fields as imported, the `x_params` set in the profile editor and the format marker `"x_format": 2` (pauses as `{"target": "pause"}`). Importing it again gives the same profile — except for a profile that still carries a top-level `ratio` target the integration could not take over (a value outside 0.5–5, or no room in the last phase or for one more adjustable value; kept as it was stored by an older version): the import refuses it and the error names the reason. Fix it in the editor (add *Ratio ≥* to the last phase) or remove the top-level entry before importing. A **built-in** profile is exported with *ratio ≥ <its ratio>* in its last phase (in `x_params`, adjustable in recipe): the ratio the built-in would stop at if chosen now: for the active profile the ratio in use (also after changing it by hand while a recipe is chosen); otherwise the chosen recipe's ratio if that recipe uses this built-in, else the active bean's remembered ratio for it, else the bean's ratio, else (no bean) the Brew Ratio; with that ratio at 0 none. So the imported copy (under a label of its own) stops by itself like the built-in, as a duplicate in the profile editor does. *Target time* is exported unchanged.
+Returns (response data only) `label`, `builtin`, `active` and `profile`: the JSON, with unknown fields as imported, the `x_params` set in the profile editor and the format marker `"x_format": 2` (pauses as `{"target": "pause"}`). Importing it again gives the same profile — except for a profile that still carries a top-level `ratio` target the integration could not take over (a value outside 0.5–5, or no room in the last phase or for one more adjustable value; kept as it was stored by an older version): the import refuses it and the error names the reason. Fix it in the editor (add *Ratio ≥* to the last phase) or remove the top-level entry before importing. A **built-in** profile is exported with *ratio ≥ <its ratio>* in its last phase (in `x_params`, adjustable in recipe): the ratio the built-in would stop at if chosen now: for the active profile the ratio in use (also after changing it by hand while a recipe is chosen); otherwise the chosen recipe's ratio if that recipe uses this built-in, else the Brew Ratio; with that ratio at 0 none. So the imported copy (under a label of its own) stops by itself like the built-in, as a duplicate in the profile editor does. *Target time* is exported unchanged.
 
 The [profile editor card](card.md#profile-editor-card) does the same without JSON; it talks to the integration over the [websocket API](brews.md#websocket-api) (`coffee_assistant/profile/…`).
 

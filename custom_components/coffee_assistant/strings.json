@@ -238,7 +238,7 @@
       "message": "The scale does not deliver a weight, so the brew was not started and the machine was not switched on. Check that the scale is awake and reports a weight (a scale whose timer is paused sends no weight: reset the scale's timer), then try again."
     },
     "pour_dose_missing": {
-      "message": "There is no dose to guide the pour-over by, so it was not started. Weigh the coffee into the filter or set the dose, then try again."
+      "message": "There is no dose to guide the pour-over by, so it was not started. Weigh the coffee on the scale, or set the dose with the Dose number or in the recipe's dose row, then try again."
     },
     "pour_not_running": {
       "message": "No pour-over is running, so there is nothing to finish."

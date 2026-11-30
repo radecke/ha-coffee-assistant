@@ -177,12 +177,9 @@ const STRINGS = {
     pv_drain: "Let it drain",
     pv_until_window: "until target time",
     pv_window_running: "Target time running",
-    pv_hint_prepared: "Tare and pour",
-    pv_hint_filter: "Coffee in the dripper on the scale",
-    pv_hint_tare: "Tare, then pour",
-    pv_hint_pour: "Pour",
+    pv_hint_start: "Start the scale's timer or turn on the Brew switch",
     pv_dose_missing_when: "No dose yet",
-    pv_dose_missing: "No dose to guide the pour by. Weigh the coffee into the filter or set the dose, then the guidance starts.",
+    pv_dose_missing: "No dose to guide the pour by. Weigh the coffee on the scale, or set the dose with the Dose number or in the recipe's dose row, then the guidance starts.",
     pv_over_window: "over the target time",
     pv_last: "Last pour",
     pv_now: "Now",
@@ -196,10 +193,8 @@ const STRINGS = {
     pv_dose_ref_short: "reference dose",
     pv_dose_setting_short: "dose setting",
     pv_dose_mid_short: "range middle",
-    pv_dose_range_ref: "That weight is not a dose for this profile (about {ref} g expected). Check the coffee, or tare and start pouring to use the {src}.",
     pv_pours_n: "{n} pours",
     pv_pours_one: "{n} pour",
-    pv_dose_range: "That weight is not a dose for this recipe (about {ref} g expected). Check the coffee, or tare and start pouring to use the recipe dose.",
     pv_no_signal: "No scale signal",
     pv_window: "Target time",
     pv_ratio: "Ratio",
@@ -376,12 +371,9 @@ const STRINGS = {
     pv_drain: "Durchlaufen lassen",
     pv_until_window: "bis Zielzeit",
     pv_window_running: "Zielzeit läuft",
-    pv_hint_prepared: "Tarieren und losgießen",
-    pv_hint_filter: "Kaffee im Dripper auf die Waage",
-    pv_hint_tare: "Tarieren, dann losgießen",
-    pv_hint_pour: "Losgießen",
+    pv_hint_start: "Waagen-Timer starten oder Bezug einschalten",
     pv_dose_missing_when: "Noch keine Dosis",
-    pv_dose_missing: "Keine Dosis, nach der der Aufguss geführt werden kann. Den Kaffee in den Filter wiegen oder die Dosis setzen, dann beginnt die Führung.",
+    pv_dose_missing: "Keine Dosis, nach der der Aufguss geführt werden kann. Den Kaffee auf der Waage wiegen oder die Dosis mit der Dosis-Zahl bzw. in der Dosis-Zeile des Rezepts setzen, dann beginnt die Führung.",
     pv_over_window: "über der Zielzeit",
     pv_last: "Letzter Aufguss",
     pv_now: "Jetzt",
@@ -395,10 +387,8 @@ const STRINGS = {
     pv_dose_ref_short: "Referenzdosis",
     pv_dose_setting_short: "Dosis-Einstellung",
     pv_dose_mid_short: "Bereichsmitte",
-    pv_dose_range_ref: "Dieses Gewicht passt nicht als Dosis für dieses Profil (erwartet etwa {ref} g). Kaffee prüfen, oder tarieren und losgießen, dann gilt die {src}.",
     pv_pours_n: "{n} Aufgüsse",
     pv_pours_one: "{n} Aufguss",
-    pv_dose_range: "Dieses Gewicht passt nicht als Dosis für dieses Rezept (erwartet etwa {ref} g). Kaffee prüfen, oder tarieren und losgießen, dann gilt die Rezeptdosis.",
     pv_no_signal: "Kein Signal von der Waage",
     pv_window: "Zielzeit",
     pv_ratio: "Ratio",
@@ -1952,10 +1942,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return p.phase === "running" || p.phase === "dose" || (p.phase === "ready" && (this._ready || p.countdown === true));
   }
 
-  // The countdown before the brew time (1.1.0b3): {left, total} in seconds,
-  // the left run on from the message's arrival; null without one. The card
-  // follows the backend: the countdown ends when the run starts (a rise that
-  // holds), never on the weight alone (the knock of the timer key is one).
+  // The countdown before the brew time: {left, total} in seconds, the left
+  // run on from the message's arrival; null without one. It comes with both
+  // starts (the scale's timer and the Brew switch); the card only follows the
+  // backend's flag, and the run begins when the backend says so.
   _pourCountdown(p = this._pour) {
     if (!p || p.countdown !== true || p.phase === "running" || p.phase === "idle" || this._pourNoDose(p)) return null;
     const total = Number(p.countdown_total);
@@ -1966,8 +1956,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return { left, total };
   }
 
-  // No dose to guide by (ADR 0064, 4; the backend's ``dose_missing``, ready or
-  // dose phase only): no plan, no targets, no countdown, only the hint.
+  // No dose to guide by (ADR 0064, 4; the backend's ``dose_missing``, ready
+  // phase; a message of the dose phase that still carries it counts too): no
+  // plan, no targets, no countdown, only the hint.
   _pourNoDose(p = this._pour) {
     return !!p && p.dose_missing === true && (p.phase === "ready" || p.phase === "dose");
   }
@@ -2093,14 +2084,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return this._t(this._kind() === "pourover" ? "title_pourover" : "title");
   }
 
-  // What to do before the pour starts (D120): with "Prepare brew" on, tare
-  // and pour (the recipe dose, or the dose recognised before the tare);
-  // without it, coffee in the dripper on the scale, then (dose recognised)
-  // tare and pour.
-  _pourHint(p) {
-    if (this._ready) return this._t("pv_hint_prepared");
-    if (p.phase === "dose") return this._t(p.dose_source === "remembered" ? "pv_hint_pour" : "pv_hint_tare");
-    return this._t("pv_hint_filter");
+  // What to do before the pour starts (ADR 0065): the run starts only with
+  // the scale's timer or the Brew switch (each with the countdown), never
+  // from the weight - the one hint for the ready and the dose phase.
+  _pourHint() {
+    return this._t("pv_hint_start");
   }
 
   _pourStartText() {
@@ -2234,7 +2222,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     e.pourFinishText.textContent = t("pv_finish");
     // Countdown: the state text of the espresso ready view, no hint (the tare is done).
     const noDose = this._pourNoDose(p);
-    e.when.textContent = running ? this._pourStartText() : noDose ? t("pv_dose_missing_when") : p.countdown === true ? t("ready") : this._pourHint(p);
+    e.when.textContent = running ? this._pourStartText() : noDose ? t("pv_dose_missing_when") : p.countdown === true ? t("ready") : this._pourHint();
     const plan = noDose ? [] : this._pourPlan(p.steps);
     // Detail line: bean, grind, dose, ratio, temperature.
     // No dose: the reference dose is only the middle of the range, no dose to show.
@@ -2257,16 +2245,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     e.detail.innerHTML = detail;
     e.detail.title = "";
     e.detail.classList.toggle("invisible", !detail);
-    // Calm notes: a failed finish, a discarded run, no scale signal, a weight
-    // that is no dose.
+    // Calm notes: a failed finish, a discarded run, no scale signal, no dose.
     const notes = [];
     if (this._pourNote) notes.push(this._pourNote);
     if (p.discarded) notes.push(t(`pv_discard_${p.discarded}`) || "");
     if (p.signal === false) notes.push(t("pv_no_signal"));
     if (noDose) notes.push(t("pv_dose_missing"));
-    if (ready && !noDose && p.dose_hint === "out_of_range") notes.push(this._pourRefSource(p) === "recipe"
-      ? t("pv_dose_range").replace("{ref}", this._g(p.ref_dose))
-      : t("pv_dose_range_ref").replace("{ref}", this._g(p.ref_dose)).replace("{src}", this._pourRefShort(p)));
     const noteText = notes.filter(Boolean).join(" · ");
     e.note.textContent = noteText;
     e.note.classList.toggle("hidden", !noteText);
@@ -2366,17 +2350,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const last = !nxt;
     const zeit = this._pourZeit(p.time_window);
     const ramps = pourRamps(plan, zeit ? zeit[0] : null);
-    // Before the start is confirmed (phase dose) the pour already goes on:
-    // provisionally the weight over the plateau it is counted from (a dose
-    // weighed in the filter: the dose; after a tare: 0). Without a known
-    // plateau (not armed) there is no basis: 0.
-    let w = running ? Number(p.water) || 0 : 0;
-    let provisional = false;
-    if (!running && !cd && p.armed && finiteNum(p.weight)) {
-      const baseW = p.dose_source === "measured" && finiteNum(p.dose) ? p.dose : 0;
-      w = Math.max(0, p.weight - baseW);
-      provisional = w >= 2;
-    }
+    // Water only counts in a run (the countdown's water is the backend's).
+    const w = running ? Number(p.water) || 0 : 0;
     const f = running && finiteNum(p.flow) ? p.flow : null;
     const seen = (this._pourSeen || {})[k + 1];
     const stopped = seen != null && elapsed > seen + 1 && f != null && f < 0.2;
@@ -2390,7 +2365,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const reached = (stopped && !last) || wr >= goal || done;
     const upNext = reached && !!nxt;
     const rest = Math.max(0, goal - wr);
-    const dev = provisional ? 0 : wr - Math.round(pourTargetAt(ramps, elapsed));
+    const dev = wr - Math.round(pourTargetAt(ramps, elapsed));
     // Distance to the plan in words; coloured when action is needed. Water
     // that does not come at all (the brew time runs, the weight stands) shows
     // here as the growing shortfall.
@@ -7895,7 +7870,7 @@ const EDITOR_STRINGS = {
     new_unsaved: "not saved yet",
     delete: "Delete profile",
     delete_title: "Delete profile",
-    delete_text: "Delete the profile “{name}”? Beans that use it go back to Standard.",
+    delete_text: "Delete the profile “{name}”? This cannot be undone.",
     cancel: "Cancel",
     delete_ok: "Delete",
     name: "Name",
@@ -8067,7 +8042,7 @@ const EDITOR_STRINGS = {
     new_unsaved: "noch nicht gespeichert",
     delete: "Profil löschen",
     delete_title: "Profil löschen",
-    delete_text: "Das Profil „{name}“ löschen? Bohnen, die es nutzen, gehen auf Standard zurück.",
+    delete_text: "Das Profil „{name}“ löschen? Das lässt sich nicht rückgängig machen.",
     cancel: "Abbrechen",
     delete_ok: "Löschen",
     name: "Name",

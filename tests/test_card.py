@@ -304,7 +304,8 @@ def test_card_pour_live() -> None:
     run without water, and no pace / action panels and no target time chip;
     the stored brew with its chart; the title by kind of coffee; "Done"; the
     espresso view comes back on idle; clocks run on between messages; German;
-    theme tokens)."""
+    theme tokens; 1.1.0b4: the hint "timer or Brew switch", the countdown after
+    a switch start, no armed / dose_hint)."""
     out = subprocess.run(
         [NODE, str(HERE / "card_pour_live_test.mjs")],
         check=True,
@@ -312,4 +313,4 @@ def test_card_pour_live() -> None:
         text=True,
         timeout=60,
     )
-    assert "38 scenarios OK" in out.stdout
+    assert "40 scenarios OK" in out.stdout
