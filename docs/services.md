@@ -70,7 +70,7 @@ A stored profile keeps one point per 0.25 s, so a bad frame overwritten in its b
 | `ratio`, `profile` | no | Accepted and ignored, so that automations written for earlier versions keep working: a bean has neither (see [bean profiles](../README.md#bean-profiles)) |
 | `config_entry_id` | no | The station (coffee station) |
 
-Adds a bean profile exactly like the options do, without reloading the integration or touching a running brew. With `activate` it becomes the active bean; the first bean always becomes active.
+Adds a bean profile (name, note and target shot time are saved in Coffee Assistant's own bean file, not in the integration's options) exactly like *Configure* does, without reloading the integration or touching a running brew. Like the other services it can be called by every user. With `activate` it becomes the active bean; the first bean always becomes active.
 
 Returns `bean_id`, `name`, `active` (and `shot_time` when set). Called from a dashboard button, an error (empty or taken name) shows up as a notification in the frontend.
 
@@ -84,7 +84,7 @@ Exactly one of:
 | `bean_id` | Bean id |
 | `active: true` | The active bean |
 
-plus optional `config_entry_id`. A bean a [recipe](#recipe-services) uses is not deleted (also not in the options): the error names the recipes. Like a delete in the options: saved brews keep the name; if it was the active one, the newest remaining bean becomes active; after the last bean none is active. Returns `bean_id`, `name`.
+plus optional `config_entry_id`. A bean a [recipe](#recipe-services) uses is not deleted (also not in *Configure*): the error names the recipes. Like a delete in *Configure*, it changes only Coffee Assistant's bean file: saved brews keep the name; if it was the active one, the newest remaining bean becomes active; after the last bean none is active. Returns `bean_id`, `name`.
 
 ## Pump profile services
 

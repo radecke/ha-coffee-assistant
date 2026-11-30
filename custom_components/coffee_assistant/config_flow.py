@@ -62,15 +62,11 @@ from .beans import (
     BEAN_SHOT_TIME,
     SHOT_TIME_MAX,
     SHOT_TIME_MIN,
-    beans_from_options,
     find_bean,
-    definitions_of,
     make_bean,
-    pruned_states,
     name_error,
 )
 from .const import (
-    CONF_BEANS,
     CONF_DOSE_LOOKBACK,
     CONF_DOSE_MAX,
     CONF_DOSE_MIN,
@@ -644,28 +640,24 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
 
     @property
     def _beans(self) -> list[dict[str, Any]]:
-        """With the target shot time set at runtime (the integration's bean
-        store); not loaded: from the options only."""
+        """The beans of the integration's bean store (D400); not loaded: none
+        (the bean steps then abort)."""
         try:
             return self.config_entry.runtime_data.autostop.beans
         except AttributeError:
-            return beans_from_options(self.config_entry.options)
+            return []
 
     def _save_beans(self, beans: list[dict[str, Any]]) -> ConfigFlowResult:
-        """The beans' definitions go to the options (what the options held
-        for a bean besides these, also values of older versions, stays);
-        loaded, the bean store drops the states of deleted beans first."""
-        options = self.config_entry.options
-        definitions = definitions_of(beans, options)
+        """The beans go to the integration's bean store, never to the options
+        (D400). The flow ends with the options it already has: they are not
+        changed here (the beans in them are an old stock the store took over
+        once)."""
         try:
             autostop = self.config_entry.runtime_data.autostop
         except AttributeError:
-            return self.async_create_entry(data={**options, CONF_BEANS: definitions})
-        autostop.set_bean_states(
-            pruned_states(autostop.bean_states, beans),
-            definitions != list(options.get(CONF_BEANS) or []),
-        )
-        return self.async_create_entry(data={**options, CONF_BEANS: definitions})
+            return self.async_abort(reason="not_loaded")
+        autostop.set_beans(beans)
+        return self.async_create_entry(data=dict(self.config_entry.options))
 
     @property
     def _loaded(self) -> bool:

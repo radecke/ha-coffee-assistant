@@ -4,7 +4,6 @@ export pump profiles (0.7.0), save, rename and delete recipes (0.9.0)."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from datetime import UTC, datetime
 import logging
 from typing import Any
@@ -38,7 +37,7 @@ from .beans import (
     make_bean,
     name_error,
 )
-from .const import CONF_BEANS, DOMAIN
+from .const import DOMAIN
 from .station import CoffeeConfigEntry
 from .profile_editor import ProfileInUse, delete_profile
 from .profiles import LibraryError, ProfileError, builtin, parse_profile, with_stop_exit
@@ -384,7 +383,7 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     @callback
     def _add_bean(call: ServiceCall) -> ServiceResponse:
-        """New bean profile, written like the options flow does (no reload)."""
+        """New bean profile, written to the bean store like the options flow."""
         entry = _bean_entry(hass, call)
         autostop = entry.runtime_data.autostop
         beans = autostop.beans
@@ -401,13 +400,8 @@ def async_register_services(hass: HomeAssistant) -> None:
             call.data.get(ATTR_NOTE),
             call.data.get(ATTR_SHOT_TIME),
         )
-        hass.config_entries.async_update_entry(
-            entry,
-            options={
-                **entry.options,
-                CONF_BEANS: [*(entry.options.get(CONF_BEANS) or []), bean],
-            },
-        )
+        # Only the integration's own bean store (D400), not the options.
+        autostop.set_beans([*beans, bean])
         # The first bean is always activated (with beans one is active).
         active = call.data[ATTR_ACTIVATE] or not beans
         if active:
@@ -523,21 +517,11 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise _bean_error(
                 "bean_in_recipe", bean=bean[BEAN_NAME], recipes=", ".join(names)
             )
-        hass.config_entries.async_update_entry(
-            entry,
-            options={
-                **entry.options,
-                CONF_BEANS: [
-                    b
-                    for b in entry.options.get(CONF_BEANS) or []
-                    if not (isinstance(b, Mapping) and str(b.get(BEAN_ID)) == bean[BEAN_ID])
-                ],
-            },
-        )
-        # Same as a delete in the options flow: if it was the active one, the
-        # newest remaining bean becomes active; after the last one none is
-        # active (the target ratio stays either way, a bean has none).
-        autostop.async_options_updated()
+        # Only the integration's own bean store (D400), not the options. If
+        # it was the active one, the newest remaining bean becomes active;
+        # after the last one none is active (the target ratio stays either
+        # way, a bean has none).
+        autostop.set_beans([b for b in beans if b[BEAN_ID] != bean[BEAN_ID]])
         return {"bean_id": bean[BEAN_ID], "name": bean[BEAN_NAME]}
 
     def _recipe_error(err: RecipeError) -> ServiceValidationError:

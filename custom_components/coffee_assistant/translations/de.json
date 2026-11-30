@@ -458,7 +458,8 @@
       "wrong_domain": "Wähle eine Entität des passenden Typs."
     },
     "abort": {
-      "unknown_bean": "Das Bohnenprofil gibt es nicht mehr."
+      "unknown_bean": "Das Bohnenprofil gibt es nicht mehr.",
+      "not_loaded": "Coffee Assistant ist nicht geladen. Bohnen lassen sich nur ändern, solange es läuft."
     }
   },
   "selector": {

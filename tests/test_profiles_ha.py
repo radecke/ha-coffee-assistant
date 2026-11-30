@@ -200,7 +200,7 @@ async def test_a_bean_has_no_pump_profile(
     res = await _call(hass, "add_bean", {"name": "Kenia", "ratio": 2.2, "profile": "blooming"})
     assert "profile" not in res
     assert autostop.active_bean["name"] == "Kenia" and _state(hass, SELECT) == "standard"
-    assert "profile" not in autostop.active_bean and "profile" not in entry.options["beans"][0]
+    assert "profile" not in autostop.active_bean and "profile" not in entry.runtime_data.autostop.bean_definitions[0]
     await _call(hass, "add_bean", {"name": "Brasil", "activate": False})
     for option, bean in (("blooming", "Kenia"), ("target_time", "Brasil"), ("target_time", "Kenia")):
         await hass.services.async_call(
@@ -610,11 +610,11 @@ async def test_deleting_a_profile_and_the_options_form_leave_the_beans_alone(
     await _setup_profiles(hass, entry, mode="observe")
     await _call(hass, "import_profile", {"profile": MINE}, response=False)
     await _call(hass, "add_bean", {"name": "A"})
-    legacy = [dict(entry.options["beans"][0], profile="Mein Profil", ratio=2.0)]
-    hass.config_entries.async_update_entry(entry, options={**entry.options, "beans": legacy})
+    legacy = [dict(entry.runtime_data.autostop.bean_definitions[0], profile="Mein Profil", ratio=2.0)]
+    entry.runtime_data.autostop.bean_definitions = legacy  # as an older version left it (D400: the store)
     await hass.async_block_till_done()
     await _call(hass, "delete_profile", {"label": "Mein Profil"})
-    assert entry.options["beans"] == legacy  # nothing cleared
+    assert entry.runtime_data.autostop.bean_definitions == legacy  # nothing cleared
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     flow = await hass.config_entries.options.async_configure(
         flow["flow_id"], {"next_step_id": "edit_bean"}
@@ -625,7 +625,7 @@ async def test_deleting_a_profile_and_the_options_form_leave_the_beans_alone(
     assert {str(k) for k in flow["data_schema"].schema} == {"name", "note", "shot_time"}
     result = await hass.config_entries.options.async_configure(flow["flow_id"], {"name": "A"})
     assert result["type"] == "create_entry"
-    assert entry.options["beans"][0]["profile"] == "Mein Profil"  # still kept
+    assert entry.runtime_data.autostop.bean_definitions[0]["profile"] == "Mein Profil"  # still kept
     # The newest bean becomes active after deleting the active one: only the bean.
     await _call(hass, "add_bean", {"name": "B", "activate": False})
     await _call(hass, "delete_bean", {"name": "A"})

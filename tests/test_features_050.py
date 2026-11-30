@@ -597,7 +597,7 @@ async def test_bean_profiles_options_flow_select_and_write_back(
     )
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
-    beans = entry.options["beans"]
+    beans = entry.runtime_data.autostop.bean_definitions
     assert [(b["name"], b["note"]) for b in beans] == [
         ("Kenya Kiambu", "light roast"), ("Ethiopia Guji", None),
     ]
@@ -608,7 +608,7 @@ async def test_bean_profiles_options_flow_select_and_write_back(
         result["flow_id"], {**DETECTION, "tail_seconds": 4}
     )
     await hass.async_block_till_done()
-    assert entry.options["beans"] == beans and entry.options["tail_seconds"] == 4
+    assert entry.runtime_data.autostop.bean_definitions == beans and entry.options["tail_seconds"] == 4
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["menu_options"] == ["scale", "detection", "grind", "add_bean", "edit_bean", "delete_bean"]
     hass.config_entries.options.async_abort(result["flow_id"])
@@ -635,10 +635,10 @@ async def test_bean_profiles_options_flow_select_and_write_back(
     )
     await hass.async_block_till_done()
     assert all("ratio" not in b for b in station.autostop.beans)
-    assert entry.options["beans"] == beans
+    assert entry.runtime_data.autostop.bean_definitions == beans
     # Edited in the options flow (rename): the active bean follows, the ratio stays.
     result = await _options_step(hass, entry, "edit_bean")
-    kenya = entry.options["beans"][0]["id"]
+    kenya = entry.runtime_data.autostop.bean_definitions[0]["id"]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"id": kenya}
     )
@@ -654,7 +654,7 @@ async def test_bean_profiles_options_flow_select_and_write_back(
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.4
-    assert entry.options["beans"][0]["note"] is None  # note cleared
+    assert entry.runtime_data.autostop.bean_definitions[0]["note"] is None  # note cleared
 
     # Active bean survives a reload.
     assert await hass.config_entries.async_reload(entry.entry_id)
@@ -678,7 +678,7 @@ async def test_bean_profiles_options_flow_select_and_write_back(
     await hass.async_block_till_done()
     assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.4
     result = await _options_step(hass, entry, "delete_bean")
-    guji = entry.options["beans"][1]["id"]
+    guji = entry.runtime_data.autostop.bean_definitions[1]["id"]
     await hass.config_entries.options.async_configure(result["flow_id"], {"id": guji})
     await hass.async_block_till_done()
     assert _state(hass, BEAN_SELECT) == "Kenya AA" and station.autostop.ratio == 2.4
@@ -692,7 +692,7 @@ async def test_bean_profiles_options_flow_select_and_write_back(
     # The last one: none active, "none" again, ratio stays.
     result = await _options_step(hass, entry, "delete_bean")
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {"id": entry.options["beans"][0]["id"]}
+        result["flow_id"], {"id": entry.runtime_data.autostop.bean_definitions[0]["id"]}
     )
     await hass.async_block_till_done()
     assert _state(hass, BEAN_SELECT) == "none" and station.autostop.ratio == 2.4
@@ -752,11 +752,11 @@ async def test_options_save_keeps_a_manual_ratio(
         )
         await hass.async_block_till_done()
         assert autostop.ratio == manual and _state(hass, BEAN_SELECT) == "Kenya"
-        assert "ratio" not in entry.options["beans"][0]  # a bean has none (D347)
+        assert "ratio" not in entry.runtime_data.autostop.bean_definitions[0]  # a bean has none (D347)
     # Editing the other bean does not touch the target either.
     result = await _options_step(hass, entry, "edit_bean")
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"id": entry.options["beans"][1]["id"]}
+        result["flow_id"], {"id": entry.runtime_data.autostop.bean_definitions[1]["id"]}
     )
     await hass.config_entries.options.async_configure(
         result["flow_id"], {"name": "Guji", "note": "edited"}
@@ -766,7 +766,7 @@ async def test_options_save_keeps_a_manual_ratio(
     # Editing the active bean does not either (D347: the bean has no ratio).
     result = await _options_step(hass, entry, "edit_bean")
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"id": entry.options["beans"][0]["id"]}
+        result["flow_id"], {"id": entry.runtime_data.autostop.bean_definitions[0]["id"]}
     )
     await hass.config_entries.options.async_configure(
         result["flow_id"], {"name": "Kenya", "note": "edited"}
@@ -1018,17 +1018,17 @@ async def test_add_bean_service(
         assert hass.states.get(BEAN_SELECT).attributes["options"] == ["Kenya Kiambu"]
         assert _state(hass, BEAN_SELECT) == "Kenya Kiambu"
         assert resp == {
-            "bean_id": entry.options["beans"][0]["id"], "name": "Kenya Kiambu",
+            "bean_id": entry.runtime_data.autostop.bean_definitions[0]["id"], "name": "Kenya Kiambu",
             "active": True,
         }
-        assert entry.options["beans"][0]["note"] == "x"
+        assert entry.runtime_data.autostop.bean_definitions[0]["note"] == "x"
         # A ratio is accepted and ignored (v1.0.1 calls keep working); not
         # activated: the active bean and the target stay.
         resp = await _bean_service(
             hass, "add_bean", name="Guji", ratio=2.8, activate=False
         )
         assert resp["active"] is False and "ratio" not in resp
-        assert "ratio" not in entry.options["beans"][1]
+        assert "ratio" not in entry.runtime_data.autostop.bean_definitions[1]
         assert _state(hass, BEAN_SELECT) == "Kenya Kiambu"
         assert station.autostop.ratio == 2.4
         # Activated with its own ratio: only the bean (D324), the target stays.
@@ -1037,7 +1037,7 @@ async def test_add_bean_service(
     assert _state(hass, BEAN_SELECT) == "Brazil" and station.autostop.ratio == 2.4
     assert _state(hass, RATIO) == "2.4"
     assert entry.runtime_data is station  # same instance: no reload
-    ids = [b["id"] for b in entry.options["beans"]]
+    ids = [b["id"] for b in entry.runtime_data.autostop.bean_definitions]
     assert len(set(ids)) == 3 and all(len(i) == 26 for i in ids)  # ULIDs
     assert entry.options["tail_seconds"] == OPTIONS["tail_seconds"]
 
@@ -1063,7 +1063,7 @@ async def test_add_bean_service_errors(
     with pytest.raises(ServiceValidationError) as err:
         await _bean_service(hass, "add_bean", **data)
     assert err.value.translation_key == key
-    assert len(entry.options["beans"]) == 1
+    assert len(entry.runtime_data.autostop.bean_definitions) == 1
 
 
 async def test_add_bean_accepts_an_out_of_range_ratio_and_a_profile_and_ignores_them(
@@ -1075,7 +1075,7 @@ async def test_add_bean_accepts_an_out_of_range_ratio_and_a_profile_and_ignores_
         hass, "add_bean", name="Kenya", ratio=9.9, profile="no-such-profile"
     )
     assert resp["name"] == "Kenya" and set(resp) == {"bean_id", "name", "active"}
-    assert [(b["name"], "ratio" in b, "profile" in b) for b in entry.options["beans"]] == [
+    assert [(b["name"], "ratio" in b, "profile" in b) for b in entry.runtime_data.autostop.bean_definitions] == [
         ("Kenya", False, False)
     ]
 
@@ -1104,10 +1104,10 @@ async def test_bean_services_need_entry_id_with_two_scales(
     await _bean_service(
         hass, "add_bean", name="Kenya", ratio=2.0, config_entry_id=other.entry_id
     )
-    assert [b["name"] for b in other.options["beans"]] == ["Kenya"]
+    assert [b["name"] for b in other.runtime_data.autostop.bean_definitions] == ["Kenya"]
     assert "beans" not in entry.options
     await _bean_service(hass, "delete_bean", active=True, config_entry_id=other.entry_id)
-    assert other.options["beans"] == []
+    assert other.runtime_data.autostop.bean_definitions == []
 
 
 async def test_add_bean_during_brew_does_not_disturb_it(
@@ -1145,7 +1145,7 @@ async def test_delete_bean_service(
     assert err.value.translation_key == "bean_none_active"
     for name, ratio in (("Kenya", 2.0), ("Guji", 2.5), ("Brazil", 1.8)):
         await _bean_service(hass, "add_bean", name=name, ratio=ratio, activate=False)
-    ids = {b["name"]: b["id"] for b in entry.options["beans"]}
+    ids = {b["name"]: b["id"] for b in entry.runtime_data.autostop.bean_definitions}
     for data in ({"name": "Nope"}, {"bean_id": "01NOPE"}):
         with pytest.raises(ServiceValidationError) as err:
             await _bean_service(hass, "delete_bean", **data)
@@ -1173,7 +1173,7 @@ async def test_delete_bean_service(
         assert _state(hass, BEAN_SELECT) == "none"
         assert station.autostop.bean_id is None and station.autostop.ratio == 2.4
         await hass.async_block_till_done()
-    assert entry.options["beans"] == [] and entry.runtime_data is station
+    assert entry.runtime_data.autostop.bean_definitions == [] and entry.runtime_data is station
 
 
 async def test_bean_service_strings() -> None:
@@ -1214,7 +1214,7 @@ async def test_delete_bean_needs_exactly_one_selector(
     with pytest.raises(ServiceValidationError) as err:
         await _bean_service(hass, "delete_bean", **data)
     assert err.value.translation_key == "bean_delete_which"
-    assert [b["name"] for b in entry.options["beans"]] == ["Kenya"]
+    assert [b["name"] for b in entry.runtime_data.autostop.bean_definitions] == ["Kenya"]
 
 
 async def test_bean_services_without_loaded_scale(
@@ -1249,7 +1249,7 @@ async def test_add_bean_ratio_bounds_accepted(
     resp = await _bean_service(hass, "add_bean", name="Edge", ratio=ratio)
     # The ratio is accepted and ignored: no bean ratio, the target stays (D347).
     assert "ratio" not in resp and station.autostop.ratio == 2.4
-    assert "ratio" not in entry.options["beans"][0]
+    assert "ratio" not in entry.runtime_data.autostop.bean_definitions[0]
 
 
 async def test_add_bean_persists_across_restart(
@@ -1268,20 +1268,19 @@ async def test_add_bean_persists_across_restart(
     # What HA writes to core.config_entries (ConfigEntry.as_dict; the
     # config entry store itself is HA's job and not mocked here).
     stored = entry.as_dict()
-    assert stored["options"]["beans"] == [
-        # the definition only (D347: no ratio, no pump profile) ...
-        {"id": resp["bean_id"], "name": "Kenya", "note": None}
-    ]
-    # ... and nothing of the bean in the bean store (it keeps only a target
-    # shot time set with the number).
-    assert BEANS_STORAGE_KEY.format(entry.entry_id) not in hass_storage
+    # D400: the options are not written; the definition is in the bean store
+    # (D347: no ratio, no pump profile).
+    assert "beans" not in stored["options"]
+    assert hass_storage[BEANS_STORAGE_KEY.format(entry.entry_id)]["data"] == {
+        "beans": {},
+        "definitions": [{"id": resp["bean_id"], "name": "Kenya", "note": None}],
+    }
     settings = hass_storage[STOP_STORAGE_KEY.format(entry.entry_id)]["data"]["settings"]
     # The target ratio is the one set by hand (D347).
     assert settings == {"target_ratio": 2.4, "bean_id": resp["bean_id"]}
     # New start from what was stored.
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
-    hass.config_entries.async_update_entry(entry, options=stored["options"])
     await _setup(hass, entry)
     assert _state(hass, BEAN_SELECT) == "Kenya" and _state(hass, RATIO) == "2.4"
     assert hass.states.get(BEAN_SELECT).attributes["options"] == ["Kenya"]
@@ -1863,7 +1862,8 @@ async def test_diagnostics(
     assert stop["settings"]["target_ratio"] == 2.6
     assert stop["active_bean"] == "Kenya Kiambu"
     assert [b["name"] for b in diag["beans"]] == ["Kenya Kiambu"]
-    assert diag["entry"]["options"]["beans"][0]["note"] == "light roast"
+    assert diag["beans"][0]["note"] == "light roast"  # from the bean store (D400)
+    assert "beans" not in diag["entry"]["options"]
     last = diag["brews"]["last"]
     assert len(last) == 2 and all("profile" not in b for b in last)
     assert last[0]["metrics"]["first_drop"] == 8.8 and last[0]["bean"] is None

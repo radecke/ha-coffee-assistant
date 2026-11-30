@@ -1,7 +1,11 @@
 """Bean profiles: a name, a note and an optional target shot time per bean.
 
-The beans live in the config entry options (edited in the options flow);
-which one is active is integration state (``AutoStop.bean_id``, stored with
+The bean definitions live in the integration's own bean store
+(``AutoStop.bean_definitions``, key ``definitions`` of the bean file; D400),
+never in the config entry options: the services and the options flow write
+only that file. Beans found in the options when the store has no definitions
+yet are taken over once (``adopt_options``); the options are not changed and
+not read again after that. Which one is active is integration state (``AutoStop.bean_id``, stored with
 the targets). The stop learning stays one shared model: the bean only labels
 the brews.
 
@@ -39,6 +43,26 @@ ERR_NAME_EMPTY = "bean_name_empty"
 ERR_NAME_TOO_LONG = "bean_name_too_long"
 ERR_NAME_RESERVED = "bean_name_reserved"
 ERR_NAME_TAKEN = "bean_name_taken"
+
+
+def adopt_options(options: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The one-time takeover (D400): the option beans' raw definitions, a copy
+    with everything they hold (also values of older versions); entries without
+    an id are skipped."""
+    return [
+        dict(raw)
+        for raw in options.get(CONF_BEANS) or []
+        if isinstance(raw, Mapping) and raw.get(BEAN_ID) is not None
+    ]
+
+
+def parse_definitions(data: Any) -> list[dict[str, Any]] | None:
+    """The stored definitions (``definitions`` of the bean file) as raw
+    dicts, entries without an id skipped; None if the file has no list (the
+    store has no definitions yet)."""
+    if not isinstance(data, list):
+        return None
+    return adopt_options({CONF_BEANS: data})
 
 
 def beans_from_options(options: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -110,7 +134,7 @@ def make_bean(
     note: str | None = None,
     shot_time: float | None = None,
 ) -> dict[str, Any]:
-    """A bean as stored in the options (options flow, service)."""
+    """A bean as stored in the bean store (options flow, service)."""
     note = str(note or "").strip()
     bean: dict[str, Any] = {
         BEAN_ID: bean_id,
@@ -180,8 +204,9 @@ def parse_bean_states(data: Any) -> dict[str, dict[str, Any]]:
 def beans_with_state(
     options: Mapping[str, Any], states: Mapping[str, Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
-    """The beans: the options' definitions, with the target shot time set at
-    runtime where the options have not changed since."""
+    """The beans: the stored definitions (``{CONF_BEANS: definitions}``), with
+    the target shot time set at runtime where the definition has not changed
+    since."""
     raws: list[Any] = []
     for raw in options.get(CONF_BEANS) or []:
         if isinstance(raw, Mapping):
@@ -209,9 +234,9 @@ def pruned_states(
 def definitions_of(
     beans: list[dict[str, Any]], options: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
-    """The beans as the options keep them: what the options had for a bean
-    (also values of older versions) stays, id, name, note and target shot time
-    are the bean's."""
+    """The beans as the store keeps them: what the stored definition had for a
+    bean (also values of older versions) stays, id, name, note and target shot
+    time are the bean's. ``options``: ``{CONF_BEANS: stored definitions}``."""
     old = {
         str(raw.get(BEAN_ID)): raw
         for raw in options.get(CONF_BEANS) or []

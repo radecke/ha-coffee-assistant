@@ -520,11 +520,11 @@ async def test_deleting_a_used_bean_or_profile_is_refused(
     )
     assert flow["type"] == "form" and flow["errors"] == {"id": "bean_in_recipe"}
     assert flow["description_placeholders"]["recipes"] == "Mein Rezept"
-    assert len(entry.options["beans"]) == 3
+    assert len(entry.runtime_data.autostop.bean_definitions) == 3
     # A bean no recipe uses goes.
     flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"id": B_POTROS})
     assert flow["type"] == "create_entry"
-    assert [b["name"] for b in entry.options["beans"]] == ["Pacandé El Pital", "Pacandé Caicedonia"]
+    assert [b["name"] for b in entry.runtime_data.autostop.bean_definitions] == ["Pacandé El Pital", "Pacandé Caicedonia"]
     # Once the recipes are gone, the bean and the profile can go.
     await _call(hass, "delete_recipe", {"recipe": "Morgen-Espresso"})
     await _call(hass, "delete_recipe", {"recipe": "Mein Rezept"})

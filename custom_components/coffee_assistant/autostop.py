@@ -110,8 +110,11 @@ from homeassistant.util import dt as dt_util
 from .beans import (
     BEAN_ID,
     BEAN_NAME,
+    adopt_options,
     beans_with_state,
+    definitions_of,
     parse_bean_states,
+    parse_definitions,
     pruned_states,
     with_shot_time,
     find_bean,
@@ -564,6 +567,9 @@ class AutoStop:
         # the number, by bean id - kept here, not in the options (see
         # beans.py); values of older versions in it are carried, not used.
         self.bean_states: dict[str, dict[str, Any]] = {}
+        # Bean definitions (D400): raw, as the bean file keeps them (also the
+        # values of older versions); never the config entry options.
+        self.bean_definitions: list[dict[str, Any]] = []
         # A recipe's ratio chosen while a brew runs: it becomes the target
         # once that brew has ended; the running brew keeps the target it
         # started with.
@@ -842,11 +848,7 @@ class AutoStop:
         """A bean's target shot time set with the number (1.0.0b9): bean
         state (this integration's store), not the options."""
         options_bean = next(
-            (
-                raw
-                for raw in self.station.config_entry.options.get(CONF_BEANS) or []
-                if isinstance(raw, Mapping) and str(raw.get(BEAN_ID)) == bean[BEAN_ID]
-            ),
+            (raw for raw in self.bean_definitions if str(raw.get(BEAN_ID)) == bean[BEAN_ID]),
             None,
         )
         self.bean_states = with_shot_time(self.bean_states, bean, value, options_bean)
@@ -859,27 +861,25 @@ class AutoStop:
 
     def _bean_data_to_save(self) -> dict[str, Any]:
         self._beans_dirty = False
-        return {"beans": self.bean_states}
+        return {"beans": self.bean_states, "definitions": self.bean_definitions}
 
     @callback
-    def set_bean_states(
-        self, states: dict[str, dict[str, Any]], options_change: bool
-    ) -> None:
-        """States of the beans as the options flow saves them (before it
-        writes their definitions to the options). ``options_change``: the
-        definitions change, so the update listener follows the active bean
-        once the options are written (here it would see the old
-        definitions with the new states, e.g. a deleted active bean without
-        its state); otherwise no listener runs and it is followed here."""
-        self.bean_states = states
+    def set_beans(self, beans: list[dict[str, Any]]) -> None:
+        """Save the beans (services, options flow): only the bean store (D400),
+        never the config entry options. What the store held for a bean besides
+        id, name, note and target shot time stays; the states of deleted beans
+        are dropped; a deleted active bean is followed by the newest one."""
+        self.bean_definitions = definitions_of(
+            beans, {CONF_BEANS: self.bean_definitions}
+        )
+        self.bean_states = pruned_states(self.bean_states, beans)
         self._bean_states_changed()
-        if not options_change:
-            self._follow_active_bean()
-            self._async_changed()
+        self._follow_active_bean()
+        self._async_changed()
 
     def _absorb_options(self) -> None:
         """States of deleted beans are dropped (the bean store only; the
-        options are never written here, D347)."""
+        options are never written, D347, D400)."""
         states = pruned_states(self.bean_states, self.beans)
         if states != self.bean_states:
             self.bean_states = states
@@ -890,7 +890,7 @@ class AutoStop:
     @property
     def beans(self) -> list[dict[str, Any]]:
         """Bean profiles: the options' definitions with their state."""
-        return beans_with_state(self.station.config_entry.options, self.bean_states)
+        return beans_with_state({CONF_BEANS: self.bean_definitions}, self.bean_states)
 
     @property
     def active_bean(self) -> dict[str, Any] | None:
@@ -2746,11 +2746,18 @@ class AutoStop:
 
     async def _async_load(self) -> None:
         data = await self._store.async_load() or {}
-        self.bean_states = parse_bean_states(
-            (await self._bean_store.async_load() or {}).get("beans")
-        )
-        # Leftovers in the options (options flow while not loaded, an older
-        # version): into the states first.
+        stored = await self._bean_store.async_load() or {}
+        self.bean_states = parse_bean_states(stored.get("beans"))
+        definitions = parse_definitions(stored.get("definitions"))
+        if definitions is None:
+            # The store has no definitions yet (v1.0.x, 1.1.0b1-b3, a fresh
+            # install): taken over once from the options, which stay as they
+            # are (D400). From then on the store decides.
+            definitions = adopt_options(self.station.config_entry.options)
+            if definitions:
+                self.bean_definitions = definitions
+                self._bean_states_changed()
+        self.bean_definitions = definitions
         self._absorb_options()
         self.throttle.load(data.get("throttle"))
         library = self.throttle.profiles.library

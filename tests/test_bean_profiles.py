@@ -140,7 +140,7 @@ async def test_the_ratio_by_hand_writes_nothing_into_the_bean(
     await _set_ratio(hass, 4.1)
     assert autostop.ratio == 4.1 and writes.count == 0
     assert autostop.bean_states == states
-    assert entry.options["beans"] == OLD["beans"]
+    assert entry.runtime_data.autostop.bean_definitions == OLD["beans"]
     assert "ratio" not in _bean(entry, "b2")
 
 
@@ -227,7 +227,7 @@ async def test_the_options_flow_has_no_ratio_and_no_pump_profile_for_a_bean(
     )
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
-    new = entry.options["beans"][-1]
+    new = entry.runtime_data.autostop.bean_definitions[-1]
     assert set(new) == {"id", "name", "note"} and new["name"] == "Guji"
     # An edit: the old values of the bean stay in the options (D347).
     result = await _options_step(hass, entry, "edit_bean")
@@ -238,7 +238,7 @@ async def test_the_options_flow_has_no_ratio_and_no_pump_profile_for_a_bean(
     )
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
-    kenia = entry.options["beans"][0]
+    kenia = entry.runtime_data.autostop.bean_definitions[0]
     assert kenia == {**legacy[0], "name": "Kenia AA", "note": "fruity"}
     assert _bean(entry, "b2") == {"id": "b2", "name": "Kenia AA", "note": "fruity"}
 

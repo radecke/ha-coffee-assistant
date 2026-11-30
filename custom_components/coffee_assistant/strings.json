@@ -458,7 +458,8 @@
       "wrong_domain": "Choose an entity of the matching type."
     },
     "abort": {
-      "unknown_bean": "The bean profile no longer exists."
+      "unknown_bean": "The bean profile no longer exists.",
+      "not_loaded": "Coffee Assistant is not loaded. Beans can only be changed while it runs."
     }
   },
   "selector": {

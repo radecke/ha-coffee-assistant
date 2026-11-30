@@ -17,6 +17,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
+from custom_components.coffee_assistant.beans import make_bean
 from custom_components.coffee_assistant.const import (
     CONF_BEANS,
     CONF_DOSE_LOOKBACK,
@@ -94,13 +95,8 @@ async def test_menu(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.MENU
     assert result["menu_options"] == ["scale", "detection", "grind", "add_bean"]
 
-    hass.config_entries.async_update_entry(
-        entry,
-        options={
-            **entry.options,
-            CONF_BEANS: [{"id": "b1", "name": "Ethiopia", "ratio": 2.0}],
-        },
-    )
+    # The beans are in the bean store (D400), not in the options.
+    entry.runtime_data.autostop.set_beans([make_bean("b1", "Ethiopia")])
     await hass.async_block_till_done()
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["menu_options"] == [
@@ -211,7 +207,7 @@ async def test_bean_add_edit_delete(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    (bean,) = entry.options[CONF_BEANS]
+    (bean,) = entry.runtime_data.autostop.bean_definitions
     assert (bean["name"], bean["note"]) == ("Ethiopia", "washed")
     assert "ratio" not in bean and "profile" not in bean  # D347
 
@@ -228,14 +224,14 @@ async def test_bean_add_edit_delete(hass: HomeAssistant) -> None:
     result = await _step(hass, result["flow_id"], {"name": "Ethiopia 2"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert entry.options[CONF_BEANS][0]["name"] == "Ethiopia 2"
+    assert entry.runtime_data.autostop.bean_definitions[0]["name"] == "Ethiopia 2"
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await _step(hass, result["flow_id"], {"next_step_id": "delete_bean"})
     result = await _step(hass, result["flow_id"], {"id": bean["id"]})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert entry.options[CONF_BEANS] == []
+    assert entry.runtime_data.autostop.bean_definitions == []
 
 
 async def test_scale_source_basic_to_provider_and_back(hass: HomeAssistant) -> None:

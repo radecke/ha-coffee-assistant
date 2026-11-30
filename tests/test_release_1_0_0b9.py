@@ -651,11 +651,13 @@ async def test_b5_options_flow_value_wins_over_the_bean_state(
     await hass.async_block_till_done()
     assert autostop.active_bean["shot_time"] == 26.0
     # The options get their own shot time for the bean: it wins.
-    beans = [
-        {**b, "shot_time": 31.0} if b["id"] == B_CAICEDONIA else b
-        for b in entry.options["beans"]
-    ]
-    hass.config_entries.async_update_entry(entry, options={**entry.options, "beans": beans})
+    # (D400: the definitions are in the bean store, the options flow saves there.)
+    autostop.set_beans(
+        [
+            {**b, "shot_time": 31.0} if b["id"] == B_CAICEDONIA else b
+            for b in autostop.beans
+        ]
+    )
     await hass.async_block_till_done()
     assert autostop.active_bean["shot_time"] == 31.0
     assert _state(hass, number) == "31.0"

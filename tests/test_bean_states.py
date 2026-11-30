@@ -172,7 +172,7 @@ async def test_old_options_and_bean_file_load_and_nothing_is_written(
     assert autostop.beans[1]["shot_time"] == 28.0
     assert autostop.bean_states == STATES
     assert [c for c in writes.calls if "options" in c] == []  # setup wrote no options
-    assert entry.options["beans"] == LIVE_070["beans"]
+    assert entry.runtime_data.autostop.bean_definitions == LIVE_070["beans"]
     await _flush(hass, entry)
     assert _bean_file(hass_storage, entry) == STATES
     # No pump profile and no ratio came from a bean: a fresh target ratio.
@@ -193,7 +193,7 @@ async def test_choices_write_neither_the_options_nor_the_old_bean_values(
     await _select(hass, BEAN, "Pacandé")
     assert _state(hass, PROFILE) == "allonge" and _state(hass, RATIO) == "2.9"
     assert writes.calls == []
-    assert entry.options["beans"] == LIVE_070["beans"]
+    assert entry.runtime_data.autostop.bean_definitions == LIVE_070["beans"]
     await _restart(hass, entry)
     assert _bean_file(hass_storage, entry) == STATES  # not one old value touched
     await _setup(hass, entry)
@@ -215,8 +215,8 @@ async def test_options_flow_one_write_keeps_the_old_values_and_deletes_the_state
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert len(writes.calls) == 1
-    assert entry.options["beans"][0] == {**LIVE_070["beans"][0], "note": "new"}
-    assert entry.options["beans"][1:] == LIVE_070["beans"][1:]
+    assert entry.runtime_data.autostop.bean_definitions[0] == {**LIVE_070["beans"][0], "note": "new"}
+    assert entry.runtime_data.autostop.bean_definitions[1:] == LIVE_070["beans"][1:]
     assert entry.runtime_data.autostop.bean_states == STATES
     # Deleted in the options flow: its state is gone too, one write.
     writes.calls.clear()
@@ -246,7 +246,7 @@ async def test_services_add_bean_accepts_ratio_and_profile_and_ignores_them(
     await hass.async_block_till_done()
     new_id = resp["bean_id"]
     assert resp == {"bean_id": new_id, "name": "Guji", "active": True, "shot_time": 31.0}
-    assert entry.options["beans"][-1] == {"id": new_id, "name": "Guji", "note": None, "shot_time": 31.0}
+    assert entry.runtime_data.autostop.bean_definitions[-1] == {"id": new_id, "name": "Guji", "note": None, "shot_time": 31.0}
     assert new_id not in autostop.bean_states
     assert autostop.active_bean_name == "Guji"
     assert _state(hass, PROFILE) == "blooming" and _state(hass, RATIO) == "2.6"
@@ -257,7 +257,7 @@ async def test_services_add_bean_accepts_ratio_and_profile_and_ignores_them(
     )
     await hass.async_block_till_done()
     assert B2 not in autostop.bean_states
-    assert [b["id"] for b in entry.options["beans"]] == [B1, B3, new_id]
+    assert [b["id"] for b in entry.runtime_data.autostop.bean_definitions] == [B1, B3, new_id]
 
 
 async def test_a_deleted_pump_profile_leaves_the_beans_alone(
