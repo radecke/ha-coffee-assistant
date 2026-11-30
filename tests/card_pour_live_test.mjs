@@ -1484,6 +1484,18 @@ r2("D120", () => {
   assert.equal(card._pourCountdown().left, 0, "never below 0");
   card._renderPourView(true);
   assert.match(svgOf(card), /data-role="countdown-left"[^>]*>0 s</);
+  // The backend keeps the countdown at 0 while it judges a pour that began
+  // at its end (D260): the live layout stays, no ready table, no "-0:00".
+  card._onLive(cd(0));
+  assert.equal(card._pourCountdown().left, 0);
+  card._pour.recvAt -= 5000;
+  assert.equal(card._pourCountdown().left, 0, "the run-on clock never goes below 0");
+  assert.equal(card._els.pourHist.hidden, true, "countdown at 0: no jump to the ready table");
+  assert.notEqual(card._pourChartSpec().mode, "ready", "the live chart, not the ready one");
+  card._renderPourView(true);
+  assert.match(stats(card), /Time 0:00/);
+  assert.doesNotMatch(stats(card), /−0:00|-0:00/);
+  assert.match(svgOf(card), /data-role="countdown-left"[^>]*>0 s</);
   // A weight that rises in the countdown does not hide it: the backend starts
   // the run only for a rise that holds, so a spike (the key press) must not
   // make the countdown flicker away. The backend's end does.

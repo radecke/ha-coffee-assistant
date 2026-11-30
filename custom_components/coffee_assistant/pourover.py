@@ -631,6 +631,8 @@ class PourSession:
         for ``COUNTDOWN_HOLD`` s) is the first pour: the run starts, ``t0`` is
         where the rise began (D58) and the frames since are part of it."""
         base, raw, onset = self._cd_level(), _finite(self._raw), self._onset
+        if onset is not None and raw is not None and self._rise:
+            onset = self._rise_onset(t, raw, base, onset)
         if (
             self.config is None
             or base is None
@@ -642,13 +644,37 @@ class PourSession:
         ):
             return False
         assert self._countdown is not None
-        rise = self._rise
+        rise = [f for f in self._rise if f[0] >= onset - 1e-9]
         known = self._dose is not None
         dose = float(self._dose if known else self.config["dose"])
         self._begin(max(onset, self._countdown), base, dose, known, manual=False)
         for ft, fw, ff in rise:
             self._run_frame(ft, fw, ff)
         return True
+
+    def _rise_onset(self, t: float, raw: float, base: float, onset: float) -> float:
+        """Where the rise that starts the run began (D260). A small offset that
+        stands for ``COUNTDOWN_SETTLE`` s (under ``START_RISE`` over the level:
+        a hand resting on the scale, the dripper settling) is not the start of
+        the pour that follows: the rise begins at the first frame that leaves
+        the last such stand. The offset stays in the water (the baseline is
+        the level, D230); only the clock is not back-dated to it. Frames
+        hold until the next one (or ``t``), as a source that writes on change."""
+        pts = [(ft, fw) for ft, fw, _ in self._rise]
+        if pts[-1][0] < t:
+            pts.append((t, raw))
+        i = 0
+        while i < len(pts) - 1:
+            m = i
+            while m + 1 < len(pts) - 1 and abs(pts[m + 1][1] - pts[i][1]) <= PLATEAU_RANGE:
+                m += 1
+            if (
+                pts[m + 1][0] - pts[i][0] >= COUNTDOWN_SETTLE
+                and pts[i][1] - base < START_RISE
+            ):
+                onset = max(onset, pts[m + 1][0])
+            i = m + 1
+        return onset
 
     def _still_rising(self, t: float) -> bool:
         """The weight gained ``RISING_MIN`` within the last
@@ -957,11 +983,13 @@ class PourSession:
         if (
             base is not None
             and weight is not None
-            and self._onset is not None
             and weight - base > ONSET_BAND
-            and t - self._onset < COUNTDOWN_HOLD
+            and (self._onset is None or t - self._onset < COUNTDOWN_HOLD)
         ):
-            return  # off the level for less than COUNTDOWN_HOLD s: not yet
+            # Off the level for less than COUNTDOWN_HOLD s (an excursion whose
+            # first frame is this one has no onset yet: ``_detect`` sets it
+            # right after): not yet.
+            return
         known = self._dose is not None
         dose = float(self._dose if known else self.config["dose"])
         if weight is None:
@@ -977,8 +1005,10 @@ class PourSession:
         """Seconds of the countdown left (None: none counts)."""
         if self._countdown is None or self.phase not in (PHASE_READY, PHASE_DOSE):
             return None
-        left = COUNTDOWN_SECONDS - (t - self._countdown)
-        return left if left > 0 else None
+        # Never None while the countdown is kept: past its end (the excursion
+        # of ``_expire_countdown`` is still being judged) it stands at 0, so the
+        # card does not jump to the ready table for the moment before the run.
+        return max(0.0, COUNTDOWN_SECONDS - (t - self._countdown))
 
     def finish(self, t: float, reason: str = END_FINISH) -> bool:
         """End the running pour now. False when none runs."""
