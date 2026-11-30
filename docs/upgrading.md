@@ -184,6 +184,14 @@ Backups are the safe way back. What happens without one:
 - The card `custom:coffee-assistant-pourover-editor` no longer edits anything and shows a note; use the [profile editor](card.md#pour-over-profiles-in-the-profile-editor) instead.
 - Stored brews are kept.
 
+### From 1.1.0b2 to 1.1.0b3
+
+1.1.0b3 (a pre-release) changes how a pour-over brew is guided. Nothing has to be changed: recipes, profiles and stored brews are used as they are, and the profiles' pace ranges stay.
+
+- **Countdown.** Starting the scale's timer with a pour-over profile chosen now starts a 5-second countdown (an empty phase before 0:00 in the chart, the time reads −0:04 …). The brew time begins at 0:00 when it ends, also if you have not poured yet; pour 1 is then due and the card shows how far you are behind the plan. Pouring during the countdown ends it and the brew time begins with the first water. Without a timer start the brew time still begins with the first pour. A brew into which no water ever came is not stored; a timer that nobody stops ends it after 5 minutes. See [How a pour-over brew goes](../README.md#how-a-pour-over-brew-goes).
+- **No verdict on the pace any more.** The *Too slow* / *On pace* / *Too fast* rating, the action line (*Pour now …*), the notes *catching up* / *evening out* and, in the history, the chip for the time against the target time (and its text) are gone. The chart carries the information: the weight line against the target ramps. The pace ranges of the pours stay in the profile and set the slope of the target ramp.
+- **For your own cards and automations.** The live field `flow_state` of the `live_pour` message is gone (it is not null, the key is missing). New are `countdown`, `countdown_left` and `countdown_total`; the stored brew, the event and the entities are unchanged. See [Live state of a pour-over](brews.md#websocket-api).
+
 ### Going back from 1.1.0b2
 
 Make a backup before going back.
