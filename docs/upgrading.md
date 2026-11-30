@@ -174,7 +174,7 @@ Backups are the safe way back. What happens without one:
 
 1.1.0 adds [pour-over profiles and recipes](../README.md#pour-over). Nothing has to be changed: espresso recipes, brews and options are used as they are, and the data format only gained optional fields. The select for the profile (since 1.1.0 named *Brew profile*, before *Pump profile*) now also lists the pour-over profiles (after the pump profiles); its entity ID and the existing options are unchanged.
 
-Two changes reach espresso too:
+These changes reach espresso too:
 
 - **A bean is only a bean** (name, note, target shot time). **Before you update, note each bean's ratio and pump profile**: the bean form no longer shows them (the values stay in your data, unused). Choosing a bean changes neither the ratio nor the pump profile any more; put them into a **recipe**, or set the number *Target ratio* and the *Brew profile* select yourself. A ratio you set by hand is no longer remembered per bean. See [From 1.1.0b3 to 1.1.0b4](#from-110b3-to-110b4) for the other points.
 - **Your beans are taken over at the first start.** From 1.1.0b4 the beans are kept in Coffee Assistant's own bean file instead of the integration's options. The first start copies them, nothing to do; the options are left as they were. See [Going back from 1.1.0](#going-back-from-110).
@@ -228,8 +228,6 @@ Both older versions have the same effect on your pour-over recipes: they do not 
 
 Versions before 1.1.0 do not know pour-over and ignore it.
 
-**Beans.** From 1.1.0b4 on, the beans are kept in Coffee Assistant's bean file, while 1.0.1 reads its beans from the integration's options, which 1.1.0 no longer changes after it has copied them at the first start. So 1.0.1 sees the beans **as they were when you updated**: a bean you **added** in 1.1.0 is not there, a bean you **renamed or edited** shows its old name and values, and a bean you **deleted** is still there. Add or fix them again in the older version. Going back and forth can lose bean changes: when 1.0.1 writes the bean file it drops the list of beans, and a later update then copies the beans from the options again, with the state they had when you first updated. (Read from the code of v1.0.1, not tried on an installation.) **Make a backup before going back.**
-
-A bean you **add** in 1.1.0 has no ratio either: Coffee Assistant 1.0.1 needs a ratio for every bean and would skip it in any case.
+**Beans.** From 1.1.0b4 on, the beans are kept in Coffee Assistant's own bean file, while 1.0.1 reads its beans from the integration's options, which 1.1.0 no longer changes. What is copied is what stands in the options when 1.1.0b4 first starts. So 1.0.1 sees the beans **as they were when you updated**: a bean you **added** in 1.1.0 is not there, a bean you **renamed or edited** shows its old name and values, and a bean you **deleted** is still there. Add or fix them again in the older version. A **recipe** that uses a bean you added in 1.1.0 still loads in 1.0.1, but the bean is unknown there: choosing the recipe applies its other settings, the active bean stays, the recipe counts as changed in its bean, and a warning ("its bean is gone") goes to the log. Going back and forth can lose bean changes: when 1.0.1 writes the bean file it drops the list of beans, and a later update then copies the beans from the options again, as they stand then. (Read from the code of v1.0.1, not tried on an installation.) **Make a backup before going back.**
 
 **Recipes.** The **next time the older version writes the recipe store**, your own pour-over recipes stay as espresso recipes without a pump profile; the ratio and temperature you changed on them are lost. See above for what to delete first.

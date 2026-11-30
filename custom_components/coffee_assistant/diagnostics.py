@@ -26,10 +26,16 @@ async def async_get_config_entry_diagnostics(
     model = autostop.model
     source = station.source
     caps = source.capabilities
+    options = dict(entry.options)
+    # The beans in the options are the old stock of v1.0.x and 1.1.0b1-b3, kept
+    # for the way back and read once (D400, D402): named so, not mistaken for
+    # the beans in use (``beans`` below, from the bean store).
+    legacy_beans = options.pop("beans", None)
     return {
         "entry": {
             "title": entry.title,
-            "options": dict(entry.options),
+            "options": options,
+            **({"beans_legacy_options": legacy_beans} if legacy_beans is not None else {}),
         },
         # The Brew switch: a brew runs, and how it started (switch | timer).
         "brew_switch": {
@@ -85,7 +91,8 @@ async def async_get_config_entry_diagnostics(
         "throttle": _throttle(station),
         "beans": autostop.beans,
         # Their runtime state as stored by the integration (0.8.0b2); the
-        # definitions are in entry.options.
+        # definitions are in the same bean store (``beans`` above), not in
+        # entry.options.
         "bean_states": autostop.bean_states,
         # Recipes (0.9.0): all of them (names, bean and profile ids, values),
         # the chosen one and where the settings differ from it.

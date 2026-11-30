@@ -685,9 +685,13 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """What to change."""
-        menu = ["scale", "detection", "grind", "add_bean"]
-        if self._beans:
-            menu += ["edit_bean", "delete_bean"]
+        menu = ["scale", "detection", "grind"]
+        if self._loaded:
+            # The beans live in the bean store of the running entry (D400):
+            # not loaded, there is nothing to change them in.
+            menu.append("add_bean")
+            if self._beans:
+                menu += ["edit_bean", "delete_bean"]
         return self.async_show_menu(step_id="init", menu_options=menu)
 
     # ----------------------------------------------------------- scale source
@@ -859,6 +863,8 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """New bean profile."""
+        if not self._loaded:
+            return self.async_abort(reason="not_loaded")
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = self._bean_errors(user_input, None)
@@ -877,6 +883,8 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose the bean profile to edit."""
+        if not self._loaded:
+            return self.async_abort(reason="not_loaded")
         if user_input is not None:
             self._bean_id = user_input[BEAN_ID]
             return await self.async_step_edit_bean_details()
@@ -889,6 +897,8 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Edit name, note and target shot time of the chosen bean."""
+        if not self._loaded:
+            return self.async_abort(reason="not_loaded")
         bean = find_bean(self._beans, self._bean_id)
         if bean is None:
             return self.async_abort(reason="unknown_bean")
@@ -915,6 +925,8 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Delete a bean profile (stored brews keep its name). A bean a
         recipe uses stays (0.9.0): the form names the recipes."""
+        if not self._loaded:
+            return self.async_abort(reason="not_loaded")
         errors: dict[str, str] = {}
         placeholders = {"recipes": ""}
         if user_input is not None:

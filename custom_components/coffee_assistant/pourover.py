@@ -909,15 +909,18 @@ class PourSession:
         if not running:
             if self._cd_source == SOURCE_TIMER:
                 self._drop_countdown()  # the switch's countdown is the switch's
-        elif (
-            not was_on
-            and not initial
-            and self._countdown is None
-            and self.phase in (PHASE_READY, PHASE_DOSE, PHASE_DONE)
-        ):
-            if self._can_resume(t):
+        elif not was_on and not initial:
+            idle = self._countdown is None and self.phase in (
+                PHASE_READY, PHASE_DOSE, PHASE_DONE,
+            )
+            if idle and self._can_resume(t):
                 self._resume_run(t)
-            elif not self.lacks_dose(t):  # D300: no dose, no guidance, no countdown
+                return
+            # Any other start is a new one and ends the possibility to
+            # continue, as the espresso's ``_start`` does (D411), whether a
+            # countdown begins or not (no dose, a run going on).
+            self._resume = None
+            if idle and not self.lacks_dose(t):  # D300: no dose, no guidance, no countdown
                 if self.phase == PHASE_DONE:
                     self.reset()  # a new start: the shown result is over
                 self._start_countdown(t, SOURCE_TIMER)
@@ -1100,7 +1103,7 @@ class PourSession:
                 and self._source == SOURCE_TIMER
                 and self._notice is not None
             ):
-                self._resume = _Resume(run, t, self._run_dose, accepted=False)
+                self._resume = _Resume(run, t, self._run_dose, accepted=run.resumed)
         else:
             self._result = result
             # One weighed dose, one stored run (D323): used up now; a

@@ -70,7 +70,7 @@ A stored profile keeps one point per 0.25 s, so a bad frame overwritten in its b
 | `ratio`, `profile` | no | Accepted and ignored, so that automations written for earlier versions keep working: a bean has neither (see [bean profiles](../README.md#bean-profiles)) |
 | `config_entry_id` | no | The station (coffee station) |
 
-Adds a bean profile (name, note and target shot time are saved in Coffee Assistant's own bean file, not in the integration's options) exactly like *Configure* does, without reloading the integration or touching a running brew. Like the other services it can be called by every user. With `activate` it becomes the active bean; the first bean always becomes active.
+Adds a bean profile (name, note and target shot time are saved in Coffee Assistant's own bean file, not in the integration's options) exactly like *Configure* does, without reloading the integration or touching a running brew. With `activate` it becomes the active bean; the first bean always becomes active.
 
 Returns `bean_id`, `name`, `active` (and `shot_time` when set). Called from a dashboard button, an error (empty or taken name) shows up as a notification in the frontend.
 

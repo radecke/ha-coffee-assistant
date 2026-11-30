@@ -292,5 +292,6 @@ async def test_diagnostics_show_both(hass: HomeAssistant, hass_storage: dict[str
     autostop = entry.runtime_data.autostop
     diag = await async_get_config_entry_diagnostics(hass, entry)
     assert diag["bean_states"] == autostop.bean_states == STATES
-    assert diag["entry"]["options"]["beans"] == LIVE_070["beans"]
+    assert diag["entry"]["beans_legacy_options"] == LIVE_070["beans"]
+    assert "beans" not in diag["entry"]["options"]
     assert "profile" not in diag["beans"][0] and "ratio" not in diag["beans"][0]

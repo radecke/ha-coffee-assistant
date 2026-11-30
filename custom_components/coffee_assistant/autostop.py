@@ -561,7 +561,7 @@ class AutoStop:
         # Accepted samples of the model (replayed when one is taken out).
         self.journal = LearningJournal()
         self.ratio = 0.0
-        # Active bean profile (id into the options' bean list), None = none.
+        # Active bean profile (id into the bean store's definitions), None = none.
         self.bean_id: str | None = None
         # Runtime state of the beans (0.8.0b2): the target shot time set with
         # the number, by bean id - kept here, not in the options (see
@@ -847,11 +847,11 @@ class AutoStop:
     def set_bean_shot_time(self, bean: dict[str, Any], value: float) -> None:
         """A bean's target shot time set with the number (1.0.0b9): bean
         state (this integration's store), not the options."""
-        options_bean = next(
+        stored_definition = next(
             (raw for raw in self.bean_definitions if str(raw.get(BEAN_ID)) == bean[BEAN_ID]),
             None,
         )
-        self.bean_states = with_shot_time(self.bean_states, bean, value, options_bean)
+        self.bean_states = with_shot_time(self.bean_states, bean, value, stored_definition)
         self._bean_states_changed()
         self._async_changed()
 
@@ -877,7 +877,7 @@ class AutoStop:
         self._follow_active_bean()
         self._async_changed()
 
-    def _absorb_options(self) -> None:
+    def _prune_bean_states(self) -> None:
         """States of deleted beans are dropped (the bean store only; the
         options are never written, D347, D400)."""
         states = pruned_states(self.bean_states, self.beans)
@@ -889,7 +889,7 @@ class AutoStop:
 
     @property
     def beans(self) -> list[dict[str, Any]]:
-        """Bean profiles: the options' definitions with their state."""
+        """Bean profiles: the definitions of the bean store with their state."""
         return beans_with_state({CONF_BEANS: self.bean_definitions}, self.bean_states)
 
     @property
@@ -934,7 +934,7 @@ class AutoStop:
         """With bean profiles, one is always active.
 
         If none is (none stored yet, or the active one was deleted) the
-        newest bean becomes active. "Newest" = the last bean in the options
+        newest bean becomes active. "Newest" = the last bean in the bean store
         list: beans are appended when created and keep their place when
         edited. Without beans none is active. Returns True when the active
         bean changed.
@@ -1159,7 +1159,7 @@ class AutoStop:
     def async_options_updated(self) -> None:
         """Options changed: follow bean edits, re-check the machine switch.
         The target ratio is not touched (D347)."""
-        self._absorb_options()
+        self._prune_bean_states()
         self._follow_active_bean()
         self.async_watch_switch()
         self._async_changed()
@@ -2758,7 +2758,7 @@ class AutoStop:
                 self.bean_definitions = definitions
                 self._bean_states_changed()
         self.bean_definitions = definitions
-        self._absorb_options()
+        self._prune_bean_states()
         self.throttle.load(data.get("throttle"))
         library = self.throttle.profiles.library
         if library.ids_added or library.params_dropped or library.format_migrated or (

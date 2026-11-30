@@ -296,7 +296,7 @@ The model, every attribute, the retry timing, late cuts after a Bluetooth gap an
 
 ## Bean profiles
 
-Under **Configure → Add / Edit / Delete bean profile** each coffee gets a name and optionally a note and a target shot time (pump throttle). The select **Bean** picks the active one. The beans are saved in Coffee Assistant's own data, not in the integration's options; a station updated from an earlier version takes its beans over at the first start. A bean is only a bean: the ratio comes from the recipe or the number *Target ratio*, the pump profile from the recipe or the select *Brew profile*.
+Under **Configure → Add / Edit / Delete bean profile** each coffee gets a name and optionally a note and a target shot time (pump throttle). The select **Bean** picks the active one. The beans are saved in Coffee Assistant's own bean file, not in the integration's options; a station updated from an earlier version takes its beans over at the first start. A bean is only a bean: the ratio comes from the recipe or the number *Target ratio*, the pump profile from the recipe or the select *Brew profile*.
 
 - **Choosing a bean changes only the bean**, in every brew method. A pump profile or a ratio you chose stays as it is.
 - The active bean is kept across restarts.

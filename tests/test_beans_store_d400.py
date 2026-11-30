@@ -136,6 +136,48 @@ async def test_the_store_wins_after_the_takeover(
     assert [b["name"] for b in entry.runtime_data.autostop.beans] == ["Pacandé"]
 
 
+@pytest.mark.parametrize("definitions", [[], [{"id": B3, "name": "Guji"}]], ids=["empty", "one"])
+async def test_a_definitions_key_decides_even_when_it_is_empty(
+    hass: HomeAssistant, hass_storage, entry, clock, definitions
+) -> None:
+    """D401: the key is there (also ``[]``): the store decides, the beans of
+    the options are not taken over."""
+    _seed(hass_storage, entry, {"beans": {}, "definitions": definitions})
+    await _start(hass, entry, OPTIONS_1_0_1)
+    assert entry.runtime_data.autostop.bean_definitions == definitions
+    assert [b["name"] for b in entry.runtime_data.autostop.beans] == [
+        d["name"] for d in definitions
+    ]
+
+
+async def test_all_beans_deleted_and_a_restart_leave_no_beans(
+    hass: HomeAssistant, hass_storage, entry, clock
+) -> None:
+    await _start(hass, entry, OPTIONS_1_0_1)
+    for name in ("Pacandé", "Kenia"):
+        await _call(hass, "delete_bean", {"name": name})
+    await _restart(hass, entry)
+    assert _file(hass_storage, entry)["definitions"] == []
+    await _setup(hass, entry)
+    assert entry.runtime_data.autostop.beans == []
+    assert hass.states.get(BEAN).attributes["options"] == ["none"]
+    assert entry.options["beans"] == OPTIONS_1_0_1  # the old stock, never read again
+
+
+async def test_the_states_of_beans_the_store_does_not_define_are_dropped_at_the_start(
+    hass: HomeAssistant, hass_storage, entry, clock
+) -> None:
+    ghost = "01KAXK0000000000000000GHOST"
+    _seed(hass_storage, entry, {
+        "beans": {B3: {"shot_time": 30.0, "shot_time_base": 0.0}, ghost: {"shot_time": 20.0}},
+        "definitions": [{"id": B3, "name": "Guji"}],
+    })
+    await _start(hass, entry)
+    assert ghost not in entry.runtime_data.autostop.bean_states
+    await _flush(hass, entry)
+    assert set(_file(hass_storage, entry)["beans"]) == {B3}
+
+
 async def test_old_values_stay_in_the_store_through_edits(
     hass: HomeAssistant, hass_storage, entry, clock
 ) -> None:
@@ -232,19 +274,29 @@ async def test_the_options_flow_does_not_touch_the_beans_in_the_options(
     assert [b["name"] for b in entry.runtime_data.autostop.beans] == ["Pacandé", "Kenia", "New"]
 
 
-async def test_the_bean_steps_abort_when_the_entry_is_not_loaded(
+async def test_the_bean_steps_are_not_offered_and_abort_at_their_start_when_not_loaded(
     hass: HomeAssistant, entry
 ) -> None:
+    """R5-6: not loaded, the menu has no bean entries and a bean step (called
+    all the same) aborts when it begins, not after the form was filled."""
     hass.config_entries.async_update_entry(entry, options=dict(OPTIONS))
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["menu_options"] == ["scale", "detection", "grind", "add_bean"]
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "add_bean"}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"name": "X"}
-    )
-    assert result["type"] == "abort" and result["reason"] == "not_loaded"
+    assert result["menu_options"] == ["scale", "detection", "grind"]
+    flow = hass.config_entries.options._progress[result["flow_id"]]  # noqa: SLF001
+    for step in (flow.async_step_add_bean, flow.async_step_edit_bean,
+                 flow.async_step_edit_bean_details, flow.async_step_delete_bean):
+        result = await step()
+        assert result["type"] == "abort" and result["reason"] == "not_loaded", step
+
+
+async def test_the_bean_menu_is_offered_when_loaded(
+    hass: HomeAssistant, hass_storage, entry, clock
+) -> None:
+    await _start(hass, entry, OPTIONS_1_0_1)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["menu_options"] == [
+        "scale", "detection", "grind", "add_bean", "edit_bean", "delete_bean",
+    ]
 
 
 # ----------------------------------------------------------- every user
@@ -326,6 +378,7 @@ async def test_diagnostics_show_the_beans_of_the_store(
     diag = await async_get_config_entry_diagnostics(hass, entry)
     assert [(b["name"], b["note"]) for b in diag["beans"]] == [("Kenya", "x")]
     assert "beans" not in diag["entry"]["options"]
+    assert "beans_legacy_options" not in diag["entry"]
 
 
 # --------------------------------------------------------------- static

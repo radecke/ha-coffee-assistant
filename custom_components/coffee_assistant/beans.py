@@ -255,15 +255,15 @@ def with_shot_time(
     states: Mapping[str, Mapping[str, Any]],
     bean: Mapping[str, Any],
     shot_time: float,
-    options_bean: Mapping[str, Any] | None,
+    stored_definition: Mapping[str, Any] | None,
 ) -> dict[str, dict[str, Any]]:
     """New states with the bean's target shot time set at runtime (1.0.0b9);
-    ``options_bean``: its definition in the options (the base). Everything
+    ``stored_definition``: its definition in the bean store (the base). Everything
     else in the bean's state stays."""
     bean_id = str(bean[BEAN_ID])
     state = dict(states.get(bean_id) or {})
     state[STATE_SHOT_TIME] = round(
         min(SHOT_TIME_MAX, max(SHOT_TIME_MIN, float(shot_time))), 1
     )
-    state[STATE_SHOT_TIME_BASE] = options_shot_time_base(options_bean or {})
+    state[STATE_SHOT_TIME_BASE] = options_shot_time_base(stored_definition or {})
     return {**{k: dict(v) for k, v in states.items()}, bean_id: state}
