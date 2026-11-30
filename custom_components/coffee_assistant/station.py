@@ -72,6 +72,7 @@ CLOCK_STEP = 1.0  # s
 # Command timeouts (the provider contract leaves them to the consumer).
 COMMAND_TIMEOUT = 5.0  # s, a provider command (stop timer, ask the state)
 TIMER_STATE_TIMEOUT = 2.0  # s, wait for the answer to "ask the timer state"
+TIMER_INITIAL_WINDOW = 10.0  # s after setup: a first timer state is the state found, no start
 
 # The Brew switch only starts a brew while the scale delivers weight: with a
 # provider that means a frame with a usable weight at most this old. A scale
@@ -128,6 +129,8 @@ class Station:
         # Answer to "ask the timer state" (on_timer_state sets it).
         self._timer_event = asyncio.Event()
         self._timer_running: bool | None = None
+        # The timer state found at setup is no start (``_pour_timer``).
+        self._created = time.monotonic()
         self._last_auto_stop_timing: bool | None = None
         # Warned about a weight without a gram conversion (audit B8).
         self._unit_warned = False
@@ -632,10 +635,13 @@ class Station:
     @property
     def brew_start_source(self) -> str | None:
         """``switch`` or ``timer`` while a brew is active, else None. A
-        pour-over run: ``switch`` (the Brew switch) or ``weight`` (the first
-        pour was recognised)."""
+        pour-over run: ``switch`` (the Brew switch), ``timer`` (the end of the
+        scale timer's countdown) or ``weight`` (the first pour was
+        recognised)."""
         if self.pour.running and not self.brew_tracker.active:
-            return "switch" if self.pour.manual else "weight"
+            if self.pour.manual:
+                return "switch"
+            return "timer" if self.pour.by_timer else "weight"
         return self.brew_tracker.start_source
 
     @callback
@@ -829,7 +835,10 @@ class Station:
     ) -> None:
         now = self._now()
         before = self.pour.phase
-        self.pour.timer(now, running, reset)
+        # A state met first, right at setup, is not a start the user made:
+        # a forgotten timer that runs on is no countdown (D241).
+        initial = was_running is None and time.monotonic() - self._created <= TIMER_INITIAL_WINDOW
+        self.pour.timer(now, running, reset, initial=initial)
         # Before the first pour the scale timer drives "Prepare brew": starting
         # it arms it (the card shows the ready view), stopping or resetting it
         # disarms it. A running pour-over is untouched (its end disarms).

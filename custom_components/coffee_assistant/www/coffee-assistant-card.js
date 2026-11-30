@@ -2230,7 +2230,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     e.pourFinish.classList.toggle("hidden", !running);
     e.pourFinish.disabled = this._pourBusy;
     e.pourFinishText.textContent = t("pv_finish");
-    e.when.textContent = running ? this._pourStartText() : this._pourHint(p);
+    // Countdown: the state text of the espresso ready view, no hint (the tare is done).
+    e.when.textContent = running ? this._pourStartText() : p.countdown === true ? t("ready") : this._pourHint(p);
     const plan = this._pourPlan(p.steps);
     // Detail line: bean, grind, dose, ratio, temperature.
     const dose = p.dose != null ? p.dose : p.ref_dose;
@@ -2383,7 +2384,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // here as the growing shortfall.
     let plan_ = "";
     let planWarn = false;
-    if (done) {
+    if (cd) {
+      // Counting down: no pace to judge yet.
+      plan_ = "";
+    } else if (done) {
       const d = wr - goal;
       plan_ = t("pv_to_target").replace("{d}", `${d >= 0 ? "+" : "−"}${Math.abs(d)}`);
     } else if (Math.abs(dev) <= 5) {

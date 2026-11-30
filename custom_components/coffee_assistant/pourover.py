@@ -59,7 +59,11 @@ due at 0:00; a pour that comes later is behind (its ``actual_start`` says
 how much). A pour that began before the end (the weight left the plateau)
 ends the countdown at once: ``t0`` is the moment it began (D58) and the
 frames since are part of the run, so there is no second start and nothing is
-lost. Stopping or resetting the timer in the countdown ends it, like a stop
+lost. From the timer start on every gain is water (D230): in the countdown a
+rise over the plateau (``START_RISE``) starts the run at once, whether or not
+the weight stands afterwards, and no stand or plateau is measured as a dose
+(the dose is the one known before the timer start). A timer found running at
+setup is no start (``initial``, D241). Stopping or resetting the timer in the countdown ends it, like a stop
 before the first pour (D11). A run into which no water ever comes is not
 stored (``MIN_WATER``); it ends with the timer's stop or after
 ``NO_WATER_TIMEOUT``, without a notice. Without a timer start there is no
@@ -305,6 +309,7 @@ class PourSession:
         self._ended: dict[str, Any] | None = None
         self._notice: str | None = None
         self._manual = False
+        self._by_timer = False
         self._done_config: dict[str, Any] | None = None
         # "Prepare brew" (decision D120): the station sets it. Without it a
         # start from the zero plateau needs a dose seen before.
@@ -359,6 +364,11 @@ class PourSession:
         return not self._zero or self._dose is not None or self._prepared
 
     @property
+    def by_timer(self) -> bool:
+        """The running pour began with the end of the timer's countdown."""
+        return self._run is not None and self._by_timer
+
+    @property
     def manual(self) -> bool:
         """The running pour was started by hand (the Brew switch)."""
         return self._run is not None and self._manual
@@ -372,6 +382,16 @@ class PourSession:
         with; the new one applies once it ended."""
         if self.phase == PHASE_RUNNING:
             self._pending, self._has_pending = config, True
+            run = self._run
+            if (
+                config is None
+                and run is not None
+                and all(r["actual_start"] is None for r in run.records)
+            ):
+                # D240: a run that waits for its first water and whose recipe
+                # is unchosen has no point (nothing is stored): it ends
+                # quietly. Another pour-over profile is taken over at its end.
+                self._finish(max(run.last_t, run.t0), END_FINISH)
             return
         self._has_pending = False
         self._pending = None
@@ -492,7 +512,16 @@ class PourSession:
                 self._dose = None
                 self.phase = PHASE_READY
         level, span = self._trailing()
-        if span >= PLATEAU_SECONDS:
+        # D230: from the timer start every gain is water. In the countdown a
+        # rise is no dose (no plateau measured, no stand) - it starts the run.
+        counting = (
+            self._countdown is not None
+            and t - self._countdown < COUNTDOWN_SECONDS
+            and self._base is not None
+        )
+        if span >= PLATEAU_SECONDS and not (
+            counting and level - self._base > ONSET_BAND
+        ):
             self._plateau(level, t)
         still = self._still
         if still is not None and abs(w - still[0]) <= PLATEAU_RANGE:
@@ -513,6 +542,18 @@ class PourSession:
             self._onset = t
             self._rise = []
         self._rise.append((t, w, flow))
+        if counting:
+            if over >= START_RISE:
+                # The first gain in the countdown is the pour (t0 = its
+                # start, as in D58); the countdown ends with it.
+                rise, onset = self._rise, self._onset
+                known = self._dose is not None
+                dose = self._dose if known else float(self.config["dose"])
+                self._begin(max(onset, self._countdown), base, float(dose), known,
+                            manual=False)
+                for ft, fw, ff in rise:
+                    self._run_frame(ft, fw, ff)
+            return
         if span >= STAND_SECONDS and level - base > ONSET_BAND:
             # A jump and the weight stands: more coffee, not a pour.
             self._cancel_rise()
@@ -607,11 +648,12 @@ class PourSession:
             self.phase = PHASE_READY
 
     def _begin(self, t0: float, baseline: float, dose: float, known: bool,
-               manual: bool, waiting: bool = False) -> None:
+               manual: bool, waiting: bool = False, by_timer: bool = False) -> None:
         assert self.config is not None
         self._run = _Run(self.config, t0, baseline, dose, known, waiting)
         self._countdown = None  # the first pour (or the switch) ends it
         self._manual = manual
+        self._by_timer = by_timer
         self.phase = PHASE_RUNNING
         self._result = None
         self._final_raw = None
@@ -745,7 +787,10 @@ class PourSession:
             return
         run = self._run
         assert run is not None
-        if run.records[0]["actual_start"] is None and t - run.t0 >= NO_WATER_TIMEOUT:
+        if (
+            all(r["actual_start"] is None for r in run.records)
+            and t - run.t0 >= NO_WATER_TIMEOUT
+        ):
             self._finish(t, END_TIMEOUT)  # nobody poured, nobody stopped the timer
             return
         if run.lost_since is not None and t - run.lost_since >= PARK_SECONDS:
@@ -784,10 +829,13 @@ class PourSession:
             run.weights.clear()
             run.flow = None
 
-    def timer(self, t: float, running: bool, reset: bool = False) -> None:
+    def timer(self, t: float, running: bool, reset: bool = False,
+              initial: bool = False) -> None:
         """The scale's timer started / stopped. Stopping it ends a pour
         (only a timer that was running). Starting it before the first pour
-        begins the countdown; stopping or resetting it ends the countdown."""
+        begins the countdown; stopping or resetting it ends the countdown.
+        ``initial``: the state found at setup (a timer already running is no
+        start: no countdown, D241)."""
         was_on, self._timer_on = self._timer_on, running
         if self.phase == PHASE_RUNNING and was_on and not running:
             self._finish(t, END_TIMER)
@@ -795,7 +843,7 @@ class PourSession:
             self.reset()
         if not running:
             self._countdown = None
-        elif not was_on and self.phase in (PHASE_READY, PHASE_DOSE):
+        elif not was_on and not initial and self.phase in (PHASE_READY, PHASE_DOSE):
             self._countdown = t
 
     def _expire_countdown(self, t: float) -> None:
@@ -815,14 +863,14 @@ class PourSession:
         base, rise, onset = self._base, list(self._rise), self._onset
         weight = _finite(self._raw)
         if base is not None and onset is not None and rise:
-            self._begin(max(onset, start), base, dose, known, manual=False)
+            self._begin(max(onset, start), base, dose, known, manual=False, by_timer=True)
             for ft, fw, ff in rise:
                 self._run_frame(ft, fw, ff)
             return
         if weight is None:
             weight = 0.0
         self._begin(start + COUNTDOWN_SECONDS, base if base is not None else weight,
-                    dose, known, manual=False, waiting=True)
+                    dose, known, manual=False, waiting=True, by_timer=True)
         assert self._run is not None
         self._run.last_raw = weight
 
@@ -1158,6 +1206,7 @@ class PourSession:
             "tares": run.tares,
             "flow_t": run.flow_t,
             "manual": self._manual,
+            "by_timer": self._by_timer,
             "timer_on": self._timer_on,
             "exported": t,
         }
@@ -1205,6 +1254,7 @@ class PourSession:
             run.lost_since = float(data["exported"])
             run.seen = t
             manual = bool(data.get("manual"))
+            by_timer = bool(data.get("by_timer"))
             timer_on = bool(data.get("timer_on"))
             if not all(math.isfinite(v) for v in (run.t0, run.baseline, run.offset,
                                                   run.water, run.last_t)):
@@ -1214,6 +1264,7 @@ class PourSession:
         self.config = copy.deepcopy(run.config)
         self._run = run
         self._manual = manual
+        self._by_timer = by_timer
         self._timer_on = timer_on
         self.phase = PHASE_RUNNING
         self._clear_detection()

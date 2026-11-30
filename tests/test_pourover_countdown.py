@@ -1,9 +1,9 @@
-"""Pour-over countdown (1.1.0b3, decision 0063): starting the scale's timer
-before the first pour gives COUNTDOWN_SECONDS to get ready. The countdown only
-announces the start: the run's clock still starts with the first pour, so
-pouring during the countdown ends it and loses nothing. Stopping or resetting
-the timer ends it (like a stop before the first pour, D11). A reload keeps it
-and does not start it again.
+"""Pour-over countdown (1.1.0b3, decision 0063, D201 reading B): starting the
+scale's timer before the first pour gives COUNTDOWN_SECONDS to get ready. The
+brew time begins with the end of the countdown, also without water (the first
+pour is then behind its start); a pour in the countdown ends it and its start
+is t0. Stopping or resetting the timer ends it (like a stop before the first
+pour, D11). A reload keeps it and does not start it again.
 
 First the pure session (two profiles), then the station with the live channel
 and a reload."""
@@ -20,11 +20,20 @@ pytest.importorskip("pytest_homeassistant_custom_component")
 from homeassistant.core import HomeAssistant  # noqa: E402
 
 from custom_components.coffee_assistant import pourover as pv
+from custom_components.coffee_assistant.station import TIMER_INITIAL_WINDOW
 from scale_sim import DeviceState, Scale  # noqa: E402
-from test_pourover_brew import Pour, _collect_live, _setup_station  # noqa: E402
+from test_pourover_brew import Pour, _collect_live, _setup_station as _setup_fresh  # noqa: E402
 from test_pourover_flow import ONE, TWO, Stream  # noqa: E402
 
 CD = pv.COUNTDOWN_SECONDS
+
+
+async def _setup_station(hass, entry, recipe="One and Done"):
+    """A station that has been set up a while: its first timer state is the
+    user's start, not the state found at setup (D241)."""
+    station = await _setup_fresh(hass, entry, recipe)
+    station._created -= TIMER_INITIAL_WINDOW + 1  # noqa: SLF001
+    return station
 
 
 def _countdown(state: dict) -> tuple[bool, float | None, float | None]:

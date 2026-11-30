@@ -1437,8 +1437,15 @@ r2("D120", () => {
   assert.equal(card._els.pourHist.hidden, true, "no ready table while the countdown runs");
   assert.equal(card._els.badge.hidden, true, "no LIVE before the brew time");
   assert.equal(card._els.pourFinish.hidden, true);
-  assert.match(stats(card), /Poured 0 g 45 g to go on plan Target 45 g Next pour 0:04 from 0:00 Time −0:04 Countdown/);
+  assert.match(stats(card), /Poured 0 g 45 g to go Target 45 g Next pour 0:04 from 0:00 Time −0:04 Countdown/);
   assert.match(card._els.stats.innerHTML, /pv-hot/, "the first pour is due: highlighted");
+  assert.equal(card._els.when.textContent, "Ready – brew starts soon", "a state text, not the tare hint (F1-7)");
+  assert.doesNotMatch(card._els.stats.innerHTML, /on plan/, "no plan verdict while counting down");
+  const deCd = makeCard({ language: "de" });
+  arm(deCd);
+  deCd._onLive(cd(3.2));
+  assert.equal(deCd._els.when.textContent, "Bereit – Bezug startet gleich");
+  assert.doesNotMatch(deCd._els.stats.innerHTML, /im Plan/);
   const spec = card._pourChartSpec();
   assert.equal(spec.mode, "live");
   assert.equal(spec.pre, 5);
