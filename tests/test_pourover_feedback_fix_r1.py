@@ -108,7 +108,9 @@ def test_the_water_test_with_the_timer_started_anywhere_follows_the_scale(recipe
     # The curve is the scale's weight (the history holds two real tares and a
     # reading of -257 g): the water at the end is what the scale shows, the
     # tares are steps down in the curve and nothing is carried on over them.
-    assert ended["water"] == pytest.approx(39.5, abs=0.6)
+    # The result is the most that stood (D520): the pour the second tare cut
+    # off at 114.1 g was still going on.
+    assert ended["water"] == pytest.approx(114.1, abs=0.6)
     profile = ended["profile"]
     assert max(point[1] for point in profile) > 110  # the top before the tare
     assert min(point[1] for point in profile) == pytest.approx(-257.0, abs=0.1)  # the reading, shown

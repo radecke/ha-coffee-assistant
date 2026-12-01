@@ -31,13 +31,20 @@ Start (ADR 0065, decisions D320 and D321). A run starts only with the scale's
 timer or the Brew switch, like an espresso brew: nothing in the weight ever
 starts one. Both ways begin with the countdown (below); the brew time begins
 when it ends. Water poured = weight - level at the start (the coffee stays on the scale).
-In the run the water is the weight on the scale minus that level, always: the
-curve is the scale's, like an espresso's. Nothing is carried on over a drop (a
-lifted dripper is a dip that comes back, a tare is a step down). A dip is a
-drop of ``LIFT_DROP`` g in one frame below the level that stood before it; it
-is only kept out of what is measured from the water (flow, the start of a pour,
-the end of the pouring). A jump up of that size that is gone within
-``SPIKE_HOLD`` s (a key press, a knock) never was the level.
+In the run the curve is the weight on the scale minus that level, always: the
+scale's, like an espresso's, up to the stop. Nothing is carried on over a drop
+(a lifted dripper is a dip that comes back, a tare is a step down).
+
+What counts (D520). One quantity: ``stand``, the most water (the weight above
+the level at the start) that stood, that is held within ``PLATEAU_RANGE`` g for
+``STAND_HOLD`` s. The result of the run is ``stand`` at its end; the curve is
+never cut. What is measured from the water follows it: the end weight of a
+pour, the start of the next (a rise of ``ACTUAL_START_RISE`` g over the stand
+that stands or goes on for ``STAND_HOLD`` s), the end of the pouring, "no
+water". So lifting the dripper, a tare without more water, a knock, a reload
+or a resume leave it as it is. Where a pour ends with the stop (no
+``STAND_HOLD`` s of rest after it) the last weight counts too when it is
+above ``stand``, has been above it for ``STAND_HOLD`` s and has not sunk in the last of them.
 
 Dose (D323, D325, ADR 0065). The coffee is weighed on the scale exactly as
 for an espresso: the session reads the station's ``PlateauDetector`` (brew.py,
@@ -129,9 +136,7 @@ RISE_MAX = 30.0  # s, a rise that never holds starts again
 DOSE_LOST_DROP = 3.0  # g below the level of the countdown: the scale was tared
 TARE_CONFIRM = 1.0  # s a drop of the level in the countdown must last before it counts
 # (a frame that springs back at once is a glitch of the reading)
-LIFT_DROP = 5.0  # g in one frame, in the run: a dip (the dripper lifted, a glitch)
-LIFT_HOLD = 10.0 # s a dip is kept out of the measures; after that it is the level
-SPIKE_HOLD = 1.0  # s a jump up of LIFT_DROP g is on probation: a drop in that time undoes it
+STAND_HOLD = 1.0  # s a weight must be held (within PLATEAU_RANGE) to stand
 RESET_DROP = 5.0  # g below the final weight: the result is cleared
 
 FLOW_ACTIVE = 0.5  # g/s: water is being poured
@@ -139,7 +144,7 @@ FLOW_WINDOW = 1.0  # s, the flow shown is the mean of this much
 DERIVED_WINDOW = 1.5  # s, the flow derived from the weight
 POUR_END_QUIET = 1.0  # s without flow in the last pour: the pouring has ended
 POUR_END_TOLERANCE = 3.0  # g under the final target that still counts (D123)
-ACTUAL_START_RISE = 1.0  # g above the level at the pour's start
+ACTUAL_START_RISE = 1.0  # g above the stand at the pour's start
 
 # Seconds between the scale timer's start and the first pour that the card
 # shows as a countdown (a constant: no option, decision 0063).
@@ -232,24 +237,17 @@ class _Run:
         self.dose = dose
         self.dose_known = dose_known
         self.water = 0.0  # the weight on the scale minus the baseline
-        # The water outside a dip (``dip_t``: when a drop of LIFT_DROP g began
-        # that has not come back): what the measures (flow, a pour's start,
-        # the end of the pouring) use. ``peak`` is the most that level
-        # reached ("no water" counts only water that stood). ``jump``: the
-        # state before a jump up of LIFT_DROP g, kept for SPIKE_HOLD s.
-        self.level = 0.0
-        self.peak = 0.0
-        self.dip_t: float | None = None
-        self.jump: dict[str, Any] | None = None
-        # A dip that became the level (it lasted LIFT_HOLD s): when it began,
-        # the level before it and the one it settled at. Until the water rises
-        # again from there the stop is cut where it began (D510).
-        self.lift: dict[str, float] | None = None
-        # In a dip: the lowest weight and whether water came on from there
-        # (a tare, then poured on: no lift to cut at the stop).
-        self.dip_low = 0.0
-        self.dip_rose = False
-        self.quiet_until = 0.0  # no flow counts while the weight comes back
+        # ``stand``: the most water that stood (D520), what the result and
+        # the measures use. The weight now is held since ``hold_t`` within
+        # ``hold_lo`` .. ``hold_hi`` (the last one is ``hold_w``). ``above_t``:
+        # since when the water is above the stand without standing.
+        # ``rise_t``: since when it is ``ACTUAL_START_RISE`` over the start of
+        # the pour that waits.
+        self.stand = 0.0
+        self.hold_t: float | None = None
+        self.hold_lo = self.hold_hi = self.hold_w = 0.0
+        self.above_t: float | None = None
+        self.rise_t: float | None = None
         self.last_raw: float | None = None
         self.last_t = t0
         self.idx = 0
@@ -761,39 +759,7 @@ class PourSession:
         run.lost_since = None
         run.seen = t
         elapsed = max(0.0, t - run.t0)
-        # A dip (a drop of LIFT_DROP g in one frame below the level) is shown
-        # as it is but is no water to measure from: until it comes back the
-        # level stays. A jump up is the level at once; a drop that follows
-        # within SPIKE_HOLD s undoes it (``_undo_jump``), the dip is then
-        # measured from the level before the jump.
-        dip = False
-        if run.jump is not None and t - run.jump["t"] >= SPIKE_HOLD:
-            run.jump = None  # it stood
-        if run.dip_t is None:
-            if run.jump is not None and run.water <= run.level - LIFT_DROP:
-                self._undo_jump(run)
-            if run.water <= run.level - LIFT_DROP:
-                run.dip_t, run.dip_low, run.dip_rose = t, run.water, False
-                dip = True
-            else:
-                if run.jump is None and run.water >= run.level + LIFT_DROP:
-                    run.jump = {
-                        "t": t, "level": run.level, "peak": run.peak, "idx": run.idx,
-                        "starts": [r["actual_start"] for r in run.records],
-                    }
-                run.level = run.water
-        elif run.water >= run.level - LIFT_DROP:
-            run.dip_t = None  # back: the frames of the return are no pour
-            run.quiet_until = t + DERIVED_WINDOW
-            dip = True
-        else:
-            run.dip_low = min(run.dip_low, run.water)
-            run.dip_rose = run.dip_rose or run.water >= run.dip_low + LIFT_DROP
-            dip = self._settle_dip(run, t) or True
-        if run.lift is not None and run.level >= run.lift["settled"] + LIFT_DROP:
-            run.lift = None  # water came on after the lift: it was a tare
-        run.peak = max(run.peak, run.level)
-        dip = dip or t < run.quiet_until
+        self._observe(run, t, run.water)
         self._advance(t)
         record = run.records[run.idx]
         # Flow: the scale's, else derived from the weight.
@@ -808,48 +774,77 @@ class PourSession:
             run.flows.popleft()
         values = [f for _, f in run.flows]
         run.flow = sum(values) / len(values) if values else None
-        if flow is not None and flow >= FLOW_ACTIVE and not dip:
+        if flow is not None and flow >= FLOW_ACTIVE:
             run.flow_t = t
             record["flow_sum"] += flow
             record["flow_n"] += 1
-        if (
-            record["actual_start"] is None
-            and record["water_at_start"] is not None
-            and run.level >= record["water_at_start"] + ACTUAL_START_RISE
-        ):
-            record["actual_start"] = _r1(elapsed)
+        self._check_start(run, t)
         run.add_point([round(elapsed, 2), round(run.water, 1),
                        round(run.flow or 0.0, 1)])
 
     @staticmethod
-    def _settle_dip(run: _Run, t: float) -> bool:
-        """By the clock (a frame or a tick): a dip kept for ``LIFT_HOLD`` s is
-        the level now (a source that writes only on a change sends no frame to
-        say so). True when it did not end by this."""
-        if run.dip_t is None or t - run.dip_t < LIFT_HOLD:
-            return run.dip_t is not None
-        run.lift = None if run.dip_rose else {
-            "t": run.dip_t, "level": run.level, "settled": run.water}
-        run.dip_t, run.level = None, run.water
-        record = run.records[run.idx]
-        if record["actual_start"] is None and record["water_at_start"] is not None:
-            record["water_at_start"] = run.level  # a pour waiting is measured from it
-        return False
+    def _standing(run: _Run, t: float) -> float:
+        """The stand at ``t`` (D520): the weight now counts once it has been
+        held for ``STAND_HOLD`` s (by the clock: a source that writes only on
+        a change sends no frame to say so)."""
+        if run.hold_t is not None and t - run.hold_t >= STAND_HOLD - 1e-9:
+            return max(run.stand, run.hold_w)
+        return run.stand
+
+    def _catch_up(self, run: _Run, t: float) -> None:
+        """By the clock: the weight held so far stands, and the pour that
+        rose to it is over."""
+        run.stand = self._standing(run, t)
+        if run.hold_t is not None and run.hold_w <= run.stand + PLATEAU_RANGE:
+            run.above_t = None
+
+    def _observe(self, run: _Run, t: float, w: float) -> None:
+        """A frame's weight (water): a weight that moves out of its band ends
+        the hold before it (it stood up to this frame)."""
+        moved = run.hold_t is not None and (
+            max(run.hold_hi, w) - min(run.hold_lo, w) > PLATEAU_RANGE + 1e-9)
+        if moved:
+            self._catch_up(run, t)
+            if w < run.hold_lo:
+                self._pour_ended(run, t, run.hold_w)  # a drop ends what rose
+        if run.hold_t is None or moved:
+            run.hold_t, run.hold_lo, run.hold_hi = t, w, w
+        else:
+            run.hold_lo, run.hold_hi = min(run.hold_lo, w), max(run.hold_hi, w)
+        run.hold_w = w
+        if w > run.stand + PLATEAU_RANGE and run.above_t is None:
+            run.above_t = t
 
     @staticmethod
-    def _undo_jump(run: _Run) -> None:
-        """The jump up was a spike (it dropped again within ``SPIKE_HOLD`` s):
-        the level, the most it reached, the starts of the pours and the pour
-        changes that went by meanwhile are as before it."""
-        jump, run.jump = run.jump, None
-        assert jump is not None
-        level = jump["level"]
-        run.level, run.peak = level, jump["peak"]
-        for i, start in enumerate(jump["starts"]):
-            run.records[i]["actual_start"] = start
-        for i in range(jump["idx"], run.idx):
-            run.records[i]["end_weight"] = _r1(level)
-            run.records[i + 1]["water_at_start"] = level
+    def _pour_ended(run: _Run, t: float, w: float) -> None:
+        """A pour that ends with a drop or the stop has had no rest to stand:
+        its last weight ``w`` counts if the water was above the stand for
+        ``STAND_HOLD`` s and has not sunk in the last ``STAND_HOLD`` s (D520)."""
+        recent = max((x for ts, x in run.weights if t - ts <= STAND_HOLD + 1e-9), default=w)
+        if (
+            run.above_t is not None
+            and t - run.above_t >= STAND_HOLD - 1e-9
+            and w >= recent - PLATEAU_RANGE
+        ):
+            run.stand = max(run.stand, w)
+
+    @staticmethod
+    def _check_start(run: _Run, t: float) -> None:
+        """The pour that waits starts at the rise that leads to a new stand or
+        goes on for ``STAND_HOLD`` s (a knock that goes back is no start); the
+        start is where the rise began (like D58)."""
+        record = run.records[run.idx]
+        base = record["water_at_start"]
+        if record["actual_start"] is not None or base is None:
+            return
+        risen = run.stand >= base + ACTUAL_START_RISE
+        if run.water < base + ACTUAL_START_RISE and not (risen and run.rise_t is not None):
+            run.rise_t = None
+            return
+        if run.rise_t is None:
+            run.rise_t = t
+        if risen or t - run.rise_t >= STAND_HOLD - 1e-9:
+            record["actual_start"] = _r1(max(0.0, run.rise_t - run.t0))
 
     @staticmethod
     def _derived_flow(run: _Run) -> float | None:
@@ -867,9 +862,11 @@ class PourSession:
         assert run is not None
         elapsed = t - run.t0
         while run.idx + 1 < len(run.plan) and elapsed >= run.plan[run.idx + 1]["start"]:
-            run.records[run.idx]["end_weight"] = _r1(run.level)
+            stand = self._standing(run, t)
+            run.records[run.idx]["end_weight"] = _r1(stand)
             run.idx += 1
-            run.records[run.idx]["water_at_start"] = run.level
+            run.records[run.idx]["water_at_start"] = stand
+            run.rise_t = None
 
     def tick(self, t: float) -> None:
         """Time passes (the pour changes, the link-lost and forgotten-run
@@ -882,9 +879,9 @@ class PourSession:
         run = self._run
         assert run is not None
         if run.lost_since is None:
-            self._settle_dip(run, t)
+            self._catch_up(run, t)
         if (
-            run.peak < MIN_WATER
+            run.stand < MIN_WATER
             and t - run.t0 >= NO_WATER_TIMEOUT
         ):
             self._finish(t, END_TIMEOUT)  # nobody poured, nobody stopped the timer
@@ -905,6 +902,8 @@ class PourSession:
             self._finish(run.last_t, END_LOST)
             return
         self._advance(t)
+        if run.lost_since is None:
+            self._check_start(run, t)
 
     def connection(self, t: float, connected: bool) -> None:
         """The scale (dis)connected. A running pour goes on by the clock
@@ -988,10 +987,7 @@ class PourSession:
         run = res.run
         run.resumed = res.accepted  # a discarded run was never stored: no update
         run.records[run.idx]["end_weight"] = None  # the step goes on
-        run.dip_t = None
-        run.lift = None
-        run.jump = None
-        run.quiet_until = 0.0
+        run.hold_t = run.above_t = run.rise_t = None
         run.lost_since = None
         run.seen = t
         run.last_t = max(run.last_t, t)
@@ -1089,7 +1085,11 @@ class PourSession:
         assert run is not None
         run.last_raw = weight
         run.water = weight - run.baseline
-        run.level = run.water
+        # What stands on the scale at the end of the countdown is the level
+        # of the run's first moment (a gain under START_RISE is its water).
+        run.stand = max(0.0, run.water)
+        if run.water >= ACTUAL_START_RISE:
+            run.rise_t = run.t0
 
     def _countdown_left(self, t: float) -> float | None:
         """Seconds of the countdown left (None: none counts)."""
@@ -1113,16 +1113,17 @@ class PourSession:
         if reason != END_LOST:
             self._advance(t)
         duration = max(0.0, t - run.t0)
-        if reason in (END_TIMER, END_FINISH, END_SWITCH):
-            duration = self._cut_at_lift(run, duration)
-        run.records[run.idx]["end_weight"] = _r1(run.water)
+        self._catch_up(run, t)
+        self._pour_ended(run, t, run.water)
+        self._check_start(run, t)
+        run.records[run.idx]["end_weight"] = _r1(run.stand)
         discard = None
         # The options of the espresso (``min_duration``, ``min_yield``) decide
         # what is not stored, like at the end of an espresso brew.
         brew = self._doses.config
         if duration < brew.min_duration:
             discard = DISCARD_SHORT
-        elif run.water < brew.min_yield:
+        elif run.stand < brew.min_yield:
             discard = DISCARD_LOW
         result = self._result_of(run, duration, reason)
         if run.resumed:
@@ -1169,30 +1170,6 @@ class PourSession:
                 self.phase = PHASE_IDLE
                 self._result = None
 
-    @staticmethod
-    def _cut_at_lift(run: _Run, duration: float) -> float:
-        """The espresso's rule (``BrewTracker._cut_at_lift``): a lift that is
-        still on at the stop is no brewing, the stop is often noticed late.
-        The run ends where the dip began: the yield is the water before it,
-        the curve stops there, however long the dripper was off (a dip that
-        became the level included, as long as no water came on after it).
-        ``last_raw`` stays the weight on the scale: the lift existed before
-        the stop and clears no result (D512). Returns the duration."""
-        if run.lift is not None:
-            began, level = run.lift["t"], run.lift["level"]
-            for record in run.records:  # pours that changed while it was off
-                for key in ("end_weight", "water_at_start"):
-                    if record[key] == _r1(run.lift["settled"]):
-                        record[key] = _r1(level)
-        elif run.dip_t is not None and not run.dip_rose:
-            began, level = run.dip_t, run.level
-        else:
-            return duration
-        cut = began - run.t0
-        run.water = level
-        run.profile = [p for p in run.profile if p[0] < cut]
-        return max(0.0, min(duration, cut))
-
     def take_ended(self) -> dict[str, Any] | None:
         """The result of a pour that ended since the last call (once); a
         ``discard`` key says it is not to be stored."""
@@ -1217,7 +1194,7 @@ class PourSession:
                     else None,
                 }
             )
-        water = _r1(run.water)
+        water = _r1(run.stand)
         return {
             "recipe": config.get("name"),
             "profile_name": config.get("profile"),
@@ -1361,7 +1338,7 @@ class PourSession:
             and run.flow_t >= run.t0 + current["start"]
             and (signal or not self.frames_expected)
             and t - run.flow_t >= POUR_END_QUIET
-            and run.level >= target - POUR_END_TOLERANCE
+            and self._standing(run, t) >= target - POUR_END_TOLERANCE
         )
         steps = []
         for plan, rec in zip(run.plan, run.records):
@@ -1470,7 +1447,7 @@ class PourSession:
             "dose": run.dose,
             "dose_known": run.dose_known,
             "water": run.water,
-            "peak": run.peak,
+            "stand": self._standing(run, t),
             "last_raw": run.last_raw,
             "last_t": run.last_t,
             "idx": run.idx,
@@ -1538,9 +1515,12 @@ class PourSession:
             if not (math.isfinite(run.dose) and run.dose > 0):
                 return None
             run.water = float(data["water"])
-            run.level = run.water
-            peak = _finite(data.get("peak"))
-            run.peak = max(0.0, run.water) if peak is None else peak
+            # The stand; an older export has the most that stood as ``peak``
+            # (1.1.0b5 pre-releases) or only the water.
+            stand = _finite(data.get("stand"))
+            if stand is None:
+                stand = _finite(data.get("peak"))
+            run.stand = max(0.0, run.water) if stand is None else stand
             run.last_raw = None if data["last_raw"] is None else float(data["last_raw"])
             run.last_t = float(data["last_t"])
             run.idx = int(data["idx"])
@@ -1573,7 +1553,7 @@ class PourSession:
                 source = SOURCE_SWITCH if data.get("manual") else SOURCE_TIMER
             timer_on = bool(data.get("timer_on"))
             run.resumed = bool(data.get("resumed"))
-            if not all(math.isfinite(v) for v in (run.t0, run.baseline, run.peak,
+            if not all(math.isfinite(v) for v in (run.t0, run.baseline,
                                                   run.water, run.last_t)):
                 return None
         except Exception:  # noqa: BLE001 - a damaged store never fails the setup

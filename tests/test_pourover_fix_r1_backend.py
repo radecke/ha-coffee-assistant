@@ -262,7 +262,7 @@ def test_the_pour_end_survives_a_reload_in_the_pause_of_the_last_pour() -> None:
     assert other.restore(copy.deepcopy(exported), s.t)
     t = s.t
     for _ in range(11):
-        other.feed(t, 223.0, 0.0)
+        other.feed(t, s.w, 0.0)
         t = round(t + 0.1, 3)
     assert other.state(t)["pour_end"] is True
     # An export from before the key existed still loads.

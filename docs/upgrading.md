@@ -216,11 +216,10 @@ These changes reach espresso too:
 
 ### From 1.1.0b4 to 1.1.0b5
 
-1.1.0b5 (a pre-release) makes the chart of a pour-over show the scale's weight, as an espresso does. Recipes, profiles and stored brews are used as they are; nothing has to be done.
+1.1.0b5 (a pre-release) makes the chart of a pour-over show the scale's weight, as an espresso does, and the result the highest weight that stood. Recipes, profiles and stored brews are used as they are; nothing has to be done.
 
-- **The chart is the scale's weight.** Lifting the dripper for a moment, or a weight that drops below zero, used to make the chart jump up when the weight came back (the lift counted as a tare and the weight put back as water). Now the lift is a dip in the chart and the weight is back where it was. The water of a run is the weight on the scale minus the weight at the start.
-- **A tare during the pour** is now a step down in the chart (the water goes negative and rises again from there); before, the water was carried on over it. A tare before the start or in the countdown sets the start level; in the pour it sets the chart down.
-- **A lift before the stop** (dripper up, then the timer stopped) ends the brew at the weight before the lift, as for an espresso, however long the dripper was off. The result stays shown until the weight drops again or is reset.
+- **The chart is the scale's weight.** Lifting the dripper for a moment, or a weight that drops below zero, used to make the chart jump up when the weight came back. Now the lift is a dip in the chart and the weight is back where it was. A tare during the pour is a step down in the chart (the water goes negative and rises again from there); before, the water was carried on over it. A tare before the start or in the countdown still sets the start level.
+- **The result is the highest weight that stood.** Taking the dripper off before you stop the timer does not change it, and neither does a knock on the scale. If you tare in the middle of pouring and pour on, the result is the weight from before the tare, as long as the weight after it does not stand above it.
 - **For your own automations.** A stored profile can contain negative water values.
 
 ### Going back from 1.1.0b2

@@ -426,7 +426,7 @@ The next pour is announced **by time**, not by weight: it is due at the start ti
 
 - Turning the **Brew** switch off ends the brew. Neither start nor end touches the machine.
 - The pouring counts as ended when you are in the last pour, the water has stopped and you are within 3 g of the final water; the card then shows *Let it drain*. A pause further below the final water is just a pause.
-- The chart shows the weight of the scale, like an espresso. Lifting the dripper for a moment is a dip in the chart that comes back and does not count as water; a tare is a step down. If the brew is stopped with the dripper still off, the yield is the weight before it. Details: [docs/brews.md](docs/brews.md).
+- The chart shows the weight of the scale, like an espresso. The result is the highest weight that stood: taking the dripper off before you stop does not change it. If you tare in the middle of pouring and pour on, the result is the weight from before the tare. Details: [docs/brews.md](docs/brews.md).
 - A brew also ends when the scale was out of reach for a minute, or after an hour (a forgotten run).
 - A run shorter than 5 seconds, or with less than 5 g of water, is not stored; the card says so once.
 - A stored pour-over brew counts in the brew count and in the coffee total like an espresso. Its *yield* is the water poured, its *ratio* water per gram of coffee and its *duration* the total time. It names the recipe (if one was chosen) and the profile. The card shows the total time and a chart with the curves, the target ramps and each pour's pace range. Fields: [Stored brew](docs/brews.md#stored-pour-over-brew).

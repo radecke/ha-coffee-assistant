@@ -191,10 +191,10 @@ def test_the_real_water_test_history_is_the_scales_weight(recipe) -> None:
     session = _replay(recipe, frames)
     assert session.phase == "running"
     state = session.state(1000.0 + frames[-1][0])
-    assert state["water"] == pytest.approx(39.5, abs=0.6)
+    assert state["water"] == pytest.approx(39.5, abs=0.6)  # the curve: the scale's
     session.finish(1000.0 + frames[-1][0])
     ended = session.take_ended()
-    assert ended["water"] == pytest.approx(39.5, abs=0.6)
+    assert ended["water"] == pytest.approx(114.1, abs=0.6)  # D520: the most that stood
     assert max(point[1] for point in ended["profile"]) > 110  # the top before the tare
     profile = ended["profile"]
     assert min(point[1] for point in profile) == pytest.approx(-257.0, abs=0.1)  # the reading, shown

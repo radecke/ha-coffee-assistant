@@ -6,6 +6,8 @@ entry (R5-6)."""
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 pytest.importorskip("pytest_homeassistant_custom_component")
@@ -41,13 +43,17 @@ async def test_a_continued_run_that_ends_discarded_and_is_continued_again_update
     scale.status(DeviceState.TIMING)  # continued
     await hass.async_block_till_done()
     assert station.pour.running
-    while pour.w > 15.0 + 2.0:  # the weight sinks 1 g per frame (under the tare drop)
-        pour.w -= 1.0
-        pour.frame()
+    # The result is the most water that stood (D520): it cannot sink under
+    # ``min_yield`` any more, so the option is raised for this leg.
+    detector = station.pour._doses  # noqa: SLF001
+    options = detector.config
+    detector.config = dataclasses.replace(options, min_yield=10_000.0)
+    pour.hold(1.0)
     scale.status(DeviceState.TIMER_PAUSE)  # ends discarded
     await hass.async_block_till_done()
     assert len(events) == 1 and not station.pour.running
     pour.hold(5.0)
+    detector.config = options
     scale.status(DeviceState.TIMING)  # continued again
     await hass.async_block_till_done()
     assert station.pour.running
@@ -73,10 +79,10 @@ def test_a_discarded_run_that_was_a_continuation_leaves_an_accepted_candidate() 
     s.hold(5)
     s.session.timer(s.t, True)
     assert s.session._run.resumed is True  # noqa: SLF001
-    while s.w > 15.0 + 2.0:
-        s.w -= 1.0
-        s.frame()
-    s.session.timer(s.t, False)
+    s.hold(1.0)
+    detector = s.session._doses  # noqa: SLF001
+    detector.config = dataclasses.replace(detector.config, min_yield=10_000.0)
+    s.session.timer(s.t, False)  # the result cannot sink (D520): the option is raised
     assert s.session.take_ended().get("discard")
     res = s.session._resume  # noqa: SLF001
     assert res is not None and res.accepted is True
