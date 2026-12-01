@@ -794,6 +794,8 @@ const hint = (el) => {
   await flush();
   await flush();
   assert.equal(hint(t.grind), "Yield 36 g", "failed call");
+  // Teardown: no tile of this scenario stays an owner of the shared state.
+  for (const old of live.splice(0)) old.disconnectedCallback();
   scenarios++;
 }
 
@@ -919,6 +921,36 @@ const hint = (el) => {
   t.h.states = { ...t.h.states, [DOSE]: { ...t.h.states[DOSE], state: "unknown" } };
   await (t.switchTo("Weight", t.defOf({ exits: [{ type: "volumetric", value: 40 }] })))();
   assert.equal(hint(t.grind), "Yield 40 g", "weight exit, no dose");
+  // The placeholder only holds the height of a line that was shown: a ratio line
+  // without a known dose, or without a dose number, was no line -> no placeholder
+  // at any step. A weight target needs no dose: placeholder, then "Yield 40 g" (the
+  // switch from a weight line to a ratio profile: placeholder, then no line).
+  for (const [what, dose] of [["unknown dose", "unknown"], ["no dose number", null]]) {
+    t = await tile();
+    if (dose === null) { delete t.h.states[DOSE]; t.push(); } else t.h.states = { ...t.h.states, [DOSE]: { ...t.h.states[DOSE], state: dose } };
+    t.push();
+    await flush();
+    t.look("start");
+    release = t.switchTo("B", t.defOf());
+    t.look("loading");
+    await flush();
+    t.look("loading, flushed");
+    await release();
+    t.look("loaded");
+    only(t.seen, "");
+    assert.equal(hint(t.grind), "", `ratio row, ${what}`);
+  }
+  t = await tile();
+  t.h.states = { ...t.h.states, [DOSE]: { ...t.h.states[DOSE], state: "unknown" } };
+  await (t.switchTo("Weight", t.defOf({ exits: [{ type: "volumetric", value: 40 }], ratio: false })))();
+  t.look("weight line");
+  release = t.switchTo("Ratio", t.defOf({ exits: [{ type: "ratio", value: 3 }], ratio: false }));
+  t.look("loading");
+  await flush();
+  t.look("loading, flushed");
+  await release();
+  t.look("loaded");
+  assert.deepEqual(t.seen.map((x) => x[1]), ["Yield 40 g", "RESERVED", "RESERVED", ""], "weight target, no dose: placeholder, then no line (one change)");
   // A ratio exit needs the dose; two exits, manual stop and no auto-stop target: see above / below.
   await (t.switchTo("Ratio", t.defOf({ exits: [{ type: "ratio", value: 3 }] })))();
   assert.equal(hint(t.grind), "", "ratio exit, no dose");
@@ -976,6 +1008,7 @@ const hint = (el) => {
   t = await tile();
   t.preview.disconnectedCallback();
   await flush();
+  assert.equal(hint(t.grind), "", "left");
   t.preview.connectedCallback();
   await flush();
   assert.equal(hint(t.grind), "Yield 36 g", "back without a hold");

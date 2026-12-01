@@ -5281,12 +5281,13 @@ function notifyRecipeShared() {
 function publishEspressoRatio(owner, entity, label, basis) {
   const kind = basis ? basis.kind : null;
   const value = basis ? basis.value : null;
+  const before = basis && basis.was ? basis.was : null;
   const owners = RECIPE_SHARED.espresso.get(entity);
   const was = owners && owners.get(owner);
-  if (was ? was.label === label && was.kind === kind && was.value === value : kind == null) return;
+  if (was ? was.label === label && was.kind === kind && was.value === value && was.was === before : kind == null) return;
   const next = owners || new Map();
   next.delete(owner);
-  next.set(owner, { label, kind, value });
+  next.set(owner, { label, kind, value, was: before });
   RECIPE_SHARED.espresso.set(entity, next);
   notifyRecipeShared();
 }
@@ -5698,6 +5699,9 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     if (!(was && was.eid === eid && was.basis && !this._espGone)) return;
     this._endHold();
     const hold = { timer: null };
+    // The kind of line shown before the switch ("ratio" or "weight"); a second
+    // switch while loading keeps the first one's kind.
+    hold.was = was.basis.kind === "reserve" ? was.basis.was : was.basis.kind;
     hold.timer = setTimeout(() => {
       if (this._hold !== hold) return;
       this._hold = null;
@@ -5885,24 +5889,23 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     const view = pour ? null : this._view();
     // The yield basis for the recipe tile's hint line: the Brew Ratio number,
     // or the single stop target's value; null if the profile has neither;
-    // {kind: "reserve"} while another profile loads (height only, no value).
+    // {kind: "reserve", was} while another profile loads (height only, no
+    // value; ``was`` = the basis kind of the line shown before the switch).
     const eid = this._entityId();
     if (eid && this._hass) {
       let basis = null;
-      let src = null;
       if (pour) this._endHold();
       else if (this._hold && !this._def) {
         // Loading: no value, only the reserved height (kind "reserve").
-        basis = { kind: "reserve", value: 1 };
+        basis = { kind: "reserve", value: 1, was: this._hold.was };
       } else if (view) {
         basis = this._yieldBasis(view);
-        if (view.ratio) src = view.ratio.entity;
       }
       if (basis && !(Number.isFinite(basis.value) && basis.value > 0)) basis = null;
       const est = this._hass.states[eid];
       const label = est ? est.state : null;
       if (this._espShared && this._espShared.eid !== eid) withdrawEspressoRatio(this, this._espShared.eid);
-      this._espShared = { eid, label, basis, src };
+      this._espShared = { eid, label, basis };
       if (!this._espGone) publishEspressoRatio(this, eid, label, basis);
     }
     let html = "";
@@ -7906,6 +7909,9 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
       const shared = espressoShared(id);
       const own = shared && shared.label === st.state ? shared : null;
       if (own && own.kind === "reserve") {
+        // Reserve only what was shown before: a ratio line needs the dose (as a real line does).
+        if (own.was === "ratio" && !(Number.isFinite(dose) && dose > 0)) return "";
+        if (own.was !== "ratio" && own.was !== "weight") return "";
         return '<p class="recipe-hint reserve" data-role="recipe-hint" data-reserve="" aria-hidden="true">&nbsp;</p>';
       }
       const value = own ? own.value : NaN;
