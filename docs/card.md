@@ -19,7 +19,6 @@ Reference for [Coffee Assistant for Home Assistant](../README.md). The card plot
 - [Profile preview (tile feature)](#profile-preview-tile-feature)
 - [Recipe select (tile feature)](#recipe-select-tile-feature)
 - [Profile editor (card)](#profile-editor-card)
-- [Pour-over editor card (replaced)](#pour-over-editor-card-replaced)
 
 ## Resource
 
@@ -30,7 +29,7 @@ Dashboards in YAML mode need the resource by hand. Add the integration's version
 ```yaml
 lovelace:
   resources:
-    - url: /coffee_assistant/coffee-assistant-card.js?v=1.0.0b1
+    - url: /coffee_assistant/coffee-assistant-card.js?v=1.1.0
       type: module
 ```
 
@@ -274,7 +273,3 @@ The editor edits [pour-over profiles](../README.md#pour-over-profiles) too. The 
 - **Preview:** the water over time for the dose and ratio shown, with each pour's ramp, the pace ranges and the target time, in the same style as the pump profile preview.
 - **Built-in profiles** (One and Done, Two and Done) are read-only; **Duplicate** makes an editable copy. **Save** keeps a profile under the same id, so recipes and the profile select keep it, also after a rename. If it was changed elsewhere since you opened it, saving is refused and **Reload** shows the stored version. **Delete** asks for a confirmation; a profile a recipe uses cannot be deleted and the card names the recipes. A name that another profile has (pump or pour-over) is refused. Every value is checked as the integration checks it; the message appears at the field.
 - Saving the profile that is chosen drops the ratio or temperature you changed by hand in the recipe tile for every value whose default changed.
-
-## Pour-over editor card (replaced)
-
-The card `custom:coffee-assistant-pourover-editor` of 1.1.0b1 no longer edits anything: if a dashboard still has it, it shows a note that it was replaced by the [profile editor](#profile-editor-card), where pour-over profiles are created and changed. Replace it with `custom:coffee-assistant-profile-editor`.

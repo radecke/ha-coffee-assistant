@@ -15,9 +15,10 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
 - **Brew switch:** a switch per station that starts and ends a brew from Home Assistant, with or without a timer on the scale.
 - **Auto-stop:** switches the espresso machine (any switch, e.g. its smart plug; the *machine switch*) off early enough that the cup ends on a target ratio (× the dose) or on the *weight ≥* exit of the pump profile's last phase. It learns its timing from every shot, measures the machine switch's delay, retries a failed switch-off and reports every attempt on an event entity and in repair issues.
 - **Pump profiles and pump throttle (experimental):** on machines whose pump power can be set from Home Assistant (a number entity, e.g. a dimmer in the pump circuit), shape the shot — gentle preinfusion, blooming, allongé, a lever-like decline, or your own profiles in a subset of the GaggiMate format — or slow down a shot that would end too early (profile *Target time*).
-- **Beans, recipes and grind setting:** a bean is a name, a note and optionally a target shot time. A recipe saves a bean, a pump profile, a ratio, a grind setting, a dose and the profile's own settings under a name and sets them all again with one choice.
-- **Profile editor:** a dashboard card to create and change your own pump profiles — phases, pump power or flow, transitions and exit conditions — with a live preview of the pump course.
-- **Brew card:** a bundled dashboard card draws the flow curve live, shows each brew's target, bean, pump profile and metrics, lets you browse (also by swiping), replay and delete the last 20 brews, and can expand to full screen while a brew is prepared or running.
+- **Beans, recipes and grind setting:** a bean is a name, a note and optionally a target shot time. A recipe saves a bean, a brew profile (pump or pour-over), a ratio, a grind setting, a dose and the profile's own settings under a name and sets them all again with one choice.
+- **Pour-over:** guides a hand pour on the scale. You choose a pour-over profile (the built-in *One and Done* and *Two and Done*, or your own) or a recipe that uses one; the card gives a 5-second countdown, shows the weight poured against each pour's target and the time to the next pour, and stores the brew like any other. It never touches the machine.
+- **Profile editor:** a dashboard card to create and change your own pump profiles — phases, pump power or flow, transitions and exit conditions — and pour-over profiles — pours with their start and share of the final water, ratio, temperature and target time — each with a live preview.
+- **Brew card:** a bundled dashboard card draws the flow curve live, shows each brew's target, bean, profile and metrics (espresso and pour-over), lets you browse (also by swiping), replay and delete the last 20 brews, and can expand to full screen while a brew is prepared or running.
 - **Provider or basic mode:** with a scale integration the station gets every frame, the scale's timer and its commands (precise). Without one it reads the scale from entities (basic mode, less precise).
 - **Import from DiFluid:** takes over brews, learning, beans, recipes and options from DiFluid Microbalance 0.7.0 / 1.0.0b. DiFluid Microbalance has to be updated to the new version first; the import is offered only then (see the [upgrade guide](docs/upgrading.md)).
 - **Diagnostics** download and repair issues.
@@ -130,10 +131,10 @@ The integration ships a Lovelace card and registers it as a dashboard resource a
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-dark.png">
-  <img alt="Brew card showing a real espresso: 16.0 g dose, 48.5 g yield (target 48.0 g from the profile), ratio 1:3.03, 17.7 s shot time, with the recipe chip, the Start brew button, bean, grind setting, pump profile Turbo, shot metrics and the smoothed flow line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
+  <img alt="Brew card showing a real espresso: 15.9 g dose, 50.8 g yield (target 50.9 g from the profile), ratio 1:3.19, 17.8 s shot time, with the recipe chip, the Start brew button, bean, grind setting, pump profile Turbo, shot metrics and the smoothed flow line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
 </picture>
 
-<sub>A real brew recorded by the integration with the auto-stop: 16.0 g dose, 48.5 g yield (target 48.0 g from the profile), 17.7 s shot time (pump on to off).</sub>
+<sub>A real brew recorded by the integration with the auto-stop: 15.9 g dose, 50.8 g yield (target 50.9 g from the profile), 17.8 s shot time (pump on to off).</sub>
 
 ```yaml
 type: custom:coffee-assistant-brew-card
@@ -157,7 +158,7 @@ Dashboards in YAML mode need the resource by hand, with the integration's versio
 ```yaml
 lovelace:
   resources:
-    - url: /coffee_assistant/coffee-assistant-card.js?v=1.0.0b1
+    - url: /coffee_assistant/coffee-assistant-card.js?v=1.1.0
       type: module
 ```
 
@@ -395,8 +396,19 @@ A pour-over profile has a name, one to ten **pours**, a default **ratio** (1 : 1
 - **Create your own** in the [profile editor](#profile-editor): *New* asks whether it is a pump profile or a pour-over profile (the kind cannot be changed afterwards). The editor shows the shares in percent with the grams for a dose you pick, and a preview of the water over time. The last pour's share is fixed at 100 %.
 - **Choose a profile** with the *Brew profile* select, which lists the pour-over profiles after the pump profiles. Its attribute `method` says `pourover` or `espresso`. A profile that a recipe uses cannot be deleted; the error names the recipes.
 
-<!-- screenshot: profile editor with a pour-over profile open (pours with start, share in % and grams for a chosen dose, ratio, temperature, target time, water-over-time preview), light and dark, like docs/profile-editor-*.png -->
-<!-- screenshot: recipe tile with a pour-over profile chosen (profile preview, ratio and temperature rows, grind setting, dose, hint line), light and dark, like docs/profile-tile-*.png -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-editor-dark.png">
+  <img alt="Profile editor showing the own pour-over profile One and Done (copy): ratio 1:15, temperature 93 °C, target time 2:00 to 2:30, a preview of the water over time for a 15 g dose, and its three pours with start, share of the final water, the grams and the pace range" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-editor-light.png" width="100%">
+</picture>
+
+<sub>The copy that **Duplicate** makes of the built-in One and Done, shown with a 15 g dose (final water 225 g). Real profile values; the editor state is not a recording.</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-tile-dark.png">
+  <img alt="Recipe tile with the pour-over recipe Pacandé Caicedonia Pourover chosen: its bean, the profile One and Done with the water over time and the three pour targets, the Ratio and Temperature rows, grind setting 9, dose 15.0 g and the line with final water 225 g, target time 2:00 to 2:30" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-tile-light.png" width="480">
+</picture>
+
+<sub>Real recipe and profile of a station (bean, grind setting 9, built-in profile One and Done); the dose is that of the real brew of 2026-11-30 (15.0 g).</sub>
 
 ### Pour-over recipes
 
@@ -418,6 +430,29 @@ A pour-over profile has a name, one to ten **pours**, a default **ratio** (1 : 1
    From the start on, **every gain in weight counts as water**: a quick jump, the cup or more coffee put on the scale are not told apart from water. So **weigh the dose before you start.** For each pour the card shows the pour number, the target weight, how far you are from it and the time to the next pour; the chart shows your pace against the profile's range. The last pour has no next pour: its target is the end weight, let the water run through. A brew into which no water ever came is not stored and not counted; one that nobody ends is dropped after 5 minutes if less than 5 g of water has come.
 5. **End it.** Tap **Done** on the card, turn the **Brew** switch off, or stop the scale's timer. The brew is stored and shown in the history on the card, and *Prepare brew* goes off. Stopping the scale's timer ends the brew: a scale whose automatic timing stops the timer on its own (for example during the pause after the bloom) may therefore end the brew early; turn that off on the scale if you see it. Let the scale's timer run on again within 5 minutes without resetting it and the same brew goes on (no countdown, the pause counts in its time, the brew in the history is updated, not added twice); after a reset of the timer, a lifted cup, a newly weighed dose or 5 minutes, a start is a new brew with the countdown. See [Pour-over run](docs/brews.md#pour-over-run).
 
+The card during a pour-over brew:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-countdown-dark.png">
+  <img alt="Brew card in the countdown of a pour-over: 3 seconds left, time -0:03, the first pour with a target of 45 g, the target ramps of the three pours and the target time band" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-countdown-light.png" width="100%">
+</picture>
+
+<sub>Simulated: the countdown of a 15 g One and Done brew, 3 s before the start.</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-live-dark.png">
+  <img alt="Brew card during a pour-over: LIVE, 82 g poured of the 90 g target of pour 2, the next pour in 26 s, time 0:34, and the chart with the weight against the target ramps" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-live-light.png" width="100%">
+</picture>
+
+<sub>Simulated: the first 33 s of the real One and Done brew of 2026-11-30 (15 g, 224.5 g, 127.1 s) shown as a running brew.</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-result-dark.png">
+  <img alt="Brew card with the stored pour-over brew: 15.0 g dose, 224.5 g water, ratio 1:15.0, time 2:07, the weight against the target ramps of the three pours and the target time band" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-result-light.png" width="100%">
+</picture>
+
+<sub>A real brew recorded by the integration on 2026-11-30: One and Done, 15.0 g dose, 224.5 g water, 2:07 (127.1 s).</sub>
+
 The next pour is announced **by time**, not by weight: it is due at the start time the profile gives, wherever you are with the water. A pour that goes over its target is shown as over target; the targets of the later pours do not move and the end weight stays fixed.
 
 **Scaling to your dose.** Every target is the pour's share times the final water, and the final water is *measured dose × ratio* (the recipe's ratio, else the profile's). So 18 g of coffee at 1 : 15 gives 270 g of final water, and a pour at 45 % ends at 121.5 g. If no dose was weighed, the recipe's dose or the *Dose* number is used.
@@ -434,10 +469,7 @@ The next pour is announced **by time**, not by weight: it is due at the start ti
 
 ### Going back to an earlier version
 
-Neither older version knows pour-over profiles: a recipe that uses one shows up as an espresso recipe with a missing pump profile (choosing it applies only bean, grind setting and dose), and the ratio and temperature you changed on it are lost. **Delete such recipes before going back** if you do not want them in the older version's list. Make a backup first. Stored pour-over brews stay in the brew list. Details: [Upgrading](docs/upgrading.md#going-back-from-110b2).
-
-- **To 1.1.0b1** (pre-release): its built-in pour-over recipes are back; no pour-over is active until you choose one. The file with your pour-over profiles is not read (and not deleted).
-- **To 1.0.x:** pour-over is unknown.
+1.0.x does not know pour-over profiles: a recipe that uses one shows up as an espresso recipe with a missing pump profile (choosing it applies only bean, grind setting and dose), and the ratio and temperature you changed on it are lost. **Delete such recipes before going back** if you do not want them in the older version's list. Make a backup first. Stored pour-over brews stay in the brew list. Details, and what happens to your beans: [Upgrading](docs/upgrading.md#going-back-from-110).
 
 ## Pump profiles and pump throttle (experimental)
 
