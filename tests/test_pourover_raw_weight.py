@@ -11,6 +11,9 @@ change)."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("pytest_homeassistant_custom_component")
@@ -23,6 +26,10 @@ from test_pourover_pause_resume import _basic  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
 
 from custom_components.coffee_assistant import pourover as pv  # noqa: E402
+from custom_components.coffee_assistant.pourover_profiles import (  # noqa: E402
+    BUILTIN_PROFILES,
+    run_config,
+)
 from fakes import TIMER  # noqa: E402
 from scale_sim import DeviceState, Scale  # noqa: E402
 
@@ -1016,3 +1023,164 @@ async def test_station_basic_mode_the_stored_profile_follows_the_lifted_dripper(
     assert max(p[1] for p in brew["profile"]) < water + 1.0
     assert min(p[1] for p in brew["profile"]) < -30.0
     assert brew["yield"] == pytest.approx(water, abs=0.5)
+
+
+# ------------------------------------- the pour change closes a pour like the stop
+
+
+def _until(s: Stream, t0: float, elapsed: float) -> None:
+    """Frames until ``elapsed`` s after the run began (``t0``: the stream's
+    time at the timer start, the countdown comes first)."""
+    while s.t - t0 - CD < elapsed - 1e-9:
+        s.frame(0.0)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_pour_that_ends_half_a_second_before_the_change_is_its_end_weight(kind) -> None:
+    """D531: the change at 30 s reads the weight by the clock and counts the
+    pour that has just ended (it has had no second to stand). The next pour
+    starts where it really began, not at the change."""
+    s = _source(kind)
+    s.weigh()
+    t0 = s.t
+    s.session.timer(s.t, True)
+    s.hold(CD)
+    _until(s, t0, 29.5 - 45 / 7.5)
+    s.pour(45, 7.5)  # ends at 29.5 s
+    _until(s, t0, 40.0)
+    s.pour(45, 7.5)
+    s.hold(5)
+    ended = _end(s)
+    assert ended["pours"][0]["end_weight"] == pytest.approx(45.0)
+    assert ended["pours"][1]["actual_start"] == pytest.approx(40.1, abs=0.2)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_pour_that_goes_over_the_change_keeps_its_water_up_to_the_change(kind) -> None:
+    """The weight at the change is the end weight of the pour before when the
+    water has been above the stand for a second and has not sunk."""
+    s = _source(kind)
+    s.weigh()
+    t0 = s.t
+    s.session.timer(s.t, True)
+    s.hold(CD)
+    _until(s, t0, 28.0 - 10 / 7.5)
+    s.pour(10, 7.5)  # 10 g until 28 s, goes on
+    s.hold(0.0)
+    s.pour(15, 7.5)  # until 30 s: 25 g at the change
+    s.pour(5, 7.5)
+    s.hold(5)
+    ended = _end(s)
+    assert 24.0 <= ended["pours"][0]["end_weight"] <= 26.0
+
+
+_FIXTURE = Path(__file__).parent / "fixtures" / "pourover_watertest_2026-11-29.json"
+
+
+def _tare_free(frames):
+    out, offset, prev = [], 0.0, None
+    for t, w in frames:
+        if t in (102.568, 134.934):
+            offset += prev - w
+        out.append([t, w + (offset if t >= 102.568 else 0.0)])
+        prev = w
+    return out
+
+
+def _replay(frames, kind, timer_at=62.14) -> dict:
+    cfg = run_config(BUILTIN_PROFILES[0], 15.0, recipe="One and Done", dose_source="setting")
+    s = pv.PourSession(pv.PlateauDetector(pv.BrewConfig(dose_max=25.0)))
+    s.frames_expected = kind == "difluid"
+    s.configure(json.loads(json.dumps(cfg)))
+    events = [(0.0, 68.0)] + [tuple(f) for f in frames if f[0] >= 54.78]
+    base, nxt, done = 1000.0, 1000.0, False
+    for t, w in events:
+        while nxt < base + t:
+            s.tick(nxt)
+            nxt += 0.25
+        if not done and t >= timer_at:
+            s.timer(base + timer_at, True)
+            done = True
+        s.feed(base + t, w, None)
+    s.finish(base + events[-1][0])
+    return s.take_ended()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_water_test_without_tares_keeps_the_end_weights_of_1_1_0b4(kind) -> None:
+    """Recorded 2026-11-29, the two tares taken out, the timer at 62.14 s: the
+    changes read the weight that is going on, [74.8, 136.9] as in b4."""
+    frames = _tare_free(json.loads(_FIXTURE.read_text())["frames"])
+    ended = _replay(frames, kind)
+    assert [p["end_weight"] for p in ended["pours"]][:2] == pytest.approx([74.8, 136.9], abs=0.15)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_pouring_has_ended_stays_true_when_the_dripper_is_taken_off(kind) -> None:
+    """The end of the pouring is judged on the stand: lifting the dripper
+    after the last pour does not take it back."""
+    s = _source(kind)
+    s.weigh()
+    s.session.timer(s.t, True)
+    s.hold(CD)
+    s.pour(45, 7.5)
+    s.hold(30.0 - _elapsed(s))
+    s.pour(45, 7.5)
+    s.hold(60.0 - _elapsed(s))
+    s.pour(135, 9.5)
+    s.hold(3.0)
+    assert s.state()["pour_end"] is True
+    s.hold(3.0, s.w - 250.0)  # the dripper is taken off
+    assert s.state()["water"] < 0
+    assert s.state()["pour_end"] is True
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_lost_link_in_the_middle_of_a_pour_keeps_the_water_that_was_poured(kind) -> None:
+    """The link goes while the last pour is on and does not come back: the
+    window of recent weights is gone with the link, the run ends with the
+    last weight it saw."""
+    s = _source(kind)
+    s.weigh()
+    s.session.timer(s.t, True)
+    s.hold(CD)
+    s.pour(90, 7.5)
+    s.hold(3)
+    s.pour(79.8, 7.5)
+    s.session.connection(s.t, False)
+    s.t += pv.PARK_SECONDS + 1
+    s.session.tick(s.t)
+    ended = s.session.take_ended()
+    assert ended["end_reason"] == "lost"
+    assert ended["water"] == pytest.approx(169.8, abs=0.5)
+
+
+def test_the_change_counts_a_weight_that_stood_by_the_clock_inside_the_band_of_the_stand() -> None:
+    """D531: the change takes up what stood meanwhile (``_catch_up``): the stand
+    is 20.0 (a tick saw it), the weight crept to 20.4 inside the band and has
+    stood since; no frame moved it out of the band and no tick came between."""
+    session, level, _ = _timeline()
+    r = session._run.t0  # noqa: SLF001
+    session.feed(r + 20.0, level + 20.0, None)
+    session.feed(r + 21.2, level + 20.0, None)
+    session.tick(r + 21.3)
+    session.feed(r + 21.4, level + 20.4, None)
+    session.feed(r + 25.0, level + 20.4, None)
+    session.feed(r + 30.1, level + 20.4, None)  # the change at 30 s
+    session.finish(r + 31.0)
+    assert session.take_ended()["pours"][0]["end_weight"] == pytest.approx(20.4)
+
+
+def test_the_change_forgets_the_rise_of_a_knock_before_it_counts_the_pour() -> None:
+    """D531: the knock (0.7 s) went back, the weight at 0.3 g has stood for
+    0.95 s at the change. The clock takes it up first and with it the end of
+    the rise of the knock: the pour before ends with a stand of 0, not 0.3."""
+    session, level, _ = _timeline()
+    r = session._run.t0  # noqa: SLF001
+    for i in range(7):
+        session.feed(r + 28.35 + 0.1 * i, level + 25.0, None)
+    session.feed(r + 29.05, level + 0.3, None)
+    session.feed(r + 29.5, level + 0.3, None)
+    session.feed(r + 30.0, level + 0.3, None)  # the change at 30 s
+    session.finish(r + 30.01)
+    assert session.take_ended()["pours"][0]["end_weight"] == pytest.approx(0.0)

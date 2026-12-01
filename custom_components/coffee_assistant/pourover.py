@@ -601,7 +601,7 @@ class PourSession:
                 self._cd_prior = None  # it lasted: the lower level is the level
             elif w >= self._cd_prior - DOSE_LOST_DROP:
                 # Back at once: a glitch of the reading, not a tare (the same
-                # confirmation as for a dip in the run). The level before it.
+                # confirmation as for a tare). The level before it.
                 self._cd_base, self._cd_prior = self._cd_prior, None
                 self._cd_settled = False
                 self._cancel_rise()
@@ -862,7 +862,11 @@ class PourSession:
         assert run is not None
         elapsed = t - run.t0
         while run.idx + 1 < len(run.plan) and elapsed >= run.plan[run.idx + 1]["start"]:
-            stand = self._standing(run, t)
+            # The change closes the pour like the stop does (D531): the clock
+            # catches the weight up, a pour that is still going counts.
+            self._catch_up(run, t)
+            self._pour_ended(run, t, run.water)
+            stand = run.stand
             run.records[run.idx]["end_weight"] = _r1(stand)
             run.idx += 1
             run.records[run.idx]["water_at_start"] = stand

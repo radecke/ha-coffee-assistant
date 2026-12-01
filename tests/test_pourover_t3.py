@@ -118,7 +118,7 @@ def test_a_single_frame_that_springs_back_is_shown_but_adds_no_water() -> None:
     assert s.session.take_ended()["water"] == pytest.approx(before, abs=0.3)
 
 
-def test_a_glitch_of_several_frames_springs_back_and_a_finish_inside_it_is_cut() -> None:
+def test_a_glitch_of_several_frames_springs_back_and_a_finish_inside_it_keeps_the_stand() -> None:
     s = Stream()
     before = _poured(s)
     level = s.w
@@ -140,7 +140,7 @@ def test_a_real_tare_to_zero_is_a_step_down_and_the_water_goes_on_from_there() -
     s = Stream()
     before = _poured(s)
     s.w = 0.0
-    s.hold(15)  # longer than a lift is kept out of the measures
+    s.hold(15)  # a long time at zero
     assert s.state()["water"] == pytest.approx(-15.0, abs=0.2)  # the scale's weight, no carrying on
     s.pour(10, 5.0)
     s.hold(1)
