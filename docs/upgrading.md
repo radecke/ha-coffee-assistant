@@ -219,9 +219,9 @@ These changes reach espresso too:
 1.1.0b5 (a pre-release) makes the chart of a pour-over show the scale's weight, as an espresso does. Recipes, profiles and stored brews are used as they are; nothing has to be done.
 
 - **The chart is the scale's weight.** Lifting the dripper for a moment, or a weight that drops below zero, used to make the chart jump up when the weight came back (the lift counted as a tare and the weight put back as water). Now the lift is a dip in the chart and the weight is back where it was. The water of a run is the weight on the scale minus the weight at the start.
-- **A tare during the pour** is now a step down in the chart (the water goes negative and rises again from there); before, the water was carried on over it. Tare before the countdown, not in the pour.
-- **A lift before the stop** (dripper up, then the timer stopped) ends the brew at the weight before the lift, as for an espresso.
-- **For your own automations.** A stored profile can contain negative water values. The result no longer has the `tares` key.
+- **A tare during the pour** is now a step down in the chart (the water goes negative and rises again from there); before, the water was carried on over it. A tare before the start or in the countdown sets the start level; in the pour it sets the chart down.
+- **A lift before the stop** (dripper up, then the timer stopped) ends the brew at the weight before the lift, as for an espresso, however long the dripper was off. The result stays shown until the weight drops again or is reset.
+- **For your own automations.** A stored profile can contain negative water values.
 
 ### Going back from 1.1.0b2
 

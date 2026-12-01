@@ -196,7 +196,11 @@ def test_the_real_water_test_history_is_the_scales_weight(recipe) -> None:
     ended = session.take_ended()
     assert ended["water"] == pytest.approx(39.5, abs=0.6)
     assert max(point[1] for point in ended["profile"]) > 110  # the top before the tare
-    assert min(point[1] for point in ended["profile"]) < 1.0
+    profile = ended["profile"]
+    assert min(point[1] for point in profile) == pytest.approx(-257.0, abs=0.1)  # the reading, shown
+    top = max(profile, key=lambda point: point[1])
+    # The tare (the top -> 0 g on the scale) is a step far down, not carried on.
+    assert any(point[0] > top[0] and -200 < point[1] < top[1] - 80 for point in profile)
 
 
 def test_the_glitch_at_any_place_of_the_history_changes_nothing() -> None:  # the end water

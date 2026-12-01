@@ -111,7 +111,10 @@ def test_the_water_test_with_the_timer_started_anywhere_follows_the_scale(recipe
     assert ended["water"] == pytest.approx(39.5, abs=0.6)
     profile = ended["profile"]
     assert max(point[1] for point in profile) > 110  # the top before the tare
-    assert min(point[1] for point in profile) < 1.0
+    assert min(point[1] for point in profile) == pytest.approx(-257.0, abs=0.1)  # the reading, shown
+    top = max(profile, key=lambda point: point[1])
+    # The tare (114 g -> 0 g on the scale) is a step far down, not carried on.
+    assert any(point[0] > top[0] and -200 < point[1] < top[1] - 80 for point in profile)
     if timer_at >= 62.14:  # the first water (67.14 s) comes in the countdown or just after
         assert ended["pours"][0]["actual_start"] == pytest.approx(0.0, abs=0.3) or timer_at < 63.0
 
