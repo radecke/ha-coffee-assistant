@@ -99,8 +99,10 @@ def _poured(s: Stream, grams: float = 45) -> float:
     return s.state()["water"]
 
 
-def test_a_single_frame_that_springs_back_is_neither_tare_nor_water() -> None:
-    """Water test 2026-11-29: -257 g between 39.4 and 39.4 g."""
+def test_a_single_frame_that_springs_back_is_shown_but_adds_no_water() -> None:
+    """Water test 2026-11-29: -257 g between 39.4 and 39.4 g. The curve is the
+    scale's: the reading is a point of it, the weight is back afterwards and
+    nothing was added."""
     s = Stream()
     before = _poured(s)
     level = s.w
@@ -113,10 +115,10 @@ def test_a_single_frame_that_springs_back_is_neither_tare_nor_water() -> None:
     assert state["water"] == pytest.approx(before, abs=0.2)
     assert max(point[1] for point in s.session.profile_points()) < before + 1
     s.session.finish(s.t)
-    assert s.session.take_ended()["tares"] == 0
+    assert s.session.take_ended()["water"] == pytest.approx(before, abs=0.3)
 
 
-def test_a_glitch_of_several_frames_also_springs_back_and_a_finish_inside_it_is_clean() -> None:
+def test_a_glitch_of_several_frames_springs_back_and_a_finish_inside_it_is_cut() -> None:
     s = Stream()
     before = _poured(s)
     level = s.w
@@ -129,52 +131,32 @@ def test_a_glitch_of_several_frames_also_springs_back_and_a_finish_inside_it_is_
     s.w = level - 90.0
     s.frame()
     s.frame()
-    s.session.finish(s.t)  # ends inside a drop that has not lasted yet
+    s.session.finish(s.t)  # ends inside a lift: the yield is the weight before it
     ended = s.session.take_ended()
-    assert ended["tares"] == 0 and ended["water"] == pytest.approx(before + 1.0, abs=0.3)
+    assert ended["water"] == pytest.approx(before + 1.0, abs=0.3)
 
 
-def test_a_real_tare_to_zero_keeps_the_water_and_counts() -> None:
+def test_a_real_tare_to_zero_is_a_step_down_and_the_water_goes_on_from_there() -> None:
     s = Stream()
     before = _poured(s)
     s.w = 0.0
-    s.hold(0.3)
-    assert s.state()["water"] == pytest.approx(before, abs=0.2)  # not yet known
-    s.hold(5)  # a tick settles it although no frame changes (a change-only source)
-    assert s.state()["water"] == pytest.approx(before, abs=0.2)
+    s.hold(15)  # longer than a lift is kept out of the measures
+    assert s.state()["water"] == pytest.approx(-15.0, abs=0.2)  # the scale's weight, no carrying on
     s.pour(10, 5.0)
     s.hold(1)
-    assert s.state()["water"] == pytest.approx(before + 10, abs=0.3)
-    s.session.finish(s.t)
-    assert s.session.take_ended()["tares"] == 1
+    assert s.state()["water"] == pytest.approx(-5.0, abs=0.3)
+    assert max(point[1] for point in s.session.profile_points()) == pytest.approx(before, abs=0.2)
 
 
-def test_a_tare_in_the_middle_of_a_pour_lands_a_few_grams_up_and_counts() -> None:
-    """Water test 2026-11-29: 114.1 -> 15.4 g while pouring."""
-    s = Stream()
-    s.weigh()
-    s.pour(45, 7.5)
-    s.hold(30 - (s.t - s.t_pour))
-    s.pour(40, 8.0)
-    before = s.state()["water"]
-    s.w = 6.0  # the scale zeroes, a few g are on it by the next reading
-    s.pour(10, 8.0)
-    s.hold(2)
-    state = s.state()
-    # The pour that lands with the tare (the first ~1 g) is not counted.
-    assert state["water"] == pytest.approx(before + 10, abs=1.5)
-    s.session.finish(s.t)
-    assert s.session.take_ended()["tares"] == 1
-
-
-def test_a_drop_that_stays_somewhere_else_is_not_water_but_no_tare() -> None:
+def test_a_drop_that_stays_somewhere_else_is_the_weight() -> None:
     s = Stream()
     before = _poured(s)
     s.w -= 20.0
     s.hold(3)
+    assert s.state()["water"] == pytest.approx(before - 20.0, abs=0.2)
+    s.w += 20.0
+    s.hold(3)
     assert s.state()["water"] == pytest.approx(before, abs=0.2)
-    s.session.finish(s.t)
-    assert s.session.take_ended()["tares"] == 0
 
 
 def _replay(recipe, frames, *, tick=0.25, timer_at=57.0) -> pv.PourSession:
@@ -201,21 +183,23 @@ def _water_test() -> list[list[float]]:
 
 
 @pytest.mark.parametrize("recipe", [ONE, run_config(BUILTIN_PROFILES[0], 15.0, 16.0, 90.0)])
-def test_the_real_water_test_history_counts_its_water_once(recipe) -> None:
-    """Two tares (88.5 -> 0, 114.1 -> 15.4) and one reading of -257 g that
-    sprang back: 88.5 + 114.1 + (39.5 - 15.4) = 226.6 g poured, not 523."""
+def test_the_real_water_test_history_is_the_scales_weight(recipe) -> None:
+    """The history holds two real tares (88.5 -> 0, 114.1 -> 15.4) and one
+    reading of -257 g that sprang back: the curve is the scale's, the water at
+    the end is its 39.5 g (before 1.1.0b5 the tares were carried on: 226.6 g)."""
     frames = _water_test()
     session = _replay(recipe, frames)
     assert session.phase == "running"
     state = session.state(1000.0 + frames[-1][0])
-    assert state["water"] == pytest.approx(226.6, abs=0.6)
+    assert state["water"] == pytest.approx(39.5, abs=0.6)
     session.finish(1000.0 + frames[-1][0])
     ended = session.take_ended()
-    assert ended["tares"] == 2
-    assert max(point[1] for point in ended["profile"]) < 230
+    assert ended["water"] == pytest.approx(39.5, abs=0.6)
+    assert max(point[1] for point in ended["profile"]) > 110  # the top before the tare
+    assert min(point[1] for point in ended["profile"]) < 1.0
 
 
-def test_the_glitch_at_any_place_of_the_history_changes_nothing() -> None:
+def test_the_glitch_at_any_place_of_the_history_changes_nothing() -> None:  # the end water
     """A reading of -300 g that is gone 0.2 s later, inserted into the water
     test (also right after a tare and inside a pour; change-only source: the
     next state is the weight back)."""

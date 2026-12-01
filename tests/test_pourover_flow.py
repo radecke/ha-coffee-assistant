@@ -530,7 +530,9 @@ def test_no_flow_at_all_is_no_flow() -> None:
 # ---------------------------------------------------- the scale misbehaves
 
 
-def test_scale_tared_during_the_run_keeps_the_water() -> None:
+def test_scale_tared_during_the_run_steps_the_curve_down() -> None:
+    """1.1.0b5: the graph is the scale's weight (like an espresso). A tare in
+    the run is a step down, the water goes on from the new zero."""
     s = Stream()
     s.weigh()
     s.pour(45, 7.5)
@@ -538,15 +540,16 @@ def test_scale_tared_during_the_run_keeps_the_water() -> None:
     before = s.state()["water"]
     s.w = 0.0  # tare: the scale shows 0 with the dripper and the water on it
     s.hold(0.1)
-    assert s.state()["water"] == pytest.approx(before, abs=0.2)
+    assert s.state()["water"] == pytest.approx(-15.0, abs=0.2)  # 0 g on the scale - the 15 g dose
     s.hold(30 - (s.t - s.t_pour) + 0.5)
     s.pour(45, 7.5)
     s.hold(1)
     state = s.state()
-    assert state["water"] == pytest.approx(90.0, abs=0.5), "water goes on from where it was"
+    assert state["water"] == pytest.approx(30.0, abs=0.5)  # 45 g on the scale - the 15 g dose
     assert state["pour"] == 2 and state["phase"] == "running"
+    assert state["steps"][1]["actual_start"] is not None
     s.session.finish(s.t)
-    assert s.session.take_ended()["tares"] == 1
+    assert s.session.take_ended()["pours"][1]["actual_start"] is not None
 
 
 def test_lost_link_mid_run_goes_on_by_the_clock_and_resumes() -> None:

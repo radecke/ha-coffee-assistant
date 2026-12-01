@@ -31,8 +31,11 @@ Start (ADR 0065, decisions D320 and D321). A run starts only with the scale's
 timer or the Brew switch, like an espresso brew: nothing in the weight ever
 starts one. Both ways begin with the countdown (below); the brew time begins
 when it ends. Water poured = weight - level at the start (the coffee stays on the scale).
-A sudden drop of ``TARE_DROP`` g in one frame (the scale was tared) is not
-water: the weight is carried on.
+In the run the water is the weight on the scale minus that level, always: the
+curve is the scale's, like an espresso's. Nothing is carried on over a drop (a
+lifted dripper is a dip that comes back, a tare is a step down); a dip that
+big, ``LIFT_DROP`` g in one frame, is only kept out of what is measured from
+the water (flow, the start of a pour, the end of the pouring, "no water").
 
 Dose (D323, D325, ADR 0065). The coffee is weighed on the scale exactly as
 for an espresso: the session reads the station's ``PlateauDetector`` (brew.py,
@@ -124,11 +127,10 @@ RISE_MAX = 30.0  # s, a rise that never holds starts again
 # A weight within ZERO_BAND of 0 g is the scale tared (``_settle``).
 ZERO_BAND = 1.0  # g
 DOSE_LOST_DROP = 3.0  # g below the level of the countdown: the scale was tared
-TARE_DROP = 5.0  # g in one frame: the scale was tared (or lifted)
-TARE_CONFIRM = 1.0  # s a drop must last before it counts (a frame that springs
-# back at once is a glitch of the reading, neither a tare nor water)
-TARE_LAND = 0.25  # a tare lands below this share of the weight it fell from
-# (or within ZERO_BAND): the scale zeroes, a few g of water may come in first
+TARE_CONFIRM = 1.0  # s a drop of the level in the countdown must last before it counts
+# (a frame that springs back at once is a glitch of the reading)
+LIFT_DROP = 5.0  # g in one frame, in the run: a dip (the dripper lifted, a glitch)
+LIFT_HOLD = 10.0 # s a dip is kept out of the measures; after that it is the level
 RESET_DROP = 5.0  # g below the final weight: the result is cleared
 
 FLOW_ACTIVE = 0.5  # g/s: water is being poured
@@ -228,8 +230,14 @@ class _Run:
         self.baseline = baseline
         self.dose = dose
         self.dose_known = dose_known
-        self.offset = 0.0
-        self.water = 0.0
+        self.water = 0.0  # the weight on the scale minus the baseline
+        # The water outside a dip (``dip_t``: when a drop of LIFT_DROP g began
+        # that has not come back) and the most it reached: what the measures
+        # (flow, a pour's start, the end of the pouring, "no water") use.
+        self.level = 0.0
+        self.peak = 0.0
+        self.dip_t: float | None = None
+        self.quiet_until = 0.0  # no flow counts while the weight comes back
         self.last_raw: float | None = None
         self.last_t = t0
         self.idx = 0
@@ -246,11 +254,7 @@ class _Run:
         self.profile_step = PROFILE_STEP
         self.lost_since: float | None = None
         self.seen = t0  # the last frame, the link coming back or the restore
-        self.tares = 0
         self.flow_t: float | None = None  # the last time water was flowing
-        # A frame that fell by TARE_DROP waits here (``t``, ``level`` it fell
-        # from, the ``frames`` since) until it is a tare or springs back.
-        self.pending: dict[str, Any] | None = None
         # The run was taken up again after a pause: its result updates the
         # stored brew with the same start.
         self.resumed = False
@@ -739,50 +743,34 @@ class PourSession:
     def _run_frame(self, t: float, w: float, flow: float | None) -> None:
         run = self._run
         assert run is not None
-        pending = run.pending
-        if pending is not None:
-            if w >= pending["level"] - TARE_DROP:
-                run.pending = None  # back at once: a glitch, not a tare
-            else:
-                pending["frames"].append((t, w, flow))
-                run.last_t = max(run.last_t, t)
-                run.lost_since = None
-                run.seen = t
-                if t - pending["t"] >= TARE_CONFIRM:
-                    self._settle(run)
-                return
-        elif run.last_raw is not None and run.last_raw - w >= TARE_DROP:
-            # Perhaps a tare, perhaps a glitch of one reading: it is neither
-            # counted nor shown until it lasts (``_settle``, ``tick``).
-            run.pending = {"t": t, "level": run.last_raw, "frames": [(t, w, flow)]}
-            run.last_t = max(run.last_t, t)
-            run.lost_since = None
-            run.seen = t
-            return
-        self._frame(run, t, w, flow)
-
-    def _settle(self, run: _Run) -> None:
-        """The drop lasted: the scale was tared (or the weight taken away).
-        Not water either way - the water goes on from the new level."""
-        pending, run.pending = run.pending, None
-        if pending is None:
-            return
-        (t, w, flow), rest = pending["frames"][0], pending["frames"][1:]
-        level = pending["level"]
-        run.offset += level - w
-        if w <= max(ZERO_BAND, TARE_LAND * level):
-            run.tares += 1
-        self._frame(run, t, w, flow)
-        for frame in rest:
-            self._run_frame(*frame)
-
-    def _frame(self, run: _Run, t: float, w: float, flow: float | None) -> None:
         run.last_raw = w
-        run.water = w - run.baseline + run.offset
+        run.water = w - run.baseline
         run.last_t = max(run.last_t, t)
         run.lost_since = None
         run.seen = t
         elapsed = max(0.0, t - run.t0)
+        # A dip (a drop of LIFT_DROP g in one frame) is shown as it is but is
+        # no water to measure from: until it comes back the level stays.
+        dip = False
+        if run.dip_t is None:
+            if run.water <= run.level - LIFT_DROP:
+                run.dip_t = t
+                dip = True
+            else:
+                run.level = run.water
+        elif run.water >= run.level - LIFT_DROP:
+            run.dip_t = None  # back: the frames of the return are no pour
+            run.quiet_until = t + DERIVED_WINDOW
+            dip = True
+        elif t - run.dip_t >= LIFT_HOLD:
+            run.dip_t, run.level = None, run.water  # it stays: the new level
+            record = run.records[run.idx]
+            if record["actual_start"] is None and record["water_at_start"] is not None:
+                record["water_at_start"] = run.level  # a pour waiting is measured from it
+        else:
+            dip = True
+        run.peak = max(run.peak, run.level)
+        dip = dip or t < run.quiet_until
         self._advance(t)
         record = run.records[run.idx]
         # Flow: the scale's, else derived from the weight.
@@ -797,14 +785,14 @@ class PourSession:
             run.flows.popleft()
         values = [f for _, f in run.flows]
         run.flow = sum(values) / len(values) if values else None
-        if flow is not None and flow >= FLOW_ACTIVE:
+        if flow is not None and flow >= FLOW_ACTIVE and not dip:
             run.flow_t = t
             record["flow_sum"] += flow
             record["flow_n"] += 1
         if (
             record["actual_start"] is None
             and record["water_at_start"] is not None
-            and run.water >= record["water_at_start"] + ACTUAL_START_RISE
+            and run.level >= record["water_at_start"] + ACTUAL_START_RISE
         ):
             record["actual_start"] = _r1(elapsed)
         run.add_point([round(elapsed, 2), round(run.water, 1),
@@ -826,9 +814,9 @@ class PourSession:
         assert run is not None
         elapsed = t - run.t0
         while run.idx + 1 < len(run.plan) and elapsed >= run.plan[run.idx + 1]["start"]:
-            run.records[run.idx]["end_weight"] = _r1(run.water)
+            run.records[run.idx]["end_weight"] = _r1(run.level)
             run.idx += 1
-            run.records[run.idx]["water_at_start"] = run.water
+            run.records[run.idx]["water_at_start"] = run.level
 
     def tick(self, t: float) -> None:
         """Time passes (the pour changes, the link-lost and forgotten-run
@@ -841,7 +829,7 @@ class PourSession:
         run = self._run
         assert run is not None
         if (
-            run.water < MIN_WATER
+            run.peak < MIN_WATER
             and t - run.t0 >= NO_WATER_TIMEOUT
         ):
             self._finish(t, END_TIMEOUT)  # nobody poured, nobody stopped the timer
@@ -852,8 +840,6 @@ class PourSession:
         if t - run.t0 >= MAX_RUN:
             self._finish(t, END_TIMEOUT)
             return
-        if run.pending is not None and t - run.pending["t"] >= TARE_CONFIRM:
-            self._settle(run)
         if (
             self.frames_expected
             and run.lost_since is None
@@ -881,7 +867,6 @@ class PourSession:
             run.seen = t  # the wait for a frame starts now
         else:
             run.lost_since = t
-            run.pending = None
             run.flows.clear()
             run.weights.clear()
             run.flow = None
@@ -948,7 +933,8 @@ class PourSession:
         run = res.run
         run.resumed = res.accepted  # a discarded run was never stored: no update
         run.records[run.idx]["end_weight"] = None  # the step goes on
-        run.pending = None
+        run.dip_t = None
+        run.quiet_until = 0.0
         run.lost_since = None
         run.seen = t
         run.last_t = max(run.last_t, t)
@@ -1046,6 +1032,7 @@ class PourSession:
         assert run is not None
         run.last_raw = weight
         run.water = weight - run.baseline
+        run.level = run.water
 
     def _countdown_left(self, t: float) -> float | None:
         """Seconds of the countdown left (None: none counts)."""
@@ -1066,13 +1053,11 @@ class PourSession:
     def _finish(self, t: float, reason: str) -> None:
         run = self._run
         assert run is not None
-        if run.pending is not None:
-            if t - run.pending["t"] >= TARE_CONFIRM:
-                self._settle(run)
-            run.pending = None
         if reason != END_LOST:
             self._advance(t)
         duration = max(0.0, t - run.t0)
+        if reason in (END_TIMER, END_FINISH, END_SWITCH):
+            duration = self._cut_at_lift(run, duration)
         run.records[run.idx]["end_weight"] = _r1(run.water)
         discard = None
         # The options of the espresso (``min_duration``, ``min_yield``) decide
@@ -1127,6 +1112,20 @@ class PourSession:
                 self.phase = PHASE_IDLE
                 self._result = None
 
+    @staticmethod
+    def _cut_at_lift(run: _Run, duration: float) -> float:
+        """The espresso's rule (``BrewTracker._cut_at_lift``): a lift that is
+        still on at the stop is no brewing, the stop is often noticed late.
+        The run ends where the dip began: the yield is the water before it,
+        the curve stops there. Returns the duration."""
+        if run.dip_t is None:
+            return duration
+        cut = run.dip_t - run.t0
+        run.water = run.level
+        run.last_raw = run.level + run.baseline
+        run.profile = [p for p in run.profile if p[0] < cut]
+        return max(0.0, min(duration, cut))
+
     def take_ended(self) -> dict[str, Any] | None:
         """The result of a pour that ended since the last call (once); a
         ``discard`` key says it is not to be stored."""
@@ -1169,7 +1168,6 @@ class PourSession:
             "pours": pours,
             "profile": self._profile(run.profile, duration),
             "end_reason": reason,
-            "tares": run.tares,
         }
 
     @staticmethod
@@ -1296,7 +1294,7 @@ class PourSession:
             and run.flow_t >= run.t0 + current["start"]
             and (signal or not self.frames_expected)
             and t - run.flow_t >= POUR_END_QUIET
-            and water >= target - POUR_END_TOLERANCE
+            and run.level >= target - POUR_END_TOLERANCE
         )
         steps = []
         for plan, rec in zip(run.plan, run.records):
@@ -1404,15 +1402,14 @@ class PourSession:
             "baseline": run.baseline,
             "dose": run.dose,
             "dose_known": run.dose_known,
-            "offset": run.offset,
             "water": run.water,
+            "peak": run.peak,
             "last_raw": run.last_raw,
             "last_t": run.last_t,
             "idx": run.idx,
             "records": run.records,
             "profile": run.profile,
             "profile_step": run.profile_step,
-            "tares": run.tares,
             "flow_t": run.flow_t,
             "source": self._source,
             "timer_on": self._timer_on,
@@ -1473,8 +1470,10 @@ class PourSession:
                        float(data["dose"]), bool(data["dose_known"]))
             if not (math.isfinite(run.dose) and run.dose > 0):
                 return None
-            run.offset = float(data["offset"])
             run.water = float(data["water"])
+            run.level = run.water
+            peak = _finite(data.get("peak"))
+            run.peak = max(0.0, run.water) if peak is None else peak
             run.last_raw = None if data["last_raw"] is None else float(data["last_raw"])
             run.last_t = float(data["last_t"])
             run.idx = int(data["idx"])
@@ -1496,7 +1495,6 @@ class PourSession:
             step = _finite(data.get("profile_step"))
             if step is not None and PROFILE_STEP <= step <= 3600.0:
                 run.profile_step = step  # an older export: the default step
-            run.tares = int(data.get("tares", 0))
             # The last time water flowed (D113); an older export has none.
             flow_t = _finite(data.get("flow_t"))
             if flow_t is not None and flow_t <= float(data["exported"]):
@@ -1508,7 +1506,7 @@ class PourSession:
                 source = SOURCE_SWITCH if data.get("manual") else SOURCE_TIMER
             timer_on = bool(data.get("timer_on"))
             run.resumed = bool(data.get("resumed"))
-            if not all(math.isfinite(v) for v in (run.t0, run.baseline, run.offset,
+            if not all(math.isfinite(v) for v in (run.t0, run.baseline, run.peak,
                                                   run.water, run.last_t)):
                 return None
         except Exception:  # noqa: BLE001 - a damaged store never fails the setup

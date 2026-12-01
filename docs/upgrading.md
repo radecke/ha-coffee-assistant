@@ -214,6 +214,15 @@ These changes reach espresso too:
 - **Countdown fix.** The countdown no longer stays at 0 with scales that report only on change.
 - **For your own cards and automations.** In `live_pour` the fields `armed` and `dose_hint` are gone, `dose_source` is `auto` or null (it was `measured` or `remembered`), and `dose_missing` is new (true while no dose is known). See [Live state of a pour-over](brews.md#websocket-api).
 
+### From 1.1.0b4 to 1.1.0b5
+
+1.1.0b5 (a pre-release) makes the chart of a pour-over show the scale's weight, as an espresso does. Recipes, profiles and stored brews are used as they are; nothing has to be done.
+
+- **The chart is the scale's weight.** Lifting the dripper for a moment, or a weight that drops below zero, used to make the chart jump up when the weight came back (the lift counted as a tare and the weight put back as water). Now the lift is a dip in the chart and the weight is back where it was. The water of a run is the weight on the scale minus the weight at the start.
+- **A tare during the pour** is now a step down in the chart (the water goes negative and rises again from there); before, the water was carried on over it. Tare before the countdown, not in the pour.
+- **A lift before the stop** (dripper up, then the timer stopped) ends the brew at the weight before the lift, as for an espresso.
+- **For your own automations.** A stored profile can contain negative water values. The result no longer has the `tares` key.
+
 ### Going back from 1.1.0b2
 
 Make a backup before going back.

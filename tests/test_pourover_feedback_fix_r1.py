@@ -89,7 +89,7 @@ def _fixture_10hz() -> list[tuple[float, float]]:
 
 @pytest.mark.parametrize("timer_at", [58.2, 62.14, 64.14, 65.0, 66.0, 66.9])
 @pytest.mark.parametrize("recipe", [ONE, run_config(BUILTIN_PROFILES[1], 30.0, recipe="Two and Done")])
-def test_the_water_test_with_the_timer_started_anywhere_counts_all_its_water(recipe, timer_at) -> None:
+def test_the_water_test_with_the_timer_started_anywhere_follows_the_scale(recipe, timer_at) -> None:
     session = pv.PourSession()
     session.frames_expected = False
     session.configure(json.loads(json.dumps(recipe)))
@@ -105,7 +105,13 @@ def test_the_water_test_with_the_timer_started_anywhere_counts_all_its_water(rec
     end = base + _fixture_10hz()[-1][0]
     session.finish(end)
     ended = session.take_ended()
-    assert ended["water"] == pytest.approx(226.7, abs=0.6)
+    # The curve is the scale's weight (the history holds two real tares and a
+    # reading of -257 g): the water at the end is what the scale shows, the
+    # tares are steps down in the curve and nothing is carried on over them.
+    assert ended["water"] == pytest.approx(39.5, abs=0.6)
+    profile = ended["profile"]
+    assert max(point[1] for point in profile) > 110  # the top before the tare
+    assert min(point[1] for point in profile) < 1.0
     if timer_at >= 62.14:  # the first water (67.14 s) comes in the countdown or just after
         assert ended["pours"][0]["actual_start"] == pytest.approx(0.0, abs=0.3) or timer_at < 63.0
 
