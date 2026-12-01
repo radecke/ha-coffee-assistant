@@ -651,7 +651,10 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
   const RATIO = "number.scale_target_ratio";
   // An espresso tile: preview + grind feature, the Brew Ratio number, a stop
   // exit or manual_stop on the profile when asked.
-  const esp = async ({ dose = "18", ratio = "2", exits = [], manual = false, withRatio = true, lang = "en", target = true } = {}) => {
+  // Earlier tiles are gone (their previews disconnect), as on a page change.
+  const live = [];
+  const esp = async ({ dose = "18", ratio = "2", exits = [], manual = false, withRatio = true, lang = "en", target = true, order = "pg", noPreview = false, keep = false } = {}) => {
+    if (!keep) for (const old of live.splice(0)) old.disconnectedCallback();
     grindController.clear();
     const h = setup({ profile: null, recipe: ESP, dose, lang });
     if (withRatio) h.states[RATIO] = { entity_id: RATIO, state: ratio, attributes: { min: 0, max: 5, step: 0.5 } };
@@ -662,12 +665,25 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
         ratio_entity: withRatio ? RATIO : null, param_details: [], recipe: null, auto_stop_target: target,
       };
     };
-    const preview = await mount(h, Preview);
-    const grind = await mount(h, Grind);
-    grind.connectedCallback();
+    let preview = null;
+    let grind;
+    if (order === "gp") {
+      grind = await mount(h, Grind);
+      grind.connectedCallback();
+    }
+    if (!noPreview) {
+      preview = await mount(h, Preview);
+      live.push(preview);
+    }
+    if (order === "pg") {
+      grind = await mount(h, Grind);
+      grind.connectedCallback();
+    }
     await flush();
     return { h, preview, grind };
   };
+  const setRatio = (h, v) => { h.states = { ...h.states, [RATIO]: { ...h.states[RATIO], state: v } }; };
+  const push = (h, ...els) => { for (const e of els) if (e) e.hass = h; };
   const dose = (g, action) => g._onClick({ target: { closest: () => ({ dataset: { action }, disabled: false }) }, stopPropagation() {} });
 
   // Pour-over text: no ratio, no temperature; German; no dose: target time only.
@@ -685,7 +701,7 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
   const g = t.grind._grindEl.innerHTML;
   assert.ok(g.indexOf('data-role="dose-row"') < g.indexOf('data-role="recipe-hint"'), "after the dose row");
   assert.equal(hint((await esp({ lang: "de", ratio: "2.5" })).grind), "Ausbeute 45 g");
-  assert.equal(hint((await esp({ dose: "18.5", ratio: "2.5" })).grind), "Yield 46.25 g");
+  assert.equal(hint((await esp({ dose: "18.5", ratio: "2.5", keep: true })).grind), "Yield 46.25 g");
   // A tap on the ratio and a tap on the dose update the line at once.
   t.preview._step(1, "ratio");
   assert.equal(hint(t.grind), "Yield 45 g", "ratio tap");
@@ -701,6 +717,75 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
   assert.equal(hint((await esp({ ratio: "0" })).grind), "", "ratio 0");
   assert.equal(hint((await esp({ dose: "unknown" })).grind), "", "no dose");
   assert.equal(hint((await esp({ exits: [{ type: "ratio", value: 2.7 }], target: false })).grind), "Yield 36 g", "stop exit without auto-stop target");
+  assert.equal(hint((await esp({ dose: "18.5", ratio: "2.5", lang: "de" })).grind), "Ausbeute 46,25 g", "German decimal");
+
+  // The grind feature mounted before the preview: the line comes with the preview.
+  t = await esp({ order: "gp" });
+  assert.equal(hint(t.grind), "Yield 36 g", "grind before preview");
+
+  // The preview leaves the page (feature removed, view left): no line, also
+  // when the ratio number changes and the grind feature gets a new hass.
+  t = await esp();
+  assert.equal(hint(t.grind), "Yield 36 g");
+  t.preview.disconnectedCallback();
+  assert.equal(hint(t.grind), "", "preview disconnected");
+  setRatio(t.h, "3");
+  push(t.h, t.grind);
+  assert.equal(hint(t.grind), "", "preview disconnected, ratio 2 -> 3");
+  // It comes back: the line returns with the shown ratio.
+  t.preview.connectedCallback();
+  push(t.h, t.preview);
+  assert.equal(hint(t.grind), "Yield 54 g", "preview reconnected");
+
+  // A tile of the same station without the preview feature, mounted after a
+  // preview was there: no line.
+  t = await esp();
+  t.preview.disconnectedCallback();
+  assert.equal(hint((await esp({ noPreview: true })).grind), "", "tile without preview");
+
+  // Two previews for the same entity: one leaves, the other keeps the line.
+  t = await esp();
+  const second = await mount(t.h, Preview);
+  live.push(second);
+  t.preview.disconnectedCallback();
+  assert.equal(hint(t.grind), "Yield 36 g", "other preview keeps the line");
+  second.disconnectedCallback();
+  assert.equal(hint(t.grind), "", "last preview left");
+
+  // Profile switch: another label has no line until the preview shows it.
+  t = await esp();
+  const sel = t.h.states[PROFILE];
+  t.h.states = { ...t.h.states, [PROFILE]: { ...sel, state: "Other" } };
+  push(t.h, t.grind);
+  assert.equal(hint(t.grind), "", "profile switched");
+  push(t.h, t.preview);
+  await flush();
+  await flush();
+  assert.equal(hint(t.grind), "Yield 36 g", "profile switched, preview follows");
+
+  // Method switch espresso -> pour-over -> espresso.
+  t = await esp();
+  choose(t.h, ONE, { recipe: R_ONE });
+  t.h.states = { ...t.h.states };
+  push(t.h, t.preview, t.grind);
+  await flush();
+  await flush();
+  assert.equal(hint(t.grind), "Final water 270 g · Target time 2:00–2:30", "method pour-over");
+  choose(t.h, null, { recipe: ESP });
+  t.h.states = { ...t.h.states };
+  push(t.h, t.preview, t.grind);
+  await flush();
+  await flush();
+  assert.equal(hint(t.grind), "Yield 36 g", "method espresso again");
+
+  // A failed number.set_value: the line goes back to the state value.
+  t = await esp();
+  t.h.callService = () => Promise.reject(new Error("failed"));
+  t.preview._step(1, "ratio");
+  assert.equal(hint(t.grind), "Yield 45 g", "tap");
+  await flush();
+  await flush();
+  assert.equal(hint(t.grind), "Yield 36 g", "failed call");
   scenarios++;
 }
 

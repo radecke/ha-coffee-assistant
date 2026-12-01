@@ -5260,24 +5260,45 @@ function pourRunning(sel, key) {
   return v == null ? null : Number(v);
 }
 
-// The ratio / temperature the preview feature shows (taps included), for the
-// hint line of the last feature of the tile (``POUR_SHARED``): by profile
-// select entity {profile, ratio, temperature}; listeners are redrawn.
-// ``espresso``: by profile select entity {label, ratio}: the Brew Ratio the
-// preview's adjustable row shows (taps included), null when it has no such
-// row (1.1.1b1).
-const POUR_SHARED = { values: new Map(), espresso: new Map(), listeners: new Set() };
-function publishEspressoRatio(entity, label, ratio) {
-  const was = POUR_SHARED.espresso.get(entity);
+// What the preview feature shows, for the hint line of the last feature of the
+// tile (``RECIPE_SHARED``); listeners are redrawn.
+// ``pour``: by profile select entity {profile, ratio, temperature}: the
+// ratio / temperature the pour-over preview shows (taps included).
+// ``espresso``: by profile select entity, then by publishing preview
+// (Map owner -> {label, ratio}): the Brew Ratio the preview's adjustable row
+// shows (taps included), null when it has no such row (1.1.1b1). A preview
+// withdraws its entry when it leaves the page; the newest live one is read.
+const RECIPE_SHARED = { pour: new Map(), espresso: new Map(), listeners: new Set() };
+function notifyRecipeShared() {
+  for (const fn of [...RECIPE_SHARED.listeners]) fn();
+}
+function publishEspressoRatio(owner, entity, label, ratio) {
+  const owners = RECIPE_SHARED.espresso.get(entity);
+  const was = owners && owners.get(owner);
   if (was ? was.label === label && was.ratio === ratio : ratio == null) return;
-  POUR_SHARED.espresso.set(entity, { label, ratio });
-  for (const fn of [...POUR_SHARED.listeners]) fn();
+  const next = owners || new Map();
+  next.delete(owner);
+  next.set(owner, { label, ratio });
+  RECIPE_SHARED.espresso.set(entity, next);
+  notifyRecipeShared();
+}
+function withdrawEspressoRatio(owner, entity) {
+  const owners = RECIPE_SHARED.espresso.get(entity);
+  if (!owners || !owners.delete(owner)) return;
+  if (!owners.size) RECIPE_SHARED.espresso.delete(entity);
+  notifyRecipeShared();
+}
+// The newest live preview's value for the entity, or null.
+function espressoShared(entity) {
+  const owners = RECIPE_SHARED.espresso.get(entity);
+  if (!owners || !owners.size) return null;
+  return [...owners.values()].pop();
 }
 function publishPour(entity, profile, ratio, temperature) {
-  const was = POUR_SHARED.values.get(entity);
+  const was = RECIPE_SHARED.pour.get(entity);
   if (was && was.profile === profile && was.ratio === ratio && was.temperature === temperature) return;
-  POUR_SHARED.values.set(entity, { profile, ratio, temperature });
-  for (const fn of [...POUR_SHARED.listeners]) fn();
+  RECIPE_SHARED.pour.set(entity, { profile, ratio, temperature });
+  for (const fn of [...RECIPE_SHARED.listeners]) fn();
 }
 
 // What the extra key of the list loader holds for a profile select: the
@@ -5558,11 +5579,18 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     }
     // The wrapper is known only now (hidden before it was attached).
     if (this._featureHidden != null) setFeatureHidden(this, this._featureHidden, this._featureShown);
+    // Back on the page: publish the Brew Ratio again.
+    this._espGone = false;
+    const p = this._espShared;
+    if (p) publishEspressoRatio(this, p.eid, p.label, p.ratio);
   }
 
   disconnectedCallback() {
     if (this._resize) this._resize.disconnect();
     this._resize = null;
+    // The Brew Ratio is no longer shown: withdraw it for the hint line.
+    this._espGone = true;
+    if (this._espShared) withdrawEspressoRatio(this, this._espShared.eid);
     // Taps still waiting are sent now (the tile is leaving), not lost.
     for (const key of Object.keys(this._pv)) {
       const p = this._pv[key];
@@ -5802,7 +5830,11 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     if (eid && this._hass) {
       const shown = view && view.ratio ? this._shownValue(view.ratio.entity, view.ratio.state) : NaN;
       const est = this._hass.states[eid];
-      publishEspressoRatio(eid, est ? est.state : null, Number.isFinite(shown) && shown > 0 ? shown : null);
+      const label = est ? est.state : null;
+      const ratio = Number.isFinite(shown) && shown > 0 ? shown : null;
+      if (this._espShared && this._espShared.eid !== eid) withdrawEspressoRatio(this, this._espShared.eid);
+      this._espShared = { eid, label, ratio };
+      if (!this._espGone) publishEspressoRatio(this, eid, label, ratio);
     }
     let html = "";
     if (pour) {
@@ -7661,12 +7693,12 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
 
   connectedCallback() {
     for (const ctrl of this._ctrls()) ctrl.listeners.add(this._listener);
-    POUR_SHARED.listeners.add(this._shared);
+    RECIPE_SHARED.listeners.add(this._shared);
     if (this._featureHidden != null) setFeatureHidden(this, this._featureHidden, this._featureShown);
   }
 
   disconnectedCallback() {
-    POUR_SHARED.listeners.delete(this._shared);
+    RECIPE_SHARED.listeners.delete(this._shared);
     restoreFeatureWrapper(this);
     // A tap waiting for the pause is sent now, not lost.
     for (const ctrl of this._ctrls()) {
@@ -7775,7 +7807,7 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
   // (D98, D100; 1.1.1b1): only its text parts depend on the method. Pour-over:
   // the final water (dose x ratio, when a dose is set) and the target time.
   // Espresso: the yield (dose x Brew Ratio), only while the preview shows the
-  // adjustable Brew Ratio row (``POUR_SHARED.espresso``) and the dose is known.
+  // adjustable Brew Ratio row (``RECIPE_SHARED.espresso``) and the dose is known.
   // Ratio and temperature are input rows above, so they are not repeated.
   _recipeHintHtml(doseSt) {
     const h = this._hass;
@@ -7791,7 +7823,7 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     if ((st.attributes || {}).method === "pourover") {
       const sel = pourSelection(h, this._context, this._rl.data);
       if (!sel || sel.stale) return "";
-      const shared = POUR_SHARED.values.get(id);
+      const shared = RECIPE_SHARED.pour.get(id);
       const own = shared && shared.profile === sel.profile.id ? shared : null;
       const ratio = own && Number.isFinite(own.ratio) ? own.ratio : pourRunning(sel, "ratio");
       const clock = (sec) => `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, "0")}`;
@@ -7799,7 +7831,7 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
       vars.window = `${clock(sel.profile.time_min)}–${clock(sel.profile.time_max)}`;
       key = vars.water ? "recipe_hint_pour" : "recipe_hint_pour_nodose";
     } else {
-      const shared = POUR_SHARED.espresso.get(id);
+      const shared = espressoShared(id);
       const ratio = shared && shared.label === st.state ? shared.ratio : null;
       if (!Number.isFinite(ratio) || ratio <= 0 || !Number.isFinite(dose) || dose <= 0) return "";
       vars.yield = num(dose * ratio);
