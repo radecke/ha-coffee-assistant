@@ -711,7 +711,10 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
 
   // No line: stop exit while the auto-stop has a target, manual stop, no
   // ratio number, ratio 0, unknown dose.
-  assert.equal(hint((await esp({ exits: [{ type: "ratio", value: 2.7 }] })).grind), "", "stop exit");
+  // 1.1.1b2: exactly one effective stop exit gives the line (the ratio exit:
+  // dose x its value); more exits, none of them known as ratio or weight: no line.
+  assert.equal(hint((await esp({ exits: [{ type: "ratio", value: 2.7 }] })).grind), "Yield 48.6 g", "one ratio stop exit");
+  assert.equal(hint((await esp({ exits: [{ type: "ratio", value: 2.7 }, { type: "volumetric", value: 40 }] })).grind), "", "two stop exits");
   assert.equal(hint((await esp({ manual: true })).grind), "", "manual stop");
   assert.equal(hint((await esp({ withRatio: false })).grind), "", "no ratio number");
   assert.equal(hint((await esp({ ratio: "0" })).grind), "", "ratio 0");
@@ -786,6 +789,182 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
   await flush();
   await flush();
   assert.equal(hint(t.grind), "Yield 36 g", "failed call");
+  scenarios++;
+}
+
+// 17. Profile switch keeps the info line (1.1.1b2): while another profile's
+//     definition loads, the line stays with the running Brew Ratio (the number
+//     belongs to the station); then only the new profile decides.
+{
+  const RATIO = "number.scale_target_ratio";
+  const live = [];
+  const defOf = ({ exits = [], manual = false, ratio = true, details = [], recipe = null, auto = true } = {}) => ({
+    entry_id: "e1", profile: { ...PROF, stop_exits: exits, manual_stop: manual }, pump_min: 30, pump_min_entity: null,
+    ratio_entity: ratio ? RATIO : null, param_details: details, recipe, auto_stop_target: auto,
+    stop_param_keys: details.filter((d) => d.stop).map((d) => d.key),
+  });
+  // A tile whose profile answer is held back until `release()` (or rejected).
+  const tile = async () => {
+    for (const old of live.splice(0)) old.disconnectedCallback();
+    grindController.clear();
+    const h = setup({ profile: null, recipe: ESP, dose: "18" });
+    h.states[RATIO] = { entity_id: RATIO, state: "2", attributes: { min: 0, max: 5, step: 0.5 } };
+    let next = defOf();
+    let gate = null;
+    h.callWS = async (msg) => {
+      if (msg.type === "coffee_assistant/recipes") return JSON.parse(JSON.stringify(h.list));
+      if (gate) await gate;
+      if (next instanceof Error) throw next;
+      return next;
+    };
+    const preview = await mount(h, Preview);
+    live.push(preview);
+    const grind = await mount(h, Grind);
+    grind.connectedCallback();
+    await flush();
+    const seen = [];
+    const look = (what) => seen.push([what, hint(grind)]);
+    const push = () => { preview.hass = h; grind.hass = h; };
+    return {
+      h, preview, grind, seen, look, push,
+      // Choose the next profile; its answer comes on release().
+      switchTo: (label, answer) => {
+        next = answer;
+        let release;
+        gate = new Promise((r) => { release = r; });
+        h.states = { ...h.states, [PROFILE]: { ...h.states[PROFILE], state: label } };
+        push();
+        return async () => { gate = null; release(); await flush(); await flush(); };
+      },
+      defOf,
+    };
+  };
+  const only = (seen, text) => assert.deepEqual(seen.map((x) => x[1]), seen.map(() => text), JSON.stringify(seen));
+
+  // Espresso A -> espresso B, both with the Brew Ratio row: the line stays at every step.
+  let t = await tile();
+  t.look("start");
+  let release = t.switchTo("B", t.defOf());
+  t.look("loading");
+  await flush();
+  t.look("loading, flushed");
+  await release();
+  t.look("loaded");
+  only(t.seen, "Yield 36 g");
+  // A ratio tap while loading updates the line (the number is the station's).
+  release = t.switchTo("A", t.defOf());
+  t.h.states = { ...t.h.states, [RATIO]: { ...t.h.states[RATIO], state: "2.5" } };
+  t.push();
+  assert.equal(hint(t.grind), "Yield 45 g", "ratio change while loading");
+  await release();
+  assert.equal(hint(t.grind), "Yield 45 g", "loaded, same number");
+
+  // Espresso A -> profile C without the row (stop exit with target, manual stop):
+  // the line stays while loading, then goes away exactly once.
+  for (const [what, def] of [["two stop exits", { exits: [{ type: "ratio", value: 2.7 }, { type: "volumetric", value: 40 }] }], ["manual stop", { manual: true }]]) {
+    t = await tile();
+    t.look("start");
+    release = t.switchTo("C", t.defOf(def));
+    t.look("loading");
+    await flush();
+    t.look("loading, flushed");
+    assert.deepEqual(t.seen.map((x) => x[1]), ["Yield 36 g", "Yield 36 g", "Yield 36 g"], `${what}: while loading`);
+    await release();
+    t.look("loaded");
+    assert.equal(hint(t.grind), "", `${what}: gone after loading`);
+    assert.equal(t.seen.filter((x, i) => i && x[1] !== t.seen[i - 1][1]).length, 1, `${what}: one change`);
+  }
+
+  // A profile with exactly one stop exit (the "Turbo" shape: one phase, a ratio
+  // exit with its adjustable "Target" value): the line = dose x the running
+  // target, live at - / + of the target and at the dose; a hold from a ratio row
+  // goes over to it without a gap.
+  const TURBO_ROW = { key: "p_phase_1_exit1", field: "target", target_type: "ratio", target_index: 0, phase: 0, phase_key: "phase_1", phase_name: "Phase 1", unit: null, min: 0.5, max: 10, step: 0.5, value: 3, definition_value: 3, recipe_value: 3, stop: true, modified: false };
+  const TURBO = { exits: [{ type: "ratio", value: 3 }], details: [TURBO_ROW], recipe: { id: "R1", name: "Morgen" } };
+  t = await tile();
+  t.h.states = { ...t.h.states, [DOSE]: { ...t.h.states[DOSE], state: "16" } };
+  t.push();
+  t.look("ratio row");
+  release = t.switchTo("Turbo", t.defOf(TURBO));
+  t.look("loading");
+  await release();
+  t.look("loaded");
+  assert.deepEqual(t.seen.map((x) => x[1]), ["Yield 32 g", "Yield 32 g", "Yield 48 g"], "held while loading, then the target 3");
+  assert.match(html(t.preview), /data-key="p_phase_1_exit1"/, "Target row shown");
+  t.preview._stepParam(1, "p_phase_1_exit1");
+  assert.equal(hint(t.grind), "Yield 56 g", "target tap 3 -> 3.5");
+  t.preview._stepParam(-1, "p_phase_1_exit1");
+  t.preview._stepParam(-1, "p_phase_1_exit1");
+  assert.equal(hint(t.grind), "Yield 40 g", "target tap 3.5 -> 2.5");
+  await sleep(450);
+  await flush();
+  for (const old of live.splice(0)) old.disconnectedCallback();
+  // The shipped case: Turbo, dose 16, target 3 -> 48 g; read-only row (no recipe) too.
+  for (const recipe of [TURBO.recipe, null]) {
+    t = await tile();
+    t.h.states = { ...t.h.states, [DOSE]: { ...t.h.states[DOSE], state: "16" } };
+    t.switchTo("Turbo", t.defOf({ ...TURBO, recipe }))();
+    await flush();
+    await flush();
+    assert.equal(hint(t.grind), "Yield 48 g", `Turbo ${recipe ? "with" : "without"} recipe`);
+  }
+  // A weight exit: the target itself, also without a dose; the dose does not matter.
+  t = await tile();
+  t.h.states = { ...t.h.states, [DOSE]: { ...t.h.states[DOSE], state: "unknown" } };
+  await (t.switchTo("Weight", t.defOf({ exits: [{ type: "volumetric", value: 40 }] })))();
+  assert.equal(hint(t.grind), "Yield 40 g", "weight exit, no dose");
+  // A ratio exit needs the dose; two exits, manual stop and no auto-stop target: see above / below.
+  await (t.switchTo("Ratio", t.defOf({ exits: [{ type: "ratio", value: 3 }] })))();
+  assert.equal(hint(t.grind), "", "ratio exit, no dose");
+  t = await tile();
+  await (t.switchTo("Two", t.defOf({ exits: [{ type: "ratio", value: 3 }, { type: "volumetric", value: 40 }] })))();
+  assert.equal(hint(t.grind), "", "two exits");
+  // Without the auto-stop target the exit is no target: the Brew Ratio row decides.
+  t = await tile();
+  t.h.states = { ...t.h.states, [PROFILE]: { ...t.h.states[PROFILE], attributes: { ...t.h.states[PROFILE].attributes, auto_stop_target: false } } };
+  await (t.switchTo("Auto off", t.defOf({ exits: [{ type: "ratio", value: 3 }], auto: false })))();
+  assert.equal(hint(t.grind), "Yield 36 g", "exit without auto-stop target: Brew Ratio");
+
+  // A failed fetch: no line (no old value stands). Same for an answer that never comes.
+  t = await tile();
+  release = t.switchTo("B", new Error("unknown profile"));
+  assert.equal(hint(t.grind), "Yield 36 g", "failing fetch, loading");
+  await release();
+  assert.equal(hint(t.grind), "", "failed fetch");
+  t = await tile();
+  const holdMs = Preview.HOLD_MS;
+  Preview.HOLD_MS = 30;
+  try {
+    t.switchTo("B", t.defOf());
+    assert.equal(hint(t.grind), "Yield 36 g", "no answer yet");
+    await sleep(80);
+    assert.equal(hint(t.grind), "", "no answer within the time limit");
+  } finally {
+    Preview.HOLD_MS = holdMs;
+  }
+
+  // The preview leaves while loading: nothing stays published.
+  t = await tile();
+  t.switchTo("B", t.defOf());
+  t.preview.disconnectedCallback();
+  assert.equal(hint(t.grind), "", "left while loading");
+
+  // Espresso -> pour-over -> espresso: no held value from before the pour-over.
+  t = await tile();
+  choose(t.h, ONE, { recipe: R_ONE });
+  t.h.states = { ...t.h.states };
+  t.push();
+  await flush();
+  await flush();
+  assert.equal(hint(t.grind), "Final water 270 g · Target time 2:00–2:30", "pour-over");
+  release = t.switchTo("Standard", t.defOf());
+  choose(t.h, null, { recipe: ESP });
+  t.h.states = { ...t.h.states };
+  t.push();
+  assert.equal(hint(t.grind), "", "back to espresso, loading: nothing held from before the pour-over");
+  await release();
+  assert.equal(hint(t.grind), "Yield 36 g", "espresso again");
+  for (const old of live.splice(0)) old.disconnectedCallback();
   scenarios++;
 }
 

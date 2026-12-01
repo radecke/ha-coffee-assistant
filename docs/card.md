@@ -504,7 +504,11 @@ A tile feature for the **Brew profile** select (`custom:coffee-assistant-grind-s
 
   Without the number (older integration), only the grind row shows. A new configuration is not necessary. The brew card shows a set dose as a weighed dose, without a mark.
 
-  **Info line.** Below the dose row, an espresso tile can show one small line with the yield: the dose × the Brew Ratio, for example *Yield 48 g*. The line shows only if the profile preview of the same tile has the adjustable *Brew Ratio* row and the dose is known. It does not show for a profile that you stop manually, for a profile with its own stop target (only while the auto-stop has a target), if the ratio is 0 (off), or if there is no Brew Ratio number. A tap on the ratio or on the dose changes the line at once. Pour-over uses the same line (see above).
+  **Info line.** Below the dose row, an espresso tile can show one small line with the yield, for example *Yield 48 g*. The line comes from what the profile preview of the same tile shows:
+  - If the preview has the adjustable *Brew Ratio* row, the yield is the dose × the Brew Ratio. The dose must be known.
+  - If the profile has exactly one stop target and the auto-stop has a target (a machine switch), the yield comes from this target. For a ratio target, the yield is the dose × the target value, and the dose must be known. For a weight target, the yield is the target value, and no dose is needed. The value is the one that the preview shows, with a tap on the *Target* row.
+  
+  The line does not show for a profile with two or more stop targets, for a profile that you stop manually, if the value is 0 or less, or if there is no Brew Ratio number. A tap on the ratio, on the target or on the dose changes the line at once. If you change to another espresso profile, the line stays while the new profile loads. After that, only the new profile decides. Pour-over uses the same line (see above).
 - The grind feature and the recipe feature of the same station share one state for each grind number (in the module of the card). Thus the order of operations stays correct across the two features, and in more tiles of the same station.
 
 ## Profile editor (card)

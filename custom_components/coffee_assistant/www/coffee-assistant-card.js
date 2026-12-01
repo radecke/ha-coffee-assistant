@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.1.1b1";
+const CARD_VERSION = "1.1.1b2";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -4664,6 +4664,9 @@ const PREVIEW_BLOCK_GAP = 16; // px between the graph (or the main row) and the 
 const PREVIEW_PARAM_GAP = 8; // px between the rows of the profile's adjustable values
 const PARAM_DEBOUNCE_MS = 400; // a tapped value is sent when the taps pause
 const PREVIEW_RETRY_MS = 10000; // first retry after a failed fetch
+// Longest time the recipe hint line keeps its Brew Ratio while another
+// profile's definition loads (1.1.1b2); a normal answer takes well under it.
+const PREVIEW_HOLD_MS = 5000;
 const PAUSE_MIN_W = 6; // px, the narrowest drawn pause
 const PREVIEW_RETRY_MAX_MS = 300000; // longest pause between retries
 
@@ -5265,20 +5268,25 @@ function pourRunning(sel, key) {
 // ``pour``: by profile select entity {profile, ratio, temperature}: the
 // ratio / temperature the pour-over preview shows (taps included).
 // ``espresso``: by profile select entity, then by publishing preview
-// (Map owner -> {label, ratio}): the Brew Ratio the preview's adjustable row
-// shows (taps included), null when it has no such row (1.1.1b1). A preview
-// withdraws its entry when it leaves the page; the newest live one is read.
+// (Map owner -> {label, kind, value}): what the yield is made from, as the
+// preview shows it (taps included): kind "ratio" = the Brew Ratio (the
+// adjustable row, or the one ratio stop exit, 1.1.1b2), the yield is the dose
+// x value; kind "weight" = the one weight stop exit, the yield is the value.
+// kind null: the preview shows neither (no line). A preview withdraws its
+// entry when it leaves the page; the newest live one is read.
 const RECIPE_SHARED = { pour: new Map(), espresso: new Map(), listeners: new Set() };
 function notifyRecipeShared() {
   for (const fn of [...RECIPE_SHARED.listeners]) fn();
 }
-function publishEspressoRatio(owner, entity, label, ratio) {
+function publishEspressoRatio(owner, entity, label, basis) {
+  const kind = basis ? basis.kind : null;
+  const value = basis ? basis.value : null;
   const owners = RECIPE_SHARED.espresso.get(entity);
   const was = owners && owners.get(owner);
-  if (was ? was.label === label && was.ratio === ratio : ratio == null) return;
+  if (was ? was.label === label && was.kind === kind && was.value === value : kind == null) return;
   const next = owners || new Map();
   next.delete(owner);
-  next.set(owner, { label, ratio });
+  next.set(owner, { label, kind, value });
   RECIPE_SHARED.espresso.set(entity, next);
   notifyRecipeShared();
 }
@@ -5515,6 +5523,9 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     this._failures = 0;
     this._retryAt = null; // a failed fetch: retry from this time (ms)
     this._html = null;
+    // 1.1.1b2: the Brew Ratio number the hint line keeps while another
+    // profile's definition loads: {entity, timer}, or null.
+    this._hold = null;
     // 1.0.2b2: the adjustable profile values being tapped, by key:
     // {wanted, timer, inflight, server, own: [values we sent]}.
     this._pv = {};
@@ -5582,7 +5593,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     // Back on the page: publish the Brew Ratio again.
     this._espGone = false;
     const p = this._espShared;
-    if (p) publishEspressoRatio(this, p.eid, p.label, p.ratio);
+    if (p) publishEspressoRatio(this, p.eid, p.label, p.basis);
   }
 
   disconnectedCallback() {
@@ -5590,6 +5601,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     this._resize = null;
     // The Brew Ratio is no longer shown: withdraw it for the hint line.
     this._espGone = true;
+    this._endHold();
     if (this._espShared) withdrawEspressoRatio(this, this._espShared.eid);
     // Taps still waiting are sent now (the tile is leaving), not lost.
     for (const key of Object.keys(this._pv)) {
@@ -5661,6 +5673,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
       if (sel !== this._defSel) {
         this._def = null;
         this._loading = true;
+        this._startHold();
       }
       this._defSel = sel;
       this._fetch(key);
@@ -5669,6 +5682,33 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
       this._fetch(key);
     }
     this._render();
+  }
+
+  // 1.1.1b2: another profile loads. The Brew Ratio number belongs to the
+  // station, not to the profile, so the hint line keeps the running value
+  // instead of vanishing and coming back (two height jumps). Only the loaded
+  // definition decides after that. A failed fetch ends the hold at once
+  // (``_fetch``); a fetch that never answers ends it after HOLD_MS, so an old
+  // value never stands for long.
+  _startHold() {
+    const was = this._espShared;
+    const eid = this._entityId();
+    if (!(was && was.eid === eid && was.basis && !this._espGone)) return;
+    this._endHold();
+    // ``entity``: the Brew Ratio number (its running value is read live);
+    // without one (a stop exit's value) the last value is kept as it was.
+    const hold = { basis: was.basis, entity: was.src, timer: null };
+    hold.timer = setTimeout(() => {
+      if (this._hold !== hold) return;
+      this._hold = null;
+      this._render();
+    }, CoffeeAssistantProfilePreview.HOLD_MS);
+    this._hold = hold;
+  }
+
+  _endHold() {
+    if (this._hold && this._hold.timer) clearTimeout(this._hold.timer);
+    this._hold = null;
   }
 
   // Another recipe or profile chosen: taps still waiting belonged to the
@@ -5745,6 +5785,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     // A newer fetch (or a newer selection) wins, in any answer order.
     if (token !== this._token || key !== this._key) return;
     this._loading = false;
+    this._endHold();
     if (failed) {
       this._failures = (this._failures || 0) + 1;
       this._retryAt = Date.now() + Math.min(
@@ -5806,6 +5847,24 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     return view;
   }
 
+  // What the recipe tile's yield line is made from (1.1.1b2), decided where
+  // the rows are decided: the Brew Ratio row (the shown ratio), or exactly
+  // one effective stop exit (the auto-stop has a target, not a manual stop):
+  // its running value (the "Target" row with taps, else the profile's), a
+  // ratio exit as "ratio", a weight exit as "weight". Else null.
+  _yieldBasis(view) {
+    if (view.ratio) return { kind: "ratio", value: this._shownValue(view.ratio.entity, view.ratio.state) };
+    const def = this._def;
+    if (!def || !def.profile || view.manual || !this._flag("auto_stop_target")) return null;
+    const exits = stopExits(def.profile);
+    if (exits.length !== 1 || !(view.stop || (view.stopParams || []).length === 1)) return null;
+    const e = exits[0];
+    const kind = e.type === "ratio" ? "ratio" : e.type === "volumetric" ? "weight" : null;
+    if (!kind) return null;
+    const row = (view.stopParams || [])[0];
+    return { kind, value: row ? this._paramValue(row) : Number(e.value) };
+  }
+
   _numberState(id) {
     return id && this._hass ? this._hass.states[id] || null : null;
   }
@@ -5828,13 +5887,27 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     // recipe tile's hint line.
     const eid = this._entityId();
     if (eid && this._hass) {
-      const shown = view && view.ratio ? this._shownValue(view.ratio.entity, view.ratio.state) : NaN;
+      let basis = null;
+      let src = null;
+      if (pour) this._endHold();
+      else if (this._hold && !this._def) {
+        // Loading: the held basis (the ratio number's running value, taps
+        // included).
+        const hst = this._hold.entity ? this._numberState(this._hold.entity) : null;
+        src = this._hold.entity;
+        basis = this._hold.entity
+          ? (hst ? { kind: "ratio", value: this._shownValue(this._hold.entity, hst) } : null)
+          : this._hold.basis;
+      } else if (view) {
+        basis = this._yieldBasis(view);
+        if (view.ratio) src = view.ratio.entity;
+      }
+      if (basis && !(Number.isFinite(basis.value) && basis.value > 0)) basis = null;
       const est = this._hass.states[eid];
       const label = est ? est.state : null;
-      const ratio = Number.isFinite(shown) && shown > 0 ? shown : null;
       if (this._espShared && this._espShared.eid !== eid) withdrawEspressoRatio(this, this._espShared.eid);
-      this._espShared = { eid, label, ratio };
-      if (!this._espGone) publishEspressoRatio(this, eid, label, ratio);
+      this._espShared = { eid, label, basis, src };
+      if (!this._espGone) publishEspressoRatio(this, eid, label, basis);
     }
     let html = "";
     if (pour) {
@@ -6431,6 +6504,7 @@ CoffeeAssistantProfilePreview.styles = `
   .params .row.modified .row-label::after { flex: none; white-space: pre; }
 `;
 CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS = PARAM_DEBOUNCE_MS;
+CoffeeAssistantProfilePreview.HOLD_MS = PREVIEW_HOLD_MS;
 
 const ICON_COFFEE = "M2,21V19H20V21H2M20,8V5H18V8H20M20,3A2,2 0 0,1 22,5V8A2,2 0 0,1 20,10H18V13A4,4 0 0,1 14,17H8A4,4 0 0,1 4,13V3H20M16,5H6V13A2,2 0 0,0 8,15H14A2,2 0 0,0 16,13V5Z";
 const NATIVE_SELECT = "hui-select-options-card-feature";
@@ -7832,9 +7906,14 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
       key = vars.water ? "recipe_hint_pour" : "recipe_hint_pour_nodose";
     } else {
       const shared = espressoShared(id);
-      const ratio = shared && shared.label === st.state ? shared.ratio : null;
-      if (!Number.isFinite(ratio) || ratio <= 0 || !Number.isFinite(dose) || dose <= 0) return "";
-      vars.yield = num(dose * ratio);
+      const own = shared && shared.label === st.state ? shared : null;
+      const value = own ? own.value : NaN;
+      if (!own || !Number.isFinite(value) || value <= 0) return "";
+      if (own.kind === "ratio") {
+        if (!Number.isFinite(dose) || dose <= 0) return "";
+        vars.yield = num(dose * value);
+      } else if (own.kind === "weight") vars.yield = num(value);
+      else return "";
       key = "recipe_hint_espresso";
     }
     let text = this._t(key);

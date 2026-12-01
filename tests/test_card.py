@@ -267,7 +267,7 @@ def test_card_pourover() -> None:
     instead of the pump profile preview, - / + for ratio and temperature
     through recipe/set_param, a value from outside wins, "modified", a
     profile switch inside the tap window, the one hint line as the tile's
-    last element for both methods (1.1.1b1), German)."""
+    last element for both methods (1.1.1b1), kept while another profile loads (1.1.1b2), German)."""
     out = subprocess.run(
         [NODE, str(HERE / "card_pourover_test.mjs")],
         check=True,
@@ -275,7 +275,7 @@ def test_card_pourover() -> None:
         text=True,
         timeout=60,
     )
-    assert "19 scenarios OK" in out.stdout
+    assert "20 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
