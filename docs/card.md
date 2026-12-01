@@ -1,6 +1,6 @@
 # Brew card
 
-Reference for [Coffee Assistant for Home Assistant](../README.md). The card plots the **flow rate** of a brew over time, with the weight as a second curve, and lets you browse the stored brews.
+Reference for [Coffee Assistant for Home Assistant](../README.md). The card shows the **flow rate** of a brew over time, with the weight as a second curve. You can also browse the stored brews in the card.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="brew-card-dark.png">
@@ -22,9 +22,13 @@ Reference for [Coffee Assistant for Home Assistant](../README.md). The card plot
 
 ## Resource
 
-The integration registers the card as a dashboard resource automatically (dashboards in storage mode), with its version as `?v=` so that browsers load the new card after an update.
+For dashboards in storage mode, the integration registers the card as a dashboard resource automatically. The resource URL contains the version as `?v=`. Thus browsers load the new card after an update.
 
-Dashboards in YAML mode need the resource by hand. Add the integration's version as `?v=` and change it with every update:
+For dashboards in YAML mode, add the resource manually:
+
+1. Add the resource to your YAML configuration.
+2. Add the version of the integration as `?v=`.
+3. Change the version with each update.
 
 ```yaml
 lovelace:
@@ -44,31 +48,77 @@ expand_when_active: true              # optional: full screen while ready or bre
 flow_smoothing: 3                     # optional: seconds (0–10), 0 = raw scale flow
 ```
 
-**`chart_height`.** Without it the chart is 200 px high. A number sets the height in pixels (100–2000). `fill` makes the card fill the rest of the screen: the chart grows until the card ends at the bottom of the visible window (never below 200 px), follows window resizes and rotation, and the live figures (time, flow, weight) get larger. Meant for a dashboard section that is shown only during a brew, e.g. on a tablet next to the machine. With a custom height the card lets its row in a sections view grow with it (`rows: auto`). Other values are rejected with an error in the card editor.
+**`chart_height`.** Without this option, the chart is 200 px high. A number sets the height in pixels (100–2000). With `fill`, the card fills the rest of the screen:
 
-**`flow_smoothing`** (seconds, default `3`). The scale's own flow value lags the weight by 1–1.5 s (it is a trailing regression over about 3 s), and the weight jumps back by up to a few grams after upward jumps during a brew. With `flow_smoothing` the card computes the flow curve from the weight instead: the weight may only rise (a drop is ignored, the last maximum is held), and the flow at each point is the slope of that weight over the preceding `flow_smoothing` seconds. Before the weight first rises by more than 1 g the flow is 0. Only earlier readings are used, so in live mode a point once drawn never changes (except after [held-back data](brews.md#brew-detection)). The dashed weight curve, the hover readout and the live flow and weight figures use these values; the axes grow with them. `0` shows the scale's raw flow and weight. The stored profiles and the `Flow rate` sensor are not changed. Values outside 0–10 are rejected with an error in the card editor.
+- The chart becomes larger until the card ends at the bottom of the visible window. It is never less than 200 px.
+- The chart adapts when the window size changes or the device rotates.
+- The live figures (time, flow, weight) become larger.
+
+`fill` is for a dashboard section that is visible only during a brew, for example on a tablet next to the machine. With a custom height, the row of the card in a sections view becomes larger with the card (`rows: auto`). The card editor does not accept other values and shows an error.
+
+**`flow_smoothing`** (seconds, default `3`). The flow value of the scale has two problems:
+
+- It is 1–1.5 s later than the weight. The scale calculates it as a trailing regression over approximately 3 s.
+- During a brew, the weight can decrease by a few grams after upward jumps.
+
+With `flow_smoothing`, the card calculates the flow curve from the weight:
+
+- The weight can only increase. The card ignores a decrease and keeps the last maximum.
+- The flow at each point is the slope of that weight over the previous `flow_smoothing` seconds.
+- Until the weight increases by more than 1 g for the first time, the flow is 0.
+- The card uses only earlier readings. Thus in live mode, a point does not change after the card draws it. Exception: [held-back data](brews.md#brew-detection).
+
+The dashed weight curve, the hover readout and the live flow and weight figures use these values. The axes become larger with them. `0` shows the raw flow and weight of the scale. The stored profiles and the `Flow rate` sensor do not change. The card editor does not accept values outside 0–10 and shows an error.
 
 **`expand_when_active`** (default off): see [Full screen while active](#full-screen-while-active).
 
 ## Brew button
 
-When the station has a **Brew** switch, the card's header shows a button *Start brew* / *Stop brew*. It follows the switch (on = a brew runs, however it was started) and turns it on or off, which starts a brew or ends it like turning the switch off by hand (see [Brew switch](brews.md#brew-switch)). It is disabled while the switch is unavailable. With several stations, set `device_id` (or `entry_id`) so the card knows which switch is meant; without a target it stays hidden.
+If the station has a **Brew** switch, the header of the card shows a button *Start brew* / *Stop brew*.
 
-With a station in [basic mode](brews.md#basic-mode) the card shows a line under the header that the auto-stop is less precise there. It appears in the ready view and during a brew, not when browsing stored brews.
+- The button shows the state of the switch. On = a brew runs, also if something else started it.
+- The button turns the switch on or off. This starts or ends a brew, as when you turn the switch on or off manually (see [Brew switch](brews.md#brew-switch)).
+- While the switch is unavailable, you cannot use the button.
+- With more stations, set `device_id` (or `entry_id`). Then the card knows which switch to use. Without a target, the card does not show the button.
+
+With a station in [basic mode](brews.md#basic-mode), the card shows a line below the header. The line tells that the auto-stop is less precise in this mode. The line appears in the ready view and during a brew. It does not appear while you browse stored brews.
 
 ## Live mode
 
-As soon as a brew starts, the card switches to it (also when you are looking at an older brew), shows elapsed time, flow rate and weight in large figures and draws the flow curve and the dashed weight curve as they come in. The axes start at an espresso range (30 s, 3 g/s, 40 g) and only grow. If the scale disconnects mid-brew, the card says so and continues when the scale is back. If the connection to Home Assistant fails, the card retries on its own. When the brew ends, the card shows the saved brew with dose, yield and ratio; a run that is not saved (too short, too little yield) is noted briefly and the card returns to the latest brew.
+When a brew starts, the card changes to this brew. This also occurs while you look at an older brew.
 
-With the auto-stop on, the card shows the brew's **target** in small text under the weight, e.g. `target 40.0 g`.
+- The card shows the elapsed time, the flow rate and the weight in large figures.
+- It draws the flow curve and the dashed weight curve while the data arrives.
+- The axes start at an espresso range (30 s, 3 g/s, 40 g). They can only become larger.
+- If the scale disconnects during the brew, the card tells you. The card continues when the scale connects again.
+- If the connection to Home Assistant is lost, the card tries again automatically.
+
+When the brew ends, the card shows the saved brew with dose, yield and ratio. Some runs are not saved, for example if they are too short or have too little yield. The card shows a short message for such a run and then shows the latest brew again.
+
+If the auto-stop is on, the card shows the **target** of the brew in small text below the weight, for example `target 40.0 g`.
 
 ## Ready mode
 
-Turn on **Prepare brew** (`switch.kitchen_prepare_brew` for a station named "Kitchen") just before a brew, by hand or from an automation. While it is on and no brew runs, the card shows the live view with empty axes (30 s, 3 g/s, 40 g), time, flow and weight at 0, the dose the next brew would get (the weighed dose as in brew detection, or "–") and "Ready – brew starts soon". With the auto-stop on it also shows the target the next brew would get (ratio × the dose, or the profile's *weight ≥* exit), or "no target" when there is none, and follows changes of the target at once. When the brew starts, the curves grow into that view; when it ends, the switch turns off and the card shows the saved brew. Turned off without a brew, the card returns to the brew history. `chart_height: fill` applies as in live mode. Turning on "Prepare brew" during a replay ends the replay; so does the start of a pour-over (dose or pouring phase).
+Turn on **Prepare brew** (`switch.kitchen_prepare_brew` for a station with the name "Kitchen") directly before a brew. You can do this manually or with an automation.
 
-The same switch gates the [pump profiles](pump-control.md#prepare-brew-gate).
+While the switch is on and no brew runs, the card shows the live view with these items:
 
-To show a full-screen brew section only around a brew without `expand_when_active`, make it visible while the timer runs **or** the switch is on (section → Visibility, or in YAML):
+- empty axes (30 s, 3 g/s, 40 g)
+- time, flow and weight at 0
+- the dose for the next brew: the weighed dose as in brew detection, or "–"
+- the text "Ready – brew starts soon"
+- if the auto-stop is on: the target for the next brew (ratio × the dose, or the *weight ≥* exit of the profile). If there is no target, the card shows "no target". The card shows changes of the target immediately.
+
+When the brew starts, the curves appear in that view. When the brew ends, the switch turns off and the card shows the saved brew. If you turn off the switch without a brew, the card shows the brew history again. `chart_height: fill` applies as in live mode.
+
+These events end a replay:
+
+- You turn on "Prepare brew".
+- A pour-over starts (dose or pouring phase).
+
+The same switch also controls the [pump profiles](pump-control.md#prepare-brew-gate).
+
+You can show a full-screen brew section only around a brew, without `expand_when_active`. To do this, make the section visible while the timer runs **or** the switch is on. Use section → Visibility, or YAML:
 
 ```yaml
 visibility:
@@ -82,38 +132,110 @@ visibility:
         state: "on"
 ```
 
-A pour-over counts as active like an espresso: while **Prepare brew** is on, during the countdown and during the brew. A weighed dose alone does not make it active.
+A pour-over is active in the same conditions as an espresso: while **Prepare brew** is on, during the countdown and during the brew. A weighed dose alone does not make it active.
 
 ## Pour-over guidance
 
-With a [pour-over profile](../README.md#pour-over-profiles) chosen (or a recipe that uses one), the card behaves as it does for espresso: normally it shows the stored brews, and it takes over for a brew. The views use the same frame as the espresso live view (title with the recipe or profile, figures, legend, chart), so they look alike and `expand_when_active` and `chart_height: fill` work the same.
+If a [pour-over profile](../README.md#pour-over-profiles) is chosen (or a recipe that uses one), the card operates as for espresso. Usually it shows the stored brews. During a brew, it shows the brew. The views use the same frame as the espresso live view: title with the recipe or profile, figures, legend, chart. Thus they look the same, and `expand_when_active` and `chart_height: fill` operate the same.
 
-**Title.** Unless you set `title`, the title names the kind of coffee the card shows: *Pour-over* (*Pourover* in German) while it guides or waits for a pour-over and for a stored pour-over brew, *Espresso* otherwise. A title you set stays.
+**Title.** If you do not set `title`, the title names the type of coffee that the card shows:
 
-- **Ready.** While **Prepare brew** is on (the scale's timer and the **Brew** switch turn it on by themselves and start the countdown below; dropping the start turns it off again) and no brew runs, the card shows four figures (**Dose**, **Target** with the number of pours, **Ratio**, **Target time**), a table of the profile's pours (start, target weight, target pace) and a chart with every pour's target ramp and pace band. There is no history in this view. The figures show the values the brew will run with (the dose is labelled with its source, "recipe dose" or "Dose number", when none is weighed; a weighed dose shows the same table). The line under the title says how the brew starts: *Start the scale's timer or turn on the Brew switch*. The brew itself starts as described in [How a pour-over brew goes](../README.md#how-a-pour-over-brew-goes).
-- **No dose.** While there is no weighed dose, no recipe dose and no *Dose* number, the line under the title reads *No dose yet* and a note says where to set it: weigh the coffee on the scale, or set the dose with the *Dose* number or in the recipe's dose row. The card shows no figures, table, plan or chart, and no countdown starts; it returns to the guidance once a dose is there.
-- **Countdown.** Starting the scale's timer or turning on the **Brew** switch gives you 5 seconds to get ready. The card shows the pouring view at once, with an empty phase before 0:00 in the chart; the **Time** reads −0:04, −0:03 … and the seconds left are shown in the plot, to the right of that phase. The line under the title reads *Ready – brew starts soon* and the plan line stays empty until the brew time begins. **Next pour** already shows pour 1, due at 0:00. When the countdown ends the brew time begins at 0:00, even if you have not poured yet: pour 1 is then due and the plan line reads how far you are behind it ("12 g behind plan"), growing until the water comes. If you start to pour during the countdown, it ends there and the brew time begins where the weight left its level, so nothing is lost. A weight that jumps and comes back (the knock of the timer button, a tap) is no pour: the countdown goes on and nothing is counted. Turning the Brew switch off, or stopping or resetting the timer that started the countdown, drops it. From the start on every gain in weight counts as water, so weigh the dose before you start.
-- **Pouring.** From the start of the countdown on the card shows the guidance:
-  - **Head.** The title, the recipe (or, without one, the profile), a **Live** mark that appears when the brew time begins, the **Done** button where espresso has *Stop brew* (no confirmation; it ends the brew), and the pour as a bar of segments ("Pour" ● ● ○). Under it the date and a line with the bean, the grind setting, the dose, the ratio and the temperature.
-  - **Poured** shows the weight poured, how much is still to go (or "Target reached", then "Final weight" once the last pour is over), a progress bar and the distance to the plan in words ("on plan", "16 g behind plan", "9 g ahead of plan"). The line is coloured only when you have to act: behind plan, or far ahead of it.
-  - **Target** is the weight of the running pour. As soon as it is reached, or you pause, it becomes **Next target** with the next pour's weight ("Pour 2 · from 0:30"), so you can get ready. **Next pour** counts down to the next pour's start (the last five seconds are highlighted); in the last pour it reads "Last pour" and, once the pouring has ended, "Let it drain" with the time until the target time begins or ends, and after its end the time since then ("+0:10 · over the target time", calm, no alarm). The pouring has ended when you are in the last pour, the water has stopped and the weight is within 3 g of the final target: a pause further below it, e.g. at 151 of 225 g, is just a pause. **Time** is the running time.
-  - **No verdict on the pace.** The card does not rate your pace and has no action line: the chart carries it. Compare the weight line with the dashed target ramps and the hatched target pace range; the plan line under **Poured** says in words how far you are from the plan.
-  - **Chart.** The weight is the heavy line, the pace a thin line with a tinted area, the **target** a dashed line of ramps (during the countdown the chart starts 5 seconds before 0:00 with the empty countdown phase): from each pour's start it rises with the middle of the pour's pace range up to the pour's target, then stays; without a range it rises evenly until the next pour (the last one until the target time begins). A target the pace cannot reach in time ends where the pace gets it. The **target pace range** of the running pour is hatched over the length of its ramp. The target time is a tinted, named zone, the pours are marked with their numbers, the "now" line stands at the running clock and carries the weight and the pace (the curves end at the last point received). The curve starts at the first water (the first update of a run carries the curve since then); a very long run is thinned evenly, and the time ticks (30 s, then 1, 2, 5, 10 … minutes) never overlap. On a very narrow card the target time is named by its range above the plot. The axes stay put: time to the end of the target time plus 10 %, weight above the final target, pace above the highest range; the ticks of both value axes sit on the same grid lines. The countdown and the time run on in the browser between updates; the server's value wins at each update. Colours are the theme's, and nothing depends on colour alone.
-- **After the end.** The card goes back to the history with the new brew on top, as after an espresso. A stored pour-over brew shows four figures (**Dose**, **Water** with "Target 225 g · +6 g", **Ratio**, **Time**), and the chart with the curves, the target ramps, a pace range for every pour and the end as a mark on the time axis. Brews stored before the pace ranges were kept show an even rise and no range. A run that was not stored (too short, too little water) is noted once.
+- *Pour-over* (*Pourover* in German): while the card guides or waits for a pour-over, and for a stored pour-over brew
+- *Espresso*: in all other cases
 
-On a narrow card the figures use two columns and the legend wraps.
+If you set a title, the card always shows your title.
 
-The card shows only one brew view at a time: while an espresso brew runs, the espresso view has priority. The brew card needs no setting for pour-over.
+- **Ready.** This view shows while **Prepare brew** is on and no brew runs.
+  - The timer of the scale and the **Brew** switch turn on **Prepare brew** automatically and start the countdown (see below). If the start is cancelled, **Prepare brew** turns off again.
+  - The card shows four figures: **Dose**, **Target** with the number of pours, **Ratio**, **Target time**.
+  - The card shows a table of the pours of the profile: start, target weight, target pace.
+  - The card shows a chart with the target ramp and the pace band of each pour.
+  - This view has no history.
+  - The figures show the values for the brew. If no dose is weighed, the dose has a label with its source: "recipe dose" or "Dose number". A weighed dose shows the same table.
+  - The line below the title tells how the brew starts: *Start the scale's timer or turn on the Brew switch*. For the start of the brew, see [How a pour-over brew goes](../README.md#how-a-pour-over-brew-goes).
+- **No dose.** This applies while there is no weighed dose, no recipe dose and no *Dose* number.
+  - The line below the title shows *No dose yet*.
+  - A note tells where to set the dose: weigh the coffee on the scale, or set the dose with the *Dose* number or in the dose row of the recipe.
+  - The card shows no figures, table, plan or chart. No countdown starts.
+  - When a dose is available, the card shows the guidance again.
+- **Countdown.** When you start the timer of the scale or turn on the **Brew** switch, you have 5 seconds to prepare.
+  - The card shows the pouring view immediately, with an empty phase before 0:00 in the chart.
+  - The **Time** shows −0:04, −0:03 … The plot shows the seconds that remain to the right of that phase.
+  - The line below the title shows *Ready – brew starts soon*. The plan line stays empty until the brew time starts.
+  - **Next pour** already shows pour 1, due at 0:00.
+  - When the countdown ends, the brew time starts at 0:00, also if you did not pour yet. Then pour 1 is due. The plan line shows how far you are behind it ("12 g behind plan"). This value increases until the water comes.
+  - If you start to pour during the countdown, the countdown ends at that moment. The brew time starts where the weight left its level. Thus no data is lost.
+  - A weight that jumps and comes back is not a pour, for example the knock of the timer button or a tap. The countdown continues and the card counts nothing.
+  - These actions cancel the countdown: you turn off the Brew switch, or you stop or reset the timer that started the countdown.
+  - From the start, each increase in weight counts as water. Thus weigh the dose before you start.
+- **Pouring.** From the start of the countdown, the card shows the guidance:
+  - **Head.** The head contains these items:
+    - the title
+    - the recipe (without a recipe, the profile)
+    - a **Live** mark. It appears when the brew time starts.
+    - the **Done** button at the position of *Stop brew* for espresso. It ends the brew without a confirmation.
+    - the pour as a bar of segments ("Pour" ● ● ○)
+
+    Below the head, the card shows the date and a line with the bean, the grind setting, the dose, the ratio and the temperature.
+  - **Poured** shows these items:
+    - the poured weight
+    - the weight that remains, or "Target reached". After the last pour, "Final weight".
+    - a progress bar
+    - the distance to the plan in words ("on plan", "16 g behind plan", "9 g ahead of plan")
+
+    The line has a colour only when you must act: behind plan, or far ahead of plan.
+  - **Target** is the weight of the current pour. When you reach it or pause, it becomes **Next target** with the weight of the next pour ("Pour 2 · from 0:30"). Thus you can prepare.
+  - **Next pour** counts down to the start of the next pour. The card highlights the last 5 seconds.
+    - In the last pour, it shows "Last pour".
+    - When the pouring ended, it shows "Let it drain" with the time until the target time starts or ends.
+    - After the end of the target time, it shows the time since then ("+0:10 · over the target time"). This is neutral text, not an alarm.
+  - The pouring ended when these conditions are true: you are in the last pour, the water stopped, and the weight is not more than 3 g below the final target. A pause farther below, for example at 151 of 225 g, is only a pause.
+  - **Time** is the elapsed time.
+  - **No verdict on the pace.** The card does not rate your pace and has no action line. The chart shows the pace. Compare the weight line with the dashed target ramps and the hatched target pace range. The plan line below **Poured** tells in words how far you are from the plan.
+  - **Chart.** The chart contains these items:
+    - The weight is the heavy line.
+    - The pace is a thin line with a tinted area.
+    - The **target** is a dashed line of ramps. During the countdown, the chart starts 5 seconds before 0:00 with the empty countdown phase.
+      - From the start of each pour, the target increases with the middle of the pace range of the pour. It stops at the target of the pour and stays at that value.
+      - Without a range, the target increases evenly until the next pour. For the last pour, it increases until the target time starts.
+      - If the pace cannot reach a target in time, the ramp ends where the pace reaches the target.
+    - The **target pace range** of the current pour is hatched over the length of its ramp.
+    - The target time is a tinted zone with a name.
+    - Each pour has a mark with its number.
+    - The "now" line is at the current time and shows the weight and the pace. The curves end at the last received point.
+    - The curve starts at the first water. The first update of a run contains the curve from that point.
+    - For a very long run, the card removes points evenly. The time ticks (30 s, then 1, 2, 5, 10 … minutes) never overlap.
+    - On a very narrow card, the card names the target time by its range, above the plot.
+    - The axes do not change: time to the end of the target time plus 10 %, weight above the final target, pace above the highest range. The ticks of the two value axes are on the same grid lines.
+    - Between updates, the countdown and the time continue in the browser. At each update, the card uses the value of the server.
+    - The colours come from the theme. No information depends only on colour.
+- **After the end.** The card shows the history again with the new brew on top, as after an espresso.
+  - A stored pour-over brew shows four figures: **Dose**, **Water** with "Target 225 g · +6 g", **Ratio**, **Time**.
+  - The chart shows the curves, the target ramps, a pace range for each pour and the end as a mark on the time axis.
+  - Brews from before the version that stores the pace ranges show an even increase and no range.
+  - If a run was not stored (too short, too little water), the card shows a message one time.
+
+On a narrow card, the figures use two columns and the legend wraps.
+
+The card shows only one brew view at a time. While an espresso brew runs, the espresso view has priority. The brew card does not have a setting for pour-over. It is not necessary.
 
 ## Full screen while active
 
-With `expand_when_active: true` the card lifts itself out of its place while it is active, that is while the ready view shows ("Prepare brew" on, no brew yet) or a brew runs, including its tail, or a pour-over counts down or pours; replaying a stored brew does not count.
+With `expand_when_active: true`, the card moves out of its place while it is active. The card is active in these conditions:
 
-- It then covers the dashboard view below the app header (the whole screen in kiosk mode), keeps the view's padding, lies on an opaque backdrop in the theme's background, and the chart fills the height whatever `chart_height` says.
-- Its place in the grid keeps its size, so nothing below moves.
-- When the brew ends (or "Prepare brew" is turned off), the card shrinks back into its place and shows the saved brew; `chart_height` applies again.
-- Opening and closing are animated; it opens instantly with the system's "reduce motion" setting and whenever the card appears while already active (page opened, or the dashboard view switched back, during a brew or with "Prepare brew" on).
-- While the card is expanded, swiping or scrolling on it does not scroll the dashboard underneath.
+- The ready view shows ("Prepare brew" on, no brew yet).
+- A brew runs, with its tail.
+- A pour-over counts down or pours.
+
+The replay of a stored brew does not make the card active.
+
+- The expanded card covers the dashboard view below the app header. In kiosk mode, it covers the whole screen. It keeps the padding of the view and lies on an opaque backdrop in the background colour of the theme. The chart fills the height, independent of `chart_height`.
+- The place of the card in the grid keeps its size. Thus nothing below moves.
+- When the brew ends (or "Prepare brew" turns off), the card returns to its place and shows the saved brew. `chart_height` applies again.
+- The card opens and closes with an animation. It opens immediately in these cases:
+  - The "reduce motion" setting of the system is on.
+  - The card appears while it is already active. For example, you open the page or return to the dashboard view during a brew or with "Prepare brew" on.
+- While the card is expanded, a swipe or scroll on the card does not scroll the dashboard below it.
 - The card never expands in dashboard edit mode or in the card editor.
 
 This replaces two card instances with section visibility conditions.
@@ -122,32 +244,87 @@ This replaces two card instances with section visibility conditions.
 
 **Swipe between brews.** On touch devices you can swipe between the stored brews: to the right for the older one, to the left for the newer one.
 
-**Smoothed flow.** A stored brew also gets a second, calm flow line (dotted, "Smoothed flow" in the legend; the hover readout adds its value as `(Ø 2.1)`). Since the whole brew is known, it is centred rather than trailing: single outlier frames are replaced, the weight is fitted non-decreasing, and the flow is the slope of a Gaussian-weighted local fit (σ 2.5 s). It spans the brew from the first drop to the brew end (auto-stop cut, else timer stop), so the drips after the cut do not pull it down. Not shown live, in the ready view or during a replay.
+**Smoothed flow.** A stored brew also gets a second, smoothed flow line. The line is dotted, with "Smoothed flow" in the legend. The hover readout adds its value as `(Ø 2.1)`.
 
-**Recipe chip.** A brew saved with a [recipe](../README.md#recipes) chosen shows the recipe's name as a chip next to the title (pointing at it: "Recipe of this brew", with "changed from the recipe" when the settings differed from it at the brew's start). Brews without a recipe show none.
+The card knows the whole brew. Thus the line is centred, not trailing:
 
-**Detail line.** Under the date of a stored brew the card shows its bean, its grind setting (plain text, only when the brew stored one; with the decimals of the step in force at the brew, e.g. `14.0` at step 0.5; older records without a step: the value's own decimals), its pump profile and [metrics](brews.md#brew-metrics), e.g. `Kenya · Grind setting 14 · Allongé · first drop 8.8 s · peak flow 3.3 g/s · Ø 2.8 g/s ±19 %`; parts that are not known are left out. Long bean and profile names are shortened with an ellipsis, the measurements always stay complete; on a narrow card the line takes two rows (bean, grind setting and profile above, the measurements below) and the buttons (brew switch, delete, replay, browse) move to a row of their own below the title and the recipe, so both stay readable. The brew switch keeps its full text there and shortens to a short word, on a very narrow card to a play or stop symbol; the full text stays as its tooltip and accessible name. The pump profile is the one the brew started with, shown when a machine switch or a pump power entity is set up (with the scale alone there is none); older brews may not have one. During a live brew the line shows the running brew's profile.
+- The card replaces single outlier frames.
+- The card fits the weight so that it does not decrease.
+- The flow is the slope of a Gaussian-weighted local fit (σ 2.5 s).
+- The line goes from the first drop to the brew end (auto-stop cut, else timer stop). Thus the drips after the cut do not make it lower.
 
-**Target.** Under the yield of a stored brew the card shows the brew's stored target (`target`, see [Stored brew](brews.md#stored-brew)), with "(profile)" when it came from the last phase's exit of the pump profile (`target_source: profile`, see [Target from the pump profile](auto-stop.md#target-from-the-pump-profile)): "target 48.6 g (profile)". Nothing is shown for brews stored without one (auto-stop off, or saved before).
+The card does not show the line live, in the ready view or during a replay.
+
+**Recipe chip.** A saved brew can have a chosen [recipe](../README.md#recipes). Then the card shows the name of the recipe as a chip next to the title. When you point at the chip, it shows "Recipe of this brew". If the settings at the start of the brew were different from the recipe, it adds "changed from the recipe". Brews without a recipe show no chip.
+
+**Detail line.** Below the date of a stored brew, the card shows these items:
+
+- the bean
+- the grind setting, as plain text. Only if the brew stored a grind setting. The value has the decimals of the step at the time of the brew, for example `14.0` at step 0.5. Older records without a step show the decimals of the value.
+- the pump profile
+- the [metrics](brews.md#brew-metrics)
+
+Example: `Kenya · Grind setting 14 · Allongé · first drop 8.8 s · peak flow 3.3 g/s · Ø 2.8 g/s ±19 %`. The card omits unknown parts.
+
+- The card shortens long bean and profile names with an ellipsis. The measurements are always complete.
+- On a narrow card, the line uses two rows: bean, grind setting and profile above, the measurements below. The buttons (*Start brew* / *Stop brew*, delete, replay, browse) move to their own row below the title and the recipe. Thus both stay readable.
+- In that row, the *Start brew* / *Stop brew* button shows its full text or a short word. On a very narrow card, it shows a play or stop symbol. The full text stays as its tooltip and accessible name.
+- The pump profile is the profile at the start of the brew. The card shows it when a machine switch or a pump power entity is configured. With the scale only, there is no pump profile. Older brews possibly have no pump profile.
+- During a live brew, the line shows the profile of the current brew.
+
+**Target.** Below the yield of a stored brew, the card shows the stored target of the brew (`target`, see [Stored brew](brews.md#stored-brew)). If the target came from the exit of the last phase of the pump profile, the card adds "(profile)" (`target_source: profile`, see [Target from the pump profile](auto-stop.md#target-from-the-pump-profile)). Example: "target 48.6 g (profile)". For brews without a stored target, the card shows nothing (auto-stop off, or saved with an earlier version).
 
 **Ratio.** Stored brews show the ratio with two decimals (`1:2.43`), as saved.
 
-**Replay.** The play button next to the brew navigation plays a stored brew back in real time, exactly like a live brew (curves building up, growing axes, time, flow and weight). The stop button ends it early; a brew that starts in the meantime takes over the card.
+**Replay.** The play button next to the brew navigation plays a stored brew in real time, the same as a live brew: the curves appear, the axes become larger, and time, flow and weight change. The stop button ends the replay early. If a brew starts during the replay, the card shows the new brew.
 
-**Delete.** The bin icon next to the navigation of a stored brew deletes that brew after a confirmation in the card ("Delete the brew of Nov 23, 07:47 PM?"; for a brew the auto-stop learned from, followed by "It is also removed from the auto-stop learning."). The card then shows the next older brew (or the newer one if it was the oldest). The icon is not shown in the live view, the ready view or during a replay. It calls the [`delete_brew`](services.md#coffee_assistantdelete_brew) service; the totals are not reduced.
+**Delete.** The bin icon next to the navigation of a stored brew deletes that brew.
+
+1. Select the bin icon.
+2. Confirm the message in the card ("Delete the brew of Nov 23, 07:47 PM?").
+
+If the auto-stop learned from the brew, the message adds "It is also removed from the auto-stop learning.". After the delete, the card shows the next older brew. If the deleted brew was the oldest, the card shows the newer brew.
+
+The card does not show the icon in the live view, the ready view or during a replay. The icon calls the [`delete_brew`](services.md#coffee_assistantdelete_brew) service. The totals do not decrease.
 
 ## Pump power band
 
-For brews with a pump relay start, the card uses the shot time (from the relay start) for the time and the first drop. With the pump throttle or a pump profile it draws the pump power as a step line in a band under the chart (dashed when only observed, i.e. the integration did not control the pump: mode `observe` or no usable pump entity; the legend key too), names the profile in the legend and marks the target shot time of the Target time throttle. Pointing at the chart also shows the pump power at that time ("Pump 62 %") with a marker on the line, only when the pump was controlled (an observed power was never set). The band, its legend key and the hover value need a *Pump power* entity: without one the power is neither set nor read, and nothing is drawn.
+For brews with a pump relay start, the card uses the shot time (from the relay start) for the time and the first drop.
 
-The line is yellow by default; the theme variable `coffee-assistant-pump-color` changes it (fallback `yellow-color`). A shot the throttle found too fast (it triggered, also in `observe`; `grind_finer` in the record) shows **grind finer** under the time, a skipped profile "*profile* skipped (not prepared): full power" under the time. Details: [Pump control](pump-control.md).
+With the pump throttle or a pump profile, the card does these steps:
+
+- It draws the pump power as a step line in a band below the chart.
+- If the power was only observed, the line and its legend key are dashed. Observed means: the integration did not control the pump (mode `observe` or no usable pump entity).
+- It names the profile in the legend.
+- It marks the target shot time of the Target time throttle.
+- When you point at the chart, it also shows the pump power at that time ("Pump 62 %") with a marker on the line. This occurs only if the integration controlled the pump. The integration never set an observed power.
+
+The band, its legend key and the hover value must have a *Pump power* entity. Without this entity, the integration does not set or read the power, and the card draws nothing.
+
+The line is yellow by default. The theme variable `coffee-assistant-pump-color` changes it (fallback `yellow-color`). Below the time, the card can show these texts:
+
+- **grind finer**: the throttle found the shot too fast. The throttle triggered, also in `observe`, and the record contains `grind_finer`.
+- "*profile* skipped (not prepared): full power": the profile was skipped.
+
+Details: [Pump control](pump-control.md).
 
 
 ## Profile preview (tile feature)
 
-A tile feature for the **Brew profile** select: under the select's own dropdown it shows the selected profile's pump power course; for *Target time* (the adaptive throttle, it has no fixed course) the **Target shot time** and for *Standard* the **Standard pump power** of the same station as − value + buttons instead. Under every view a **Brew Ratio** row sets the target ratio ("1 : 2.8", − and +); for a profile whose last phase ends the shot a **Target** row instead (read-only; with a [recipe chosen](#recipe-select-tile-feature) you can set it with − and +), for an own profile without such an exit a read-only **Manual** row (stopped by hand). Under the preview, an own profile's values marked *adjustable in recipe* get a row each, see [below](#recipe-select-tile-feature). It follows the profile when you change it. Part of the card's resource, no extra setup. Screenshot: [README, Profile preview](../README.md#profile-preview).
+A tile feature for the **Brew profile** select. Below the dropdown of the select, it shows the pump power course of the chosen profile. Two profiles have no fixed course and show − value + buttons of the same station instead:
 
-With a [pour-over profile](../README.md#pour-over-profiles) chosen in the select, the feature draws that profile's water over time instead (the pours as ramps, the target time) and gives the **Ratio** and **Temperature** rows, see [Recipe select](#recipe-select-tile-feature).
+- *Target time* (the adaptive throttle): the **Target shot time**
+- *Standard*: the **Standard pump power**
+
+Below each view, one of these rows shows:
+
+- a **Brew Ratio** row. It sets the target ratio ("1 : 2.8", − and +).
+- for a profile whose last phase ends the shot: a **Target** row. It is read-only. With a [recipe chosen](#recipe-select-tile-feature), you can set it with − and +.
+- for an own profile without such an exit: a read-only **Manual** row (stopped manually).
+
+Below the preview, each value of an own profile with the mark *adjustable in recipe* gets a row, see [below](#recipe-select-tile-feature). When you change the profile, the feature shows the new profile. The feature is part of the resource of the card. An additional setup is not necessary. Screenshot: [README, Profile preview](../README.md#profile-preview).
+
+If a [pour-over profile](../README.md#pour-over-profiles) is chosen in the select, the feature draws the water of that profile over time instead. It shows the pours as ramps and the target time. It gives the **Ratio** and **Temperature** rows, see [Recipe select](#recipe-select-tile-feature).
 
 ```yaml
 type: tile
@@ -159,24 +336,67 @@ grid_options:
   rows: auto   # sections view: let the card grow with the preview
 ```
 
-In a sections view the grid sizes a tile card from the number of its features, one feature row each; the preview is taller than one row and would overflow into the next card, so the card needs `rows: auto`.
+In a sections view, the grid calculates the size of a tile card from the number of its features, one row for each feature. The preview is taller than one row and would go into the next card. Thus the card must have `rows: auto`.
 
 From top to bottom:
 
-- **Chips:** at every phase end what ends that phase, centred on the border: its exits in their order, then its duration, separated by " / " — "1.5 g / 12 s" (the cup weight the scale shows, after the tare), "≥ 1.5 g/s" or "≤ 0.8 g/s" (the scale flow, counted after the first drops), "1 : 2" (× the brew's dose); "≤" before a weight or ratio exit that ends the phase when the value falls to it. Only a duration: "30 s"; flow values with the decimals they have ("2.25 g/s"). At the right end the exits of an open last phase (one with a maximum over 60 s, e.g. "1 : 2.7"; always shown) and "Target weight": the last phase runs until the auto-stop ends the shot — the latter only when the auto-stop has a target (a machine switch and a target ratio or yield); when the last phase's *weight ≥* or *ratio ≥* exit is the shot's target ([Target from the pump profile](auto-stop.md#target-from-the-pump-profile)), the end chip shows that target instead, e.g. "Target 1 : 2.7", and that exit is not repeated as a phase exit; a last phase with a maximum of up to 60 s carries it in its own chip ("Target 1 : 3 / 60 s"); without exits and without a target there is no end chip. Chips that would overlap are moved apart, at most half their width from their border; what still does not fit is left out whole, never shortened (first the end chip, then the latest chip in the way): no chip rather than one that tells only part of what ends a phase. A ratio exit is shown even though the engine ignores it in a brew without a detected dose.
-- **Graph:** what the integration would set: steps and ramps with their curves. The height is **profile %**: 0 % is the *Pump minimum* (the lowest power at which the pump delivers), 100 % full power — the integration scales the profile onto that range, see [Pump minimum and scaled powers](pump-control.md#pump-minimum-and-scaled-powers). A **pause** (pump off) is drawn apart from 0 %: a dotted line on the axis under an unfilled, dashed frame, never a solid line; a pause that may end early (exits) has a stronger dashed frame; a very short pause keeps a visible width. A pause right after a pause stays off (no ramp between them). A phase with a set pump power is always a solid line drawn to its maximum duration, also when a weight, flow or ratio exit may end it earlier (every phase has an exit, at least its duration); its ramps too. Hatched over the full height: a flow phase (the controller sets the power live), with its target flow in the middle (left out where the area is too narrow), and a transition that starts from it; a flow phase with an exit (weight, flow or ratio) gets a dashed outline. With the **Flow at 100 %** setting (see [Pump control](pump-control.md#how-to-measure-the-flow-at-100-)) a flow phase is hatched only up to the height its flow needs on the profile % axis (flow ÷ flow at 100 % × 100, at most 100 %: the pump model works in profile % too, with no flow at 0 % = the pump minimum), and the transitions into and out of it are drawn as curves like any other. The profile editor draws its preview the same way, with the same chips and wording. The end fades out (its length there is not a time). Fine ticks at the phase borders, no axis labels.
-- **Names:** each phase's `name`, centred under its section including its own transition (the engine runs a phase's transition from that phase's start); cut with an ellipsis, left out where too narrow. The return to full power after a short last phase is no phase and has no name.
-- **Labelled inputs:** Target time shows "Target time" and Standard "Pump power" next to a compact − value + (like the Brew Ratio row), right-aligned, the label outside the grey area.
-- **Standard:** the *Standard pump power* instead of a graph, operable only when the pump power is really controlled (mode `throttle` and a pump power entity that is available); otherwise greyed out at a fixed 100 % with disabled buttons (that is what the pump then runs at). It follows mode, options and the pump's availability without a page reload.
-- **Brew Ratio:** the target ratio of the same station ("off" at 0, "–" while unavailable); no row without that entity. Without the Target time or Standard number the row is shown alone.
-- **Target from the profile:** when the selected profile's last phase has a *weight ≥* or *ratio ≥* exit and the auto-stop has a target (a machine switch), that exit is the shot's target and the Brew Ratio does not apply to it. Instead of the Brew Ratio row the tile shows a row "Target 1 : 2.7 (from profile)" ("Target 40 g (from profile)"; with both "Target 1 : 2.7 or 40 g (from profile)"), with a chosen recipe's value for the exit when it is adjustable in recipe; marked "modified" like the other rows when the current value differs from the chosen recipe's. It is read-only until you choose a recipe of the active profile and the exit is *adjustable in recipe*: the row then has − and + (labelled just "Target", one row for each such exit, see [Adjustable values](#recipe-select-tile-feature)); otherwise change the value in the profile editor. If only some of the shot-ending exits are marked, the readable "Target … (from profile)" line stays for all of them and each marked exit also has its own row named after its phase and field (as in the [adjustable values](#recipe-select-tile-feature)); if all are marked and no recipe is chosen, each exit gets its own readable "Target … (from profile)" line. Built-in profiles stay as they are. Without a machine switch the normal Brew Ratio row shows.
-- **Manual:** an own profile whose last phase has no *weight ≥* or *ratio ≥* exit is [stopped by hand](auto-stop.md#own-profiles-without-a-target-stop-by-hand): instead of the Brew Ratio row the tile shows a read-only row "Manual" ("Manuell"), also without a machine switch, and the graph has no "Target weight" chip. Built-in profiles always keep the Brew Ratio row.
+- **Chips:** At each phase end, a chip shows what ends that phase. The chip is centred on the border. It shows the exits of the phase in their order, then its duration, separated by " / ":
+  - "1.5 g / 12 s": the cup weight that the scale shows, after the tare
+  - "≥ 1.5 g/s" or "≤ 0.8 g/s": the scale flow, counted after the first drops
+  - "1 : 2": × the dose of the brew
+  - "≤" before a weight or ratio exit: the exit ends the phase when the value decreases to it
+  - only a duration: "30 s"
+  - flow values have their own decimals ("2.25 g/s")
 
-Profile and phase names follow Home Assistant's language (built-ins; imported ones as they are). The preview shows the selected profile whatever the mode, the pump entity or *Prepare brew*, in the same colour as the card's pump line (`coffee-assistant-pump-color`).
+  At the right end, the preview shows these chips:
+  - the exits of an open last phase. An open last phase has a maximum of more than 60 s, for example "1 : 2.7". These exits always show.
+  - "Target weight": the last phase runs until the auto-stop ends the shot. This chip shows only if the auto-stop has a target (a machine switch and a target ratio or yield).
+  - The *weight ≥* or *ratio ≥* exit of the last phase can be the target of the shot ([Target from the pump profile](auto-stop.md#target-from-the-pump-profile)). Then the end chip shows that target instead, for example "Target 1 : 2.7". The chip does not show that exit again as a phase exit.
+  - A last phase with a maximum of up to 60 s shows the target in its own chip ("Target 1 : 3 / 60 s").
+  - Without exits and without a target, there is no end chip.
+
+  If chips would overlap, the preview moves them apart, at most half their width from their border. If a chip still does not fit, the preview omits the whole chip and never shortens it. It omits the end chip first, then the latest chip in the way. Thus a chip never shows only a part of what ends a phase. The preview shows a ratio exit, although the engine ignores it in a brew without a detected dose.
+- **Graph:** The graph shows what the integration would set: steps and ramps with their curves.
+  - The height is **profile %**. 0 % is the *Pump minimum* (the lowest power at which the pump delivers water). 100 % is full power. The integration scales the profile to that range, see [Pump minimum and scaled powers](pump-control.md#pump-minimum-and-scaled-powers).
+  - The graph draws a **pause** (pump off) separately from 0 %: a dotted line on the axis below an unfilled, dashed frame, never a solid line.
+  - A pause that can end early (exits) has a stronger dashed frame. A very short pause keeps a visible width.
+  - A pause directly after a pause stays off. There is no ramp between them.
+  - A phase with a set pump power is always a solid line to its maximum duration. This also applies when a weight, flow or ratio exit can end it earlier. Each phase has an exit, at minimum its duration. The ramps of the phase are also solid lines.
+  - The graph hatches these items over the full height: a flow phase (the controller sets the power live) with its target flow in the middle, and a transition that starts from a flow phase. If the area is too narrow, the graph omits the target flow.
+  - A flow phase with an exit (weight, flow or ratio) gets a dashed outline.
+  - With the **Flow at 100 %** setting (see [Pump control](pump-control.md#how-to-measure-the-flow-at-100-)), the graph hatches a flow phase only up to the height of its flow on the profile % axis. This is flow ÷ flow at 100 % × 100, at most 100 %. The pump model also uses profile %, with no flow at 0 % = the pump minimum. The graph draws the transitions into and out of the flow phase as curves, the same as other transitions.
+  - The profile editor draws its preview in the same way, with the same chips and words.
+  - The end fades out. Its length there is not a time.
+  - The graph has fine ticks at the phase borders and no axis labels.
+- **Names:** The `name` of each phase, centred below its section, with its own transition. The engine runs the transition of a phase from the start of that phase. The preview shortens a long name with an ellipsis and omits it where the space is too narrow. The return to full power after a short last phase is not a phase and has no name.
+- **Labelled inputs:** Target time shows "Target time", and Standard shows "Pump power", next to a compact − value + (as the Brew Ratio row). The inputs are right-aligned, and the label is outside the grey area.
+- **Standard:** The *Standard pump power* shows instead of a graph.
+  - You can operate it only if the integration really controls the pump power: mode `throttle` and an available pump power entity.
+  - Else it is grey at a fixed 100 %, and you cannot use the buttons. The pump then runs at 100 %.
+  - It shows changes of the mode, the options and the availability of the pump without a page reload.
+- **Brew Ratio:** The target ratio of the same station ("off" at 0, "–" while unavailable). Without that entity, there is no row. Without the Target time or Standard number, the row shows alone.
+- **Target from the profile:** This applies when these two conditions are true:
+  - The last phase of the selected profile has a *weight ≥* or *ratio ≥* exit.
+  - The auto-stop has a target (a machine switch).
+  - That exit is the target of the shot. The target ratio does not apply to it.
+  - Instead of the Brew Ratio row, the tile shows a row "Target 1 : 2.7 (from profile)". Other forms are "Target 40 g (from profile)" and, with both exits, "Target 1 : 2.7 or 40 g (from profile)".
+  - If the exit is adjustable in recipe, the row shows the value of the chosen recipe for the exit.
+  - If the current value is different from the value of the chosen recipe, the row has the mark "modified", as the other rows.
+  - The row is read-only until you choose a recipe of the active profile and the exit is *adjustable in recipe*. Then the row has − and +. Its label is only "Target", and each such exit gets one row, see [Adjustable values](#recipe-select-tile-feature). In other cases, change the value in the profile editor.
+  - If only some of the exits that end the shot have the mark, the readable "Target … (from profile)" line stays for all of them. Each marked exit also has its own row with the name of its phase and field (as in the [adjustable values](#recipe-select-tile-feature)).
+  - If all exits have the mark and no recipe is chosen, each exit gets its own readable "Target … (from profile)" line.
+  - Built-in profiles do not change.
+  - Without a machine switch, the normal Brew Ratio row shows.
+- **Manual:** An own profile whose last phase has no *weight ≥* or *ratio ≥* exit is [stopped manually](auto-stop.md#own-profiles-without-a-target-stop-by-hand). Instead of the Brew Ratio row, the tile shows a read-only row "Manual" ("Manuell"), also without a machine switch. The graph has no "Target weight" chip. Built-in profiles always keep the Brew Ratio row.
+
+Profile and phase names use the language of Home Assistant (built-ins). Imported names stay as they are. The preview shows the chosen profile independent of the mode, the pump entity or *Prepare brew*. It uses the same colour as the pump line of the card (`coffee-assistant-pump-color`).
 
 ## Recipe select (tile feature)
 
-A tile feature for the **Brew profile** select: the station's **Recipe** select as a dropdown with a recipe icon, meant as the first row of the recipe tile, followed by a ⋮ button. It looks and works like Home Assistant's *Select options* feature; "—" is no recipe. It finds the recipe select of the same station by itself and stays hidden without one.
+A tile feature for the **Brew profile** select. It shows the **Recipe** select of the station as a dropdown with a recipe icon, followed by a ⋮ button. It is for the first row of the recipe tile.
+
+- It looks and operates as the *Select options* feature of Home Assistant. "—" is no recipe.
+- It finds the recipe select of the same station automatically. Without a recipe select, it does not show.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="profile-tile-dark.png">
@@ -205,28 +425,89 @@ grid_options:
   rows: auto
 ```
 
-A recipe is a bean, a pump profile with its settings, a brew ratio, a grind setting and a dose (see [Recipes](../README.md#recipes)); the tile chooses and shows them. The course of a profile itself is set in the [profile editor](#profile-editor-card). The three `none` actions keep the tile from opening more-info; the *Select options* feature keeps the pump profile dropdown in the tile.
+A recipe is a bean, a pump profile with its settings, a brew ratio, a grind setting and a dose (see [Recipes](../README.md#recipes)). The tile chooses and shows them. To set the course of a profile, use the [profile editor](#profile-editor-card). With the three `none` actions, the tile does not open more-info. The *Select options* feature keeps the pump profile dropdown in the tile.
 
-- **modified:** a badge in the dropdown when the current bean, pump profile, brew ratio or one of the recipe's settings differs from the chosen recipe. The profile preview marks the changed **Brew Ratio**, **Target time** or **Pump power** row (label and outline in the theme's warning colour), the bean select its dropdown. The pump profile dropdown is not marked; a different profile shows only through the badge.
+- **modified:** A badge in the dropdown. It shows when the current bean, pump profile, brew ratio or one of the settings of the recipe is different from the chosen recipe.
+  - The profile preview marks the changed **Brew Ratio**, **Target time** or **Pump power** row. The label and the outline use the warning colour of the theme.
+  - The bean select marks its dropdown.
+  - The pump profile dropdown has no mark. Only the badge shows a different profile.
 - **Grind setting:** a feature of its own, `custom:coffee-assistant-grind-select`, see [Grind setting](#grind-setting-tile-feature) below.
-- **Adjustable values in the recipe tile:** every value of your own profile marked *adjustable in recipe* in the [profile editor](#profile-editor-card) (a phase's pump power or flow, its maximum duration, an exit value) gets a row "Phase · Value" (e.g. "Bloom · Pump power") with − and + under the profile preview, in the order of the phases. The exit that ends the shot is the **Target** row. With a recipe of the active profile chosen the rows can be set: the step buttons work like the grind row (taps show at once and are sent once you pause, a value from elsewhere wins), within the limits of the profile editor (flow at least 0.1, duration at least 0.5 s), and the buttons stop at the limit. A changed value marks its row and the recipe as **modified**; *Save* stores it in the recipe, choosing the recipe again drops it. Saving the profile in the editor drops it only for a value whose definition changed or that is no longer marked *adjustable in recipe*; the other values stay. The value counts from the next brew on; a brew that is running is not changed. Without a chosen recipe, or with one for another profile, the rows only show the values the profile runs with. Built-in profiles have no adjustable values.
-- **Pour-over profiles in the recipe tile:** the *Brew profile* dropdown lists the [pour-over profiles](../README.md#pour-over-profiles) after the pump profiles (the built-in ones first, then your own). The dropdown itself does not mark them (Home Assistant's select feature takes its labels from its own contexts since frontend 20260930, so a card cannot change them); the tile does: with a pour-over profile chosen (with or without a recipe) the tile is laid out like the espresso tile, in the same order, and the profile is the one in the shared profile dropdown (there is no profile line of its own). Where the espresso tile shows the pump profile preview and the pump rows, it shows the profile's **preview** (water over time, with the target time) and two rows: **Ratio** (1 : 10 to 1 : 20, step 0.5) and **Temperature** (70 to 100 °C, step 1). With a recipe of this profile chosen the rows have − and + and work like the adjustable values above (taps show at once and are sent once you pause, a value from elsewhere wins, a changed value marks its row and the recipe as **modified**, *Save* stores it, choosing the recipe again drops it). Without a recipe, or with one for another profile, the rows only show the values the profile runs with, as for the espresso rows. The grind setting and the dose follow as for espresso, and the last line of the tile gives the final water (dose × ratio, once a dose is set), the target time and the profile's default ratio and temperature, e.g. *Final water 225 g · Target time 2:00–2:30 · Default 1 : 15 · 93 °C*. The buttons are locked while the tile still shows the previous choice's values. Choosing a different profile drops the ratio and temperature you changed by hand.
-- **⋮ menu:** **Save** (the current settings into the chosen recipe), **Save as new recipe…**, **Discard changes** (sets the chosen recipe again), **Rename…**, **Delete…**. Entries that need a chosen recipe are disabled without one; *Discard changes* is offered only while modified. Only *Delete…* asks for a confirmation.
-- **Save as new recipe…** opens a dialog with the name (suggested *<bean> <pump profile>*, e.g. *Pacandé Caicedonia Blooming* — built-in profiles by their name in the UI language, your own by their label; only the profile without a bean; numbered *(2)*, *(3)* … when taken; at most 60 characters — a long bean name is shortened with "…", the profile stays whole; the suggestion is selected, so typing replaces it) and the values it takes over: bean, pump profile, brew ratio, the grind setting (when set), the dose (when set) and the profile's settings. For a profile whose last phase ends the shot the brew ratio does not apply: the dialog leaves it out (the recipe stores the current ratio anyway and ignores it), and the exit is listed if it is adjustable in recipe. With a recipe for a **pour-over profile** the dialog lists the same kind of values: bean, the pour-over profile (shown as *Pour-over profile*), the ratio and temperature as they run now, the grind setting and the dose. An empty name, or one that is taken or not allowed, is refused with the reason in the dialog (also when renaming). The dialog also notes that a target shot time is set as the *Target shot time* setting and stays there without a recipe.
+- **Adjustable values in the recipe tile:** In the [profile editor](#profile-editor-card), you can mark values of your own profile as *adjustable in recipe*: the pump power or flow of a phase, its maximum duration, an exit value. Each such value gets a row "Phase · Value" (for example "Bloom · Pump power") with − and +. The rows are below the profile preview, in the order of the phases.
+  - The exit that ends the shot is the **Target** row.
+  - If a recipe of the active profile is chosen, you can set the rows. The step buttons operate as in the grind row: taps show immediately and the card sends them when you pause. A value from a different source has priority.
+  - The limits are the same as in the profile editor (flow at minimum 0.1, duration at minimum 0.5 s). The buttons stop at the limit.
+  - A changed value marks its row and the recipe as **modified**. *Save* stores the value in the recipe. If you choose the recipe again, the card discards the value.
+  - When you save the profile in the editor, the card discards only some values: values whose definition changed, and values that no longer have the mark *adjustable in recipe*. The other values stay.
+  - The value applies from the next brew. A brew that runs does not change.
+  - Without a chosen recipe, or with a recipe for a different profile, the rows only show the values of the profile.
+  - Built-in profiles have no adjustable values.
+- **Pour-over profiles in the recipe tile:** The *Brew profile* dropdown lists the [pour-over profiles](../README.md#pour-over-profiles) after the pump profiles. The built-in profiles come first, then your own.
+  - The dropdown does not mark them. Since frontend 20260930, the select feature of Home Assistant takes its labels from its own contexts. Thus a card cannot change them.
+  - The tile marks them. If a pour-over profile is chosen (with or without a recipe), the tile has the same layout and order as the espresso tile. The profile is the profile in the shared profile dropdown. There is no separate profile line.
+  - At the position of the pump profile preview and the pump rows, the tile shows these items:
+    - the **preview** of the profile (water over time, with the target time)
+    - the row **Ratio** (1 : 10 to 1 : 20, step 0.5)
+    - the row **Temperature** (70 to 100 °C, step 1)
+  - If a recipe of this profile is chosen, the rows have − and +. They operate as the adjustable values above: taps show immediately and the card sends them when you pause. A value from a different source has priority. A changed value marks its row and the recipe as **modified**. *Save* stores it. If you choose the recipe again, the card discards it.
+  - Without a recipe, or with a recipe for a different profile, the rows only show the values of the profile, as for the espresso rows.
+  - The grind setting and the dose follow as for espresso.
+  - The last line of the tile gives these values: the final water (dose × ratio, when a dose is set), the target time, the default ratio and the default temperature of the profile. Example: *Final water 225 g · Target time 2:00–2:30 · Default 1 : 15 · 93 °C*.
+  - While the tile still shows the values of the previous choice, the buttons are locked.
+  - If you choose a different profile, the card discards the ratio and temperature that you changed manually.
+- **⋮ menu:** The menu has these entries:
+  - **Save**: saves the current settings in the chosen recipe.
+  - **Save as new recipe…**
+  - **Discard changes**: sets the chosen recipe again.
+  - **Rename…**
+  - **Delete…**
 
-All colours come from the theme (warning colour for "modified", error colour for delete, the primary colour for the dialog's buttons). The menu opens under the ⋮ button above the dashboard (it closes when the page scrolls); in older browsers (e.g. Safari before 17) it opens as a small dialog instead. The name dialog opens over the dashboard.
+  Without a chosen recipe, you cannot use the entries that must have a chosen recipe. *Discard changes* shows only while the recipe is modified. Only *Delete…* asks for a confirmation.
+- **Save as new recipe…** opens a dialog.
+  - The dialog suggests a name *<bean> <pump profile>*, for example *Pacandé Caicedonia Blooming*.
+    - Built-in profiles have their name in the UI language. Your own profiles have their label.
+    - Without a bean, the name is only the profile.
+    - If the name is already in use, the dialog adds a number *(2)*, *(3)* …
+    - The name has at most 60 characters. The dialog shortens a long bean name with "…". The profile name stays complete.
+    - The suggestion is selected. Thus your text replaces it.
+  - The dialog lists the values that the recipe copies: bean, pump profile, brew ratio, the grind setting (when set), the dose (when set) and the settings of the profile.
+  - For a profile whose last phase ends the shot, the brew ratio does not apply. The dialog omits it. The recipe stores the current ratio but ignores it. The dialog lists the exit if it is adjustable in recipe.
+  - With a recipe for a **pour-over profile**, the dialog lists the same type of values: bean, the pour-over profile (shown as *Pour-over profile*), the current ratio and temperature, the grind setting and the dose.
+  - The dialog does not accept an empty name, a name that is already in use or a name that is not permitted. It shows the reason. This also applies when you rename a recipe.
+  - The dialog also tells that a target shot time becomes the *Target shot time* setting. The setting keeps the value also without a recipe.
+
+All colours come from the theme: the warning colour for "modified", the error colour for delete, the primary colour for the buttons of the dialog. The menu opens below the ⋮ button, above the dashboard. It closes when the page scrolls. In older browsers (for example Safari before 17), it opens as a small dialog. The name dialog opens over the dashboard.
 
 ## Grind setting (tile feature)
 
-A tile feature for the **Brew profile** select (`custom:coffee-assistant-grind-select`): the station's number *Grind setting* as a row with − / value / +, meant as the last row of the recipe tile, under the profile preview (see the YAML above). It finds the number of the same station by itself and shows nothing without one (an integration older than).
+A tile feature for the **Brew profile** select (`custom:coffee-assistant-grind-select`). It shows the number *Grind setting* of the station as a row with − / value / +. It is for the last row of the recipe tile, below the profile preview (see the YAML above). It finds the number of the same station automatically. Without the number, it shows nothing.
 
-- "—" while not set; from there only + starts (at the range's minimum), − is disabled; + stops at the maximum, − at the minimum clears the value ("—", through the service `clear_value`; the button is then labelled *Clear grind setting* for screen readers). Taps show at once and are sent once you pause (about 0.4 s), so fast tapping loses nothing; no confirmation. Before any action in the recipe feature of the same station (choosing a recipe, a menu entry, a dialog) a waiting value is sent first, so *Save* stores it and the dialog lists it. A value from elsewhere (an automation, a recipe, *Discard changes*) wins: while taps wait or are on their way, any value that is not the confirmation of one the row sent drops them, and the row shows it; a value of the row's that was already confirmed counts as from elsewhere when it comes again. Choosing a recipe or any menu action ends the tap series (a waiting value is sent first); taps that end on the value the number ends with anyway send nothing. A value outside the range (after narrowing it in the options) is shown in the warning colour, the first step towards the range lands on its edge. When it differs from the chosen recipe the row is marked like the other recipe values; a recipe without a grind setting clears it when chosen ("—"), so any value set then is marked. The row is 32 px high; at 390 px width the tile with all five features fits without horizontal scrolling.
-- **Dose**: a second row under the grind setting in the same feature, for the station's number *Dose* (the dose a brew uses when none was weighed). It works like the grind row: steps of 0.5 g, shown with the unit, "—" while not set, from "—" only + starts, at the dose of the last brew (the number's attribute `first_step`: rounded to 0.5 g, within the range; without one the minimum), − at the minimum clears it again (labelled *Clear dose*), marked when it differs from the chosen recipe, sent before any recipe action. Without the number (older integration) only the grind row shows; the feature needs no new configuration. The brew card shows a set dose like a weighed one, without a mark.
-- The grind feature and the recipe feature of the same station share one state per grind number (in the card's module), so the order of operations holds across both features, and in several tiles of the same station.
+- While the value is not set, the row shows "—".
+  - From "—", only + starts (at the minimum of the range). You cannot use −.
+  - + stops at the maximum.
+  - − at the minimum clears the value ("—", through the service `clear_value`). The button then has the label *Clear grind setting* for screen readers.
+- Taps show immediately. The card sends them when you pause (approximately 0.4 s). Thus fast taps lose no value. There is no confirmation.
+- Before each action in the recipe feature of the same station, the card first sends a value that waits. Such actions are: choose a recipe, a menu entry, a dialog. Thus *Save* stores the value and the dialog lists it.
+- A value from a different source (an automation, a recipe, *Discard changes*) has priority.
+  - Taps can wait or be on their way. If then a value arrives that does not confirm a value from the row, the row discards the taps. The row shows the new value.
+  - If a value of the row that was already confirmed arrives again, it counts as a value from a different source.
+- When you choose a recipe or a menu action, the tap series ends. The card first sends a value that waits. If the taps end on the value that the number has anyway, the card sends nothing.
+- If a value is outside the range (after you made the range smaller in the options), the row shows it in the warning colour. The first step in the direction of the range goes to the edge of the range.
+- If the value is different from the chosen recipe, the row has a mark, as the other recipe values. When you choose a recipe without a grind setting, the recipe clears the value ("—"). Thus each value that you set after that has a mark.
+- The row is 32 px high. At a width of 390 px, the tile with all five features fits and does not scroll horizontally.
+- **Dose**: a second row below the grind setting in the same feature. It is for the number *Dose* of the station: the dose that a brew uses when no dose was weighed. It operates as the grind row:
+  - steps of 0.5 g, shown with the unit
+  - "—" while not set
+  - from "—", only + starts, at the dose of the last brew. This is the attribute `first_step` of the number: rounded to 0.5 g, within the range. Without this attribute, + starts at the minimum.
+  - − at the minimum clears the value again (label *Clear dose*).
+  - the row has a mark when the value is different from the chosen recipe.
+  - the card sends the value before each recipe action.
+
+  Without the number (older integration), only the grind row shows. A new configuration is not necessary. The brew card shows a set dose as a weighed dose, without a mark.
+- The grind feature and the recipe feature of the same station share one state for each grind number (in the module of the card). Thus the order of operations stays correct across the two features, and in more tiles of the same station.
 
 ## Profile editor (card)
 
-A card of its own to create and change pump profiles without writing JSON. Part of the card's resource, no extra setup.
+A separate card to make and change pump profiles without JSON. It is part of the resource of the card. An additional setup is not necessary.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="profile-editor-dark.png">
@@ -244,32 +525,95 @@ grid_options:
 
 From top to bottom:
 
-- **Header:** the profile to edit (built-in profiles first, then your own), a badge *built-in* or *own*, **modified** while there are unsaved changes, and the buttons **Save**, **New**, **Duplicate** and **Delete** (on a phone *New* and *Duplicate* are icons). Choosing another profile, or *New*, while there are unsaved changes asks first: **Keep editing** or **Discard**.
-- **New** starts an own profile from scratch: no phase yet, the name "New profile" ("Neues Profil"; numbered "New profile 2", … when taken — you can change it, a name a built-in or another profile has is refused at the name field when saving). The chooser shows it as "(not saved yet)" until it is saved; nothing is stored before. **Save** stays disabled until it has at least one phase, and the phase list says "At least one phase". Without a *weight ≥* or *ratio ≥* exit in its last phase it is [stopped by hand](auto-stop.md#own-profiles-without-a-target-stop-by-hand).
-- **Name** of your own profile. Built-in profiles are read-only: their fields are shown but cannot be changed; **Duplicate** makes an editable copy ("Standard (copy)"); the copy of a built-in gets *Ratio ≥ <the original's ratio>* (the ratio the built-in would stop at if chosen now: for the active profile the ratio in use (also after changing it by hand while a recipe is chosen); otherwise the chosen recipe's ratio if that recipe uses this built-in, else the Brew Ratio; none at 0) in its last phase (adjustable in recipe), so it stops like the original — delete that exit to stop the copy by hand. *Target time* cannot be duplicated: it is an adaptive throttle, not a course of phases. Duplicating your own profile while it has unsaved changes opens the copy with those changes (still to be saved); the original stays as stored.
-- **Preview:** the pump power course of the profile as you edit it, drawn like the [profile preview](#profile-preview-tile-feature) (redrawn a moment after each change). The phase that is open below is highlighted. **Tap a phase in the preview** to open it in the list (the open one closes) and scroll to it; very short phases can be tapped too.
+- **Header:** The header contains these items:
+  - the profile to edit (built-in profiles first, then your own)
+  - a badge *built-in* or *own*
+  - **modified** while there are unsaved changes
+  - the buttons **Save**, **New**, **Duplicate** and **Delete profile**. *Delete profile* is always an icon. On a phone, *New* and *Duplicate* are also icons.
+
+  If you choose a different profile or *New* while there are unsaved changes, the card asks first: **Keep editing** or **Discard**.
+- **New** starts an empty own profile:
+  - It has no phase yet.
+  - Its name is "New profile" ("Neues Profil"). If the name is already in use, the card adds a number: "New profile 2", … You can change the name. When you save, the name field does not accept a name of a built-in or of a different profile.
+  - The chooser shows the profile as "(not saved yet)" until you save it. The card stores nothing before that.
+  - You cannot use **Save** until the profile has at minimum one phase. The phase list shows "At least one phase".
+  - Without a *weight ≥* or *ratio ≥* exit in its last phase, the profile is [stopped manually](auto-stop.md#own-profiles-without-a-target-stop-by-hand).
+- **Name** of your own profile.
+  - Built-in profiles are read-only. The card shows their fields, but you cannot change them.
+  - **Duplicate** makes a copy that you can edit ("Standard (copy)").
+  - The copy of a built-in gets *Ratio ≥ <the original's ratio>* in its last phase (adjustable in recipe). Thus it stops as the original does. To stop the copy manually, delete that exit. The ratio is the ratio at which the built-in would stop if you chose it now:
+    - For the active profile, it is the ratio in use. This also applies after you changed the ratio manually while a recipe is chosen.
+    - For a different profile, it is the ratio of the chosen recipe if that recipe uses this built-in. If not, it is the target ratio.
+    - If that ratio is 0, the copy gets no *Ratio ≥* exit.
+  - You cannot duplicate *Target time*. It is an adaptive throttle, not a course of phases.
+  - If you duplicate your own profile while it has unsaved changes, the copy opens with those changes. You must still save the copy. The original stays as stored.
+- **Preview:** The pump power course of the profile while you edit it. The card draws it as the [profile preview](#profile-preview-tile-feature) and draws it again a moment after each change. The phase that is open below is highlighted. **Tap a phase in the preview** to open it in the list. The open phase closes, and the list scrolls to the new phase. You can also tap very short phases.
 - **Phases** (1–20) as cards. A closed card shows one line: pump, maximum duration and exits. One card is open with the full form:
-  - **Name** of the phase (at most 40 characters);
-  - **Pump:** *Power* (0–100 %, profile %: a hint under the field says "0 % = pump minimum (F %)", or without a measured pump minimum "Pump minimum not measured: 0 % = pump at 0 %; use Pause for a bloom"), *Flow* (g/s, a target on the scale flow) or *Pause* (pump off; its own kind, no longer 0 %). The editor saves profiles in the current format (`x_format: 2`, see [Profile format](pump-control.md#profile-format));
-  - **Transition:** *instant*, *linear*, *ease-in*, *ease-out* or *ease-in-out*, with its duration (s);
-  - **max. duration** (s, required): the phase ends at the latest after it;
-  - **Exit conditions** (0–8): *Weight* (g), *Flow* (g/s) or *Ratio* (× the dose), *≥* or *≤*, a value. The first one met ends the phase. In the **last** phase a *Weight ≥* or *Ratio ≥* exit ends the shot instead — with a machine switch configured, a note under it says so ("Ends the shot. Without a target in the last phase the shot is stopped by hand."), and the preview's end chip shows it as the target. An own profile whose last phase has no such exit shows the line "Stopped by hand: the last phase has no target (Weight ≥ or Ratio ≥)." under its name.
-- **Reorder** a phase by dragging its handle, with the arrow keys on the focused handle, or with the up and down buttons of the open card. **Add phase** appends one, the bin removes the open one.
-- **Recipe values:** while a recipe is chosen whose values run instead of the profile's (see below), each such field shows the recipe's value under it, e.g. "Recipe Morning: 70 %". The field itself keeps the profile's stored value.
-- **Adjustable in recipe** (own profiles only): a switch next to a phase's pump power or flow, its maximum duration and each exit value. Switched on, the value becomes one of the profile's settings that a [recipe](../README.md#recipes) stores, and with that recipe chosen it can be set in the [recipe tile](#recipe-select-tile-feature) (−/+ under the profile preview). See [Recipes with your own profiles](../README.md#recipes-with-your-own-profiles).
+  - **Name** of the phase (at most 40 characters).
+  - **Pump:** one of these types:
+    - *Power* (0–100 %, profile %). A hint below the field shows "0 % = pump minimum (F %)". Without a measured pump minimum, it shows "Pump minimum not measured: 0 % = pump at 0 %; use Pause for a bloom".
+    - *Flow* (g/s, a target on the scale flow).
+    - *Pause* (pump off). This is a separate type, no longer 0 %.
 
-Values can be typed (comma or point as the decimal sign) or changed with − and +. Problems are shown at the field (e.g. "Must be > 0 and ≤ 600 s"), the phase card is outlined and the header says how many there are; the profile is not saved while any remain. A name that another profile has is refused. **Save** stores the profile under the same id: recipes and the profile select keep it, also after a rename. If the profile was changed elsewhere since you opened it (another device, an import), saving is refused and **Reload** shows the stored version. **Delete** asks for a confirmation; a profile a recipe uses cannot be deleted and the card names the recipes. Pressure options are not offered (no pressure sensor).
+    The editor saves profiles in the current format (`x_format: 2`, see [Profile format](pump-control.md#profile-format)).
+  - **Transition:** *instant*, *linear*, *ease-in*, *ease-out* or *ease-in-out*, with its duration (s).
+  - **max. duration** (s, mandatory): the phase ends after this time at the latest.
+  - **Exit conditions** (0–8): *Weight* (g), *Flow* (g/s) or *Ratio* (× the dose), *≥* or *≤*, a value. The first condition that is true ends the phase.
+    - In the **last** phase, a *Weight ≥* or *Ratio ≥* exit ends the shot instead.
+    - If a machine switch is configured, a note below the exit tells this ("Ends the shot. Without a target in the last phase the shot is stopped by hand."). The end chip of the preview shows the exit as the target.
+    - If the last phase of an own profile has no such exit, the card shows the line "Stopped by hand: the last phase has no target (Weight ≥ or Ratio ≥)." below the name of the profile.
+- **Reorder** a phase in one of these ways:
+  - Drag its handle.
+  - Use the arrow keys on the focused handle.
+  - Use the up and down buttons of the open card.
 
-On a phone the form uses one column, the transition is a dropdown and the switch is labelled *Recipe*; buttons and fields are sized for touch. All colours come from the theme: fields and surfaces are mixed from the text and card colours, selection from the primary colour, problems in the error colour, the curve in the pump colour (`coffee-assistant-pump-color`). Texts follow Home Assistant's language (English or German).
+  **Add phase** adds a phase at the end. The bin removes the open phase.
+- **Recipe values:** This applies while a recipe is chosen whose values run instead of the values of the profile (see below). Each such field shows the value of the recipe below it, for example "Recipe Morning: 70 %". The field itself keeps the stored value of the profile.
+- **Adjustable in recipe** (own profiles only): a switch next to these values of a phase: the pump power or flow, the maximum duration and each exit value. If you turn on the switch, the value becomes one of the settings of the profile that a [recipe](../README.md#recipes) stores. When that recipe is chosen, you can set the value in the [recipe tile](#recipe-select-tile-feature) (−/+ below the profile preview). See [Recipes with your own profiles](../README.md#recipes-with-your-own-profiles).
+
+You can type values (comma or point as the decimal sign) or change them with − and +.
+
+- The card shows problems at the field (for example "Must be > 0 and ≤ 600 s").
+- The phase card gets an outline, and the header shows the number of problems.
+- While a problem remains, the card does not save the profile.
+- The card does not accept a name that a different profile has.
+- **Save** stores the profile with the same id. Recipes and the profile select keep it, also after a rename.
+- If the profile was changed elsewhere after you opened it (a different device, an import), the card does not save it. **Reload** shows the stored version.
+- **Delete** asks for a confirmation. You cannot delete a profile that a recipe uses. The card names the recipes.
+- The card has no pressure options (no pressure sensor).
+
+On a phone, the form uses one column, the transition is a dropdown and the switch has the label *Recipe*. Buttons and fields have a size for touch.
+
+All colours come from the theme:
+
+- fields and surfaces: a mix of the text and card colours
+- selection: the primary colour
+- problems: the error colour
+- the curve: the pump colour (`coffee-assistant-pump-color`)
+
+Texts use the language of Home Assistant (English or German).
 
 ### Pour-over profiles in the profile editor
 
-The editor edits [pour-over profiles](../README.md#pour-over-profiles) too. The profile chooser lists four groups: pump profiles (own, built-in) and pour-over profiles (own, built-in), each entry marked with its kind. **New** first asks for the kind (*Pump profile* or *Pour-over profile*); the kind cannot be changed afterwards, and **Duplicate** keeps it.
+The editor also edits [pour-over profiles](../README.md#pour-over-profiles). The profile chooser lists four groups: pump profiles (own, built-in) and pour-over profiles (own, built-in). Each entry has a mark for its type. **New** first asks for the type (*Pump profile* or *Pour-over profile*). You cannot change the type after that. **Duplicate** keeps it.
 
 <!-- screenshot: pour-over profile open in the profile editor, light and dark -->
 
 - **Fields:** name, default ratio (1 : x, steps of 0.5), default temperature (steps of 1 °C) and the target time from – to (`m:ss` or seconds).
-- **Pours** (one to ten): each has a **start** (`m:ss` or seconds; the first is 0:00 and fixed), a **share of the final water** in percent (two decimals), and optionally the **slowest** and **fastest pace** in g/s. Next to the share the grams for the **dose for the preview** you enter are shown. That dose is only for viewing: the profile has no dose, the grams follow the dose of the recipe. The last pour's share is fixed at 100 % (*end = dose × ratio*); adding a pour moves the former last one to an intermediate share. Pours can be added and removed.
-- **Preview:** the water over time for the dose and ratio shown, with each pour's ramp, the pace ranges and the target time, in the same style as the pump profile preview.
-- **Built-in profiles** (One and Done, Two and Done) are read-only; **Duplicate** makes an editable copy. **Save** keeps a profile under the same id, so recipes and the profile select keep it, also after a rename. If it was changed elsewhere since you opened it, saving is refused and **Reload** shows the stored version. **Delete** asks for a confirmation; a profile a recipe uses cannot be deleted and the card names the recipes. A name that another profile has (pump or pour-over) is refused. Every value is checked as the integration checks it; the message appears at the field.
-- Saving the profile that is chosen drops the ratio or temperature you changed by hand in the recipe tile for every value whose default changed.
+- **Pours** (one to ten): each pour has these values:
+  - a **start** (`m:ss` or seconds). The first start is 0:00 and fixed.
+  - a **share of the final water** in percent (two decimals)
+  - optional: the **slowest** and **fastest pace** in g/s
+
+  Next to the share, the card shows the grams for the **dose for the preview** that you enter. That dose is only for the view. The profile has no dose. The grams follow the dose of the recipe.
+  - The share of the last pour is fixed at 100 % (*end = dose × ratio*).
+  - If you add a pour, the previous last pour gets an intermediate share.
+  - You can add and remove pours.
+- **Preview:** the water over time for the dose and ratio that the card shows. It shows the ramp of each pour, the pace ranges and the target time, in the same style as the pump profile preview.
+- **Built-in profiles** (One and Done, Two and Done) are read-only. **Duplicate** makes a copy that you can edit.
+  - **Save** keeps a profile with the same id. Thus recipes and the profile select keep it, also after a rename.
+  - If the profile was changed elsewhere after you opened it, the card does not save it. **Reload** shows the stored version.
+  - **Delete** asks for a confirmation. You cannot delete a profile that a recipe uses. The card names the recipes.
+  - The card does not accept a name that a different profile (pump or pour-over) has.
+  - The card makes sure that each value is valid in the same way as the integration. The message appears at the field.
+- If you save the chosen profile, the card discards the ratio or temperature that you changed manually in the recipe tile. This applies to each value whose default changed.

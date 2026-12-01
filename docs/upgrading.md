@@ -2,38 +2,45 @@
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
-DiFluid Microbalance 1.0.0 is a pure scale integration (weight, flow, timer, battery, tare and timer buttons, scale settings, key presses). Everything around the brew moved to **Coffee Assistant**: brew detection and history, the auto-stop, pump profiles and throttle, beans, recipes, the brew card and the profile editor. Your data comes along: Coffee Assistant imports it from DiFluid.
+DiFluid Microbalance 1.0.0 is only a scale integration (weight, flow, timer, battery, tare and timer buttons, scale settings, key presses). All brew functions moved to **Coffee Assistant**: brew detection and history, the auto-stop, pump profiles and pump throttle, beans, recipes, the brew card and the profile editor. Your data moves with them. Coffee Assistant imports it from DiFluid.
 
-Coming from an older version (0.5.1 and before): update to the versions above in one step; the import converts the old layouts of beans, profiles and the learning store the same way the older DiFluid versions did on their first start.
+If you have an older version (0.5.1 and before), update to the versions above in one step. The import converts the old layouts of beans, profiles and the learning store. It does this in the same way as the older DiFluid versions at their first start.
 
 ### What changes for you
 
-- The brew entities, services, the event, the card and the websocket commands now belong to Coffee Assistant and have **new names** (tables below). Dashboards, automations and scripts that use them have to be changed.
-- The entities live on a new device, the **coffee station**, not on the scale's device.
-- Entities of the scale itself (weight, flow rate, timer, battery, device state, connected, tare, timer buttons, auto timer start/stop, weight unit, key press) stay as they are.
-- New: a **Brew** switch per station that starts and ends a brew from Home Assistant (see [Brew switch](brews.md#brew-switch)). It only starts with a scale that is connected and delivers a weight.
-- New: a **Tare** button per station that tares the scale (see [Tare button](brews.md#tare-button)). If the station is named like the scale, its ID is `button.<station>_tare_2`, because the scale's own tare button already has `button.<station>_tare`.
-- Not carried over: customisations of the old brew entities (their names, icons, areas, labels and disabled state). They are removed from the entity registry when DiFluid updates; set them again on the new ones.
+- The brew entities, services, the event, the card and the websocket commands now belong to Coffee Assistant. They have **new names** (tables below). You must change the dashboards, automations and scripts that use them.
+- The entities are on a new device, the **coffee station**, not on the device of the scale.
+- The entities of the scale (weight, flow rate, timer, battery, device state, connected, tare, timer buttons, auto timer start/stop, weight unit, key press) do not change.
+- New: a **Brew** switch per station. It starts and ends a brew from Home Assistant (see [Brew switch](brews.md#brew-switch)). It starts only with a scale that is connected and sends a weight.
+- New: a **Tare** button per station. It tares the scale (see [Tare button](brews.md#tare-button)). If the station has the same name as the scale, its ID is `button.<station>_tare_2`. The reason: the tare button of the scale already has `button.<station>_tare`.
+- Not moved: the customisations of the old brew entities (their names, icons, areas, labels and disabled state). DiFluid removes them from the entity registry when it updates. Set them again on the new entities.
 
 ### Steps
 
-1. **Back up.** Make a Home Assistant backup (or at least copy `.storage/core.config_entries` and `.storage/difluid_scale.*`). See [Going back](#going-back).
-2. **Update DiFluid Microbalance to 1.0.0** (HACS, then restart). On the first start it removes the brew entities from the entity registry and raises a repair issue *Brew features of &lt;scale&gt; moved to Coffee Assistant*. Your stored brews, learning, beans, recipes and options are **not** touched yet.
-3. **Install Coffee Assistant** (HACS, see the [README](../README.md#installation)) and restart.
-4. **Add the station** (the import is offered only for a DiFluid that has been updated to 1.0.0 and restarted, as in step 2; with an older DiFluid the flow tells you to update it first and offers no import): Settings → Devices & services → Add integration → Coffee Assistant → **Import data from DiFluid** (German: *Daten aus DiFluid übernehmen*), choose your scale and give the station a name. The import reads everything first; if a file cannot be read, nothing is created. It takes over:
-   - the stored brews (with their flow profiles),
-   - the learned stop model with its journal, the pump throttle learning, the measured switch latencies,
-   - beans, recipes and your own pump profiles,
-   - all brew options: brew detection, dose range, grind range, bean definitions, the machine switch and the pump power entity.
-5. **Name the station like your old scale** (for example *Microbalance*): then the new entity IDs are the old ones, and dashboards and automations keep working for most entities. Check the tables below for the exceptions (for example the new Tare button, whose ID gets a `_2` then).
-6. **Update dashboards, automations and scripts** with the tables below: brew card, tile features, services, the event, entity IDs of the entities that changed.
-7. **Done:** after the import DiFluid deletes its old stores and the old brew options and the repair issue disappears by itself.
+1. **Back up.** Make a Home Assistant backup, or at least copy `.storage/core.config_entries` and `.storage/difluid_scale.*`. See [Going back](#going-back).
+2. **Update DiFluid Microbalance to 1.0.0** in HACS, then restart Home Assistant.
+   - At the first start, DiFluid removes the brew entities from the entity registry.
+   - It shows the repair issue *Brew features of &lt;scale&gt; moved to Coffee Assistant*.
+   - It does **not** change your stored brews, learning, beans, recipes and options yet.
+3. **Install Coffee Assistant** in HACS (see the [README](../README.md#installation)), then restart Home Assistant.
+4. **Add the station.** Go to Settings → Devices & services → Add integration → Coffee Assistant → **Import data from DiFluid** (German: *Daten aus DiFluid übernehmen*). Select your scale and give the station a name.
+   - The flow offers the import only for a DiFluid that you updated to 1.0.0 and restarted, as in step 2.
+   - With an older DiFluid, the flow tells you to update it first. It offers no import.
+   - The import reads all data first. If it cannot read a file, it creates nothing.
+   - The import moves these data:
+     - the stored brews (with their flow profiles),
+     - the learned stop model with its journal, the pump throttle learning, the measured switch latencies,
+     - beans, recipes and your own pump profiles,
+     - all brew options: brew detection, dose range, grind range, bean definitions, the machine switch and the pump power entity.
+5. **Give the station the same name as your old scale** (for example *Microbalance*). Then the new entity IDs are the old IDs, and dashboards and automations continue to operate for most entities. The tables below show the exceptions, for example the new Tare button, whose ID then gets a `_2`.
+6. **Update dashboards, automations and scripts** with the tables below: brew card, tile features, services, the event, and the entity IDs that changed.
+7. **Done.** After the import, DiFluid deletes its old stores and the old brew options. The repair issue closes automatically.
 
-An import never overwrites anything: it always creates a **new** station. If another station already holds data or uses the same scale, the flow asks for confirmation first. A DiFluid scale can be imported once. When the import is complete, the station no longer depends on DiFluid's data: you can remove the DiFluid scale later without breaking the station.
+An import never overwrites data. It always creates a **new** station. If another station already has data or uses the same scale, the flow asks for confirmation first. You can import a DiFluid scale one time. When the import is complete, the station does not use the data of DiFluid any more. You can remove the DiFluid scale later, and the station continues to operate.
 
 ### Entities
 
-`<old device>` is the name of your DiFluid scale's device (for example `microbalance`), `<station>` the name you gave the station. Names, keys and units are unchanged; only the part before the name changes. The **key** is what the brew card and the integration use internally.
+`<old device>` is the name of the device of your DiFluid scale (for example `microbalance`). `<station>` is the name that you gave the station. Names, keys and units do not change. Only the part before the name changes. The brew card and the integration use the **key** internally.
 
 | Platform | Key | Name | Old entity ID | New entity ID |
 |---|---|---|---|---|
@@ -68,17 +75,22 @@ An import never overwrites anything: it always creates a **new** station. If ano
 | switch | `brew_ready` | Prepare brew | `switch.<old device>_prepare_brew` | `switch.<station>_prepare_brew` |
 | switch | `throttle_learning` | Pump throttle learning | `switch.<old device>_pump_throttle_learning` | `switch.<station>_pump_throttle_learning` |
 | switch | `brew` | Brew | – (new) | `switch.<station>_brew` |
-| button | `tare` | Tare | – (new; the scale's own tare button stays `button.<old device>_tare`) | `button.<station>_tare`, or `button.<station>_tare_2` when the station is named like the old scale |
+| button | `tare` | Tare | – (new. The tare button of the scale stays `button.<old device>_tare`.) | `button.<station>_tare`, or `button.<station>_tare_2` if the station has the same name as the old scale |
 | button | `reset_stop_learning` | Reset stop learning | `button.<old device>_reset_stop_learning` | `button.<station>_reset_stop_learning` |
 | button | `reset_throttle_learning` | Reset pump throttle learning | `button.<old device>_reset_pump_throttle_learning` | `button.<station>_reset_pump_throttle_learning` |
 | event | `auto_stop` | Auto-stop | `event.<old device>_auto_stop` | `event.<station>_auto_stop` |
 | event | `throttle` | Pump throttle | `event.<old device>_pump_throttle` | `event.<station>_pump_throttle` |
 
-(*) An installation that was updated from a version in which the entity had another name may still have its old entity ID: the *Pump minimum* number was called *Pump throttle floor* (`…_pump_throttle_floor`) and the *Learned stop latency* sensor *Stop latency* (`…_stop_latency`). The new entities are named after their current name.
+(*) An installation can still have the old entity ID if you updated it from a version in which the entity had another name:
 
-Entity IDs follow the station's name. If the station's name differs from the old device name, search your automations, scripts and dashboards for the old prefix. Home Assistant keeps history per entity ID, so reusing the IDs keeps your graphs (not verified for every statistic).
+- The *Pump minimum* number had the name *Pump throttle floor* (`…_pump_throttle_floor`).
+- The *Learned stop latency* sensor had the name *Stop latency* (`…_stop_latency`).
 
-The entity unique IDs are new (they follow the station), which is why the old entities cannot be kept.
+The new entities get their IDs from their current name.
+
+Entity IDs follow the name of the station. If the name of the station is different from the old device name, search your automations, scripts and dashboards for the old prefix. Home Assistant keeps history per entity ID. Thus, if you use the same IDs again, your graphs stay (not tested for each statistic).
+
+The unique IDs of the entities are new, because they follow the station. For this reason, the integration cannot keep the old entities.
 
 ### Event
 
@@ -86,13 +98,13 @@ The entity unique IDs are new (they follow the station), which is why the old en
 |---|---|
 | `difluid_scale_brew_completed` | `coffee_assistant_brew_completed` |
 
-The data fields are the same (`entry_id`, `device_id`, `brew_id`, `start`, `dose`, `dose_source`, `yield`, `ratio`, `duration`, `bean`, `recipe`, `recipe_modified`, `grind`, `grind_step`, `target`, `target_source`, `metrics`, `relay_offset`, `first_drop_shot`, `shot_time`, `since_last_relay_off`, `throttle`, `updated`); `entry_id` and `device_id` now name the station. Automations that filter on the scale's `device_id` have to use the station's.
+The data fields are the same: `entry_id`, `device_id`, `brew_id`, `start`, `dose`, `dose_source`, `yield`, `ratio`, `duration`, `bean`, `recipe`, `recipe_modified`, `grind`, `grind_step`, `target`, `target_source`, `metrics`, `relay_offset`, `first_drop_shot`, `shot_time`, `since_last_relay_off`, `throttle`, `updated`. `entry_id` and `device_id` now name the station. If an automation filters on the `device_id` of the scale, change it to the `device_id` of the station.
 
-The event entities *Auto-stop* and *Pump throttle* are in the entity table above; their event types are unchanged.
+The event entities *Auto-stop* and *Pump throttle* are in the entity table above. Their event types do not change.
 
 ### Services
 
-The fields are unchanged; only the domain changes. `entry_id`, `device_id` and `config_entry_id` now name the station.
+The fields do not change. Only the domain changes. `entry_id`, `device_id` and `config_entry_id` now name the station.
 
 | Old | New |
 |---|---|
@@ -110,7 +122,7 @@ The fields are unchanged; only the domain changes. `entry_id`, `device_id` and `
 
 ### Websocket commands
 
-For your own frontends: the prefix changes, the commands and their data stay.
+For your own frontends: the prefix changes. The commands and their data stay the same.
 
 | Old | New |
 |---|---|
@@ -143,7 +155,7 @@ The live message `live_ready` has one additional field, `basic_mode`.
 | tile feature `custom:difluid-grind-select` | `custom:coffee-assistant-grind-select` |
 | theme variable `--difluid-pump-color` | `--coffee-assistant-pump-color` |
 
-Card options (`title`, `chart_height`, `expand_when_active`, `flow_smoothing`, `entity`, `profile`) are unchanged. `device_id` (and `entry_id`) must name the **station**, not the scale; the cards find their entities through it. Coffee Assistant registers its resource by itself (storage mode); DiFluid 1.0.0 removes its old resource. In YAML mode change the `url` by hand and remove the old one:
+The card options (`title`, `chart_height`, `expand_when_active`, `flow_smoothing`, `entity`, `profile`) do not change. `device_id` (and `entry_id`) must name the **station**, not the scale. The cards find their entities through it. Coffee Assistant registers its resource by itself (storage mode). DiFluid 1.0.0 removes its old resource. In YAML mode, change the `url` manually and remove the old resource:
 
 ```yaml
 lovelace:
@@ -154,40 +166,84 @@ lovelace:
 
 ### Options
 
-The option keys are unchanged and carried over as they are: `tail_seconds`, `min_duration`, `min_yield`, `dose_min`, `dose_max`, `stability_tolerance`, `stability_seconds`, `dose_lookback_minutes`, `stop_switch` (the **machine switch**; the key keeps its old name), `pump_power`, `beans`, `grind_min`, `grind_max`, `grind_step`. They are now the options of the station (Settings → Devices & services → Coffee Assistant → Configure). The menu entry for brew detection and the switch is *Brew detection and machine switch*.
+The option keys do not change. The import moves them as they are: `tail_seconds`, `min_duration`, `min_yield`, `dose_min`, `dose_max`, `stability_tolerance`, `stability_seconds`, `dose_lookback_minutes`, `stop_switch` (the **machine switch**, the key keeps its old name), `pump_power`, `beans`, `grind_min`, `grind_max`, `grind_step`. They are now the options of the station (Settings → Devices & services → Coffee Assistant → Configure). The menu entry for brew detection and the switch is *Brew detection and machine switch*.
 
 ### Repair issues
 
-Repair issues of the brew features get new IDs under Coffee Assistant (the machine switch is missing or unavailable or does not report off in time; the auto-stop could not switch the machine off; pump profile with a pause and the scale's auto stop timing; pump minimum not measured). The repair issue of DiFluid (*Brew features of &lt;scale&gt; moved to Coffee Assistant*; German: *Brühfunktionen von … sind zu Coffee Assistant umgezogen*) goes away after the import.
+The repair issues of the brew functions get new IDs under Coffee Assistant:
+
+- The machine switch is missing or unavailable, or does not report off in time.
+- The auto-stop could not turn off the machine.
+- A pump profile with a pause and the auto stop timing of the scale.
+- The pump minimum is not measured.
+
+The repair issue of DiFluid (*Brew features of &lt;scale&gt; moved to Coffee Assistant*, German: *Brühfunktionen von … sind zu Coffee Assistant umgezogen*) closes after the import.
 
 ### Going back
 
-Backups are the safe way back. What happens without one:
+A backup is the safe way back. Without a backup, this occurs:
 
-- **DiFluid 1.0.0 stores its config entry as version 1.6.** DiFluid 0.7.0 and 1.0.0b9 only convert entries with an *older* minor version, so they accept an entry that is already at 1.6 and load it without changing it. (A DiFluid version with a newer major version is refused by this one; that does not apply here.)
-- **Going back before the import:** nothing was deleted. DiFluid 1.0.0 leaves the old stores and options as they are until the import is complete. The older version loads them and creates its brew entities again.
-- **Going back after the import:** DiFluid 1.0.0 deleted its old stores and the brew options once the import was complete. The older version then starts **without** brews, learning, beans and recipes. The data now lives in Coffee Assistant's own files and is not readable by DiFluid 0.7.0 / 1.0.0b9. Restore the backup from step 1 to get the old state back.
-- **Removing a station** in Coffee Assistant deletes its brews, learning, beans and recipes. Removing the DiFluid scale deletes its old files and its import marker.
-- The import itself can be repeated only while DiFluid still has its data: after the import the DiFluid scale is marked as imported and is not offered again.
+- **DiFluid 1.0.0 stores its config entry as version 1.6.** DiFluid 0.7.0 and 1.0.0b9 convert only entries with an *older* minor version. Thus they accept an entry that is already at 1.6 and load it without a change. (This version does not accept a DiFluid version with a newer major version. That does not apply here.)
+- **Back before the import:** DiFluid deleted nothing. DiFluid 1.0.0 keeps the old stores and options as they are until the import is complete. The older version loads them and creates its brew entities again.
+- **Back after the import:** DiFluid 1.0.0 deleted its old stores and the brew options when the import was complete. The older version then starts **without** brews, learning, beans and recipes. The data is now in the files of Coffee Assistant. DiFluid 0.7.0 / 1.0.0b9 cannot read them. To get the old state back, restore the backup from step 1.
+- **If you remove a station** in Coffee Assistant, Coffee Assistant deletes its brews, learning, beans and recipes. If you remove the DiFluid scale, DiFluid deletes its old files and its import marker.
+- You can do the import again only while DiFluid still has its data. After the import, DiFluid marks the scale as imported, and the flow does not offer it again.
 
 ## From 1.0.x to 1.1.0
 
-1.1.0 adds [pour-over](../README.md#pour-over): pour-over profiles, pour-over recipes and a guided brew on the card. Espresso recipes, stored brews and options are used as they are, and the data format only gained optional fields. Check the points below that touch your beans, your automations and your dose range.
+1.1.0 adds [pour-over](../README.md#pour-over): pour-over profiles, pour-over recipes and a guided brew on the card. Espresso recipes, stored brews and options stay as they are. The data format only got optional fields. Read the points below about your beans, your automations and your dose range.
 
-- **Pour-over is new.** The select for the profile now also lists the pour-over profiles (after the pump profiles), and the *Recipe* select also holds pour-over recipes. A pour-over starts only with the scale's timer or the *Brew* switch (a 5-second countdown comes first), and it never touches the machine. Nothing has to be changed for it. See [How a pour-over brew goes](../README.md#how-a-pour-over-brew-goes).
-- **The select is called *Brew profile*.** It was *Pump profile*; its entity ID (`select.<station>_pump_profile`) and the existing options are unchanged.
-- **A bean is only a bean** (name, note, target shot time). **Before you update, note each bean's ratio and pump profile**: the bean form no longer shows them (the values stay in your data, unused). Choosing a bean, in every brew method, changes only the bean and neither the ratio nor the pump profile any more; put them into a **recipe**, or set the number *Target ratio* and the *Brew profile* select yourself. A ratio you set by hand is no longer remembered per bean.
-- **Your beans are taken over at the first start.** Beans are no longer saved in the integration's options but in Coffee Assistant's own bean file. The first start of 1.1.0 copies the beans you have into it: nothing to do, and the options are left as they were. From then on the bean file counts: *Configure* and the services `add_bean` and `delete_bean` change it, and beans still found in the options are ignored. Select, entities and the active bean are unchanged. See [Going back from 1.1.0](#going-back-from-110).
-- **`add_bean`.** The fields `ratio` and `profile` are still accepted and ignored, so existing automations keep working. The response no longer contains `ratio`, `ratios` and `profile`.
-- **The default dose range is 12 to 40 g** (it was 12 to 25 g) for an installation that has no stored value: one that never saved the detection options in *Configure*. An installation that saved them keeps the range it saved. Set the maximum back to 25 g in *Configure* if you want the old range. With the larger range, a cup holding the yield that is put back on the scale after the brew can become the dose of the next brew: weigh the coffee again before the next brew, or narrow the range.
-- **A new installation has a target ratio of 0**, so the auto-stop sets no target until you set the ratio (number *Target ratio*) or choose a recipe with one.
+- **Pour-over is new.**
+  - The select for the profile now also lists the pour-over profiles (after the pump profiles).
+  - The *Recipe* select also contains pour-over recipes.
+  - A pour-over starts only with the timer of the scale or the *Brew* switch. A countdown of 5 seconds comes first.
+  - A pour-over never operates the machine.
+  - You do not have to change anything for it. See [How a pour-over brew goes](../README.md#how-a-pour-over-brew-goes).
+- **The select has the name *Brew profile*.** Its old name was *Pump profile*. Its entity ID (`select.<station>_pump_profile`) and the existing options do not change.
+- **A bean is only a bean** (name, note, target shot time).
+  - **Before you update, write down the ratio and the pump profile of each bean.** The bean form does not show them any more. The values stay in your data, but the integration does not use them.
+  - A new bean choice, in each brew method, changes only the bean. It does not change the ratio or the pump profile any more.
+  - Put the ratio and the pump profile into a **recipe**, or set the number *Target ratio* and the *Brew profile* select yourself.
+  - The integration does not remember a manually set ratio per bean any more.
+- **The integration moves your beans at the first start.**
+  - The integration does not save beans in its options any more. It saves them in the bean file of Coffee Assistant.
+  - The first start of 1.1.0 copies your beans into this file. You do not have to do anything, and the options stay as they were.
+  - From then on, the bean file counts. *Configure* and the services `add_bean` and `delete_bean` change it. The integration ignores beans that are still in the options.
+  - The select, the entities and the active bean do not change. See [Going back from 1.1.0](#going-back-from-110).
+- **`add_bean`.** The service still accepts the fields `ratio` and `profile` and ignores them. Thus existing automations continue to operate. The response does not contain `ratio`, `ratios` and `profile` any more.
+- **The default dose range is 12 to 40 g** (it was 12 to 25 g).
+  - This applies to an installation that has no stored value, that is, an installation that never saved the detection options in *Configure*.
+  - An installation that saved them keeps the saved range.
+  - If you want the old range, set the maximum back to 25 g in *Configure*.
+  - With the larger range, a cup with the yield that you put back on the scale after the brew can become the dose of the next brew. Weigh the coffee again before the next brew, or make the range smaller.
+- **A new installation has a target ratio of 0.** Thus the auto-stop sets no target until you set the ratio (number *Target ratio*) or choose a recipe with a ratio.
 
 ### Going back from 1.1.0
 
-Make a backup before going back. Versions before 1.1.0 do not know pour-over and ignore it.
+Make a backup before you return to the older version. Versions before 1.1.0 do not know pour-over and ignore it.
 
-**Recipes.** 1.0.x does not know pour-over profiles, so a recipe that uses one shows up as an espresso recipe whose pump profile is missing. Choosing it applies only its bean, grind setting and dose; no pour-over ratio is carried over (the older version fills the recipe's empty ratio with its current target ratio when it starts). The ratio and temperature you changed on such a recipe are lost the **next time the older version writes the recipe store**, and the recipe then follows the profile's defaults again when you update later. **Delete the recipes that use a pour-over profile before going back** if you do not want them in the recipe list of the older version. The pour-over profiles themselves are not read by the older version and do no harm (the file stays in place and is used again by 1.1.0).
+**Recipes.** 1.0.x does not know pour-over profiles. Thus it shows a recipe with a pour-over profile as an espresso recipe without its pump profile.
 
-**Stored pour-over brews** stay in the brew list; how the older version shows them has not been tested. A pour-over brew that is **running** at that moment is kept in the brew store and is gone the next time the older version writes that store.
+- If you choose such a recipe, the older version applies only its bean, grind setting and dose.
+- It does not apply a pour-over ratio. When it starts, the older version fills the empty ratio of the recipe with its current target ratio.
+- The ratio and the temperature that you changed on such a recipe are lost the **next time the older version writes the recipe store**. When you update later, the recipe then uses the defaults of the profile again.
+- **Delete the recipes that use a pour-over profile before you return to the older version**, if you do not want them in the recipe list of the older version.
+- The older version does not read the pour-over profiles. They cause no problem. The file stays in place, and 1.1.0 uses it again.
 
-**Beans.** In 1.1.0 the beans are kept in Coffee Assistant's own bean file, while 1.0.1 reads its beans from the integration's options, which 1.1.0 no longer changes. What is copied is what stands in the options when 1.1.0 first starts. So 1.0.1 sees the beans **as they were when you updated**: a bean you **added** in 1.1.0 is not there, a bean you **renamed or edited** shows its old name and values, and a bean you **deleted** is still there. Add or fix them again in the older version. A **recipe** that uses a bean you added in 1.1.0 still loads in 1.0.1, but the bean is unknown there: choosing the recipe applies its other settings, the active bean stays, the recipe counts as changed in its bean, and a warning ("its bean is gone") goes to the log. Going back and forth can lose bean changes: when 1.0.1 writes the bean file it drops the list of beans, and a later update then copies the beans from the options again, as they stand then. (Read from the code of v1.0.1, not tried on an installation.)
+**Stored pour-over brews** stay in the brew list. Nobody tested how the older version shows them. A pour-over brew that **runs** at that moment stays in the brew store. It is gone the next time the older version writes that store.
+
+**Beans.** In 1.1.0, the beans are in the bean file of Coffee Assistant. 1.0.1 reads its beans from the options of the integration, and 1.1.0 does not change these options any more. 1.1.0 copies the beans that are in the options at its first start.
+
+- Thus 1.0.1 sees the beans **as they were when you updated**:
+  - A bean that you **added** in 1.1.0 is not there.
+  - A bean that you **renamed or edited** shows its old name and values.
+  - A bean that you **deleted** is still there.
+- Add or correct these beans again in the older version.
+- A **recipe** that uses a bean that you added in 1.1.0 still loads in 1.0.1, but 1.0.1 does not know the bean. If you choose the recipe:
+  - 1.0.1 applies its other settings.
+  - The active bean stays.
+  - The recipe counts as changed in its bean.
+  - A warning ("its bean is gone") goes to the log.
+- If you change between the versions more than one time, you can lose bean changes. When 1.0.1 writes the bean file, it drops the list of beans. A later update then copies the beans from the options again, as they are at that time.
+
+(Read from the code of v1.0.1, not tested on an installation.)

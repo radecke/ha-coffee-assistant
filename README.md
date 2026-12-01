@@ -92,9 +92,9 @@ To make a new station:
 2. Type a name for the station. The name becomes the prefix of its entity IDs. For example, *Kitchen* gives `sensor.kitchen_last_dose`.
 3. Choose the scale:
    - **Scale integration:** Select the scale. The setup shows this choice only while a scale integration with the scale interface is loaded.
-   - **Entities (basic mode):** Select the weight sensor. Optionally, select the flow sensor, the tare button and the timer.
-4. Optional: In **Machine control**, select the **machine switch** for the [auto-stop](#auto-stop). You can also set it later in the options.
-5. Optional: In **Machine control**, select the **pump power** entity for [pump control](#pump-profiles-and-pump-throttle-experimental). You can also set it later in the options.
+   - **Entities (basic mode):** Choose the weight sensor. Optionally, choose the flow sensor, the tare button and the timer.
+4. Optional: In **Machine control**, choose the **machine switch** for the [auto-stop](#auto-stop). You can also set it later in the options.
+5. Optional: In **Machine control**, choose the **pump power** entity for [pump control](#pump-profiles-and-pump-throttle-experimental). You can also set it later in the options.
 6. Add the [brew card](#brew-card) to a dashboard.
 
 To import from DiFluid: if you used the brew features of DiFluid Microbalance 0.7.0 or 1.0.0b, choose **Import data from DiFluid** instead of a new station. The station takes the brews, the learned stop model, the beans, the recipes and the options. It uses that DiFluid scale. See [Upgrading from DiFluid](docs/upgrading.md).
@@ -254,7 +254,7 @@ A recipe is a bean, a pump profile with its settings, a brew ratio, a grind sett
 
 ### Profile editor
 
-A card to create and change pump profiles and [pour-over profiles](#pour-over-profiles) without JSON. Select a profile at the top. The card shows the pump profiles and the pour-over profiles in groups and marks the kind of each profile. **New** asks which kind you want.
+A card to create and change pump profiles and [pour-over profiles](#pour-over-profiles) without JSON. Choose a profile at the top. The card shows the pump profiles and the pour-over profiles in groups and marks the kind of each profile. **New** asks which kind you want.
 
 A pour-over profile has its own form: name, ratio, temperature, target time, and the pours. Each pour has a start, a share of the final water in percent and an optional pace range. The form has a preview of the water over time. [Brew card → Profile editor](docs/card.md#profile-editor-card) describes this form. The rest of this section is about pump profiles.
 
@@ -295,7 +295,7 @@ To use the auto-stop:
 
 1. Set a **target ratio** (for example 2.5, yield ÷ dose).
 2. Go to **Configure → Brew detection and machine switch**.
-3. In *Machine switch*, select the switch that supplies power to the machine or its pump. Usually this is the smart plug of the machine.
+3. In *Machine switch*, choose the switch that supplies power to the machine or its pump. Usually this is the smart plug of the machine.
 
 The pump must stop immediately when this switch turns off.
 
@@ -305,11 +305,11 @@ The target is ratio × dose. The dose is the weighed dose. If the station did no
 
 **No target.** A brew can have no target: no dose for the ratio (or ratio 0) and no *weight ≥* exit. If a machine switch is set, the auto-stop does **not stop** such a brew. The card shows "no target" and the brew stores `target_source: none`. The event entity **Auto-stop** fires `no_target` one time for that brew. The auto-stop does not report a profile that you stop manually on purpose (an own profile without an exit in its last phase).
 
-**Target from the pump profile.** The last phase of the active pump profile can have an exit *weight ≥* or *ratio ≥* (for example *ratio ≥ 2.7*). If it has one, that exit is the target instead of the target ratio. The auto-stop stops the shot there, with a prediction as always. If the phase has both exits, the exit that the shot reaches first is the target. A ratio exit must have the dose. Without a dose, there is no target. The Brew Ratio and the ratio of a recipe do not apply to such a profile. Details: [Auto-stop → Target from the pump profile](docs/auto-stop.md#target-from-the-pump-profile).
+**Target from the pump profile.** The last phase of the active pump profile can have an exit *weight ≥* or *ratio ≥* (for example *ratio ≥ 2.7*). If it has one, that exit is the target instead of the target ratio. The auto-stop stops the shot there, with a prediction as always. If the phase has both exits, the exit that the shot reaches first is the target. A ratio exit must have the dose. Without a dose, there is no target. The target ratio and the ratio of a recipe do not apply to such a profile. Details: [Auto-stop → Target from the pump profile](docs/auto-stop.md#target-from-the-pump-profile).
 
-**How it works, briefly.** After the switch turns off, the weight continues to increase (switch delay, pump, drips). The model for this overshoot is `c + tau × flow at the cut`. The auto-stop learns the model from each saved shot (recursive least squares). Approximately the last 14 shots count. After the cut, the timer of the scale continues to run until the weight is stable, plus `tail_seconds`. Thus the saved yield includes the drips. The brew time ends at the cut. The auto-stop does not learn from bad weight samples, lifted cups and unclear shots. If you delete a brew, the auto-stop removes its sample from the learning data.
+**How it works, briefly.** After the switch turns off, the weight continues to increase (switch latency, pump, drips). The model for this overshoot is `c + tau × flow at the cut`. The auto-stop learns the model from each saved shot (recursive least squares). Approximately the last 14 shots count. After the cut, the timer of the scale continues to run until the weight is stable, plus `tail_seconds`. Thus the saved yield includes the drips. The brew time ends at the cut. The auto-stop does not learn from bad weight samples, lifted cups and unclear shots. If you delete a brew, the auto-stop removes its sample from the learning data.
 
-**Machine switch delay.** At each cut, the auto-stop measures the time until the switch reports `off`. The learning data includes a correction for this delay. If a switch does not report `off` within 5 s three times in sequence, a repair issue appears.
+**Machine switch latency.** At each cut, the auto-stop measures the time until the switch reports `off`. The learning data includes a correction for this latency. If a switch does not report `off` within 5 s three times in sequence, a repair issue appears.
 
 **Failed switch-off.** The switch can stay on: the call did not operate correctly, the switch did not answer within 5 s, or the switch is missing or unavailable. Then the auto-stop tries the cut again for 2 minutes. It also tries again immediately when the switch is available again. A reload or restart during this time does not stop the retries. A repair issue appears with the first attempt that does not operate correctly.
 
@@ -359,7 +359,7 @@ The model, every attribute, the retry timing, late cuts after a Bluetooth gap an
 
 ## Bean profiles
 
-In **Configure → Add / Edit / Delete bean profile**, each coffee gets a name. Optionally, it gets a note and a target shot time (pump throttle). The select **Bean** selects the active bean. Coffee Assistant saves the beans in its own bean file, not in the options of the integration. If you update a station from an earlier version, the station moves its beans into this file at the first start. A bean is only a bean. The ratio comes from the recipe or the number *Target ratio*. The pump profile comes from the recipe or the select *Brew profile*.
+In **Configure → Add / Edit / Delete bean profile**, each coffee gets a name. Optionally, it gets a note and a target shot time (pump throttle). The select **Bean** sets the active bean. Coffee Assistant saves the beans in its own bean file, not in the options of the integration. If you update a station from an earlier version, the station moves its beans into this file at the first start. A bean is only a bean. The ratio comes from the recipe or the number *Target ratio*. The pump profile comes from the recipe or the select *Brew profile*.
 
 - **A new bean choice changes only the bean**, in each brew method. A pump profile or a ratio that you chose does not change.
 - The active bean stays active after a restart.
@@ -427,7 +427,7 @@ Other profiles have no settings of their own. Their recipes store the bean, the 
   - **Rename…** changes the name.
   - **Delete…** asks first. The current settings do not change.
 - **No recipe** ("—"): The station applies no recipe. The beans and the pump profile settings operate as without recipes. A choice of "—" does **not** reset values. The target ratio and the profile settings keep the values that the last recipe (or you) set. If you never use recipes, nothing changes.
-- **Ratio by hand.** If you change the ratio manually while a recipe is chosen, the ratio is a live value, like the grind setting. The recipe shows **modified**. *Save* stores the ratio. If you choose the recipe again, the station discards the ratio. The target shot time operates the same way for a recipe that stores one (profile *Target time*). With each other recipe, a changed target shot time applies to the next shots. But the recipe does not show it as modified, and *Save* does not store it. After you choose a recipe again or after a restart, the value is gone.
+- **Manual ratio.** If you change the ratio manually while a recipe is chosen, the ratio is a live value, like the grind setting. The recipe shows **modified**. *Save* stores the ratio. If you choose the recipe again, the station discards the ratio. The target shot time operates the same way for a recipe that stores one (profile *Target time*). With each other recipe, a changed target shot time applies to the next shots. But the recipe does not show it as modified, and *Save* does not store it. After you choose a recipe again or after a restart, the value is gone.
 - **Target shot time.** The *Target shot time* number shows the value for the next shot.
   - While a recipe that stores a target shot time is chosen (profile *Target time*), the value comes from the recipe. The own target shot time of a bean does not apply.
   - With each other recipe or with no recipe, the own target shot time of a bean applies as before.
@@ -510,7 +510,7 @@ Each pour has a **start**, a **share of the final water** and, optionally, a **p
   | **Two and Done** | 1 : 15 | 87 °C | 2:00 – 2:10 | 0:00 to 20 % (4–6 g/s) · 0:20 to 34.4 % · 0:40 to 45.6 % · 1:00 to 100 % |
 
   Example at 15 g and 1 : 15 (225 g of water): One and Done pours 45 g, 90 g, then to 225 g. Two and Done at 30 g and 1 : 15 (450 g): 90 g, 155 g, 205 g, then to 450 g. Source: Lance Hedrick's recipes "One and Done" and "Two and Done". The integration shows the temperature so that you can heat the water. It does not control the temperature.
-- **Create your own** in the [profile editor](#profile-editor). *New* asks if it is a pump profile or a pour-over profile. You cannot change the kind after that. The editor shows the shares in percent with the grams for a dose that you select, and a preview of the water over time. The share of the last pour is always 100 %.
+- **Create your own** in the [profile editor](#profile-editor). *New* asks if it is a pump profile or a pour-over profile. You cannot change the kind after that. The editor shows the shares in percent with the grams for a dose that you choose, and a preview of the water over time. The share of the last pour is always 100 %.
 - **Choose a profile** with the *Brew profile* select. It lists the pour-over profiles after the pump profiles. Its attribute `method` is `pourover` or `espresso`. You cannot delete a profile that a recipe uses. The error names the recipes.
 
 <picture>
@@ -596,7 +596,7 @@ The card announces the next pour **by time**, not by weight. The pour is due at 
 **End of the brew and stored data.**
 
 - If you turn off the **Brew** switch, the brew ends. The start and the end do not control the machine.
-- The pour counts as ended when you are in the last pour, the water stopped and you are within 3 g of the final water. The card then shows *Let it drain*. A pause further below the final water is only a pause.
+- The pour counts as ended when you are in the last pour, the water stopped and you are not more than 3 g below the final water. The card then shows *Let it drain*. A pause farther below the final water is only a pause.
 - The chart shows the weight of the scale, as for espresso. The result is the highest stable weight. If you remove the dripper before you stop, the result does not change. You can tare during the pour and then pour again. Then the result is the weight before the tare. This applies while the weight after the tare is not higher than that value. Details: [docs/brews.md](docs/brews.md).
 - A brew also ends if the scale was out of range for 1 minute, or after 1 hour (a forgotten run).
 - The station does not store a run that is shorter than 5 seconds or that has less than 5 g of water. The card tells this one time.
@@ -619,7 +619,7 @@ Stored pour-over brews stay in the brew list. Details, and the effect on your be
 **Necessary hardware:**
 
 - The **machine switch** of the auto-stop is the relay that starts and stops the pump. Shot time 0 is its `off → on`. The Brew switch of the station turns it on.
-- A **number entity that sets the pump power**. Select it as *Pump power* in the options. For example, an ESPHome phase-angle or pulse-skip dimmer in the pump circuit. Powers are in % of its maximum.
+- A **number entity that sets the pump power**. Choose it as *Pump power* in the options. For example, an ESPHome phase-angle or pulse-skip dimmer in the pump circuit. Powers are in % of its maximum.
 
 CAUTION: Use only a pump that returns to full power **by itself** when Home Assistant or the connection is not available. In `throttle` mode, the integration sets the pump to its maximum at each shot start and end. It also remembers a pump that it left at low power. But it cannot guarantee full power.
 
@@ -644,7 +644,7 @@ The powers in the table are profile % (0 % = the pump minimum, see below).
 
 The integration stores, selects and exports built-in profiles by their ID. It shows them in the language of Home Assistant. Imported profiles keep their label.
 
-The auto-stop still ends the shot. A profile only shapes the pump power during the shot. An exit *weight ≥* or *ratio ≥* in the **last** phase of a profile is the target of the auto-stop instead of the Brew Ratio. No built-in profile has such an exit. You **stop** an **own** profile without such an exit **manually**: there is no auto-stop target and no Brew Ratio, and the recipe tile shows *Manual*. See [Auto-stop](docs/auto-stop.md#own-profiles-without-a-target-stop-by-hand). Built-in profiles stop at the Brew Ratio. Create your own profiles in the [profile editor](#profile-editor). You can also import them with the [profile services](#services) in a subset of the [GaggiMate profile format](https://docs.gaggimate.eu/docs/profiles/). This subset has no pressure targets, because there is no pressure sensor.
+The auto-stop still ends the shot. A profile only shapes the pump power during the shot. An exit *weight ≥* or *ratio ≥* in the **last** phase of a profile is the target of the auto-stop instead of the target ratio. No built-in profile has such an exit. You **stop** an **own** profile without such an exit **manually**: there is no auto-stop target and no target ratio, and the recipe tile shows *Manual*. See [Auto-stop](docs/auto-stop.md#own-profiles-without-a-target-stop-by-hand). Built-in profiles stop at the target ratio. Create your own profiles in the [profile editor](#profile-editor). You can also import them with the [profile services](#services) in a subset of the [GaggiMate profile format](https://docs.gaggimate.eu/docs/profiles/). This subset has no pressure targets, because there is no pressure sensor.
 
 **Prepare brew gate.** A profile runs only if the **Prepare brew** switch is **on when the pump relay turns on**. If not, the shot runs at full power. Thus flushes, rinses and cleaning programs run at full power. Turn on the switch before the shot, manually or from an automation (for example the automation that tares the cup). The card shows a skipped profile, and the brew stores it (`not_prepared`). Target time does not use the switch.
 
