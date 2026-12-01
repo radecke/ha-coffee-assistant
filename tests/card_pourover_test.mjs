@@ -195,7 +195,12 @@ const disabled = (row, dir) => /disabled/.test(btn(row, dir));
 const tap = (el, key, dir) => el._stepPour(dir, key);
 const sets = (h) => h.ws.filter((m) => m.type === SET);
 const chips = (el) => [...html(el).matchAll(/data-role="chip"[^>]*>([^<]*)</g)].map((m) => m[1]);
-const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el._grindEl.innerHTML : "") || [])[1] || "").replaceAll("&quot;", '"');
+// "RESERVED": the placeholder (empty, hidden from the eye and from screen readers, same height).
+const hint = (el) => {
+  const inner = el._grindEl ? el._grindEl.innerHTML : "";
+  if (/<p class="recipe-hint reserve" data-role="recipe-hint" data-reserve="" aria-hidden="true">&nbsp;<\/p>/.test(inner)) return "RESERVED";
+  return ((/data-role="recipe-hint">([^<]*)</.exec(inner) || [])[1] || "").replaceAll("&quot;", '"');
+};
 
 // 1. D59: the select feature gets Home Assistant's own hass; the pour-over
 //    mark is a symbol in the tile's bar, only for a recipe for a pour-over
@@ -841,7 +846,8 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
   };
   const only = (seen, text) => assert.deepEqual(seen.map((x) => x[1]), seen.map(() => text), JSON.stringify(seen));
 
-  // Espresso A -> espresso B, both with the Brew Ratio row: the line stays at every step.
+  // Espresso A -> espresso B, both with the Brew Ratio row: while B loads the line
+  // shows no value, only a placeholder of the same height (empty, aria-hidden).
   let t = await tile();
   t.look("start");
   let release = t.switchTo("B", t.defOf());
@@ -850,14 +856,14 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
   t.look("loading, flushed");
   await release();
   t.look("loaded");
-  only(t.seen, "Yield 36 g");
-  // A ratio tap while loading updates the line (the number is the station's).
+  assert.deepEqual(t.seen.map((x) => x[1]), ["Yield 36 g", "RESERVED", "RESERVED", "Yield 36 g"], "placeholder while loading, then the value");
+  // A ratio tap while loading: still only the placeholder; the loaded profile shows the new number.
   release = t.switchTo("A", t.defOf());
   t.h.states = { ...t.h.states, [RATIO]: { ...t.h.states[RATIO], state: "2.5" } };
   t.push();
-  assert.equal(hint(t.grind), "Yield 45 g", "ratio change while loading");
+  assert.equal(hint(t.grind), "RESERVED", "ratio change while loading: no value");
   await release();
-  assert.equal(hint(t.grind), "Yield 45 g", "loaded, same number");
+  assert.equal(hint(t.grind), "Yield 45 g", "loaded, new number");
 
   // Espresso A -> profile C without the row (stop exit with target, manual stop):
   // the line stays while loading, then goes away exactly once.
@@ -868,11 +874,11 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
     t.look("loading");
     await flush();
     t.look("loading, flushed");
-    assert.deepEqual(t.seen.map((x) => x[1]), ["Yield 36 g", "Yield 36 g", "Yield 36 g"], `${what}: while loading`);
+    assert.deepEqual(t.seen.map((x) => x[1]), ["Yield 36 g", "RESERVED", "RESERVED"], `${what}: while loading`);
     await release();
     t.look("loaded");
     assert.equal(hint(t.grind), "", `${what}: gone after loading`);
-    assert.equal(t.seen.filter((x, i) => i && x[1] !== t.seen[i - 1][1]).length, 1, `${what}: one change`);
+    assert.equal(t.seen.filter((x, i) => i && x[1] !== t.seen[i - 1][1]).length, 2, `${what}: value -> placeholder -> gone`);
   }
 
   // A profile with exactly one stop exit (the "Turbo" shape: one phase, a ratio
@@ -889,7 +895,7 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
   t.look("loading");
   await release();
   t.look("loaded");
-  assert.deepEqual(t.seen.map((x) => x[1]), ["Yield 32 g", "Yield 32 g", "Yield 48 g"], "held while loading, then the target 3");
+  assert.deepEqual(t.seen.map((x) => x[1]), ["Yield 32 g", "RESERVED", "Yield 48 g"], "placeholder while loading, then the target 3");
   assert.match(html(t.preview), /data-key="p_phase_1_exit1"/, "Target row shown");
   t.preview._stepParam(1, "p_phase_1_exit1");
   assert.equal(hint(t.grind), "Yield 56 g", "target tap 3 -> 3.5");
@@ -928,7 +934,7 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
   // A failed fetch: no line (no old value stands). Same for an answer that never comes.
   t = await tile();
   release = t.switchTo("B", new Error("unknown profile"));
-  assert.equal(hint(t.grind), "Yield 36 g", "failing fetch, loading");
+  assert.equal(hint(t.grind), "RESERVED", "failing fetch, loading");
   await release();
   assert.equal(hint(t.grind), "", "failed fetch");
   t = await tile();
@@ -936,7 +942,7 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
   Preview.HOLD_MS = 30;
   try {
     t.switchTo("B", t.defOf());
-    assert.equal(hint(t.grind), "Yield 36 g", "no answer yet");
+    assert.equal(hint(t.grind), "RESERVED", "no answer yet");
     await sleep(80);
     assert.equal(hint(t.grind), "", "no answer within the time limit");
   } finally {
@@ -948,6 +954,102 @@ const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el.
   t.switchTo("B", t.defOf());
   t.preview.disconnectedCallback();
   assert.equal(hint(t.grind), "", "left while loading");
+
+  // The preview leaves while loading and comes back before the answer: the old
+  // value is not published again, and no answer means no old value later either.
+  t = await tile();
+  Preview.HOLD_MS = 30;
+  try {
+    t.switchTo("B", t.defOf());
+    assert.equal(hint(t.grind), "RESERVED", "loading");
+    t.preview.disconnectedCallback();
+    assert.equal(hint(t.grind), "", "left while loading");
+    t.preview.connectedCallback();
+    assert.equal(hint(t.grind), "", "back while loading: the old value is not published again");
+    await sleep(80);
+    assert.equal(hint(t.grind), "", "back while loading, no answer: no old value after the time limit");
+  } finally {
+    Preview.HOLD_MS = holdMs;
+  }
+
+  // Normal reconnect without a loading profile: the line comes back.
+  t = await tile();
+  t.preview.disconnectedCallback();
+  await flush();
+  t.preview.connectedCallback();
+  await flush();
+  assert.equal(hint(t.grind), "Yield 36 g", "back without a hold");
+
+  // Quick A -> B -> C: a late answer for B (it differs from C) never shows.
+  t = await tile();
+  const answers = {};
+  const gates = {};
+  t.h.callWS = async (msg) => {
+    if (msg.type === "coffee_assistant/recipes") return JSON.parse(JSON.stringify(t.h.list));
+    await new Promise((r) => { gates[msg.label] = r; });
+    return answers[msg.label];
+  };
+  const pick = (label, answer) => {
+    answers[label] = answer;
+    t.h.states = { ...t.h.states, [PROFILE]: { ...t.h.states[PROFILE], state: label } };
+    t.push();
+  };
+  const settle = async () => { await flush(); await flush(); };
+  pick("B", t.defOf({ exits: [{ type: "volumetric", value: 40 }] }));
+  pick("C", t.defOf());
+  assert.equal(hint(t.grind), "RESERVED", "A -> B -> C loading");
+  gates.C();
+  await settle();
+  assert.equal(hint(t.grind), "Yield 36 g", "C answered");
+  gates.B();
+  await settle();
+  assert.equal(hint(t.grind), "Yield 36 g", "late answer for B is dropped");
+  // And the other order: B answers first, C (no row) decides.
+  t = await tile();
+  t.h.callWS = async (msg) => {
+    if (msg.type === "coffee_assistant/recipes") return JSON.parse(JSON.stringify(t.h.list));
+    await new Promise((r) => { gates[msg.label] = r; });
+    return answers[msg.label];
+  };
+  pick("B", t.defOf({ exits: [{ type: "volumetric", value: 40 }] }));
+  pick("C", t.defOf({ manual: true }));
+  gates.B();
+  await settle();
+  assert.equal(hint(t.grind), "RESERVED", "stale B answered first: C still loading, placeholder");
+  gates.C();
+  await settle();
+  assert.equal(hint(t.grind), "", "C decides");
+
+  // The hold times out, then the answer comes late: the new profile's value shows.
+  t = await tile();
+  t.h.states = { ...t.h.states, [DOSE]: { ...t.h.states[DOSE], state: "16" } };
+  t.push();
+  Preview.HOLD_MS = 30;
+  try {
+    release = t.switchTo("Turbo", t.defOf(TURBO));
+    await sleep(80);
+    assert.equal(hint(t.grind), "", "time limit over");
+    await release();
+    assert.equal(hint(t.grind), "Yield 48 g", "late answer: the new profile's value");
+  } finally {
+    Preview.HOLD_MS = holdMs;
+  }
+
+  // Two previews of one station, one leaves while loading: the other keeps
+  // deciding; the one that left never brings the old value back.
+  t = await tile();
+  const second = await mount(t.h, Preview);
+  live.push(second);
+  t.push();
+  second.hass = t.h;
+  assert.equal(hint(t.grind), "Yield 36 g", "two previews");
+  release = t.switchTo("C", t.defOf({ manual: true }));
+  second.hass = t.h;
+  assert.equal(hint(t.grind), "RESERVED", "loading");
+  t.preview.disconnectedCallback();
+  assert.equal(hint(t.grind), "RESERVED", "one left while loading: the other still reserves");
+  await release();
+  assert.equal(hint(t.grind), "", "the other preview decides, no old value from the one that left");
 
   // Espresso -> pour-over -> espresso: no held value from before the pour-over.
   t = await tile();

@@ -5523,8 +5523,8 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     this._failures = 0;
     this._retryAt = null; // a failed fetch: retry from this time (ms)
     this._html = null;
-    // 1.1.1b2: the Brew Ratio number the hint line keeps while another
-    // profile's definition loads: {entity, timer}, or null.
+    // 1.1.1b2: the height the hint line reserves (no text) while another
+    // profile's definition loads: {timer}, or null.
     this._hold = null;
     // 1.0.2b2: the adjustable profile values being tapped, by key:
     // {wanted, timer, inflight, server, own: [values we sent]}.
@@ -5601,6 +5601,9 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     this._resize = null;
     // The Brew Ratio is no longer shown: withdraw it for the hint line.
     this._espGone = true;
+    // A hold ends with the leave: coming back must not publish the old value
+    // again, as its timer is gone (the next render decides).
+    if (this._hold && this._espShared) this._espShared = { ...this._espShared, basis: null };
     this._endHold();
     if (this._espShared) withdrawEspressoRatio(this, this._espShared.eid);
     // Taps still waiting are sent now (the tile is leaving), not lost.
@@ -5684,20 +5687,17 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     this._render();
   }
 
-  // 1.1.1b2: another profile loads. The Brew Ratio number belongs to the
-  // station, not to the profile, so the hint line keeps the running value
-  // instead of vanishing and coming back (two height jumps). Only the loaded
-  // definition decides after that. A failed fetch ends the hold at once
-  // (``_fetch``); a fetch that never answers ends it after HOLD_MS, so an old
-  // value never stands for long.
+  // 1.1.1b2: another profile loads. The hint line shows no value then (the
+  // old one may be wrong for the new profile), but it keeps its height: an
+  // empty placeholder, so the tile does not jump twice. Only the loaded
+  // definition decides after that. A failed fetch ends the reserve at once
+  // (``_fetch``); a fetch that never answers ends it after HOLD_MS.
   _startHold() {
     const was = this._espShared;
     const eid = this._entityId();
     if (!(was && was.eid === eid && was.basis && !this._espGone)) return;
     this._endHold();
-    // ``entity``: the Brew Ratio number (its running value is read live);
-    // without one (a stop exit's value) the last value is kept as it was.
-    const hold = { basis: was.basis, entity: was.src, timer: null };
+    const hold = { timer: null };
     hold.timer = setTimeout(() => {
       if (this._hold !== hold) return;
       this._hold = null;
@@ -5883,21 +5883,17 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   _render() {
     const pour = this._pourView();
     const view = pour ? null : this._view();
-    // 1.1.1b1: the Brew Ratio row's value (null without the row) for the
-    // recipe tile's hint line.
+    // The yield basis for the recipe tile's hint line: the Brew Ratio number,
+    // or the single stop target's value; null if the profile has neither;
+    // {kind: "reserve"} while another profile loads (height only, no value).
     const eid = this._entityId();
     if (eid && this._hass) {
       let basis = null;
       let src = null;
       if (pour) this._endHold();
       else if (this._hold && !this._def) {
-        // Loading: the held basis (the ratio number's running value, taps
-        // included).
-        const hst = this._hold.entity ? this._numberState(this._hold.entity) : null;
-        src = this._hold.entity;
-        basis = this._hold.entity
-          ? (hst ? { kind: "ratio", value: this._shownValue(this._hold.entity, hst) } : null)
-          : this._hold.basis;
+        // Loading: no value, only the reserved height (kind "reserve").
+        basis = { kind: "reserve", value: 1 };
       } else if (view) {
         basis = this._yieldBasis(view);
         if (view.ratio) src = view.ratio.entity;
@@ -7880,8 +7876,10 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
   // One small line as the last element of the tile, the same for both methods
   // (D98, D100; 1.1.1b1): only its text parts depend on the method. Pour-over:
   // the final water (dose x ratio, when a dose is set) and the target time.
-  // Espresso: the yield (dose x Brew Ratio), only while the preview shows the
-  // adjustable Brew Ratio row (``RECIPE_SHARED.espresso``) and the dose is known.
+  // While another profile loads: an empty placeholder of the same height.
+  // Espresso: the yield, from what the preview of the same tile publishes
+  // (``RECIPE_SHARED.espresso``): dose x Brew Ratio or dose x a ratio stop
+  // target (the dose must be known), or a weight stop target itself.
   // Ratio and temperature are input rows above, so they are not repeated.
   _recipeHintHtml(doseSt) {
     const h = this._hass;
@@ -7907,6 +7905,9 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     } else {
       const shared = espressoShared(id);
       const own = shared && shared.label === st.state ? shared : null;
+      if (own && own.kind === "reserve") {
+        return '<p class="recipe-hint reserve" data-role="recipe-hint" data-reserve="" aria-hidden="true">&nbsp;</p>';
+      }
       const value = own ? own.value : NaN;
       if (!own || !Number.isFinite(value) || value <= 0) return "";
       if (own.kind === "ratio") {
@@ -7951,6 +7952,7 @@ CoffeeAssistantGrindSelect.styles = `
   .grind .button svg { width: 16px; height: 16px; fill: currentColor; }
   .grind .button[disabled] { opacity: 0.4; cursor: not-allowed; }
   .grind .button:focus-visible { outline: 2px solid var(--control-number-buttons-focus-color, var(--secondary-text-color)); outline-offset: -2px; border-radius: var(--feature-border-radius, 12px); }
+  .grind .recipe-hint.reserve { visibility: hidden; }
   .grind .recipe-hint { margin: 0; font-family: var(--ha-font-family-body, inherit); font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
   .grind .row.modified .row-label { color: var(--warning-color); }
   .grind .row.modified .row-label::after { content: " ●"; }
