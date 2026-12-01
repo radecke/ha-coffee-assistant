@@ -400,7 +400,7 @@ A tile feature for the **Brew profile** select. It shows the **Recipe** select o
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="profile-tile-dark.png">
-  <img alt="Recipe tile for the Brew profile select with all five features: the recipe Tres Potros Turbo with its menu button, the bean 19grams Tres Potros, the pump profile Turbo, its preview (full power until the target 1 : 3 or 30 s), the row Target 1 : 3 (from profile), grind setting 17 and dose 16.0 g" src="profile-tile-light.png" width="480">
+  <img alt="Recipe tile for the Brew profile select with all five features: the recipe Tres Potros Turbo with its menu button, the bean 19grams Tres Potros, the pump profile Turbo, its preview (full power until the target 1 : 3 or 30 s), the row Target 1 : 3 (from profile), grind setting 17 and dose 16.0 g and the line Yield 48 g" src="profile-tile-light.png" width="480">
 </picture>
 
 ```yaml

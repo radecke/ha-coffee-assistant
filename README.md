@@ -219,7 +219,7 @@ The fourth tile feature, **grind select** (`custom:coffee-assistant-grind-select
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-dark.png">
-  <img alt="Recipe tile for the Brew profile select with all five features: the recipe Tres Potros Turbo with its menu button, the bean 19grams Tres Potros, the pump profile Turbo, its preview (full power until the target 1 : 3 or 30 s), the read-only row Target 1 : 3 (from profile), grind setting 17 and dose 16.0 g" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-light.png" width="480">
+  <img alt="Recipe tile for the Brew profile select with all five features: the recipe Tres Potros Turbo with its menu button, the bean 19grams Tres Potros, the pump profile Turbo, its preview (full power until the target 1 : 3 or 30 s), the read-only row Target 1 : 3 (from profile), grind setting 17 and dose 16.0 g and the line Yield 48 g" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-light.png" width="480">
 </picture>
 
 <sub>Real settings of a station: the recipe Tres Potros Turbo with its bean, its own profile Turbo (one phase at full power, stops at 1 : 3), grind setting 17 and dose 16.0 g.</sub>
@@ -452,6 +452,7 @@ Other profiles have no settings of their own. Their recipes store the bean, the 
   - Until you set it, it has no value (`unknown`, the tile shows "—"). From "—", the first + starts at the dose of your last brew, rounded to 0.5 g and within the range. Without a last brew, it starts at the minimum. The attribute `first_step` of the number shows that value. There, − has no effect.
   - To **clear** the value, push − at the minimum (this also clears the grind setting), or call `coffee_assistant.clear_value`.
   - Its range is the dose range of the brew detection options. The station keeps a value outside the range (`in_range: false`).
+  - Below the dose, the recipe tile shows the expected yield, for example *Yield 48 g*: the dose × the Brew Ratio, or from the one stop target of the profile. See [Grind setting](docs/card.md#grind-setting-tile-feature).
   - For the auto-stop target, the live view and the saved brew, the station uses this order: the weighed dose, else the set dose (at the start of the brew), else no dose (no target).
   - The set dose counts only for a brew that starts like a coffee brew: *Prepare brew* is on when the brew starts on the scale (timer start). The same switch lets pump profiles run, but a profile reads it when the pump relay turns on. Usually both see the same state, because the switch stays on until the brew ends. The brew keeps this result, also through a reload, a restart or a connection drop.
   - A flush or rinse without *Prepare brew* gets no dose. It gets no ratio target from the set dose and adds nothing to *Coffee ground total*. The number keeps its value.
@@ -531,7 +532,7 @@ Each pour has a **start**, a **share of the final water** and, optionally, a **p
 
 - **Choice of a pour-over profile or a recipe for one.** This choice makes the next brew a pour-over. The station applies the bean of the recipe as with each recipe. The pump profile, the brew ratio and the other espresso settings do not change. The *Recipe* select also has the attribute `method`: `pourover` for a recipe whose profile is a pour-over profile, else `espresso`, and no value without a recipe.
 - **A recipe stores** the bean, the grind setting (if set), the dose (if set) and the pour-over profile, like an espresso recipe. It stores the **ratio** and the **temperature** only if you changed them for this recipe. Else the recipe uses the default values of the profile. A subsequent change of these default values also applies to the recipe.
-- **Adjustment.** In the recipe tile, the pour-over profile shows its preview and the rows **Ratio** and **Temperature**. Then come the grind setting and the dose as for espresso, and a line with the final water, the target time and the default values of the profile.
+- **Adjustment.** In the recipe tile, the pour-over profile shows its preview and the rows **Ratio** and **Temperature**. Then come the grind setting and the dose as for espresso, and a line with the final water and the target time.
   - The rows have − and + only while a recipe of this profile is chosen. Else they show the values that the profile uses.
   - A change applies immediately and marks the recipe **modified**. *Save* stores it.
   - A change of the ratio changes the final water and thus each target. See [Recipe select](docs/card.md#recipe-select-tile-feature).
