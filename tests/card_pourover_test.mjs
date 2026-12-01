@@ -78,7 +78,7 @@ const Select = customElements.get("coffee-assistant-recipe-select");
 const Preview = customElements.get("coffee-assistant-profile-preview");
 const Grind = customElements.get("coffee-assistant-grind-select");
 Preview.PARAM_DEBOUNCE_MS = 20;
-const { recipeMenu, suggestCopyName } = customElements.get("coffee-assistant-brew-card").math;
+const { recipeMenu, suggestCopyName, grindController } = customElements.get("coffee-assistant-brew-card").math;
 let scenarios = 0;
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -195,7 +195,7 @@ const disabled = (row, dir) => /disabled/.test(btn(row, dir));
 const tap = (el, key, dir) => el._stepPour(dir, key);
 const sets = (h) => h.ws.filter((m) => m.type === SET);
 const chips = (el) => [...html(el).matchAll(/data-role="chip"[^>]*>([^<]*)</g)].map((m) => m[1]);
-const hint = (el) => ((/data-role="pour-hint">([^<]*)</.exec(el._grindEl ? el._grindEl.innerHTML : "") || [])[1] || "").replaceAll("&quot;", '"');
+const hint = (el) => ((/data-role="recipe-hint">([^<]*)</.exec(el._grindEl ? el._grindEl.innerHTML : "") || [])[1] || "").replaceAll("&quot;", '"');
 
 // 1. D59: the select feature gets Home Assistant's own hass; the pour-over
 //    mark is a symbol in the tile's bar, only for a recipe for a pour-over
@@ -343,14 +343,14 @@ const hint = (el) => ((/data-role="pour-hint">([^<]*)</.exec(el._grindEl ? el._g
   const el = await mount(h);
   const grind = await mount(h, Grind);
   grind.connectedCallback();
-  assert.equal(hint(grind), "Final water 225 g · Target time 2:00–2:30 · Default 1 : 15 · 93 °C");
+  assert.equal(hint(grind), "Final water 225 g · Target time 2:00–2:30");
   tap(el, "ratio", 1);
   tap(el, "ratio", 1);
   tap(el, "ratio", -1);
   assert.equal(rowOf(el, "ratio").text, "Ratio 1 : 15.5", "shown at once");
   assert.equal(sets(h).length, 0, "not sent while tapping");
   assert.deepEqual(chips(el), ["46.5 g", "93 g", "232.5 g"], "the water follows the ratio");
-  assert.equal(hint(grind), "Final water 232.5 g · Target time 2:00–2:30 · Default 1 : 15 · 93 °C", "also the hint line");
+  assert.equal(hint(grind), "Final water 232.5 g · Target time 2:00–2:30", "also the hint line");
   await sleep(60);
   assert.deepEqual(sets(h).map((m) => [m.key, m.value, m.entity_id]), [["ratio", 15.5, PROFILE]]);
   scenarios++;
@@ -524,13 +524,13 @@ const hint = (el) => ((/data-role="pour-hint">([^<]*)</.exec(el._grindEl ? el._g
 {
   const h = setup({ dose: "18" });
   const grind = await mount(h, Grind);
-  assert.equal(hint(grind), "Final water 270 g · Target time 2:00–2:30 · Default 1 : 15 · 93 °C");
+  assert.equal(hint(grind), "Final water 270 g · Target time 2:00–2:30");
   const g = grind._grindEl.innerHTML;
-  assert.ok(g.indexOf('data-role="dose-row"') < g.indexOf('data-role="pour-hint"'), "after the dose row");
+  assert.ok(g.indexOf('data-role="dose-row"') < g.indexOf('data-role="recipe-hint"'), "after the dose row");
   const hn = setup({ dose: "unknown" });
-  assert.equal(hint(await mount(hn, Grind)), "Target time 2:00–2:30 · Default 1 : 15 · 93 °C");
+  assert.equal(hint(await mount(hn, Grind)), "Target time 2:00–2:30");
   const hd = setup({ profile: OWN, recipe: R_OWN, lang: "de", dose: "20", running: { ratio: 15.5, temperature: 94 } });
-  assert.equal(hint(await mount(hd, Grind)), "Endwasser 310 g · Zielzeit 2:30–3:00 · Standard 1 : 16 · 94 °C");
+  assert.equal(hint(await mount(hd, Grind)), "Endwasser 310 g · Zielzeit 2:30–3:00");
   const he = setup({ profile: null, recipe: ESP });
   assert.equal(hint(await mount(he, Grind)), "");
   assert.doesNotMatch(Grind.styles, /#[0-9a-fA-F]{3,8}\b|rgba?\(/);
@@ -640,6 +640,67 @@ const hint = (el) => ((/data-role="pour-hint">([^<]*)</.exec(el._grindEl ? el._g
   await sleep(60);
   await flush();
   assert.deepEqual(t2, ["That value could not be set"]);
+  scenarios++;
+}
+
+// 16. One info line for both methods (1.1.1b1): pour-over without ratio and
+//     temperature (they are rows above); espresso: "Yield" = dose x the
+//     running Brew Ratio, only while the preview has the adjustable Brew
+//     Ratio row and the dose is known. Ratio and dose taps update it at once.
+{
+  const RATIO = "number.scale_target_ratio";
+  // An espresso tile: preview + grind feature, the Brew Ratio number, a stop
+  // exit or manual_stop on the profile when asked.
+  const esp = async ({ dose = "18", ratio = "2", exits = [], manual = false, withRatio = true, lang = "en", target = true } = {}) => {
+    grindController.clear();
+    const h = setup({ profile: null, recipe: ESP, dose, lang });
+    if (withRatio) h.states[RATIO] = { entity_id: RATIO, state: ratio, attributes: { min: 0, max: 5, step: 0.5 } };
+    h.callWS = async (msg) => {
+      if (msg.type === "coffee_assistant/recipes") return JSON.parse(JSON.stringify(h.list));
+      return {
+        entry_id: "e1", profile: { ...PROF, stop_exits: exits, manual_stop: manual }, pump_min: 30, pump_min_entity: null,
+        ratio_entity: withRatio ? RATIO : null, param_details: [], recipe: null, auto_stop_target: target,
+      };
+    };
+    const preview = await mount(h, Preview);
+    const grind = await mount(h, Grind);
+    grind.connectedCallback();
+    await flush();
+    return { h, preview, grind };
+  };
+  const dose = (g, action) => g._onClick({ target: { closest: () => ({ dataset: { action }, disabled: false }) }, stopPropagation() {} });
+
+  // Pour-over text: no ratio, no temperature; German; no dose: target time only.
+  const p = setup({ dose: "18" });
+  assert.equal(hint(await mount(p, Grind)), "Final water 270 g · Target time 2:00–2:30");
+  assert.equal(hint(await mount(setup({ dose: "unknown" }), Grind)), "Target time 2:00–2:30");
+  assert.equal(hint(await mount(setup({ dose: "unknown", lang: "de" }), Grind)), "Zielzeit 2:00–2:30");
+  assert.doesNotMatch(hint(await mount(setup({ dose: "18" }), Grind)), /Default|Standard|°C|1 :/);
+
+  // Espresso with the Brew Ratio row: dose x ratio, both languages.
+  let t = await esp();
+  assert.match(html(t.preview), /data-role="ratio-row"/);
+  assert.equal(hint(t.grind), "Yield 36 g");
+  assert.match(t.grind._grindEl.innerHTML, /<p class="recipe-hint" data-role="recipe-hint">/);
+  const g = t.grind._grindEl.innerHTML;
+  assert.ok(g.indexOf('data-role="dose-row"') < g.indexOf('data-role="recipe-hint"'), "after the dose row");
+  assert.equal(hint((await esp({ lang: "de", ratio: "2.5" })).grind), "Ausbeute 45 g");
+  assert.equal(hint((await esp({ dose: "18.5", ratio: "2.5" })).grind), "Yield 46.25 g");
+  // A tap on the ratio and a tap on the dose update the line at once.
+  t.preview._step(1, "ratio");
+  assert.equal(hint(t.grind), "Yield 45 g", "ratio tap");
+  dose(t.grind, "dose-inc");
+  assert.equal(hint(t.grind), "Yield 46.25 g", "dose tap");
+  await sleep(450);
+
+  // No line: stop exit while the auto-stop has a target, manual stop, no
+  // ratio number, ratio 0, unknown dose.
+  assert.equal(hint((await esp({ exits: [{ type: "ratio", value: 2.7 }] })).grind), "", "stop exit");
+  assert.equal(hint((await esp({ manual: true })).grind), "", "manual stop");
+  assert.equal(hint((await esp({ withRatio: false })).grind), "", "no ratio number");
+  assert.equal(hint((await esp({ ratio: "0" })).grind), "", "ratio 0");
+  assert.equal(hint((await esp({ dose: "unknown" })).grind), "", "no dose");
+  assert.equal(hint((await esp({ exits: [{ type: "ratio", value: 2.7 }], target: false })).grind), "Yield 36 g", "stop exit without auto-stop target");
   scenarios++;
 }
 

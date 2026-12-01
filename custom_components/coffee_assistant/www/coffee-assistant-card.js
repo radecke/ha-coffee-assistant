@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.1.1b1";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -243,8 +243,9 @@ const STRINGS = {
     param_inc: "Increase {name}",
     pour_n: "Pour {n}",
     recipe_profile_pour: "Pour-over profile",
-    pour_hint: "Final water {water} g · Target time {window} · Default 1 : {ratio} · {temp} °C",
-    pour_hint_nodose: "Target time {window} · Default 1 : {ratio} · {temp} °C",
+    recipe_hint_pour: "Final water {water} g · Target time {window}",
+    recipe_hint_pour_nodose: "Target time {window}",
+    recipe_hint_espresso: "Yield {yield} g",
     pour_ratio: "Ratio",
     pour_temperature: "Temperature",
     preview_manual: "Manual",
@@ -436,8 +437,9 @@ const STRINGS = {
     param_inc: "{name} erhöhen",
     pour_n: "Aufguss {n}",
     recipe_profile_pour: "Brühprofil",
-    pour_hint: "Endwasser {water} g · Zielzeit {window} · Standard 1 : {ratio} · {temp} °C",
-    pour_hint_nodose: "Zielzeit {window} · Standard 1 : {ratio} · {temp} °C",
+    recipe_hint_pour: "Endwasser {water} g · Zielzeit {window}",
+    recipe_hint_pour_nodose: "Zielzeit {window}",
+    recipe_hint_espresso: "Ausbeute {yield} g",
     pour_ratio: "Ratio",
     pour_temperature: "Temperatur",
     preview_manual: "Manuell",
@@ -5261,7 +5263,16 @@ function pourRunning(sel, key) {
 // The ratio / temperature the preview feature shows (taps included), for the
 // hint line of the last feature of the tile (``POUR_SHARED``): by profile
 // select entity {profile, ratio, temperature}; listeners are redrawn.
-const POUR_SHARED = { values: new Map(), listeners: new Set() };
+// ``espresso``: by profile select entity {label, ratio}: the Brew Ratio the
+// preview's adjustable row shows (taps included), null when it has no such
+// row (1.1.1b1).
+const POUR_SHARED = { values: new Map(), espresso: new Map(), listeners: new Set() };
+function publishEspressoRatio(entity, label, ratio) {
+  const was = POUR_SHARED.espresso.get(entity);
+  if (was ? was.label === label && was.ratio === ratio : ratio == null) return;
+  POUR_SHARED.espresso.set(entity, { label, ratio });
+  for (const fn of [...POUR_SHARED.listeners]) fn();
+}
 function publishPour(entity, profile, ratio, temperature) {
   const was = POUR_SHARED.values.get(entity);
   if (was && was.profile === profile && was.ratio === ratio && was.temperature === temperature) return;
@@ -5785,6 +5796,14 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   _render() {
     const pour = this._pourView();
     const view = pour ? null : this._view();
+    // 1.1.1b1: the Brew Ratio row's value (null without the row) for the
+    // recipe tile's hint line.
+    const eid = this._entityId();
+    if (eid && this._hass) {
+      const shown = view && view.ratio ? this._shownValue(view.ratio.entity, view.ratio.state) : NaN;
+      const est = this._hass.states[eid];
+      publishEspressoRatio(eid, est ? est.state : null, Number.isFinite(shown) && shown > 0 ? shown : null);
+    }
     let html = "";
     if (pour) {
       html = this._pourHtml(pour);
@@ -7745,40 +7764,50 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     let rows = "";
     if (grindSt) rows += this._rowHtml(grindSpec, grindSt, this._ctrl, modifiedFields);
     if (doseSt) rows += this._rowHtml(doseSpec, doseSt, this._doseCtrl, modifiedFields);
-    rows += this._pourHintHtml(doseSt);
+    rows += this._recipeHintHtml(doseSt);
     const html = `<style>${CoffeeAssistantGrindSelect.styles}</style>${rows}`;
     if (html === this._grindHtml) return;
     this._grindHtml = html;
     host.innerHTML = html;
   }
 
-  // With a pour-over profile chosen, one small line as the last element of the
-  // tile (D98, D100): the final water (dose x ratio), the target time and the
-  // profile's standards.
-  _pourHintHtml(doseSt) {
+  // One small line as the last element of the tile, the same for both methods
+  // (D98, D100; 1.1.1b1): only its text parts depend on the method. Pour-over:
+  // the final water (dose x ratio, when a dose is set) and the target time.
+  // Espresso: the yield (dose x Brew Ratio), only while the preview shows the
+  // adjustable Brew Ratio row (``POUR_SHARED.espresso``) and the dose is known.
+  // Ratio and temperature are input rows above, so they are not repeated.
+  _recipeHintHtml(doseSt) {
     const h = this._hass;
     const id = this._context && this._context.entity_id;
     const st = id ? h.states[id] : null;
+    if (!st) return "";
     const language = (h.locale && h.locale.language) || h.language;
     this._rl.sync(h, id, language, (s) => (s.attributes || {}).method === "pourover", pourListKey(h, this._context));
-    const sel = pourSelection(h, this._context, this._rl.data);
-    if (!sel || !st || sel.stale) return "";
-    const shared = POUR_SHARED.values.get(id);
-    const own = shared && shared.profile === sel.profile.id ? shared : null;
-    const ratio = own && Number.isFinite(own.ratio) ? own.ratio : pourRunning(sel, "ratio");
     const dose = doseSt && isKnownState(doseSt) && this._doseCtrl ? this._doseCtrl.shown(doseSt) : NaN;
     const num = (v) => Number(Math.round(v * 100) / 100).toLocaleString(lang(h), { maximumFractionDigits: 2 });
-    const p = sel.profile;
-    const clock = (sec) => `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, "0")}`;
-    const vars = {
-      water: Number.isFinite(dose) && Number.isFinite(ratio) ? num(dose * ratio) : "",
-      window: `${clock(p.time_min)}–${clock(p.time_max)}`,
-      ratio: num(p.ratio),
-      temp: num(p.temperature),
-    };
-    let text = this._t(vars.water ? "pour_hint" : "pour_hint_nodose");
+    let key;
+    const vars = {};
+    if ((st.attributes || {}).method === "pourover") {
+      const sel = pourSelection(h, this._context, this._rl.data);
+      if (!sel || sel.stale) return "";
+      const shared = POUR_SHARED.values.get(id);
+      const own = shared && shared.profile === sel.profile.id ? shared : null;
+      const ratio = own && Number.isFinite(own.ratio) ? own.ratio : pourRunning(sel, "ratio");
+      const clock = (sec) => `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, "0")}`;
+      vars.water = Number.isFinite(dose) && Number.isFinite(ratio) ? num(dose * ratio) : "";
+      vars.window = `${clock(sel.profile.time_min)}–${clock(sel.profile.time_max)}`;
+      key = vars.water ? "recipe_hint_pour" : "recipe_hint_pour_nodose";
+    } else {
+      const shared = POUR_SHARED.espresso.get(id);
+      const ratio = shared && shared.label === st.state ? shared.ratio : null;
+      if (!Number.isFinite(ratio) || ratio <= 0 || !Number.isFinite(dose) || dose <= 0) return "";
+      vars.yield = num(dose * ratio);
+      key = "recipe_hint_espresso";
+    }
+    let text = this._t(key);
     for (const [k, v] of Object.entries(vars)) text = text.split(`{${k}}`).join(v);
-    return `<p class="pour-hint" data-role="pour-hint">${escapeHtml(text)}</p>`;
+    return `<p class="recipe-hint" data-role="recipe-hint">${escapeHtml(text)}</p>`;
   }
 
   _onClick(ev) {
@@ -7811,7 +7840,7 @@ CoffeeAssistantGrindSelect.styles = `
   .grind .button svg { width: 16px; height: 16px; fill: currentColor; }
   .grind .button[disabled] { opacity: 0.4; cursor: not-allowed; }
   .grind .button:focus-visible { outline: 2px solid var(--control-number-buttons-focus-color, var(--secondary-text-color)); outline-offset: -2px; border-radius: var(--feature-border-radius, 12px); }
-  .grind .pour-hint { margin: 0; font-family: var(--ha-font-family-body, inherit); font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+  .grind .recipe-hint { margin: 0; font-family: var(--ha-font-family-body, inherit); font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
   .grind .row.modified .row-label { color: var(--warning-color); }
   .grind .row.modified .row-label::after { content: " ●"; }
   .grind .row.modified .number { outline: 1px solid var(--warning-color); outline-offset: -1px; }

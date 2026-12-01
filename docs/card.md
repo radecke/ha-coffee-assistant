@@ -451,7 +451,7 @@ A recipe is a bean, a pump profile with its settings, a brew ratio, a grind sett
   - If a recipe of this profile is chosen, the rows have − and +. They operate as the adjustable values above: taps show immediately and the card sends them when you pause. A value from a different source has priority. A changed value marks its row and the recipe as **modified**. *Save* stores it. If you choose the recipe again, the card discards it.
   - Without a recipe, or with a recipe for a different profile, the rows only show the values of the profile, as for the espresso rows.
   - The grind setting and the dose follow as for espresso.
-  - The last line of the tile gives these values: the final water (dose × ratio, when a dose is set), the target time, the default ratio and the default temperature of the profile. Example: *Final water 225 g · Target time 2:00–2:30 · Default 1 : 15 · 93 °C*.
+  - The last line of the tile gives the final water (dose × ratio, when a dose is set) and the target time of the profile. The ratio and the temperature are not in the line, because the rows above show them. Example: *Final water 225 g · Target time 2:00–2:30*. Without a dose, the line shows only the target time. The line is the same one as for espresso (see [Dose](#recipe-select-tile-feature)).
   - While the tile still shows the values of the previous choice, the buttons are locked.
   - If you choose a different profile, the card discards the ratio and temperature that you changed manually.
 - **⋮ menu:** The menu has these entries:
@@ -501,6 +501,8 @@ A tile feature for the **Brew profile** select (`custom:coffee-assistant-grind-s
   - − at the minimum clears the value again (label *Clear dose*).
   - the row has a mark when the value is different from the chosen recipe.
   - the card sends the value before each recipe action.
+
+  **Info line.** Below the dose row, an espresso tile can show one small line with the yield: the dose × the Brew Ratio, for example *Yield 48 g*. The line shows only if the profile preview of the tile has the adjustable *Brew Ratio* row and the dose is known. It does not show for a profile with its own stop target, for a profile that you stop manually, if the ratio is 0 (off), or if there is no Brew Ratio number. A tap on the ratio or on the dose changes the line at once. Pour-over uses the same line (see above).
 
   Without the number (older integration), only the grind row shows. A new configuration is not necessary. The brew card shows a set dose as a weighed dose, without a mark.
 - The grind feature and the recipe feature of the same station share one state for each grind number (in the module of the card). Thus the order of operations stays correct across the two features, and in more tiles of the same station.
