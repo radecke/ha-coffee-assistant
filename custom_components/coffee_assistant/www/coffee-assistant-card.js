@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.1.3b3";
+const CARD_VERSION = "1.1.3b4";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -1121,10 +1121,9 @@ function pourChartSvg(spec, W, H, labels, fmt) {
     s += text(xe, base - 7, "middle", `${labels.end} ${mmssOf(spec.end)}`, 12, "var(--primary-text-color)", 600, halo);
   }
   if (mode === "live" && spec.now) {
-    const [tn, wn, fn, tp, lw, lf] = spec.now;
-    // The figures beside the line (default: those of the markers).
+    const [tn, wn, fn, tp, lw] = spec.now;
+    // The weight beside the line (default: that of the marker); the pace is that of its marker.
     const labelW = finiteNum(lw) ? lw : wn;
-    const labelF = finiteNum(lf) ? lf : fn;
     const xl = x(tn);
     // The markers sit on the curve's end, the line on the running clock.
     const xc = x(finiteNum(tp) ? tp : tn);
@@ -1132,13 +1131,13 @@ function pourChartSvg(spec, W, H, labels, fmt) {
     s += `<circle cx="${n1(xc)}" cy="${n1(yW(wn))}" r="4.5" fill="var(--primary-text-color)"/><circle cx="${n1(xc)}" cy="${n1(yF(fn))}" r="4" fill="var(--primary-color)" stroke="var(--card-background-color, var(--ha-card-background))" stroke-width="2"/>`;
     const wy = yW(wn) + 4;
     let fy = yF(fn) + 4;
-    if (labelF > POUR_FLOW_ACTIVE && Math.abs(fy - wy) < 16) fy = wy - 16;
+    if (fn > POUR_FLOW_ACTIVE && Math.abs(fy - wy) < 16) fy = wy - 16;
     // Near the right edge the values go to the left of the line.
     const left = xl + 70 > W - 4;
     const tx = left ? xl - 10 : xl + 10;
     const anchor = left ? "end" : "start";
     s += text(tx, wy, anchor, `${fmt(Math.round(labelW), 0)} g`, 13, "var(--primary-text-color)", 700, `data-role="now-weight" ${halo}`);
-    if (labelF > POUR_FLOW_ACTIVE) s += text(tx, fy, anchor, `${fmt(labelF, 1)} g/s`, 13, "var(--primary-color)", 700, `data-role="now-flow" ${halo}`);
+    if (fn > POUR_FLOW_ACTIVE) s += text(tx, fy, anchor, `${fmt(fn, 1)} g/s`, 13, "var(--primary-color)", 700, `data-role="now-flow" ${halo}`);
   }
   return `${s}${glide ? "</g>" : ""}</svg>`;
 }
@@ -2416,13 +2415,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const lineAt = (t) => (this._pourNowMax = Math.max(t, this._pourNowMax == null ? -Infinity : this._pourNowMax));
       // The countdown: an empty phase before 0:00, the line standing at minus the seconds left.
       if (cd) return { mode: "live", steps, zeit, pts: [], now: [lineAt(-cd.left), 0, 0], cur: 0, pre: cd.total, preLeft: cd.left };
-      // The figures beside the line are the ones of the "Poured" card (one
-      // source: the state's water and flow); the markers sit on the drawn end.
+      // The weight beside the line is the one of the "Poured" card (the state's
+      // water); the pace beside it is the curve's value at its end (the marker).
       const water = running ? Number(p.water) || 0 : 0;
       const flow = running && finiteNum(p.flow) ? p.flow : 0;
       const now = last
-        ? [lineAt(Math.max(clock, last[0])), last[1], last[2], last[0], water, flow]
-        : [lineAt(clock), water, flow, null, water, flow];
+        ? [lineAt(Math.max(clock, last[0])), last[1], last[2], last[0], water]
+        : [lineAt(clock), water, flow, null, water];
       return { mode: "live", steps, zeit, pts, now, cur: running && p.pour ? p.pour - 1 : 0 };
     }
     this._pourNowMax = null;
@@ -2886,8 +2885,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   // Moves the drawn end of the live line towards the newest point; true
   // while it still has to move (keeps the frame loop running).
-  // The pour-over chart passes its own holder ({drawT, lastFrame}) and curve.
-  _advanceReveal(l = this._live, pts = l.points) {
+  // (The pour-over chart has its own rule: _pourFollowLive.)
+  _advanceReveal() {
+    const l = this._live;
+    const pts = l.points;
     const target = pts.length ? pts[pts.length - 1][0] : 0;
     const now = performance.now();
     if (l.drawT == null || reducedMotion()) l.drawT = target;

@@ -604,8 +604,11 @@ let scenarios = 0;
   assert.doesNotMatch(svg, /data-role="now-flow"/, "no pace figure while nothing flows");
   card._onLive(at(41, { water: 60, flow: 8 }));
   svg = svgOf(card);
-  // (The pace beside the line is the state's flow, like the water: 8.0 g/s; the curve's end point carries 11.8.)
-  assert.match(svg, /data-role="now-flow"[^>]*>8[.,]0 g\/s</);
+  // (The pace beside the line is that of the curve's end, where its marker stands: 11.8 g/s; the state's 8.0 does not count.)
+  // (The curve's end has caught up with the newest point here, as after a moment without news.)
+  card._pourRev.drawT = 41;
+  svg = (card._renderPourView(true), svgOf(card));
+  assert.match(svg, /data-role="now-flow"[^>]*>11[.,]8 g\/s</);
   // The band: only the running pour (2), only over its ramp (30 s to 36 s).
   const bands = [...svg.matchAll(/data-role="band" data-pour="(\d)" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)];
   assert.deepEqual(bands.map((m) => m[1]), ["2"]);
@@ -750,6 +753,30 @@ let scenarios = 0;
   card._onLive({ type: "live_pour", entry_id: "e", phase: "idle" });
   card._onLive({ type: "live_start", start_ts: 0, dose: 18, points: [], weight: 0, flow: 0, elapsed: 0, phase: "brewing" });
   assert.equal(card._els.pourHist.hidden, true, "espresso live view");
+  scenarios++;
+}
+
+// 12b. Stored pour-over brew -> espresso brew -> the same pour-over brew: the
+//      pour-over chart is drawn again (the chart cache is reset by the espresso
+//      chart; the picture is the same as before, so it must not be skipped as unchanged).
+{
+  const card = makeCard({ realChart: true });
+  // (A real element's textContent = "" empties it; the espresso chart is built from DOM nodes, which this fake does not serialise.)
+  Object.defineProperty(card._chartBox, "textContent", { get() { return this.innerHTML; }, set(v) { this.innerHTML = v; } });
+  card._brews = [POUR_BREW(), ESPRESSO_BREW()];
+  card._index = 0;
+  card._cache.set("p1", { profile: curve(135, oneFlow) });
+  card._cache.set("e1", { profile: [[0, 0, 0], [10, 8, 1], [20, 20, 1.5], [28, 36, 1]] });
+  card._renderContent();
+  const before = svgOf(card);
+  assert.match(before, /data-role="weight"/);
+  assert.match(before, />End 2:15</);
+  card._index = 1;
+  card._renderContent();
+  assert.equal(svgOf(card), "", "the espresso chart took the box over");
+  card._index = 0;
+  card._renderContent();
+  assert.equal(svgOf(card), before, "back at the pour-over brew: its chart is there again");
   scenarios++;
 }
 

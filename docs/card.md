@@ -202,7 +202,7 @@ If you set a title, the card always shows your title.
     - The **target pace range** of the current pour is hatched over the length of its ramp.
     - The target time is a tinted zone with a name.
     - Each pour has a mark with its number.
-    - The "now" line is at the current time. It moves with the clock, also during the countdown, and never moves back. Beside it, the chart shows the weight and the pace. The weight is the same value as the **Poured** figure.
+    - The "now" line is at the current time. It moves with the clock, also during the countdown, and never moves back. Beside it, the chart shows the weight and the pace. The weight is the same value as the **Poured** figure. The pace is the value of the curve at its end, where its marker is.
     - The end of the curves follows the clock a short time behind the newest point, so that it moves all the time and does not stop between two points. If no new point arrives, the end stays at the newest point. In the replay of a stored brew, the end is at the replay time exactly, and the **Poured** figure and the value beside the line show the curve at that time.
     - When the run starts, the start of the time axis moves smoothly from the countdown to 0:00.
     - The curve starts at the first water. The first update of a run contains the curve from that point.

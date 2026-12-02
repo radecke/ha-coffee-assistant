@@ -619,7 +619,7 @@ scenario("10 Replay: the curve's end stands at the clock every frame (points 0.3
 
 // 11. The figure beside the line (g) is the one of the "Poured" card, live and in
 //     the replay: every frame; in the replay both are the curve at the clock,
-//     interpolated.
+//     interpolated. The pace beside the line is that of the curve's end (the marker).
 scenario('11 The label beside the line shows what the "Poured" card shows', () => {
   const card = makeCard({ realChart: true });
   arm(card);
@@ -628,9 +628,15 @@ scenario('11 The label beside the line shows what the "Poured" card shows', () =
   const shown = [];
   feedLive(card, 22, 28, { first: false, each: () => (diffs.push(Math.abs(labelG(card) - pouredG(card))), shown.push(labelG(card))) });
   assert.equal(Math.max(...diffs), 0, `live: label = card in every frame (up to ${Math.max(...diffs)} g apart)`);
-  // The pace beside the line is the state's too (the curve's own point may differ).
+  // The pace beside the line is the curve's value at its end (where its marker stands), not the state's flow.
+  const endFlow = (c) => {
+    const v = c._visiblePts(c._pourPts, c._pourRev.drawT);
+    return v[v.length - 1][2];
+  };
+  const flowLabel = (c) => Number(/data-role="now-flow"[^>]*>(\d+)[.,](\d) g\/s</.exec(svgOf(c)).slice(1, 3).join("."));
   card._onLive(running({ elapsed: 28, water: 196, flow: 5, point: [28, 196, 7] }));
-  assert.match(svgOf(card), /data-role="now-flow"[^>]*>5[.,]0 g\/s</, "the pace of the state");
+  assert.ok(Math.abs(endFlow(card) - 5) > 0.5, "(the end's pace differs from the state's)");
+  assert.ok(Math.abs(flowLabel(card) - endFlow(card)) < 0.06, `the pace of the curve's end ${endFlow(card)}, not the state's 5.0: ${flowLabel(card)}`);
   assert.ok(distinct(shown) >= 8, "(and it moves on)");
   const rep = replayCard(uneven());
   advance(34250);
@@ -765,6 +771,45 @@ scenario("17 Disconnect: the pending frame is cancelled", () => {
   card.disconnectedCallback();
   assert.equal(rafs.size, 0, "no frame left");
   assert.equal(card._pourRaf, 0);
+  scenarios++;
+});
+
+// 18. The lag of the live curve's end is capped like the espresso line's
+//     (REVEAL_MAX_LAG): the slowest news seen (1.45 s) plus the margin would be 1.55 s.
+scenario("18 The lag behind the newest point never exceeds 1.5 s", () => {
+  const card = makeCard({ realChart: true });
+  assert.equal(card._pourLag({ stale: [0.4, 1.45, 0.5] }), 1.5, "capped");
+  near(card._pourLag({ stale: [0.4, 0.8] }), 0.9, 1e-9, "below the cap: the slowest news plus the margin");
+  scenarios++;
+});
+
+// 19. A replay starts with the time axis at 0:00, also when a live run left its
+//     axis origin mid-glide (the glide state is cleared at the start).
+scenario("19 Replay start: no origin glide left over from a live run", () => {
+  const zero = (c) => Number(/<text x="(-?[\d.]+)"[^>]*>0:00<\/text>/.exec(svgOf(c))[1]);
+  const rc = replayCard(fullCurve());
+  rc._endPourReplay();
+  rc._pourOrigin = { from: -5, target: 0, t0: NOW, cur: -4 };
+  rc._toggleReplay();
+  rc._renderChart();
+  near(zero(rc), 44, 0.1, "the axis starts at 0:00 at once");
+  scenarios++;
+});
+
+// 20. The time axis's origin only ever glides forwards (from the countdown's
+//     negative start to 0:00), never back.
+scenario("20 The axis origin never glides backwards", () => {
+  const zero = (c) => Number(/<text x="(-?[\d.]+)"[^>]*>0:00<\/text>/.exec(svgOf(c))[1]);
+  const card = makeCard({ realChart: true });
+  arm(card);
+  card._onLive(running({ elapsed: 0, water: 0, flow: 0, point: [0, 0, 0], profile: [[0, 0, 0]], pour: 1, target: 45 }));
+  advance(1000);
+  near(zero(card), 44, 0.1, "settled at 0:00");
+  card._pourOrigin = { from: 2, target: 2, t0: null, cur: 2 };
+  card._renderChart();
+  near(zero(card), 44, 0.1, "an origin beyond 0:00 is not glided back to it");
+  // (A glide backwards is not drawn either - the chart then takes its own range - so the state is what shows it.)
+  assert.equal(card._pourOrigin.cur, 0, "the origin is 0:00 at once, not a glide from 2 s");
   scenarios++;
 });
 
