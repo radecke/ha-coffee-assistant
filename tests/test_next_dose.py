@@ -6,6 +6,7 @@ it. State is written only when value or source change."""
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import timedelta
 from typing import Any
 
@@ -21,7 +22,8 @@ from pytest_homeassistant_custom_component.common import (  # noqa: E402
 )
 
 from test_integration import DETECTION, OPTIONS, _finish_brew, _setup  # noqa: E402
-from test_recipes import _eid, _number  # noqa: E402
+from test_pourover_brew import Pour, _setup_station  # noqa: E402
+from test_recipes import _eid, _number, _select  # noqa: E402
 
 from scale_sim import DeviceState, Scale  # noqa: E402
 
@@ -233,3 +235,163 @@ async def test_running_brew_without_weighed_dose_shows_set_dose(
     station.autostop.recipes.set_dose(20.0)
     await hass.async_block_till_done()
     assert _next(hass) == ("17.0", "set")
+
+
+async def test_writes_only_on_change_counted_at_the_station(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    """HA drops a write of the same state, so count the calls at the station:
+    with a stable weight over many frames the listener runs once per change."""
+    station = await _start(hass, entry, dict(DETECTION))
+    station._refresh_next_dose()  # noqa: SLF001  (the first value is shown)
+    calls: list[tuple[float | None, str | None]] = []
+    station.async_add_next_dose_listener(lambda: calls.append(station.next_dose_state()))
+    scale = Scale(station, clock)
+    scale.weigh_dose(18.0)  # about 150 weight samples
+    scale.run(20, 18.0)
+    await hass.async_block_till_done()
+    assert calls == [(18.0, "auto")]
+
+
+async def test_lookback_set_shorter_live_replaces_a_late_expiry(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _start(hass, entry, dict(DETECTION))
+    await _number(hass, _eid(hass, "number", "fallback_dose"), 17)
+    scale = Scale(station, clock)
+    scale.weigh_dose(18.0)
+    await hass.async_block_till_done()
+    long_expiry = station._next_dose_expiry_at  # noqa: SLF001
+    assert long_expiry is not None
+    tracker = station.brew_tracker
+    tracker.set_config(dataclasses.replace(tracker.config, dose_lookback_minutes=5))
+    scale.run(1, 0.0)  # the next frame re-checks the callback
+    await hass.async_block_till_done()
+    short_expiry = station._next_dose_expiry_at  # noqa: SLF001
+    assert short_expiry is not None
+    assert short_expiry < long_expiry
+    assert _next(hass) == ("18.0", "auto")
+    # The new, shorter lookback ends the weighed dose without a new weight.
+    clock.t += 6 * 60
+    await _later(hass, 6 * 60 + 5)
+    assert _next(hass) == ("17.0", "set")
+
+
+async def test_brew_ended_by_the_tick_falls_back(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    """The brew ends with no further frame (the scale went quiet): the tick
+    ends it, and the refresh at the end of the brew result drops the dose."""
+    station = await _start(hass, entry, dict(DETECTION))
+    await _number(hass, _eid(hass, "number", "fallback_dose"), 17)
+    scale = Scale(station, clock)
+    scale.weigh_dose(18.0)
+    scale.status(DeviceState.TIMING)
+    scale.timer_start = clock.t
+    scale.run(8, lambda r: max(0.0, round((r - 3) * 1.8, 1)), 1.8)
+    await hass.async_block_till_done()
+    assert station.brew_tracker.active
+    assert _next(hass) == ("18.0", "auto")
+    # No frame any more: only the tick of the station can end the brew.
+    for _ in range(40):
+        if not station.brew_tracker.active:
+            break
+        clock.t += 5
+        station._async_brew_tick(None)  # noqa: SLF001
+    await hass.async_block_till_done()
+    assert not station.brew_tracker.active
+    assert station.brews.brew_count == 1
+    assert _next(hass) == ("17.0", "set")
+
+
+# ---------------------------------------------------------------- pour-over
+
+
+async def test_pour_over_profile_chosen_weighed_dose_is_auto(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _setup_station(hass, entry)
+    assert station._pour_owns()  # noqa: SLF001
+    await _number(hass, _eid(hass, "number", "fallback_dose"), 15)
+    assert _next(hass) == ("15.0", "set")
+    pour = Pour(Scale(station, clock), clock, station)
+    pour.weigh(18.0)
+    await hass.async_block_till_done()
+    assert station.next_dose_state() == (18.0, "auto")
+    assert _next(hass) == ("18.0", "auto")
+    # The expiry callback is armed on the pour-over path, too.
+    assert station._cancel_next_dose_expiry is not None  # noqa: SLF001
+
+
+async def test_pour_over_profile_writes_only_on_change(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _setup_station(hass, entry)
+    calls: list[Any] = []
+    station.async_add_next_dose_listener(lambda: calls.append(1))
+    pour = Pour(Scale(station, clock), clock, station)
+    pour.weigh(18.0)
+    pour.hold(20.0)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+
+async def test_pour_over_lookback_expires_without_a_new_weight(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _setup_station(hass, entry)
+    await _number(hass, _eid(hass, "number", "fallback_dose"), 15)
+    pour = Pour(Scale(station, clock), clock, station)
+    pour.weigh(18.0)
+    await hass.async_block_till_done()
+    assert _next(hass) == ("18.0", "auto")
+    clock.t += 31 * 60
+    await _later(hass, 31 * 60 + 5)
+    assert _next(hass) == ("15.0", "set")
+
+
+async def test_pour_over_run_consumes_the_dose(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _setup_station(hass, entry, recipe=None)
+    await _number(hass, _eid(hass, "number", "fallback_dose"), 15)
+    scale = Scale(station, clock)
+    scale.run(2, 0.0)
+    scale.run(5, 18.0)
+    await hass.async_block_till_done()
+    assert _next(hass) == ("18.0", "auto")  # espresso mode weighed it
+    await _select(hass, _eid(hass, "select", "pump_profile"), "One and Done")
+    assert station._pour_owns()  # noqa: SLF001
+    pour = Pour(scale, clock, station)
+    pour.w = 18.0
+    pour.hold(1.0, 0.0)
+    pour.pour(45, 7.5)
+    await hass.async_block_till_done()
+    assert station.pour.running
+    assert _next(hass) == ("18.0", "auto")  # the run's own dose
+    pour.hold(6.0)
+    await station.async_finish_pour()
+    await hass.async_block_till_done()
+    assert station.brews.brew_count == 1
+    assert station.brews.last["dose"] == 18.0
+    assert _next(hass) == ("15.0", "set")
+
+
+async def test_running_pour_over_run_shows_its_own_dose_past_the_lookback(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _setup_station(hass, entry, dose_lookback_minutes=1)
+    await _number(hass, _eid(hass, "number", "fallback_dose"), 15)
+    pour = Pour(Scale(station, clock), clock, station)
+    pour.weigh(18.0)
+    pour.pour(45, 7.5)
+    await hass.async_block_till_done()
+    assert station.pour.running
+    assert _next(hass) == ("18.0", "auto")
+    # The lookback ends during the run: the run keeps its dose.
+    pour.hold(75.0)
+    await hass.async_block_till_done()
+    assert station.pour.running
+    assert station.pour.weighed(clock.t) is not None
+    assert station.next_dose_state() == (18.0, "auto")
+    assert _next(hass) == ("18.0", "auto")

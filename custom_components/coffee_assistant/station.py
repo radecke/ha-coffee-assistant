@@ -239,6 +239,7 @@ class Station:
             # without flow sends none: the flow is derived from the weight).
             now = self._now()
             self._guarded("pour-over", self._pour_frame, now, weight_g, flow_g_s)
+            self._guarded("next dose", self._refresh_next_dose)
             self._check_scale_settings()
             return
         caps = self.source.capabilities
@@ -953,6 +954,9 @@ class Station:
             or shown.get("countdown") != state.get("countdown")
         ):
             self._push_pour(state)
+        # The run's start, its end (the dose is consumed) and every frame may
+        # change the next dose; the sensor follows like on the espresso path.
+        self._guarded("next dose", self._refresh_next_dose)
 
     @callback
     def _store_pour(self, ended: dict[str, Any]) -> None:
@@ -1164,7 +1168,14 @@ class Station:
         need "Prepare brew". A running brew shows its own dose."""
         tracker = self.brew_tracker
         autostop = self.autostop
-        weighed = tracker.next_dose(self._now())
+        now = self._now()
+        if self._pour_owns():
+            # Pour-over: the dose the run itself uses (its countdown's, its
+            # run's, else the detection's valid plateau).
+            plateau = self.pour.weighed(now)
+            weighed = None if plateau is None else plateau.weight
+        else:
+            weighed = tracker.next_dose(now)
         start = tracker.start
         return (
             autostop.resolve_dose(weighed, start, unprepared=True),
