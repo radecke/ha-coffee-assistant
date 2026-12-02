@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.1.2";
+const CARD_VERSION = "1.1.3b1";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -829,6 +829,8 @@ function parseFlowSmoothing(value) {
 
 const POUR_PAD = { left: 44, right: 48, top: 34, bottom: 26 };
 const POUR_FLOW_ACTIVE = 0.5; // g/s: water is being poured
+const POUR_END_QUIET = 1.0; // s without flow in the last pour: the pouring has ended (like the integration)
+const POUR_END_TOLERANCE = 3.0; // g under the final target that still counts as reached
 
 const finiteNum = (v) => typeof v === "number" && Number.isFinite(v);
 
@@ -898,6 +900,11 @@ function pourStepAt(steps, t) {
     if (t >= s.start) k = i;
   });
   return k;
+}
+
+// The final target (g) of a plan.
+function pourTotal(steps) {
+  return steps.length ? steps[steps.length - 1].target : null;
 }
 
 // A step of 1, 1.5, 2, 2.5, 3, 4, 5 or 10 times a power of ten.
@@ -1318,6 +1325,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._pourSeen = {}; // pour n -> elapsed s when water was first seen flowing
     this._pourStartMs = null; // wall clock of the run's start (header time)
     this._pourNote = null; // calm text (the finish call failed)
+    this._preplay = null; // replay of a stored pour-over brew (own state; never this._pour)
+    this._preplayTimer = null;
     this._pourBusy = false; // the finish call is in flight
     this._brewSwitchBusy = false; // a turn_on/turn_off call is in flight
     this._brewSwitchId = null;
@@ -1616,6 +1625,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (this._resize) this._resize.disconnect();
     this._unwatchViewport();
     this._setLive(null);
+    this._endPourReplay();
     // The pour-over state comes again with the next subscription's snapshot.
     this._pour = null;
     this._pourNote = null;
@@ -1819,8 +1829,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const endReplay =
         ready &&
         this._config.expand_when_active === true &&
-        !!(this._live && this._live.replay);
-      if (endReplay) this._setLive(null);
+        !!((this._live && this._live.replay) || this._preplay);
+      if (endReplay) {
+        this._setLive(null);
+        this._endPourReplay();
+      }
       if (
         endReplay ||
         !known ||
@@ -1867,6 +1880,19 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
   }
 
+  // The play / stop button of the navigation and the replay look of the nav.
+  _syncReplayButton() {
+    const e = this._els;
+    const replaying = !!((this._live && this._live.replay) || this._preplay);
+    const replayLabel = this._t(replaying ? "replay_stop" : "replay_start");
+    e.replay.title = replayLabel;
+    e.replay.setAttribute("aria-label", replayLabel);
+    e.replayIcon.setAttribute("d", replaying ? ICON_STOP : ICON_PLAY);
+    e.nav.classList.toggle("replaying", replaying);
+    e.del.title = this._t("delete");
+    e.del.setAttribute("aria-label", this._t("delete"));
+  }
+
   _syncBasicHint() {
     const e = this._els;
     if (!e || !e.basicHint) return; // test doubles without it
@@ -1899,6 +1925,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // espresso brew does: the guidance shows.
     if ((msg.phase === "running" || msg.countdown === true) && this._live && this._live.replay) {
       this._setLive(null);
+      this._hover = null;
+    }
+    // The same for the replay of a stored pour-over brew: any pour-over view
+    // that takes over ends it. Other messages leave it as it is.
+    if (this._preplay && (msg.phase === "running" || msg.countdown === true || this._pourServerView())) {
+      this._endPourReplay();
       this._hover = null;
     }
     this._syncPourClock();
@@ -1939,16 +1971,33 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // and only with "Prepare brew". Otherwise - and after the end (done) - the
   // history shows.
   _pourView() {
+    return !!this._preplay || this._pourServerView();
+  }
+
+  // The server's state (live_pour) asks for the guidance.
+  _pourServerView() {
     const p = this._pour;
     if (!this._pourChosen() || this._live) return false;
     return p.phase === "running" || ((p.phase === "ready" || p.phase === "dose") && (this._ready || p.countdown === true));
+  }
+
+  // What the pour-over view reads: the replay's own state while a stored
+  // brew plays, else the server's (live_pour). The replay never touches
+  // this._pour.
+  _pourSrc() {
+    return this._preplay ? this._preplay.p : this._pour;
+  }
+
+  // Where the curve and the "water first seen" marks live (the replay's own).
+  _pourTrack() {
+    return this._preplay || this;
   }
 
   // The countdown before the brew time: {left, total} in seconds, the left
   // run on from the message's arrival; null without one. It comes with both
   // starts (the scale's timer and the Brew switch); the card only follows the
   // backend's flag, and the run begins when the backend says so.
-  _pourCountdown(p = this._pour) {
+  _pourCountdown(p = this._pourSrc()) {
     if (!p || p.countdown !== true || p.phase === "running" || p.phase === "idle" || this._pourNoDose(p)) return null;
     const total = Number(p.countdown_total);
     const left0 = Number(p.countdown_left);
@@ -1961,22 +2010,23 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // No dose to guide by (ADR 0064, 4; the backend's ``dose_missing``, ready
   // phase; a message of the dose phase that still carries it counts too): no
   // plan, no targets, no countdown, only the hint.
-  _pourNoDose(p = this._pour) {
+  _pourNoDose(p = this._pourSrc()) {
     return !!p && p.dose_missing === true && (p.phase === "ready" || p.phase === "dose");
   }
 
-  // Counts as "active" (expand_when_active): the guidance is showing.
+  // Counts as "active" (expand_when_active): the guidance is showing (the
+  // replay of a stored brew is not).
   _pourActive() {
-    return this._pourView();
+    return !this._preplay && this._pourView();
   }
 
   _syncPourClock() {
-    const want = this._pourView() && (this._pour.phase === "running" || !!this._pourCountdown());
+    const want = this._pourView() && (this._pourSrc().phase === "running" || !!this._pourCountdown());
     if (want && !this._pourClock) {
       // The chart follows the clock once a second (the now-line stands at the
       // running clock, also when no message arrives).
       this._pourClock = setInterval(() => {
-        const p = this._pour;
+        const p = this._pourSrc();
         const cd = this._pourCountdown();
         const sec = cd ? -Math.ceil(cd.left * 10) : p ? Math.floor((Number(p.elapsed) || 0) + (performance.now() - (p.recvAt || 0)) / 1000) : 0;
         const chart = sec !== this._pourChartSec;
@@ -2033,25 +2083,25 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
   }
 
-  _addPourPoint(pt) {
+  _addPourPoint(pt, tr = this, p = this._pour) {
     if (!Array.isArray(pt) || pt.length < 3 || !pt.slice(0, 3).every(finiteNum)) return;
-    const pts = this._pourPts;
-    const step = this._pourStep || POUR_PROFILE_STEP;
+    const pts = tr._pourPts;
+    const step = tr._pourStep || POUR_PROFILE_STEP;
     const last = pts.length ? pts[pts.length - 1] : null;
     const point = [pt[0], pt[1], pt[2]];
     if (last && point[0] < last[0] - 1e-6) return; // older than the curve
     if (last && Math.floor(point[0] / step) === Math.floor(last[0] / step)) pts[pts.length - 1] = point;
     else pts.push(point);
-    if (point[2] >= POUR_FLOW_ACTIVE && this._pour) {
-      const k = pourStepAt(this._pourPlan(this._pour.steps), point[0]) + 1;
-      if (this._pourSeen[k] == null) this._pourSeen[k] = point[0];
+    if (point[2] >= POUR_FLOW_ACTIVE && p) {
+      const k = pourStepAt(this._pourPlan(p.steps), point[0]) + 1;
+      if (tr._pourSeen[k] == null) tr._pourSeen[k] = point[0];
     }
     // Like the backend (D95): past 800 points every other point goes and the
     // step doubles, so the old part is thinned once and later points keep the
     // coarser step (an even spacing, however long the run).
     if (pts.length > POUR_PROFILE_RUN_POINTS) {
-      this._pourPts = pts.filter((_, i) => i % 2 === 0 || (i === pts.length - 1 && (pts.length - 1) % 2));
-      this._pourStep = step * 2;
+      tr._pourPts = pts.filter((_, i) => i % 2 === 0 || (i === pts.length - 1 && (pts.length - 1) % 2));
+      tr._pourStep = step * 2;
     }
   }
 
@@ -2094,7 +2144,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   _pourStartText() {
-    const ms = this._pourStartMs;
+    const ms = this._preplay ? this._preplay.startMs : this._pourStartMs;
     if (!ms) return "";
     return new Date(ms).toLocaleString(lang(this._hass), {
       weekday: "short",
@@ -2154,7 +2204,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // pour-over brew with its pours.
   _pourChartSpec() {
     if (this._pourView()) {
-      const p = this._pour;
+      const p = this._pourSrc();
       const steps = this._pourPlan(p.steps);
       if (!steps.length || this._pourNoDose(p)) return null;
       const zeit = this._pourZeit(p.time_window);
@@ -2162,7 +2212,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // (A countdown hidden because water goes in keeps the live layout: no flicker back to the ready table.)
       if ((p.phase === "ready" || p.phase === "dose") && p.countdown !== true) return { mode: "ready", steps, zeit, pts: [] };
       const running = p.phase === "running";
-      const pts = running ? this._pourPts : [];
+      const pts = running ? this._pourTrack()._pourPts : [];
       const last = pts.length ? pts[pts.length - 1] : null;
       // The line stands at the running clock (elapsed + the local clock since
       // the message), the markers at the curve's last point (T2-6).
@@ -2202,12 +2252,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // message; between messages only the clock texts run on (``chart`` false).
   _renderPourView(chart = true) {
     const e = this._els;
-    const p = this._pour;
+    const p = this._pourSrc();
     if (!e || !p || !this._pourView()) return;
+    const replay = !!this._preplay;
     const t = (k) => this._t(k);
     const ready = (p.phase === "ready" || p.phase === "dose") && p.countdown !== true;
     const running = p.phase === "running";
     for (const el of [e.message, e.confirm, e.nav]) if (el) el.classList.add("hidden");
+    // A replay keeps its stop button, like the espresso replay (the rest of the navigation hides).
+    this._syncReplayButton();
+    if (replay && e.nav) e.nav.classList.remove("hidden");
     for (const el of [e.stats, e.legend, this._chartBox]) if (el) el.classList.remove("hidden");
     e.stats.classList.add("live", "pv");
     e.legend.classList.add("pv");
@@ -2216,10 +2270,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (this._confirm && !this._confirm.busy) this._confirm = null;
     // Header: recipe chip, LIVE while the brew time runs (from the end of the countdown, with or without water), Done while a run goes on.
     this._renderRecipeChip({ recipe: p.recipe, profile_name: p.profile_name, profile: p.profile, method: "pourover" });
-    e.badgeText.textContent = t("live");
+    e.badgeText.textContent = t(replay ? "replay" : "live");
     e.badge.classList.remove("parked", "tail");
     e.badge.classList.toggle("hidden", !running);
-    e.pourFinish.classList.toggle("hidden", !running);
+    // "Done" ends a real run; a replay has nothing to end.
+    e.pourFinish.classList.toggle("hidden", !running || replay);
     e.pourFinish.disabled = this._pourBusy;
     e.pourFinishText.textContent = t("pv_finish");
     // Countdown: the state text of the espresso ready view, no hint (the tare is done).
@@ -2249,9 +2304,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     e.detail.classList.toggle("invisible", !detail);
     // Calm notes: a failed finish, a discarded run, no scale signal, no dose.
     const notes = [];
-    if (this._pourNote) notes.push(this._pourNote);
-    if (p.discarded) notes.push(t(`pv_discard_${p.discarded}`) || "");
-    if (p.signal === false) notes.push(t("pv_no_signal"));
+    // (A replay shows none: they belong to the running device.)
+    if (!replay && this._pourNote) notes.push(this._pourNote);
+    if (!replay && p.discarded) notes.push(t(`pv_discard_${p.discarded}`) || "");
+    if (!replay && p.signal === false) notes.push(t("pv_no_signal"));
     if (noDose) notes.push(t("pv_dose_missing"));
     const noteText = notes.filter(Boolean).join(" · ");
     e.note.textContent = noteText;
@@ -2355,7 +2411,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // Water only counts in a run (the countdown's water is the backend's).
     const w = running ? Number(p.water) || 0 : 0;
     const f = running && finiteNum(p.flow) ? p.flow : null;
-    const seen = (this._pourSeen || {})[k + 1];
+    const seen = (this._pourTrack()._pourSeen || {})[k + 1];
     const stopped = seen != null && elapsed > seen + 1 && f != null && f < 0.2;
     const wr = Math.round(w);
     const goal = Math.round(s.target);
@@ -2481,7 +2537,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const on = !!st && st.state === "on";
     const usable = !!st && st.state !== "unavailable" && st.state !== "unknown";
     // While a pour-over run goes on "Done" takes the switch's place.
-    e.brewSwitch.classList.toggle("hidden", !id || (this._pourView() && this._pour.phase === "running"));
+    e.brewSwitch.classList.toggle("hidden", !id || (this._pourView() && this._pourSrc().phase === "running" && !this._preplay));
     e.brewSwitch.classList.toggle("on", on);
     e.brewSwitch.setAttribute("aria-pressed", on ? "true" : "false");
     e.brewSwitch.disabled = !usable || this._brewSwitchBusy;
@@ -2549,6 +2605,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // Any change (real brew starting, end, card removed) ends a replay.
     clearInterval(this._replayTimer);
     this._replayTimer = null;
+    // A real brew taking over ends the replay of a pour-over brew too.
+    if (live) this._endPourReplay();
     this._live = live;
     if (!live) this._liveAxes = null;
     if (live && !this._clock) {
@@ -2708,6 +2766,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // ---------------------------------------------------------------- replay
 
   _toggleReplay() {
+    if (this._preplay) {
+      this._endPourReplay();
+      this._render();
+      return;
+    }
+    if (!this._live && !this._pourServerView() && this._startPourReplay()) return;
     if (this._live && this._live.replay) {
       this._setLive(null);
       this._render();
@@ -2733,6 +2797,128 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._hover = null;
     this._render();
     this._replayTimer = setInterval(() => this._replayTick(), REPLAY_BATCH_MS);
+  }
+
+  // ---- replay of a stored pour-over brew
+  // It plays in the pour-over live view of the running phase, from the stored
+  // brew alone: the curve's points as they came, the pour from ``actual_start``
+  // (the plan's ``start`` for a brew that has none), "pouring has ended" like
+  // the integration works it out. It has its own state and never touches
+  // the server's (this._pour). Returns false when the brew has no plan or
+  // curve to play (the espresso replay then runs as before).
+  _startPourReplay() {
+    const summary = this._brews && this._brews[this._index];
+    if (!this._isPourBrew(summary)) return false;
+    const brew = { ...summary, ...(this._cache.get(summary.id) || {}) };
+    const steps = this._pourPlan(brew.pours);
+    const src = (Array.isArray(brew.profile) ? brew.profile : []).filter((q) => Array.isArray(q) && q.length >= 3 && q.slice(0, 3).every(finiteNum));
+    if (!steps.length || !src.length) return false;
+    const total = steps[steps.length - 1].target;
+    this._preplay = {
+      brew,
+      src,
+      steps,
+      cursor: 0,
+      startedAt: performance.now(),
+      startMs: brew.start != null && finiteNum(new Date(brew.start).getTime()) ? new Date(brew.start).getTime() : null,
+      end: Math.max(finiteNum(Number(brew.duration)) ? Number(brew.duration) : 0, src[src.length - 1][0]),
+      _pourPts: [],
+      _pourSeen: {},
+      _pourStep: pourStepOf(src),
+      p: null,
+    };
+    this._preplay.p = this._pourReplayState(0);
+    this._pourChartSec = null;
+    this._hover = null;
+    this._syncPourClock();
+    this._render();
+    this._preplayTimer = setInterval(() => this._pourReplayTick(), REPLAY_BATCH_MS);
+    return true;
+  }
+
+  // The state a live_pour message of the running phase would carry at t
+  // seconds, from the points played so far.
+  _pourReplayState(t) {
+    const r = this._preplay;
+    const b = r.brew;
+    const pts = r._pourPts;
+    const last = pts.length ? pts[pts.length - 1] : null;
+    const water = last ? last[1] : 0;
+    const flow = last ? last[2] : 0;
+    const n = r.steps.length;
+    // The pour that holds: by when its water came (a stored brew from before
+    // 1.1.0 has no such time: the plan's start).
+    const began = (i) => {
+      const a = b.pours[i] && b.pours[i].actual_start;
+      return a != null && finiteNum(Number(a)) ? Number(a) : r.steps[i].start;
+    };
+    let k = 0;
+    for (let i = 0; i < n; i++) if (t >= began(i)) k = i;
+    const cur = r.steps[k];
+    const nxt = r.steps[k + 1];
+    // The pouring has ended (like the integration, D123): the last pour, no
+    // flow for POUR_END_QUIET s after flow in it, the final target reached
+    // or missed by at most POUR_END_TOLERANCE g.
+    let flowT = null;
+    for (const q of pts) if (q[2] >= POUR_FLOW_ACTIVE && q[0] <= t) flowT = q[0];
+    const pourEnd = !nxt && flowT != null && flowT >= cur.start && t - flowT >= POUR_END_QUIET && water >= cur.target - POUR_END_TOLERANCE;
+    const dose = b.dose != null ? Number(b.dose) : null;
+    const wr = dose > 0 ? pourTotal(r.steps) / dose : null;
+    return {
+      phase: "running",
+      recvAt: performance.now(),
+      recipe: b.recipe,
+      profile_name: b.profile_name,
+      bean: b.bean,
+      grind: b.grind,
+      grind_step: b.grind_step,
+      temperature: b.temperature,
+      time_window: b.time_window,
+      dose,
+      // Only a weighed dose is known; the recipe's dose carries its note.
+      dose_known: b.dose_source !== "set",
+      // The recipe's ratio is not stored: final target over dose.
+      ratio: wr,
+      total: cur ? pourTotal(r.steps) : null,
+      steps: r.steps.map((s) => ({ ...s, flow_min: s.min, flow_max: s.max })),
+      elapsed: t,
+      water,
+      flow,
+      pour: k + 1,
+      pours: n,
+      target: cur.target,
+      next_in: nxt ? Math.round(Math.max(0, nxt.start - t) * 10) / 10 : null,
+      pour_end: pourEnd,
+      signal: true,
+    };
+  }
+
+  _pourReplayTick() {
+    const r = this._preplay;
+    if (!r) return;
+    const t = (performance.now() - r.startedAt) / 1000;
+    while (r.cursor < r.src.length && r.src[r.cursor][0] <= t) this._addPourPoint(r.src[r.cursor++], r, r.p);
+    r.p = this._pourReplayState(t);
+    // Done once the whole brew has played: back to the stored brew.
+    if (r.cursor >= r.src.length && t >= r.end) {
+      this._endPourReplay();
+      this._render();
+      return;
+    }
+    this._pourChartSec = Math.floor(t);
+    this._renderPourView(true);
+  }
+
+  // Ends the replay (the stop button, the end, a real brew or a pour-over
+  // view of the server taking over, the card removed). Leaves the redraw to
+  // the caller.
+  _endPourReplay() {
+    clearInterval(this._preplayTimer);
+    this._preplayTimer = null;
+    if (!this._preplay) return;
+    this._preplay = null;
+    this._pvStats = this._pvLegend = this._pvTable = this._pvNo = null;
+    this._syncPourClock();
   }
 
   _replayTick() {
@@ -3812,13 +3998,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       return;
     }
     const replaying = !!(this._live && this._live.replay);
-    const replayLabel = this._t(replaying ? "replay_stop" : "replay_start");
-    e.replay.title = replayLabel;
-    e.replay.setAttribute("aria-label", replayLabel);
-    e.replayIcon.setAttribute("d", replaying ? ICON_STOP : ICON_PLAY);
-    e.nav.classList.toggle("replaying", replaying);
-    e.del.title = this._t("delete");
-    e.del.setAttribute("aria-label", this._t("delete"));
+    this._syncReplayButton();
     if (this._live || readyView) {
       // Deleting is for stored brews only: a brew (or replay) taking over
       // the card drops an open confirmation.

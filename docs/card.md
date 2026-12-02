@@ -278,6 +278,8 @@ Example: `Kenya · Grind setting 14 · Allongé · first drop 8.8 s · peak flow
 
 **Replay.** The play button next to the brew navigation plays a stored brew in real time, the same as a live brew: the curves appear, the axes become larger, and time, flow and weight change. The stop button ends the replay early. If a brew starts during the replay, the card shows the new brew.
 
+For a stored pour-over brew, the replay shows the pour-over view of a running brew, not the espresso view. The card plays the stored brew in real time: the recipe, the bean, grind setting, dose, ratio and temperature, the pour segments, the four figures (poured, target, next pour, time), the legend and the chart with the now line, the target time and the target ramps. The pour that is current is the pour that started (`actual_start`). For an older brew without it, the card uses the planned start. The ratio is the final target divided by the dose. The dose shows "(recipe dose)" if the brew did not weigh it. There is no countdown: the replay starts at 0:00. The badge says "Replay" and the *Done* button does not show. When the last point and the brew time have played, the card shows the stored brew again. A brew without pours or without a curve replays like an espresso brew. A live pour-over state from the integration (a running brew or a countdown) ends the replay and the card shows it. Other messages leave the replay as it is.
+
 **Delete.** The bin icon next to the navigation of a stored brew deletes that brew.
 
 1. Select the bin icon.
