@@ -319,7 +319,7 @@ def test_card_pour_live() -> None:
 @pytest.mark.usefixtures("_need_node")
 def test_card_pour_replay() -> None:
     """1.1.3: the replay of a stored pour-over brew plays in the pour-over live
-    view (own state, pour from ``actual_start``, the pouring end, Replay badge,
+    view (own state, pour by the plan's time, the pouring end, Replay badge,
     no "Done"); the server's pour-over view or a real brew ends it; a brew
     without pours or curve and the espresso replay stay as they were."""
     out = subprocess.run(
@@ -329,4 +329,4 @@ def test_card_pour_replay() -> None:
         text=True,
         timeout=60,
     )
-    assert "7 scenarios OK" in out.stdout
+    assert "12 scenarios OK" in out.stdout

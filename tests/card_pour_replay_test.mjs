@@ -2,8 +2,8 @@
 // the pour-over live view of the running phase (recipe chip, bean / grind /
 // dose / ratio / temperature, pour segments, the four figures, legend, chart
 // with the now line), in real time, from the stored structure alone: the
-// pour from ``actual_start`` (the plan's ``start`` for an old brew without
-// it), the pouring end like the integration works it out. It has its own
+// pour by the plan's time (like the integration), the pouring end like the
+// integration works it out. It has its own
 // state (never the server's live_pour); a real brew or a pour-over view of
 // the server ends it; the espresso replay stays as it is. No browser.
 // Run: node tests/card_pour_replay_test.mjs (also run by test_card.py).
@@ -22,6 +22,8 @@ const registry = new Map();
 globalThis.HTMLElement = FakeHTMLElement;
 globalThis.customElements = { get: (n) => registry.get(n), define: (n, c) => registry.set(n, c) };
 globalThis.window = globalThis;
+globalThis.addEventListener = () => {};
+globalThis.removeEventListener = () => {};
 globalThis.navigator ??= { language: "en" };
 globalThis.requestAnimationFrame = () => 1;
 globalThis.cancelAnimationFrame = () => {};
@@ -112,6 +114,7 @@ function brewOf(steps, o = {}) {
     time_window: { min: 90, max: 120 }, throttle: null, target: null, target_source: null, pours: steps, ...o,
   };
 }
+const FIXTURE = JSON.parse(fs.readFileSync(path.join(here, "fixtures/pourover_replay_stored_2026-12-02.json"), "utf8"));
 const THREE = [
   { n: 1, start: 0, target: 45, flow_min: 5, flow_max: 10, actual_start: 0, end_weight: 46, flow_mean: 7.1 },
   { n: 2, start: 30, target: 90, flow_min: 5, flow_max: 10, actual_start: 34, end_weight: 92, flow_mean: 6.4 },
@@ -166,7 +169,7 @@ let scenarios = 0;
   assert.equal(card._pourActive(), false, "a replay is not active (expand_when_active)");
   pwr(card, 36);
   const p = card._preplay.p;
-  assert.equal(p.pour, 2, "actual_start 34 s: the 2nd pour holds at 36 s");
+  assert.equal(p.pour, 2, "plan start 30 s: the 2nd pour holds at 36 s");
   const pt = card._preplay._pourPts[card._preplay._pourPts.length - 1];
   assert.equal(p.water, pt[1], "poured = the point's weight");
   const s = stats(card);
@@ -210,7 +213,8 @@ let scenarios = 0;
   assert.equal(card._preplay.p.pour, 4, "4th pour (actual_start 63)");
   assert.match(card._els.pourNo.innerHTML, /aria-label="Pour 4 of 4"/);
   const detail = text(card._els.detail.innerHTML);
-  assert.match(detail, /Dose 20\.0 g \( ?recipe dose ?\)/);
+  assert.match(detail, /Dose 20\.0 g \( ?reference dose ?\)/, "the source is not stored: the neutral note");
+  assert.doesNotMatch(detail, /recipe dose/);
   assert.match(detail, /Ratio 1:15/, "300 / 20");
   assert.equal(card._preplay.p.pour_end, false, "water still flows");
   // Flow goes on to 100 s in this curve: no end; cut it: flow ends at 80 s.
@@ -227,7 +231,7 @@ let scenarios = 0;
   scenarios++;
 }
 
-// 3. An old brew without actual_start (or null): the plan's start holds.
+// 3. The pour holds by the plan's time, with or without actual_start.
 {
   const old = THREE.map(({ actual_start, ...rest }) => rest);
   const card = setup({ brew: brewOf(old), pts: curve(100, THREE_FLOW) });
@@ -335,6 +339,169 @@ let scenarios = 0;
   pwr(card, 36);
   assert.equal(card._els.badgeText.textContent, "Wiedergabe");
   assert.match(stats(card), /Gegossen/);
+  scenarios++;
+}
+
+// 8. A brew in the stored structure (irregular point spacing, the curve ends
+//    before the duration, actual_start after the plan): pour, target, next
+//    pour and the pouring end at every time equal the integration's state
+//    (fixture: the backend's values for this very brew). Between the plan's
+//    and the real start the new pour already holds, like live.
+{
+  const { brew, backend } = FIXTURE;
+  const card = setup({ brew, pts: brew.profile });
+  card._renderContent();
+  card._toggleReplay();
+  const timer = card._preplayTimer;
+  assert.ok(live.has(timer));
+  for (const [t, want] of Object.entries(backend)) {
+    pwr(card, Number(t));
+    const p = card._preplay.p;
+    assert.equal(p.pour, want.pour, `pour at ${t} s`);
+    assert.equal(p.target, want.target, `target at ${t} s`);
+    assert.equal(p.next_in, want.next_in, `next pour at ${t} s`);
+    assert.equal(p.pour_end, want.pour_end, `pouring end at ${t} s`);
+  }
+  // actual_start 30.6 / 61.6: at 30.3 s / 60.3 s the next pour holds already.
+  pwr(card, 30.3);
+  assert.equal(card._preplay.p.pour, 2);
+  assert.match(card._els.pourNo.innerHTML, /aria-label="Pour 2 of 3"/);
+  pwr(card, 60.3);
+  assert.equal(card._preplay.p.pour, 3);
+  assert.equal(card._preplay.p.next_in, null);
+  // The curve ends at 85.5 s, the brew lasts 121.4 s: it plays on to the end.
+  const last = brew.profile[brew.profile.length - 1][0];
+  assert.ok(last < brew.duration - 30);
+  pwr(card, last + 1);
+  assert.ok(card._preplay, "all points are out, the duration is not");
+  pwr(card, brew.duration - 1);
+  assert.ok(card._preplay, "still before the duration");
+  assert.equal(card._preplay.p.pour_end, true);
+  pwr(card, brew.duration + 0.5);
+  assert.equal(card._preplay, null, "over after the duration");
+  assert.equal(live.has(timer), false, "no timer left");
+  assert.equal(card._index, 0);
+  scenarios++;
+}
+
+// 9. The pouring end: the last pour's water within 3 g of the final target
+//    ends it; 20 g short does not; flow that stopped before the last pour began
+//    (plan) is no flow in it.
+{
+  const mk = (windows) => {
+    const c = setup({ brew: brewOf(THREE), pts: curve(100, windows) });
+    c._renderContent();
+    c._toggleReplay();
+    return c;
+  };
+  // 227 g of 225 g at the end of the flow.
+  const near = mk([[0, 6.5, 7], [34, 40, 7.5], [61, 75, 10]]);
+  pwr(near, 80);
+  assert.ok(near._preplay.p.water >= 222);
+  assert.equal(near._preplay.p.pour_end, true, "within 3 g");
+  // Stopped 20 g short.
+  const short = mk([[0, 6.5, 7], [34, 40, 7.5], [61, 73, 9.5]]);
+  pwr(short, 80);
+  assert.ok(short._preplay.p.water < 222 && short._preplay.p.water > 195, "about 20 g short");
+  assert.equal(short._preplay.p.pour_end, false, "20 g short: not ended");
+  // All water in before the last pour began (60 s): no flow in the last pour.
+  const early = mk([[0, 6.5, 7], [30, 50, 9.5], [50, 57, 3]]);
+  pwr(early, 62);
+  assert.equal(early._preplay.p.pour, 3);
+  assert.ok(early._preplay.p.water >= 222, "the final target is reached");
+  assert.equal(early._preplay.p.pour_end, false, "but no flow in the last pour");
+  scenarios++;
+}
+
+// 10. The ratio is the final target over the dose, not the stored ratio; a
+//     dose of another source carries the neutral reference note, a weighed
+//     or hand-set one none.
+{
+  const card = setup({ brew: brewOf(THREE, { ratio: 17, dose: 15 }), pts: curve(100, THREE_FLOW) });
+  card._renderContent();
+  card._toggleReplay();
+  pwr(card, 36);
+  const detail = text(card._els.detail.innerHTML);
+  assert.match(detail, /Ratio 1:15/);
+  assert.doesNotMatch(detail, /1:17/);
+  for (const [src, note] of [["auto", false], ["manual", false], ["set", true]]) {
+    const c = setup({ brew: brewOf(THREE, { dose_source: src }), pts: curve(100, THREE_FLOW) });
+    c._renderContent();
+    c._toggleReplay();
+    pwr(c, 36);
+    const d = text(c._els.detail.innerHTML);
+    assert.equal(/reference dose/.test(d), note, `dose_source ${src}`);
+    assert.doesNotMatch(d, /recipe dose/);
+  }
+  scenarios++;
+}
+
+// 11. No device notes in a replay (a failed finish, a discarded run, no scale
+//     signal): they belong to the running device.
+{
+  const card = setup({ brew: brewOf(THREE), pts: curve(100, THREE_FLOW) });
+  card._renderContent();
+  card._toggleReplay();
+  pwr(card, 36);
+  card._pourNote = "Finish failed";
+  card._preplay.p.signal = false;
+  card._preplay.p.discarded = "short";
+  card._renderPourView(true);
+  assert.equal(card._els.note.textContent, "", "no note in the replay");
+  assert.equal(card._els.note.hidden, true);
+  scenarios++;
+}
+
+// 12. What ends the replay, and that nothing is left: the card removed, a
+//     real brew, "Prepare brew" with the expand option, "Prepare brew" once
+//     the server's pour-over view takes over (also in the other order).
+{
+  const fresh = (config) => {
+    const c = makeCard({ config });
+    const brew = brewOf(THREE);
+    c._brews = [brew];
+    c._cache.set(brew.id, { ...brew, profile: curve(100, THREE_FLOW) });
+    c._index = 0;
+    c._renderContent();
+    c._toggleReplay();
+    pwr(c, 36);
+    assert.ok(c._preplay);
+    assert.ok(live.has(c._preplayTimer), "a timer while playing");
+    c.timerId = c._preplayTimer;
+    return c;
+  };
+  const ready = { type: "live_pour", entry_id: "e", phase: "ready", dose: null, total: 225, steps: THREE, ref_dose: 15, recipe: "Other", ratio: 15, time_window: { min: 90, max: 120 }, brew_id: null };
+  const c1 = fresh();
+  c1.disconnectedCallback();
+  assert.equal(c1._preplay, null, "disconnected ends it");
+  assert.equal(live.has(c1.timerId), false, "and the timer");
+  const c2 = fresh();
+  c2._setLive({ points: [], phase: "brewing" });
+  assert.equal(c2._preplay, null);
+  assert.equal(live.has(c2.timerId), false);
+  const c3 = fresh({ expand_when_active: true });
+  c3._onLive({ type: "live_ready", ready: true, dose: null });
+  assert.equal(c3._preplay, null, "ready + expand ends it");
+  assert.equal(live.has(c3.timerId), false);
+  const c4 = fresh();
+  c4._onLive({ type: "live_ready", ready: true, dose: null });
+  assert.ok(c4._preplay, "no pour-over view, no option: it runs on");
+  c4._endPourReplay();
+  assert.equal(live.has(c4.timerId), false);
+  const c5 = fresh();
+  c5._onLive(ready);
+  assert.ok(c5._preplay, "ready without Prepare brew: unchanged");
+  c5._onLive({ type: "live_ready", ready: true, dose: null });
+  assert.equal(c5._preplay, null, "Prepare brew + the pour-over view of the server ends it");
+  assert.equal(c5._pourView(), true);
+  assert.equal(c5._els.badgeText.textContent === "Replay", false);
+  assert.equal(live.has(c5.timerId), false);
+  const c6 = fresh();
+  c6._onLive({ type: "live_ready", ready: true, dose: null });
+  assert.ok(c6._preplay);
+  c6._onLive(ready);
+  assert.equal(c6._preplay, null);
+  assert.equal(live.has(c6.timerId), false);
   scenarios++;
 }
 

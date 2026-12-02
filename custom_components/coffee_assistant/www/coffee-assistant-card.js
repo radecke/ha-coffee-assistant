@@ -1847,6 +1847,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         this._readyDose = dose;
         this._readyTarget = target;
         this._readyTargetSource = targetSource;
+        // "Prepare brew" on with a pour-over recipe chosen: the server's
+        // pour-over view takes the card, the replay of a stored brew ends.
+        if (this._preplay && this._pourServerView()) {
+          this._endPourReplay();
+          this._hover = null;
+        }
         // Only the empty ready view changes; a live brew goes on.
         if (!this._live) {
           this._hover = null;
@@ -2355,7 +2361,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // chosen, else neutral "reference".
   _pourRefSource(p) {
     const v = p.ref_dose_source;
-    if (v === "recipe" || v === "setting" || v === "range") return v;
+    if (v === "recipe" || v === "setting" || v === "range" || v === "reference") return v;
     return p.recipe != null && p.recipe !== "" ? "recipe" : "reference";
   }
 
@@ -2801,9 +2807,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   // ---- replay of a stored pour-over brew
   // It plays in the pour-over live view of the running phase, from the stored
-  // brew alone: the curve's points as they came, the pour from ``actual_start``
-  // (the plan's ``start`` for a brew that has none), "pouring has ended" like
-  // the integration works it out. It has its own state and never touches
+  // brew alone: the curve's points as they came, the pour, the next pour and
+  // "pouring has ended" like the integration works them out (the pour by the
+  // plan's time). It has its own state and never touches
   // the server's (this._pour). Returns false when the brew has no plan or
   // curve to play (the espresso replay then runs as before).
   _startPourReplay() {
@@ -2846,14 +2852,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const water = last ? last[1] : 0;
     const flow = last ? last[2] : 0;
     const n = r.steps.length;
-    // The pour that holds: by when its water came (a stored brew from before
-    // 1.1.0 has no such time: the plan's start).
-    const began = (i) => {
-      const a = b.pours[i] && b.pours[i].actual_start;
-      return a != null && finiteNum(Number(a)) ? Number(a) : r.steps[i].start;
-    };
+    // The pour that holds: by the plan's time, like the integration changes
+    // the pour (not by when the water came).
     let k = 0;
-    for (let i = 0; i < n; i++) if (t >= began(i)) k = i;
+    for (let i = 0; i < n; i++) if (t >= r.steps[i].start) k = i;
     const cur = r.steps[k];
     const nxt = r.steps[k + 1];
     // The pouring has ended (like the integration, D123): the last pour, no
@@ -2875,8 +2877,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       temperature: b.temperature,
       time_window: b.time_window,
       dose,
-      // Only a weighed dose is known; the recipe's dose carries its note.
+      // Only a weighed dose is known; the source of another one is not
+      // stored: the neutral reference note.
       dose_known: b.dose_source !== "set",
+      ref_dose_source: "reference",
       // The recipe's ratio is not stored: final target over dose.
       ratio: wr,
       total: cur ? pourTotal(r.steps) : null,
