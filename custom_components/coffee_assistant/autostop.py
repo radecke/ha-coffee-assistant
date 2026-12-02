@@ -1066,14 +1066,19 @@ class AutoStop:
         return self._brew_grind_step
 
     @callback
-    def brew_fallback_dose(self, start: float | None) -> float | None:
+    def brew_fallback_dose(
+        self, start: float | None, *, unprepared: bool = False
+    ) -> float | None:
         """The dose set in the number "Dose" at the start of the brew that
         started at ``start`` (1.0.0b8; None: not set): the brew's dose when
         none was weighed. Taken with the bean (``brew_bean``), only for a
         prepared brew (1.0.0b9, ``brew_prepared``). Without a start: the
-        next brew's, i.e. the current value while "Prepare brew" is on."""
+        next brew's, i.e. the current value while "Prepare brew" is on
+        (``unprepared``: also while it is off, for the "Next dose" sensor)."""
         if start is None:
-            return self.recipes.dose if self.station.brew_ready else None
+            return (
+                self.recipes.dose if unprepared or self.station.brew_ready else None
+            )
         self.brew_bean(start)
         return self._brew_fallback_dose
 
@@ -1135,25 +1140,33 @@ class AutoStop:
         return self._brew_prepared
 
     def dose_source(
-        self, weighed: float | None, start: float | None = None
+        self,
+        weighed: float | None,
+        start: float | None = None,
+        *,
+        unprepared: bool = False,
     ) -> str | None:
         """Where ``resolve_dose`` takes the dose from, named as the stored
         brew's ``dose_source``: ``auto`` (weighed), ``set`` (the number
         "Dose", prepared brews only) or None (no dose)."""
         if weighed is not None and weighed > 0:
             return "auto"
-        set_dose = self.brew_fallback_dose(start)
+        set_dose = self.brew_fallback_dose(start, unprepared=unprepared)
         return "set" if set_dose is not None and set_dose > 0 else None
 
     def resolve_dose(
-        self, weighed: float | None, start: float | None = None
+        self,
+        weighed: float | None,
+        start: float | None = None,
+        *,
+        unprepared: bool = False,
     ) -> float | None:
         """The dose a brew uses (1.0.0b8): the weighed one, else the dose
         set at that brew's start (``start`` None: the current setting), else
         None."""
         if weighed is not None and weighed > 0:
             return weighed
-        return self.brew_fallback_dose(start)
+        return self.brew_fallback_dose(start, unprepared=unprepared)
 
     @callback
     def async_options_updated(self) -> None:

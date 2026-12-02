@@ -472,6 +472,9 @@
   },
   "entity": {
     "sensor": {
+      "next_dose": {
+        "name": "Next dose"
+      },
       "last_dose": {
         "name": "Last dose"
       },

@@ -114,6 +114,11 @@ class Station:
         self._ready_dose: float | None = None
         self._ready_target: dict | None = None
         self._cancel_ready_timeout: CALLBACK_TYPE | None = None
+        # "Next dose" sensor: what it shows now, listeners, expiry callback.
+        self._next_dose_shown: tuple[float | None, str | None] | None = None
+        self._next_dose_listeners: list[Callable[[], None]] = []
+        self._cancel_next_dose_expiry: CALLBACK_TYPE | None = None
+        self._next_dose_expiry_at: float | None = None
         self._ready_listeners: list[ReadyListener] = []
         # Listeners of scale-side changes (connection, timer, scale setting).
         self._listeners: list[Callable[[], None]] = []
@@ -126,6 +131,9 @@ class Station:
         self.autostop.async_add_listener(self._refresh_ready_dose)
         # 1.0.0b8: and the dose set in the number "Dose" (recipe store).
         self.autostop.recipes.async_add_listener(self._refresh_ready_dose)
+        # The "Next dose" sensor follows the same changes (and options).
+        self.autostop.async_add_listener(self._refresh_next_dose)
+        self.autostop.recipes.async_add_listener(self._refresh_next_dose)
         # Answer to "ask the timer state" (on_timer_state sets it).
         self._timer_event = asyncio.Event()
         self._timer_running: bool | None = None
@@ -256,6 +264,7 @@ class Station:
         placed = self.brew_tracker.data_time(now)
         self._guarded("auto-stop", self.autostop.feed_sample, now, weight_g, placed)
         self._guarded("ready dose", self._refresh_ready_dose)
+        self._guarded("next dose", self._refresh_next_dose)
         self._check_scale_settings()
 
     @callback
@@ -472,6 +481,7 @@ class Station:
         self._unloading = True
         self._stop_brew_tick()
         self._stop_ready_timeout()
+        self._stop_next_dose_expiry()
         self.autostop.async_stop_watching()
         await self.autostop.throttle.async_shutdown()
         self.brews.set_active(self.brew_tracker.export_active(self._now()))
@@ -561,6 +571,8 @@ class Station:
             self.autostop.apply_deferred_ratio()
             self._track_manual_brew()
             self._notify_brew_switch()
+            # A brew that started or ended took or released its dose.
+            self._guarded("next dose", self._refresh_next_dose)
 
     @callback
     def _handle_brew_step(self, result: BrewResult | None) -> None:
@@ -1141,6 +1153,88 @@ class Station:
                 self._ready_listeners.remove(listener)
 
         return _remove
+
+    # ----------------------------------------------------------- next dose
+
+    def next_dose_state(self) -> tuple[float | None, str | None]:
+        """Dose of the next brew and where it comes from (sensor "Next
+        dose"), from the logic of ``ready_dose`` and the brew log's
+        ``dose_source``: the weighed dose (``auto``), else the number "Dose"
+        (``set``), else ``(None, None)``. Unlike the ready view, it does not
+        need "Prepare brew". A running brew shows its own dose."""
+        tracker = self.brew_tracker
+        autostop = self.autostop
+        weighed = tracker.next_dose(self._now())
+        start = tracker.start
+        return (
+            autostop.resolve_dose(weighed, start, unprepared=True),
+            autostop.dose_source(weighed, start, unprepared=True),
+        )
+
+    @callback
+    def async_add_next_dose_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
+        """Call ``listener`` when the next dose or its source changes."""
+        self._next_dose_listeners.append(listener)
+
+        @callback
+        def _remove() -> None:
+            if listener in self._next_dose_listeners:
+                self._next_dose_listeners.remove(listener)
+
+        return _remove
+
+    @callback
+    def _refresh_next_dose(self) -> None:
+        """Tell the listeners if value or source changed (not on each weight
+        sample) and keep the expiry callback of the weighed dose armed."""
+        if self._unloading:
+            return
+        self._schedule_next_dose_expiry()
+        shown = self.next_dose_state()
+        if shown == self._next_dose_shown:
+            return
+        self._next_dose_shown = shown
+        for listener in list(self._next_dose_listeners):
+            self._guarded("next dose listener", listener)
+
+    @callback
+    def _schedule_next_dose_expiry(self) -> None:
+        """Arm one callback for the end of the lookback of the weighed dose:
+        the dose then falls back without a new weight value. The plateau is
+        renewed with each sample while the weight is stable, so a callback
+        that comes too early arms itself again; one that would come too late
+        (shorter lookback) is replaced."""
+        tracker = self.brew_tracker
+        plateau = None if tracker.active else tracker.plateau.last
+        if plateau is None:
+            self._stop_next_dose_expiry()
+            return
+        now = self._now()
+        lookback = tracker.config.dose_lookback_minutes * 60
+        # One second after the last moment the plateau is still valid.
+        expiry_at = plateau.t_end + lookback + 1.0
+        armed = self._next_dose_expiry_at
+        if self._cancel_next_dose_expiry is not None and armed is not None:
+            if armed <= expiry_at:
+                return
+        self._stop_next_dose_expiry()
+        self._next_dose_expiry_at = expiry_at
+        self._cancel_next_dose_expiry = async_call_later(
+            self.hass, max(0.0, expiry_at - now), self._async_next_dose_expired
+        )
+
+    @callback
+    def _async_next_dose_expired(self, _now: datetime) -> None:
+        self._cancel_next_dose_expiry = None
+        self._next_dose_expiry_at = None
+        self._guarded("next dose", self._refresh_next_dose)
+
+    @callback
+    def _stop_next_dose_expiry(self) -> None:
+        if self._cancel_next_dose_expiry is not None:
+            self._cancel_next_dose_expiry()
+            self._cancel_next_dose_expiry = None
+        self._next_dose_expiry_at = None
 
     @callback
     def _stop_brew_tick(self) -> None:

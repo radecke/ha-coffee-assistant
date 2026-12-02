@@ -18,7 +18,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .autostop import AutoStop
 from .brews import BrewHistory
-from .entity import StationBrewEntity, StationStopEntity, StationThrottleEntity
+from .entity import (
+    StationBrewEntity,
+    StationNextDoseEntity,
+    StationStopEntity,
+    StationThrottleEntity,
+)
 from .station import CoffeeConfigEntry
 from .throttle import ThrottleControl
 
@@ -195,6 +200,15 @@ THROTTLE_SENSORS: tuple[StationThrottleSensorEntityDescription, ...] = (
 )
 
 
+NEXT_DOSE_SENSOR = SensorEntityDescription(
+    key="next_dose",
+    translation_key="next_dose",
+    device_class=SensorDeviceClass.WEIGHT,
+    native_unit_of_measurement=UnitOfMass.GRAMS,
+    suggested_display_precision=1,
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: CoffeeConfigEntry,
@@ -209,6 +223,7 @@ async def async_setup_entry(
     async_add_entities(
         StationThrottleSensor(station, desc) for desc in THROTTLE_SENSORS
     )
+    async_add_entities([StationNextDoseSensor(station, NEXT_DOSE_SENSOR)])
 
 
 class StationBrewSensor(StationBrewEntity, SensorEntity):
@@ -333,3 +348,18 @@ class StationThrottleSensor(StationThrottleEntity, SensorEntity):
                 "journal_base_samples": throttle.journal.base.count,
             }
         return None
+
+
+class StationNextDoseSensor(StationNextDoseEntity, SensorEntity):
+    """The dose the next brew gets: the weighed one, else the number *Dose*."""
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the dose, or None (unknown) without one."""
+        return self.station.next_dose_state()[0]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """``dose_source``: ``auto`` (weighed), ``set`` (the number *Dose*)
+        or None (no dose)."""
+        return {"dose_source": self.station.next_dose_state()[1]}

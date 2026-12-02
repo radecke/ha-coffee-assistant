@@ -71,6 +71,9 @@
       }
     },
     "sensor": {
+      "next_dose": {
+        "default": "mdi:coffee-maker-outline"
+      },
       "predicted_shot_time": {
         "default": "mdi:timer-sand"
       },
