@@ -6,6 +6,7 @@ it. State is written only when value or source change."""
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from datetime import timedelta
 from typing import Any
@@ -25,6 +26,7 @@ from test_integration import DETECTION, OPTIONS, _finish_brew, _setup  # noqa: E
 from test_pourover_brew import Pour, _setup_station  # noqa: E402
 from test_recipes import _eid, _number, _select  # noqa: E402
 
+import custom_components.coffee_assistant.station as station_module  # noqa: E402
 from scale_sim import DeviceState, Scale  # noqa: E402
 
 NEXT = "sensor.microbalance_next_dose"
@@ -175,6 +177,8 @@ async def test_lookback_expires_without_a_new_weight(
     clock.t += 130
     await _later(hass, lookback + 10)
     assert _next(hass) == ("17.0", "set")
+    assert station._cancel_next_dose_expiry is None  # noqa: SLF001
+    assert station._next_dose_expiry_at is None  # noqa: SLF001
     # Without the number the sensor is unknown.
     station.autostop.recipes.set_dose(None)
     await hass.async_block_till_done()
@@ -348,6 +352,8 @@ async def test_pour_over_lookback_expires_without_a_new_weight(
     clock.t += 31 * 60
     await _later(hass, 31 * 60 + 5)
     assert _next(hass) == ("15.0", "set")
+    assert station._cancel_next_dose_expiry is None  # noqa: SLF001
+    assert station._next_dose_expiry_at is None  # noqa: SLF001
 
 
 async def test_pour_over_run_consumes_the_dose(
@@ -395,3 +401,60 @@ async def test_running_pour_over_run_shows_its_own_dose_past_the_lookback(
     assert station.pour.weighed(clock.t) is not None
     assert station.next_dose_state() == (18.0, "auto")
     assert _next(hass) == ("18.0", "auto")
+
+
+async def test_no_rearm_loop_after_the_lookback(
+    hass: HomeAssistant, entry, clock, monkeypatch
+) -> None:
+    """The detection keeps an expired plateau (it only hides it): after the
+    lookback nothing may be armed again (a delay of 0 would spin)."""
+    station = await _start(hass, entry, dict(DETECTION))
+    await _number(hass, _eid(hass, "number", "fallback_dose"), 17)
+    Scale(station, clock).weigh_dose(18.0)
+    await hass.async_block_till_done()
+    armed: list[float] = []
+    original = station_module.async_call_later
+
+    def spy(hass_: Any, delay: Any, action: Any) -> Any:
+        armed.append(delay)
+        return original(hass_, delay, action)
+
+    monkeypatch.setattr(station_module, "async_call_later", spy)
+    refreshes: list[int] = []
+    refresh = station._refresh_next_dose  # noqa: SLF001
+
+    def count_refresh() -> None:
+        refreshes.append(1)
+        refresh()
+
+    monkeypatch.setattr(station, "_refresh_next_dose", count_refresh)
+    clock.t += 31 * 60
+    for step in range(8):
+        await _later(hass, 31 * 60 + 5 + step)
+    await asyncio.sleep(0.3)  # a re-arm with delay 0 would spin here
+    await hass.async_block_till_done()
+    assert _next(hass) == ("17.0", "set")
+    assert station._cancel_next_dose_expiry is None  # noqa: SLF001
+    assert armed == [], armed
+    assert len(refreshes) <= 2, len(refreshes)
+
+
+async def test_pour_over_run_keeps_its_set_dose(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    station = await _setup_station(hass, entry)
+    await _number(hass, _eid(hass, "number", "fallback_dose"), 15)
+    pour = Pour(Scale(station, clock), clock, station)
+    pour.hold(2.0, 0.0)
+    pour.pour(45, 7.5)
+    await hass.async_block_till_done()
+    assert station.pour.running
+    assert _next(hass) == ("15.0", "set")
+    station.autostop.recipes.set_dose(20.0)
+    await hass.async_block_till_done()
+    assert _next(hass) == ("15.0", "set")
+    pour.hold(6.0)
+    await station.async_finish_pour()
+    await hass.async_block_till_done()
+    assert station.brews.last["dose"] == 15.0
+    assert _next(hass) == ("20.0", "set")

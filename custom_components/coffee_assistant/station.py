@@ -239,7 +239,6 @@ class Station:
             # without flow sends none: the flow is derived from the weight).
             now = self._now()
             self._guarded("pour-over", self._pour_frame, now, weight_g, flow_g_s)
-            self._guarded("next dose", self._refresh_next_dose)
             self._check_scale_settings()
             return
         caps = self.source.capabilities
@@ -1174,6 +1173,13 @@ class Station:
             # run's, else the detection's valid plateau).
             plateau = self.pour.weighed(now)
             weighed = None if plateau is None else plateau.weight
+            if weighed is None and self.pour.running:
+                # A run without a weighed dose keeps the dose of its start
+                # (what it stores as a "set" dose), not the live number.
+                ref = self.pour.state(now).get("ref_dose")
+                if ref is not None and ref > 0:
+                    return (ref, "set")
+                return (None, None)
         else:
             weighed = tracker.next_dose(now)
         start = tracker.start
@@ -1224,6 +1230,11 @@ class Station:
         lookback = tracker.config.dose_lookback_minutes * 60
         # One second after the last moment the plateau is still valid.
         expiry_at = plateau.t_end + lookback + 1.0
+        if expiry_at <= now:
+            # Already past (the detection keeps an expired plateau, it only
+            # hides it): nothing left to wait for, arming would loop.
+            self._stop_next_dose_expiry()
+            return
         armed = self._next_dose_expiry_at
         if self._cancel_next_dose_expiry is not None and armed is not None:
             if armed <= expiry_at:
