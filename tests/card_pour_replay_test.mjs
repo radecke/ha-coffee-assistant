@@ -171,7 +171,12 @@ let scenarios = 0;
   const p = card._preplay.p;
   assert.equal(p.pour, 2, "plan start 30 s: the 2nd pour holds at 36 s");
   const pt = card._preplay._pourPts[card._preplay._pourPts.length - 1];
-  assert.equal(p.water, pt[1], "poured = the point's weight");
+  // Poured = the stored curve at the clock, interpolated between its points (the label beside the line shows the same).
+  const stored = card._preplay.src;
+  const k = stored.findIndex((q) => q[0] > p.elapsed) - 1;
+  const want = stored[k][1] + ((stored[k + 1][1] - stored[k][1]) * (p.elapsed - stored[k][0])) / (stored[k + 1][0] - stored[k][0]);
+  assert.ok(Math.abs(p.water - want) < 1e-9, `poured = the curve at the clock: ${p.water} vs ${want}`);
+  assert.ok(Math.abs(p.water - pt[1]) < 0.5, "and close to the last played point");
   const s = stats(card);
   assert.match(s, new RegExp(`Poured ${Math.round(pt[1])} g`));
   assert.match(s, /Target 90 g/);
@@ -197,7 +202,7 @@ let scenarios = 0;
   assert.equal(spec.cur, 1);
   assert.deepEqual(spec.zeit, [90, 120]);
   assert.equal(spec.steps.length, 3);
-  assert.ok(spec.pts.length > 10 && spec.pts[spec.pts.length - 1][0] <= 36);
+  assert.ok(spec.pts.length > 10 && spec.pts[spec.pts.length - 1][0] <= 36.1, "the curve is drawn up to the clock (its end interpolated)");
   // The plan distance: the ramps' target at 36 s against the weight.
   assert.match(s, /(on plan|g behind plan|g ahead of plan)/);
   scenarios++;

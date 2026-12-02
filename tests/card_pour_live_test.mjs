@@ -599,11 +599,13 @@ let scenarios = 0;
   for (const g of ["45 g", "90 g", "225 g"]) assert.match(svg, new RegExp(`font-weight="600"[^>]*>${g}</text>`), g);
   // "Now": 2 px, the end values at the line.
   assert.match(svg, /data-role="now" x1="[\d.]+" x2="[\d.]+"[^>]*stroke-width="2"/);
-  assert.match(svg, /data-role="now-weight"[^>]*>45 g</);
+  // (The figure beside the line is the state's water, the one of the "Poured" card: 46 g; the curve's end point is 45 g.)
+  assert.match(svg, /data-role="now-weight"[^>]*>46 g</);
   assert.doesNotMatch(svg, /data-role="now-flow"/, "no pace figure while nothing flows");
   card._onLive(at(41, { water: 60, flow: 8 }));
   svg = svgOf(card);
-  assert.match(svg, /data-role="now-flow"[^>]*>11[.,]8 g\/s</);
+  // (The pace beside the line is the state's flow, like the water: 8.0 g/s; the curve's end point carries 11.8.)
+  assert.match(svg, /data-role="now-flow"[^>]*>8[.,]0 g\/s</);
   // The band: only the running pour (2), only over its ramp (30 s to 36 s).
   const bands = [...svg.matchAll(/data-role="band" data-pour="(\d)" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)];
   assert.deepEqual(bands.map((m) => m[1]), ["2"]);

@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.1.3b2";
+const CARD_VERSION = "1.1.3b3";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -569,6 +569,12 @@ const RETRY_MS = [2000, 5000, 10000, 30000];
 // time, faster when behind) instead of jumping with every 0.25 s batch.
 const REVEAL_LAG = 0.3; // s behind the newest point before catching up
 const REVEAL_MAX_LAG = 1.5; // never further behind than this
+// The pour-over curve's end follows the clock this far behind the newest point
+// (seen: how late the newest point was when the next one came, plus this).
+const POUR_LAG_MARGIN = 0.1;
+const POUR_LAG_SAMPLES = 8;
+// The time axis's start glides from the countdown's (minus its length) to 0:00 this long.
+const POUR_ORIGIN_MS = 600;
 // Flow from weight (see the header). Window in seconds; 0 = raw scale values.
 const FLOW_SMOOTHING_DEFAULT = 3;
 const FLOW_SMOOTHING_MAX = 10;
@@ -1115,7 +1121,10 @@ function pourChartSvg(spec, W, H, labels, fmt) {
     s += text(xe, base - 7, "middle", `${labels.end} ${mmssOf(spec.end)}`, 12, "var(--primary-text-color)", 600, halo);
   }
   if (mode === "live" && spec.now) {
-    const [tn, wn, fn, tp] = spec.now;
+    const [tn, wn, fn, tp, lw, lf] = spec.now;
+    // The figures beside the line (default: those of the markers).
+    const labelW = finiteNum(lw) ? lw : wn;
+    const labelF = finiteNum(lf) ? lf : fn;
     const xl = x(tn);
     // The markers sit on the curve's end, the line on the running clock.
     const xc = x(finiteNum(tp) ? tp : tn);
@@ -1123,13 +1132,13 @@ function pourChartSvg(spec, W, H, labels, fmt) {
     s += `<circle cx="${n1(xc)}" cy="${n1(yW(wn))}" r="4.5" fill="var(--primary-text-color)"/><circle cx="${n1(xc)}" cy="${n1(yF(fn))}" r="4" fill="var(--primary-color)" stroke="var(--card-background-color, var(--ha-card-background))" stroke-width="2"/>`;
     const wy = yW(wn) + 4;
     let fy = yF(fn) + 4;
-    if (fn > POUR_FLOW_ACTIVE && Math.abs(fy - wy) < 16) fy = wy - 16;
+    if (labelF > POUR_FLOW_ACTIVE && Math.abs(fy - wy) < 16) fy = wy - 16;
     // Near the right edge the values go to the left of the line.
     const left = xl + 70 > W - 4;
     const tx = left ? xl - 10 : xl + 10;
     const anchor = left ? "end" : "start";
-    s += text(tx, wy, anchor, `${fmt(Math.round(wn), 0)} g`, 13, "var(--primary-text-color)", 700, `data-role="now-weight" ${halo}`);
-    if (fn > POUR_FLOW_ACTIVE) s += text(tx, fy, anchor, `${fmt(fn, 1)} g/s`, 13, "var(--primary-color)", 700, `data-role="now-flow" ${halo}`);
+    s += text(tx, wy, anchor, `${fmt(Math.round(labelW), 0)} g`, 13, "var(--primary-text-color)", 700, `data-role="now-weight" ${halo}`);
+    if (labelF > POUR_FLOW_ACTIVE) s += text(tx, fy, anchor, `${fmt(labelF, 1)} g/s`, 13, "var(--primary-color)", 700, `data-role="now-flow" ${halo}`);
   }
   return `${s}${glide ? "</g>" : ""}</svg>`;
 }
@@ -1350,6 +1359,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._pourRaf = 0; // frame of the pour-over chart (see _pourFrame)
     this._pourRev = { drawT: null }; // drawn end of the pour-over curve
     this._pourAx = null; // glide state of the pour-over axes
+    this._pourOrigin = null; // glide of the pour-over time axis's start
     this._pourNowMax = null; // furthest place of the now-line this run
     this._pourPts = []; // the running pour's curve [t, g, g/s] so far
     this._pourSeen = {}; // pour n -> elapsed s when water was first seen flowing
@@ -2068,6 +2078,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         const p = this._pourSrc();
         const cd = this._pourCountdown();
         const sec = cd ? -Math.ceil(cd.left * 10) : p ? Math.floor((Number(p.elapsed) || 0) + (performance.now() - (p.recvAt || 0)) / 1000) : 0;
+        // The replay's figures follow its clock at the same pace.
+        if (this._preplay) this._pourReplayStep();
         const chart = reducedMotion() && sec !== this._pourChartSec;
         this._pourChartSec = sec;
         this._renderPourView(chart);
@@ -2104,20 +2116,78 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   // Moves the drawn end of the curve and the axes one step; true while one
-  // has not arrived. The espresso chart's rules (_advanceReveal, easeAxes).
+  // moves. The curve's end follows the clock (see _pourFollowLive and
+  // _pourReplayEnd), the axes the espresso chart's rule (easeAxes).
   _pourAdvance() {
     const tr = this._pourTrack();
     const rev = tr._pourRev || (tr._pourRev = { drawT: null });
-    // No point yet: nothing to move (the first one is drawn at once).
-    let moving = tr._pourPts.length ? this._advanceReveal(rev, tr._pourPts) : false;
+    const before = rev.drawT;
+    if (this._preplay) rev.drawT = this._pourReplayEnd();
+    else this._pourFollowLive(rev, tr._pourPts);
+    let moving = rev.drawT !== before;
     if (this._pourAx && easeAxes(this._pourAx)) moving = true;
     return moving;
+  }
+
+  // The live curve's end: the clock minus a fixed lag, never past the newest
+  // point (no signal: it stays there, nothing is guessed ahead) and never
+  // back. The lag covers what was seen between two newest points (so the end
+  // does not catch up with the newest point and wait); a shorter lag is
+  // reached by running a little faster, not by a jump. Reduced motion: the
+  // newest point at once.
+  _pourFollowLive(rev, pts) {
+    const p = this._pour;
+    if (!pts.length || !p || p.phase !== "running") return;
+    const newest = pts[pts.length - 1][0];
+    if (reducedMotion()) {
+      rev.drawT = newest;
+      return;
+    }
+    const now = performance.now();
+    const clock = (Number(p.elapsed) || 0) + Math.max(0, (now - (p.recvAt || 0)) / 1000);
+    const goal = Math.min(newest, clock - this._pourLag(rev));
+    const from = rev.drawT;
+    if (from == null) {
+      rev.drawT = Math.max(pts[0][0], goal);
+    } else {
+      const dt = rev.lastFrame == null ? 0 : Math.min(0.1, (now - rev.lastFrame) / 1000);
+      // Far behind (a hidden tab): no crawling, as the espresso line.
+      const start = Math.max(from, goal - REVEAL_MAX_LAG);
+      rev.drawT = Math.max(from, Math.min(goal, start + dt * 1.5));
+    }
+    rev.lastFrame = now;
+  }
+
+  // How far behind the newest point the live curve's end runs, in seconds.
+  _pourLag(rev) {
+    const seen = rev.stale && rev.stale.length ? Math.max(...rev.stale) : (this._pourStep || POUR_PROFILE_STEP) + REVEAL_LAG;
+    return Math.min(REVEAL_MAX_LAG, seen + POUR_LAG_MARGIN);
+  }
+
+  // A newest point has come: how late it was is what the lag has to cover.
+  _pourObserve(rev, pts, msg) {
+    if (!pts.length) return;
+    const newest = pts[pts.length - 1][0];
+    if (rev.seenT != null && !msg.profile && newest > rev.seenT + 1e-6) {
+      const late = (Number(msg.elapsed) || 0) - rev.seenT;
+      // (A long pause - no signal - says nothing about the usual spacing.)
+      if (late > 0 && late <= REVEAL_MAX_LAG) rev.stale = (rev.stale || []).concat(late).slice(-POUR_LAG_SAMPLES);
+    }
+    rev.seenT = newest;
+  }
+
+  // The replay's drawn end: its clock (the stored points are all known, the
+  // curve is interpolated between them), no further than the last point.
+  _pourReplayEnd() {
+    const r = this._preplay;
+    if (!r || !r.src.length) return null;
+    return Math.min(Math.max(0, (performance.now() - r.startedAt) / 1000), r.src[r.src.length - 1][0]);
   }
 
   // The range the pour-over chart draws: the spec's target axes; a running
   // chart's axes that have to grow glide there (kept in this._pourAx), every
   // other view shows its range at once (a switch, a new brew, a shrinking
-  // range, reduced motion). Returns {tMax, wMax, fMax} while one still
+  // range, reduced motion). Returns {tMax, wMax, fMax, tMin} while one still
   // glides, else null (the chart then draws its own range).
   _pourDrawAxes(spec) {
     const tg = pourAxes(spec);
@@ -2129,8 +2199,20 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       w: { cur: keep("w", tg.wMax), target: tg.wMax },
       f: { cur: keep("f", tg.fMax), target: tg.fMax },
     };
+    // The origin of the time axis: minus the countdown, then 0. It glides
+    // there over POUR_ORIGIN_MS when the run begins (the line does not jump).
+    const now = performance.now();
+    const po = glide ? this._pourOrigin : null;
+    let o = { from: tg.tMin, target: tg.tMin, t0: null };
+    if (po && po.target === tg.tMin && po.t0 != null) o = po;
+    else if (po && po.cur < tg.tMin) o = { from: po.cur, target: tg.tMin, t0: now };
+    const u = o.t0 == null ? 1 : Math.min(1, (now - o.t0) / POUR_ORIGIN_MS);
+    o.cur = u >= 1 ? o.target : o.from + (o.target - o.from) * u * u * (3 - 2 * u);
+    this._pourOrigin = o;
     const a = this._pourAx;
-    return a.t.cur < a.t.target || a.w.cur < a.w.target || a.f.cur < a.f.target ? { tMax: a.t.cur, wMax: a.w.cur, fMax: a.f.cur } : null;
+    return a.t.cur < a.t.target || a.w.cur < a.w.target || a.f.cur < a.f.target || o.cur < o.target
+      ? { tMax: a.t.cur, wMax: a.w.cur, fMax: a.f.cur, tMin: o.cur }
+      : null;
   }
 
   // Seconds as m:ss.
@@ -2176,6 +2258,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     } else if (msg.point) {
       this._addPourPoint(msg.point);
     }
+    // The end of the drawn curve (at once for the first point of a run, else
+    // on its way with the frames) and how late the newest point came.
+    this._pourObserve(this._pourRev, this._pourPts, msg);
+    this._pourFollowLive(this._pourRev, this._pourPts);
     if (finiteNum(msg.flow) && msg.flow >= POUR_FLOW_ACTIVE && msg.pour != null) {
       if (this._pourSeen[msg.pour] == null) this._pourSeen[msg.pour] = Number(msg.elapsed) || 0;
     }
@@ -2316,7 +2402,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // The curve up to its drawn end (it glides after the newest point like
       // the espresso line; no frame yet: all of it).
       const tr = this._pourTrack();
-      const pts = running ? this._visiblePts(tr._pourPts, tr._pourRev ? tr._pourRev.drawT : null) : [];
+      // (The replay knows its curve beforehand: all stored points, the end at its clock.)
+      const pts = running
+        ? this._preplay
+          ? this._visiblePts(this._preplay.src, this._pourReplayEnd())
+          : this._visiblePts(tr._pourPts, tr._pourRev ? tr._pourRev.drawT : null)
+        : [];
       const last = pts.length ? pts[pts.length - 1] : null;
       // The line stands at the running clock (elapsed + the local clock since
       // the message), the markers at the curve's end (T2-6). It never goes
@@ -2325,9 +2416,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const lineAt = (t) => (this._pourNowMax = Math.max(t, this._pourNowMax == null ? -Infinity : this._pourNowMax));
       // The countdown: an empty phase before 0:00, the line standing at minus the seconds left.
       if (cd) return { mode: "live", steps, zeit, pts: [], now: [lineAt(-cd.left), 0, 0], cur: 0, pre: cd.total, preLeft: cd.left };
+      // The figures beside the line are the ones of the "Poured" card (one
+      // source: the state's water and flow); the markers sit on the drawn end.
+      const water = running ? Number(p.water) || 0 : 0;
+      const flow = running && finiteNum(p.flow) ? p.flow : 0;
       const now = last
-        ? [lineAt(Math.max(clock, last[0])), last[1], last[2], last[0]]
-        : [lineAt(clock), running ? Number(p.water) || 0 : 0, running && finiteNum(p.flow) ? p.flow : 0];
+        ? [lineAt(Math.max(clock, last[0])), last[1], last[2], last[0], water, flow]
+        : [lineAt(clock), water, flow, null, water, flow];
       return { mode: "live", steps, zeit, pts, now, cur: running && p.pour ? p.pour - 1 : 0 };
     }
     this._pourNowMax = null;
@@ -2935,6 +3030,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._pourChartSec = null;
     this._pourNowMax = null;
     this._pourAx = null;
+    this._pourOrigin = null;
     this._hover = null;
     this._syncPourClock();
     this._render();
@@ -2948,7 +3044,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const r = this._preplay;
     const b = r.brew;
     const pts = r._pourPts;
-    const last = pts.length ? pts[pts.length - 1] : null;
+    // Water and flow at the clock: between the stored points interpolated, as the curve is drawn.
+    const seen = this._visiblePts(r.src, t);
+    const last = seen.length ? seen[seen.length - 1] : null;
     const water = last ? last[1] : 0;
     const flow = last ? last[2] : 0;
     const n = r.steps.length;
@@ -2997,14 +3095,20 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     };
   }
 
-  _pourReplayTick() {
+  // The replay's state at its clock: the points played so far, the figures
+  // interpolated to the clock. Returns the clock (s).
+  _pourReplayStep() {
     const r = this._preplay;
-    if (!r) return;
     const t = (performance.now() - r.startedAt) / 1000;
     while (r.cursor < r.src.length && r.src[r.cursor][0] <= t) this._addPourPoint(r.src[r.cursor++], r, r.p);
     r.p = this._pourReplayState(t);
-    // With reduced motion no frame moves the curve's end: it is there at once.
-    if (reducedMotion()) this._pourAdvance();
+    return t;
+  }
+
+  _pourReplayTick() {
+    const r = this._preplay;
+    if (!r) return;
+    const t = this._pourReplayStep();
     // Done once the whole brew has played and its end is drawn: back to the stored brew.
     const drawn = !r._pourRev || r._pourRev.drawT == null || r._pourRev.drawT >= r.src[r.src.length - 1][0];
     if (r.cursor >= r.src.length && t >= r.end && drawn) {
@@ -4569,10 +4673,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _renderChart() {
     const box = this._chartBox;
     if (!box) return;
+    // Reduced motion has no frames: the curve's end is where the clock or the newest point puts it, at every drawing.
+    if (reducedMotion() && this._pourView()) this._pourAdvance();
     const pour = this._pourChartSpec();
     if (!pour && this._pourView()) {
       // Guidance without a plan (no dose): no chart, never the espresso one.
       box.textContent = "";
+      this._pourSvg = null;
       return;
     }
     if (pour) {
@@ -4581,10 +4688,18 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       if (axes) pour.axes = axes;
       // Something still on its way (the curve's end, an axis): a frame follows.
       const tr = this._pourTrack();
-      if (axes || (pour.mode === "live" && tr._pourRev && tr._pourRev.drawT != null && tr._pourPts.length && tr._pourRev.drawT < tr._pourPts[tr._pourPts.length - 1][0])) this._pourKick();
-      box.innerHTML = pourChartSvg(pour, width, this._chartH, this._pourChartLabels(), (v, d) => this._fmt(v, d));
+      const curve = this._preplay ? this._preplay.src : tr._pourPts;
+      if (axes || (pour.mode === "live" && tr._pourRev && tr._pourRev.drawT != null && curve.length && tr._pourRev.drawT < curve[curve.length - 1][0])) this._pourKick();
+      // Only a changed picture is put in (a frame that moved nothing leaves the DOM alone).
+      const svg = pourChartSvg(pour, width, this._chartH, this._pourChartLabels(), (v, d) => this._fmt(v, d));
+      if (svg !== this._pourSvg || box !== this._pourSvgBox) {
+        box.innerHTML = svg;
+        this._pourSvg = svg;
+        this._pourSvgBox = box;
+      }
       return;
     }
+    this._pourSvg = null;
     box.textContent = "";
     const brew = this._chartBrew();
     // Live: draw the empty axes right away, the lines grow into them.

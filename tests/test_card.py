@@ -334,11 +334,12 @@ def test_card_pour_replay() -> None:
 
 @pytest.mark.usefixtures("_need_node")
 def test_card_pour_motion() -> None:
-    """1.1.3b2: the pour-over chart moves as smoothly as the espresso chart,
+    """1.1.3b3: the pour-over chart moves as smoothly as the espresso chart,
     live and in the replay of a stored brew: the now line and markers with the
-    clock every frame (also in the countdown), the curve's end gliding after
-    the newest point, growing axes gliding, nothing back behind a shown place,
-    no frame loop without movement, reduced motion at once."""
+    clock every frame (also in the countdown), the curve's end following the
+    clock without a standstill, the label equal to the "Poured" card, growing
+    axes and the axis origin gliding, nothing back behind a shown place, no
+    frame loop without movement, reduced motion at once."""
     out = subprocess.run(
         [NODE, str(HERE / "card_pour_motion_test.mjs")],
         check=True,
@@ -346,4 +347,4 @@ def test_card_pour_motion() -> None:
         text=True,
         timeout=120,
     )
-    assert "10 scenarios OK" in out.stdout
+    assert "21 scenarios OK" in out.stdout
