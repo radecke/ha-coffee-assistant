@@ -202,11 +202,12 @@ If you set a title, the card always shows your title.
     - The **target pace range** of the current pour is hatched over the length of its ramp.
     - The target time is a tinted zone with a name.
     - Each pour has a mark with its number.
-    - The "now" line is at the current time and shows the weight and the pace. The curves end at the last received point.
+    - The "now" line is at the current time and shows the weight and the pace. It moves with the clock, also during the countdown, and never moves back. The curves end at the last received point. The end of the curves moves on to a new point smoothly, as in the espresso chart. The replay of a stored brew moves the same way.
     - The curve starts at the first water. The first update of a run contains the curve from that point.
     - For a very long run, the card removes points evenly. The time ticks (30 s, then 1, 2, 5, 10 … minutes) never overlap.
     - On a very narrow card, the card names the target time by its range, above the plot.
-    - The axes do not change: time to the end of the target time plus 10 %, weight above the final target, pace above the highest range. The ticks of the two value axes are on the same grid lines.
+    - The axes start at: time to the end of the target time plus 10 %, weight above the final target, pace above the highest range. They grow only if the brew needs more room, for example a longer brew or a faster pace, and then they change smoothly. The ticks of the two value axes are on the same grid lines.
+    - With the system setting "reduce motion", the chart does not move smoothly: the end of the curves and the axes change at once, and the "now" line changes once a second.
     - Between updates, the countdown and the time continue in the browser. At each update, the card uses the value of the server.
     - The colours come from the theme. No information depends only on colour.
 - **After the end.** The card shows the history again with the new brew on top, as after an espresso.
