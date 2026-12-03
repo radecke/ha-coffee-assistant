@@ -321,9 +321,14 @@ Both issues close automatically when the cause no longer exists (other profile, 
 
 **Start power.** The start power comes from the pump model (`flow ∝ p^γ`, p in profile %). The model works from the first shot. It needs no learned step. Before it learns, `γ` is 1.
 
-- **The scale shows a flow** (for example a flow phase after a power phase): the start power is the prediction for the target flow. It uses the measured flow and the power now. The prediction has no upper limit.
+- **The scale shows a reliable flow** (for example a flow phase after a longer power phase): the start power is the prediction for the target flow. It uses the measured flow and the power now. The prediction has no upper limit. The flow is reliable only if all of these are true:
+  - The flow window of 2 s holds at least 5 frames of this shot. The scale flow is an estimate over that window, and idle frames from before the pump started flatten it.
+  - The power did not change in the last 3.5 s. The flow does not show a newer power yet, and the model would pair the old flow with the new power.
+  - No weight jump of 3 g or more occurred in the last 3.5 s (the timer key of the scale, a touched cup). The estimate can read such a jump as flow.
+
+  A flow phase that follows a short phase (for example 1 s at 100 %) has no reliable flow yet. It then starts as described under "Otherwise". The record of the phase tells the reason (`flow_unreliable`).
 - **After a pause** (no flow to go by): the start power comes from *Flow at 100 %*. It is the prediction for the target flow from the flow at 100 % power. It is at least half of 100 % in profile %, because a puck delivers less water than the flow measured without a puck. Without *Flow at 100 %* (0 = not measured), the start power is 100 %.
-- **Otherwise:** the start power is the power before.
+- **Otherwise** (no reliable flow and no pause, or no *Flow at 100 %*): the start power is the power before.
 - A transition goes to the start power.
 - At 0 % (the pump minimum), the model has no answer. A necessary increase is then a step of 15 points.
 - Before the first drops (1.5 g for 1 s), the power stays the same.
@@ -425,9 +430,10 @@ With learning on, corrections wait for this measurement. While the model has few
 **Learning in flow phases.** A flow phase of a pump profile also teaches the pump model. It measures the step in the same way as Target time. A flow phase gives at most one value. The phase gives a value only if all of these are true:
 
 - *Pump throttle learning* is on, and the pump gets the power values.
-- You tared the cup, and the integration saw the first drop after the brew start. The scale timer must not start after the first drops.
-- The first power step in the phase is at least 15 points. This step is usually the start power of the phase.
-- Before the step, the scale delivered enough flow data to find the trend: at least 4 flow values in the last 3 s. A flow phase that starts after less than about 3 s of flow gives no value. This is normal at the start of a short profile.
+- You tared the cup, and the integration saw the first drop after the brew start. The scale timer must not start after the first drops. The integration cannot see whether there is coffee in the portafilter. It checks only this condition, as the throttle does.
+- The first power step in the phase is at least 15 points of physical power (% of the pump maximum). This step is usually the start power of the phase. If the pump minimum is above 0, a correction of the flow controller (at most 15 profile points) never reaches 15 physical points. Then only the start step can teach.
+- At least 4 s of flow lay between the first drop and the step. A shorter flow history gives a biased trend. The phase then gives no value (`short_flow`).
+- Before the step, the scale delivered enough flow data to find the trend: at least 4 flow values in the last 3 s. This is normal after a phase of a few seconds, but not directly at the start of a short profile.
 - The flow reacts within 6 s, and no other power change or disturbance occurs during the measurement.
 
 A first step from or to the pump minimum (for example the step out of a pause) gives no value. The flow controller of the phase waits for the measurement in the same way as the throttle: at most 8 s while the model has fewer than 4 samples, then at most 5.5 s. With learning off, it never waits.
@@ -543,8 +549,9 @@ If the mode is not `off`, a brew also stores `throttle`:
     - `start_power`: the start power in physical %.
     - `source`: where the start power came from. `measured_flow` (from the flow of the scale), `full_flow` (from *Flow at 100 %* after a pause) or `previous` (the power before).
     - `start_floored`: the lower limit of half of 100 % (profile %) raised the start power from *Flow at 100 %*.
+    - `flow_unreliable`: why the flow of the scale was not used for the start power: `power_changed` (power changed in the last 3.5 s), `few_frames` (too few frames of this shot) or `disturbed` (a weight jump of 3 g or more). Null if there was no reason.
     - `sample`: the measured step (as `sample` of the throttle), or null.
-    - `sample_reason`: why there is no sample. For example `no_step` (no step of 15 points in the phase), `no_trend`, `no_response`, `below_pump_minimum`, `no_first_drop`, `timer_after_first_drop`, `phase_ended` (the phase ended before the measurement was complete), `not_applied` (the pump did not get the step).
+    - `sample_reason`: why there is no sample. For example `no_step` (no step of 15 points in the phase), `short_flow` (less than 4 s of flow since the first drop), `no_trend`, `no_response`, `below_pump_minimum`, `no_first_drop`, `timer_after_first_drop`, `phase_ended` (the phase ended before the measurement was complete), `not_applied` (the pump did not get the step).
     - `learned`: the sample went into the pump model.
   - Without *Prepare brew*: `profile_reason` `not_prepared` and no trace.
 

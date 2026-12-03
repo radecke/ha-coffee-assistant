@@ -51,6 +51,18 @@ def _expected(power: float, ratio: float, gamma: float, pump_min: float, grid) -
 # ------------------------------------------------------------ start power
 
 
+def _steady(r, t_to, flow, power, w0=0.0, t_from=0.0, dt=0.1):
+    """Frames every ``dt`` s up to ``t_to`` with a steady flow (weight
+    ``w0 + flow * t``) at ``power`` in effect; the command at the end (the
+    scale flow of the profile run's frames, reliable after FLOW_WAIT)."""
+    t = t_from
+    r.update(t, w0 + flow * t, flow, power)
+    while t < t_to - 1e-9:
+        t = round(t + dt, 6)
+        r.update(t, w0 + flow * t, flow, power)
+    return r.command
+
+
 @pytest.mark.parametrize(("pump_min", "step", "gamma"), PUMPS)
 @pytest.mark.parametrize("count", [0, 3])
 def test_start_power_from_the_flow_at_the_phase_change(pump_min, step, gamma, count) -> None:
@@ -61,10 +73,9 @@ def test_start_power_from_the_flow_at_the_phase_change(pump_min, step, gamma, co
     model.gamma = gamma if count else 1.0
     model.count = count
     use = model.gamma
-    prof = _profile(_power(100, 2), _flow(2.0))
+    prof = _profile(_power(100, 6), _flow(2.0))
     r = pf.ProfileRun(prof, pump_min=pump_min, grid=grid, model=model, full_flow=5.4)
-    r.update(0.0, 0.0, 0.0, 100.0)
-    new = r.update(2.0, 6.0, 4.6, 100.0)
+    new = _steady(r, 6.0, 4.6, 100.0)
     assert r.index == 1
     assert new == _expected(100.0, 2.0 / 4.6, use, pump_min, grid)
     entry = r.flow_phases[0]
@@ -77,10 +88,9 @@ def test_start_power_uses_the_power_in_effect(pump_min, step, gamma) -> None:
     grid = tm.PowerGrid(0.0, 100.0, step)
     model = tm.ThrottleModel()
     model.gamma, model.count = gamma, 2
-    prof = _profile(_power(70, 2), _flow(1.5))
+    prof = _profile(_power(70, 6), _flow(1.5))
     r = pf.ProfileRun(prof, pump_min=pump_min, grid=grid, model=model)
-    r.update(0.0, 0.0, 0.0, 70.0)
-    new = r.update(2.0, 6.0, 3.0, 70.0)
+    new = _steady(r, 6.0, 3.0, 70.0)
     assert new == _expected(70.0, 1.5 / 3.0, gamma, pump_min, grid)
 
 
@@ -175,21 +185,18 @@ def test_start_power_falls_back_without_the_flow_at_100(full_flow) -> None:
 def test_start_power_without_a_model_uses_the_start_value() -> None:
     """A run without a pump model (a test, a caller) predicts with the start
     value, not 100 %."""
-    r = pf.ProfileRun(_profile(_power(80, 2), _flow(2.0)))
-    r.update(0.0, 0.0, 0.0, 80.0)
-    assert r.update(2.0, 5.0, 4.0, 80.0) == 40.0
+    r = pf.ProfileRun(_profile(_power(80, 6), _flow(2.0)))
+    assert _steady(r, 6.0, 4.0, 80.0) == 40.0
 
 
 def test_start_power_is_not_limited() -> None:
     """Unlike Target time's first step (half the power at most) the start
     goes all the way: 100 % -> 5.9 g/s to 1.5 g/s is a quarter."""
-    r = pf.ProfileRun(_profile(_power(100, 1), _flow(1.5)), model=tm.ThrottleModel())
-    r.update(0.0, 0.0, 0.0, 100.0)
-    assert r.update(1.0, 6.0, 6.0, 100.0) == 25.0
+    r = pf.ProfileRun(_profile(_power(100, 6), _flow(1.5)), model=tm.ThrottleModel())
+    assert _steady(r, 6.0, 6.0, 100.0) == 25.0
     # Beyond 100 %: clamped.
-    r = pf.ProfileRun(_profile(_power(100, 1), _flow(4.5)), model=tm.ThrottleModel())
-    r.update(0.0, 0.0, 0.0, 100.0)
-    r.update(1.0, 2.0, 1.0, 100.0)
+    r = pf.ProfileRun(_profile(_power(100, 6), _flow(4.5)), model=tm.ThrottleModel())
+    _steady(r, 6.0, 1.0, 100.0)
     assert r.index == 1 and r.command == 100.0
 
 
@@ -197,47 +204,163 @@ def test_start_power_on_the_pump_floor() -> None:
     """Pump minimum 10: a target far below what the pump delivers goes to
     the floor (0 % profile), not below."""
     r = pf.ProfileRun(
-        _profile(_power(100, 1), _flow(0.3)), pump_min=10.0, model=tm.ThrottleModel()
+        _profile(_power(100, 6), _flow(0.3)), pump_min=10.0, model=tm.ThrottleModel()
     )
-    r.update(0.0, 0.0, 0.0, 100.0)
-    assert r.update(1.0, 6.0, 6.0, 100.0) == pytest.approx(10.0 + 90.0 * 0.05, abs=0.51)
+    assert _steady(r, 6.0, 6.0, 100.0) == pytest.approx(10.0 + 90.0 * 0.05, abs=0.51)
 
 
-def test_fixture_start_power_of_the_first_test_brew() -> None:
+def _real_signal(data, idle_interval):
+    """The fixture's weights through the integration's signal path: the
+    outlier filter and the Theil-Sen flow estimate, which is never cleared
+    and has seen idle frames (``idle_interval`` s apart, 3 s before the
+    pump starts; None: none) - what the profile run really gets."""
+    from throttle_sim import sm
+
+    filt, est = sm.SampleFilter(), sm.FlowEstimator()
+    offset = data["relay_offset"]
+    frames = []
+    if idle_interval:
+        t = -3.0
+        while t < data["frames"][0][0] + offset:
+            frames.append((t, 0.0))
+            t += idle_interval
+    frames += [(t + offset, w) for t, w, _ in data["frames"]]
+    prof = _profile(*data["profile_phases"])
+    r = pf.ProfileRun(
+        prof, pump_min=data["pump_min"], grid=tm.PowerGrid(0.0, 100.0, 1.0),
+        model=tm.ThrottleModel(), full_flow=data["full_flow"],
+    )
+    power = 100.0
+    started = False
+    for t, w in frames:
+        for ft, fw, shift in filt.feed(t, w):
+            flow = est.feed(ft, fw, shift)
+            if ft < 0:
+                continue  # before the pump started: only the estimate learns
+            if not started:
+                r.update(0.0, None, None, power)
+                started = True
+            new = r.update(ft, fw, flow, power)
+            if new is not None:
+                power = new
+            if r.index == 1:
+                return r, flow
+    raise AssertionError("no phase change")
+
+
+@pytest.mark.parametrize("idle", [None, 0.1, 0.3, 0.5])
+def test_fixture_start_power_of_the_first_test_brew(idle) -> None:
     """The real brew of 2026-12-03 (no coffee): "New profile", phase 2 a
-    flow phase of 2 g/s after one second at 100 %, pump minimum 10 %. The
-    code before 1.1.3b5 started it at 100 % (stored power trace) and went
-    down 14 points per 3.5 s; now it starts at 100 x 2 / flow at the phase
-    change (profile %). The value is computed from the stored frames."""
+    flow phase of 2 g/s after ONE second at 100 %, pump minimum 10 %. The
+    code before 1.1.3b5 started it at 100 % (stored power trace). On the
+    integration's real signal path (outlier filter, Theil-Sen estimate with
+    idle frames before) the flow at that moment is not yet reliable (the
+    pump started one second ago, the estimate has no frames of this shot
+    for its window), so the start is the power before: 100 %, source
+    ``previous``, with the reason in the record - not 34 % from a flow
+    that does not show the water yet."""
     data = json.loads((FIXTURES / "flow_phase_new_profile_2026-12-03.json").read_text())
     assert data["stored_power"][0][1] == 100.0 and data["stored_power"][1][1] == 86.0
-    assert data["stored_phases"][1][0] < data["stored_power"][1][0]  # phase 2 before 86 %
-    prof = _profile(*data["profile_phases"])
-    grid = tm.PowerGrid(0.0, 100.0, 1.0)
-    r = pf.ProfileRun(
-        prof, pump_min=data["pump_min"], grid=grid, model=tm.ThrottleModel(),
-        full_flow=data["full_flow"],
-    )
-    offset = data["relay_offset"]
+    r, flow = _real_signal(data, idle)
+    entry = r.flow_phases[0]
+    assert entry["source"] == pf.FLOW_START_PREVIOUS, (idle, flow, entry)
+    assert entry["start_power"] == 100.0
+    assert entry["flow_unreliable"] in (
+        pf.FLOW_UNRELIABLE_CHANGED, pf.FLOW_UNRELIABLE_FRAMES
+    ) or flow <= pf.FLOW_MIN  # an estimate flattened by idle frames shows no flow at all
+
+
+def _reliability_run(*, jump_at=None, jump=0.0, late_change=None, until=None):
+    """100 % for 6 s with a steady 4 g/s, then a flow phase of 2 g/s;
+    ``late_change`` (s): power drops to 70 % there (the phase before is two
+    phases, the second one 70 % to the phase change at 6 s)."""
+    phases = [_power(100, late_change or 6.0)]
+    if late_change:
+        phases.append(_power(70, 6.0 - late_change, "Lower"))
+    phases.append(_flow(2.0))
+    r = pf.ProfileRun(_profile(*phases), model=tm.ThrottleModel(), full_flow=5.4)
+    t, power, w = 0.0, 100.0, 0.0
+    r.update(0.0, 0.0, 0.0, power)
+    while r.index < len(phases) - 1 and t < 10.0:
+        t = round(t + 0.1, 6)
+        w += 0.4
+        shown = w + (jump if jump_at is not None and t >= jump_at else 0.0)
+        if late_change and t > late_change:
+            power = 70.0  # the flow estimate still shows the old 4 g/s
+        new = r.update(t, shown, 4.0, power)
+        if new is not None and late_change is None:
+            power = new
+    return r
+
+
+def test_a_steady_flow_for_flow_wait_is_used() -> None:
+    r = _reliability_run(late_change=2.0)  # power unchanged for 4 s >= FLOW_WAIT
+    entry = r.flow_phases[0]
+    assert entry["source"] == pf.FLOW_START_MEASURED and entry["flow_unreliable"] is None
+    assert entry["start_power"] == pytest.approx(70.0 * 2.0 / 4.0, abs=1.0)
+
+
+def test_a_flow_that_does_not_show_the_last_power_change_is_not_used() -> None:
+    """100 % for 9 s, 40 % for 2 s, then the flow phase: the flow still
+    shows the 100 % (the estimate trails by FLOW_WAIT); paired with the 40 %
+    it would give 23 % for a target of 1.5 g/s. The power before (40 %) is
+    the start instead."""
+    prof = _profile(_power(100, 9.0), _power(40, 2.0, "Low"), _flow(1.5))
+    r = pf.ProfileRun(prof, model=tm.ThrottleModel(), full_flow=5.4)
+    t, w = 0.0, 0.0
+    r.update(0.0, 0.0, 0.0, 100.0)
     power = 100.0
-    change = None
-    r.update(0.0, None, None, power)
-    for t, weight, flow in data["frames"]:
-        shot = t + offset
-        new = r.update(shot, weight, flow, power)
+    while r.index < 2 and t < 15.0:
+        t = round(t + 0.1, 6)
+        w += 0.6
+        new = r.update(t, w, 6.0, power)  # the flow estimate still reads 6 g/s
         if new is not None:
             power = new
-        if change is None and r.index == 1:
-            change = (shot, flow, new)
-            break
-    assert change is not None
-    _, flow_at_change, start = change
-    # Computed from the frames, not entered: 100 % x 2 / flow, in profile %.
-    assert 4.0 < flow_at_change < 7.0
-    expected = _expected(100.0, 2.0 / flow_at_change, 1.0, data["pump_min"], grid)
-    assert start == expected and 30.0 < start < 50.0
+    entry = r.flow_phases[0]
+    assert r.index == 2 and entry["source"] == pf.FLOW_START_PREVIOUS
+    assert entry["flow_unreliable"] == pf.FLOW_UNRELIABLE_CHANGED
+    assert entry["start_power"] == 40.0
+
+
+@pytest.mark.parametrize("jump", [4.5, 8.0, -4.0])
+def test_a_timer_key_jump_near_the_phase_change_is_not_flow(jump) -> None:
+    """A 4.5 g jump (below the outlier filter's 5 g) or an 8 g one (confirmed
+    level change) within FLOW_WAIT before the change: the estimate may read
+    phantom flow; the start is the power before."""
+    r = _reliability_run(jump_at=4.0, jump=jump)
+    entry = r.flow_phases[0]
+    assert entry["source"] == pf.FLOW_START_PREVIOUS and entry["start_power"] == 100.0
+    assert entry["flow_unreliable"] == pf.FLOW_UNRELIABLE_JUMP
+
+
+def test_an_old_jump_does_not_matter() -> None:
+    r = _reliability_run(jump_at=1.0, jump=4.5)  # 5 s before the change
     assert r.flow_phases[0]["source"] == pf.FLOW_START_MEASURED
-    assert r.flow_phases[0]["start_power"] == start
+
+
+def test_too_few_frames_of_this_shot_are_not_enough() -> None:
+    """Frames sparser than the flow window needs (or not from this shot)."""
+    prof = _profile(_power(100, 6.0), _flow(2.0))
+    r = pf.ProfileRun(prof, model=tm.ThrottleModel(), full_flow=5.4)
+    r.update(0.0, 0.0, 0.0, 100.0)
+    for t in (3.0, 4.5, 6.0):
+        r.update(t, 4.0 * t, 4.0, 100.0)
+    assert r.flow_phases[0]["flow_unreliable"] == pf.FLOW_UNRELIABLE_FRAMES
+    assert r.flow_phases[0]["source"] == pf.FLOW_START_PREVIOUS
+
+
+def test_clock_ticks_are_not_frames() -> None:
+    """A tick repeats the last frame: it must not make a silent scale look
+    like many frames."""
+    prof = _profile(_power(100, 6.0), _flow(2.0))
+    r = pf.ProfileRun(prof, model=tm.ThrottleModel(), full_flow=5.4)
+    r.update(0.0, 0.0, 0.0, 100.0)
+    r.update(3.0, 12.0, 4.0, 100.0)
+    t = 3.0
+    while t < 6.0:
+        t = round(t + 0.25, 6)
+        r.update(t, 12.0, 4.0, 100.0, fresh=False)
+    assert r.flow_phases[0]["flow_unreliable"] == pf.FLOW_UNRELIABLE_FRAMES
 
 
 # -------------------------------------------------------- synthetic pump
@@ -264,6 +387,7 @@ class Plant:
         self.history: deque[tuple[float, float]] = deque()
         self.commands: list[tuple[float, float]] = []
         self.ready: list[dict] = []
+        self.drop_t: float | None = None
 
     def run(self, until: float) -> None:
         prun = self.prun
@@ -286,9 +410,11 @@ class Plant:
             disturbed = (
                 self.disturb_at if self.disturb_at is not None and self.t >= self.disturb_at else None
             )
+            if self.drop_t is None and self.weight > 1.5:
+                self.drop_t = self.t
             entry = prun.measure_frame(
                 self.t, self.weight, seen, disturbed, 10, self.blocked,
-                self.dropped and self.weight > 1.5,
+                self.drop_t if self.dropped else None,
             )
             if entry is not None:
                 self.ready.append(entry)
@@ -539,11 +665,10 @@ def test_the_flow_controller_waits_for_an_open_step(learn, count, release) -> No
     model.count = count
     meter = _meter(model, learn=learn)
     prun = pf.ProfileRun(
-        _profile(_power(100, 1), _flow(2.0, 60.0)), model=model, full_flow=5.4, meter=meter,
+        _profile(_power(100, 6), _flow(2.0, 60.0)), model=model, full_flow=5.4, meter=meter,
     )
     # The phase's start step at t0; drops seen (weight held), flow 4 g/s.
-    for t in (0.0, 0.5, 1.0, 1.5):
-        prun.update(t, 2.0 + t, 4.0, 100.0)
+    _steady(prun, 6.0, 4.0, 100.0)
     assert prun.index == 1
     t0 = prun.last_change_t
     assert t0 is not None and prun.command < 100.0
@@ -554,7 +679,7 @@ def test_the_flow_controller_waits_for_an_open_step(learn, count, release) -> No
     while t < t0 + 10.0:
         t = round(t + 0.1, 3)
         before = prun.command
-        new = prun.update(t, 4.0 + t, 3.0, power)  # 1 g/s too much: corrects down
+        new = prun.update(t, 24.0 + 3.0 * (t - 6.0), 3.0, power)  # 1 g/s too much
         if new is not None and new != before:
             seen.append(t - t0)
             break
@@ -581,6 +706,9 @@ def test_the_hold_is_bounded_by_the_constants_of_target_time() -> None:
 # ------------------------------------------------ simulated shots, journal
 
 
+SIM_FILL = 10.0  # s at full power: >= FLOW_LEARN_HISTORY of flow since the first drop
+
+
 def _sim_shot(**kw):
     """A mid-flow puck (constant 4 g/s at 100 %, so the installation's
     exponent is 1), tared cup, first drops after the start."""
@@ -595,7 +723,7 @@ def _sim_shot(**kw):
 )
 def test_simulated_shot_learns_from_the_flow_phase(floor, dead_zone, gamma) -> None:
     shot = _sim_shot(gamma_true=gamma, floor=floor, dead_zone=dead_zone, pump_min=floor, seed=2)
-    prof = _profile(_power(100, 6), _flow(2.0, 15.0))
+    prof = _profile(_power(100, SIM_FILL), _flow(2.0, 15.0))
     model = tm.ThrottleModel()
     res = run_profile(shot, prof, model=model, learn=True, full_flow=5.4)
     entry = res.run.flow_phases[0]
@@ -679,7 +807,25 @@ def test_flow_phase_records_are_plain_json() -> None:
     entry = prun.flow_phases[0]
     assert json.loads(json.dumps(entry)) == entry
     assert set(entry) == {
-        "phase", "target_flow", "start_power", "source", "start_floored", "sample",
-        "sample_reason", "learned",
+        "phase", "target_flow", "start_power", "source", "start_floored", "flow_unreliable",
+        "sample", "sample_reason", "learned",
     }
     assert math.isfinite(entry["sample"]["ratio"])
+
+
+@pytest.mark.parametrize(("first_flow", "history"), [(4.0, "short"), (4.5, "short"), (1.0, "long")])
+def test_learning_needs_flow_since_the_first_drop_before_the_step(first_flow, history) -> None:
+    """Decision 0067, P2: a step with ~1 s of flow behind it gives a biased
+    trend (the simulation learned gamma 1.5-2.0 for a pump at 1.0): no
+    value, reason ``short_flow``; with >= 4 s of flow behind it: a value."""
+    assert pf.FLOW_LEARN_HISTORY == 4.0
+    prun, plant, _ = _run(
+        [_power(100, 6), _flow(2.0, 20.0)], gamma=1.5, q100=4.0, first_flow=first_flow,
+        until=26.0,
+    )
+    entry = prun.flow_phases[0]
+    if history == "short":
+        assert entry["sample"] is None and entry["sample_reason"] == pf.SAMPLE_SHORT_FLOW, entry
+        assert plant.ready == []
+    else:
+        assert entry["sample"] is not None and entry["sample_reason"] is None, entry

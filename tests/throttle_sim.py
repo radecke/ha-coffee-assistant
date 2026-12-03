@@ -303,6 +303,11 @@ def run_profile(
             kwargs["meter"] = meter
     prun = pf.ProfileRun(profile, pump_min=shot.floor, grid=grid, model=model, dose=dose, **kwargs)
     drop_det = brew.FirstDropDetector()
+    # Frames and clock ticks differ for the flow's reliability (1.1.3b5);
+    # code before that has no such argument.
+    import inspect
+
+    tick_kw = {"fresh": False} if "fresh" in inspect.signature(prun.update).parameters else {}
     can_cut = shot.target is not None and shot.target > 0
     filt = sm.SampleFilter()
     est = sm.FlowEstimator()
@@ -345,8 +350,8 @@ def run_profile(
         in_effect = power if shot.apply else 100.0
         if s >= next_tick:
             next_tick = s + TICK
-            command(s, prun.update(s, None, None, in_effect) if not scale or last_scale is None
-                    else prun.update(s, last_scale[0], last_scale[1], in_effect))
+            command(s, prun.update(s, None, None, in_effect, **tick_kw) if not scale or last_scale is None
+                    else prun.update(s, last_scale[0], last_scale[1], in_effect, **tick_kw))
         if not scale or s < next_frame:
             continue
         next_frame = s + rng.uniform(0.2, 0.35)
@@ -382,7 +387,7 @@ def run_profile(
                 entry = prun.measure_frame(
                     ft + shot.timer_offset, fw, flow,
                     None if filt.disturbed_t is None else filt.disturbed_t + shot.timer_offset,
-                    est.count, blocked, drop is not None,
+                    est.count, blocked, None if drop is None else drop + shot.timer_offset,
                 )
                 if entry is not None and learn and tm.throttle_update(
                     model, entry["sample"], shot.floor

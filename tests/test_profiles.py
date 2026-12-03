@@ -406,23 +406,32 @@ def test_first_drop_deadline() -> None:
     assert pf.builtin("blooming").has_bloom and not pf.builtin("standard").has_bloom
 
 
+def _frames_to(r, t_to: float, flow: float, power: float) -> None:
+    """Scale frames every 0.1 s up to ``t_to`` with a steady flow: a flow
+    phase takes the flow at its start only from such frames (1.1.3b5)."""
+    t = 0.0
+    r.update(t, 0.0, 0.0, power)
+    while t < t_to - 1e-9:
+        t = round(t + 0.1, 6)
+        r.update(t, flow * t, flow, power)
+
+
 def test_flow_phase_start_power() -> None:
     flow_prof = pf.parse_profile(_profile(
-        _phase(pump=80, duration=2),
+        _phase(pump=80, duration=6),
         _phase(pump={"target": "flow", "flow": 2.0}, duration=30),
     ))
     # Not learned (1.1.3b5, decision 0067): the model's start value (flow
     # proportional to power) from the flow now: 80 * 2 / 3.
     r = pf.ProfileRun(flow_prof, model=tm.ThrottleModel(), pump_min=0.0)
-    r.update(0.0, 1.0, 3.0, 80.0)
-    r.update(2.0, 5.0, 3.0, 80.0)
+    _frames_to(r, 6.0, 3.0, 80.0)
     assert r.index == 1 and r.command == round(80 * 2 / 3)
     # Learned (gamma 2, one step): g^-1(g(80) * 2 / 3) = 80 * sqrt(2/3).
     model = tm.ThrottleModel()
     model.gamma, model.count = 2.0, 1
     r = pf.ProfileRun(flow_prof, model=model, pump_min=0.0)
-    r.update(0.0, 1.0, 3.0, 80.0)
-    assert r.update(2.0, 5.0, 3.0, 80.0) == round(80 * math.sqrt(2 / 3))
+    _frames_to(r, 6.0, 3.0, 80.0)
+    assert r.command == round(80 * math.sqrt(2 / 3))
     # After a pause (no model): 100 %, reached over the transition, which
     # starts at 0 % = F (1.0.0b2).
     bloom = pf.builtin("blooming")
@@ -513,13 +522,13 @@ def test_pump_model_in_profile_percent() -> None:
     assert tm.model_power(model, 40.0, 0.5, 40.0, 15.0) == 40.0
     # The flow phase's start power through the model, in profile %.
     flow_prof = pf.parse_profile(_profile(
-        _phase(pump=50, duration=2),
+        _phase(pump=50, duration=6),
         _phase(pump={"target": "flow", "flow": 1.5}, duration=30),
     ))
     model.count = 1
     r = pf.ProfileRun(flow_prof, model=model, pump_min=40.0)
-    r.update(0.0, 1.0, 3.0, 70.0)
-    new = r.update(2.0, 5.0, 3.0, 70.0)
+    _frames_to(r, 6.0, 3.0, 70.0)
+    new = r.command
     assert new == round(pf.pump_power(50.0 * math.sqrt(0.5), 40.0))
 
 

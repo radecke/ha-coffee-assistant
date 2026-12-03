@@ -359,7 +359,7 @@ class ProfileControl:
         weight = flow = None
         if run.frame is not None and now - run.frame[0] <= SCALE_STALE:
             weight, flow = run.frame[1], run.frame[2]
-        self._safe_update(run, now - run.relay_mono, weight, flow)
+        self._safe_update(run, now - run.relay_mono, weight, flow, fresh=False)
 
     @callback
     def sample(self, weight: float, flow: float) -> None:
@@ -423,22 +423,27 @@ class ProfileControl:
                 None if disturbed is None else disturbed + offset,
                 flow_count,
                 blocked,
-                brew.drop_t is not None,
+                None if brew.drop_t is None else brew.drop_t + offset,
             )
             if entry is not None:
                 self.throttle.learn_flow_sample(brew, run, entry)
         except Exception:
+            # Once per run: the learning is switched off for it, not logged
+            # again with every frame.
             _LOGGER.exception(
-                "%s: error in the flow phase learning", self.throttle.station.address
+                "%s: error in the flow phase learning; not learned in this shot",
+                self.throttle.station.address,
             )
+            run.run.meter = None
 
     def _safe_update(
-        self, run: _Run, t: float, weight: float | None, flow: float | None
+        self, run: _Run, t: float, weight: float | None, flow: float | None,
+        fresh: bool = True,
     ) -> None:
         """``_update``; an error ends the run (pump back to full power):
         never stuck at the last command, e.g. a 0 % bloom."""
         try:
-            self._update(run, t, weight, flow)
+            self._update(run, t, weight, flow, fresh)
         except Exception:
             _LOGGER.exception(
                 "%s: error in pump profile %s: run ended, pump back to full power",
@@ -456,7 +461,8 @@ class ProfileControl:
         )
 
     def _update(
-        self, run: _Run, t: float, weight: float | None, flow: float | None
+        self, run: _Run, t: float, weight: float | None, flow: float | None,
+        fresh: bool = True,
     ) -> None:
         prun = run.run
         assert prun is not None
@@ -471,7 +477,7 @@ class ProfileControl:
             )
         power = self._power_in_effect(run)
         phases = len(prun.phases)
-        new = prun.update(t, weight, flow, power)
+        new = prun.update(t, weight, flow, power, fresh)
         if new is None and len(prun.phases) != phases:
             self.throttle.notify()  # a phase change (select attributes)
         for item in prun.ignored:

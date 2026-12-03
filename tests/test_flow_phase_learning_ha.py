@@ -33,8 +33,8 @@ PROFILE = {
     "label": "Flow test",
     "type": "pro",
     "phases": [
-        {"name": "Fill", "duration": 6, "pump": 100},
-        {"name": "Flow", "duration": 40, "pump": {"target": "flow", "flow": 2.0},
+        {"name": "Fill", "duration": 10, "pump": 100},
+        {"name": "Flow", "duration": 40, "pump": {"target": "flow", "flow": 1.2},
          "targets": [{"type": "volumetric", "operator": "gte", "value": 40}]},
     ],
 }
@@ -42,11 +42,11 @@ TWO_FLOWS = {
     "label": "Two flows",
     "type": "pro",
     "phases": [
-        {"name": "Fill", "duration": 6, "pump": 100},
-        {"name": "Flow", "duration": 8, "pump": {"target": "flow", "flow": 2.0}},
+        {"name": "Fill", "duration": 10, "pump": 100},
+        {"name": "Flow", "duration": 8, "pump": {"target": "flow", "flow": 1.2}},
         {"name": "Open", "duration": 6, "pump": 100},
-        {"name": "Flow 2", "duration": 40, "pump": {"target": "flow", "flow": 2.5},
-         "targets": [{"type": "volumetric", "operator": "gte", "value": 160}]},
+        {"name": "Flow 2", "duration": 40, "pump": {"target": "flow", "flow": 1.2},
+         "targets": [{"type": "volumetric", "operator": "gte", "value": 95}]},
     ],
 }
 
@@ -76,7 +76,7 @@ async def _prepare(
 
 
 async def _brew(hass, scale, tclock, pump, **kw) -> dict[str, Any]:
-    kw.setdefault("qa", 2.6)
+    kw.setdefault("qa", 1.2)
     kw.setdefault("seconds", 40.0)
     return await _shot(hass, scale, tclock, pump=pump, **kw)
 
@@ -93,7 +93,7 @@ async def test_a_flow_phase_starts_at_a_computed_power_and_teaches_the_pump(
     # The start power is not the power before (100 %): the pump model's
     # start value (flow ~ power) from the flow at the phase change.
     assert first["phase"] == 1 and first["source"] == "measured_flow"
-    assert first["target_flow"] == 2.0 and first["start_power"] < 90.0
+    assert first["target_flow"] == 1.2 and first["start_power"] < 90.0
     assert record["power"][0][1] == 100.0
     assert any(abs(p[1] - first["start_power"]) < 0.51 for p in record["power"][1:])
     # One sample, learned: the model, the journal (brew id, phase), the flag.
@@ -158,9 +158,10 @@ async def test_a_late_scale_timer_teaches_nothing(
     from the start, weight already rising when the timer starts): no first
     drop after the start, no value - even though the step itself is clean."""
     station, throttle, pump, scale = await _prepare(hass, entry, tclock)
-    await _brew(hass, scale, tclock, pump, first_drop=2.0, qa=3.5)
-    phases = station.brews.last["throttle"]["flow_phases"]
-    assert phases[0]["sample"] is None and not phases[0]["learned"]
+    await _brew(hass, scale, tclock, pump, first_drop=0.5, qa=1.0)
+    run = throttle.profiles.current or throttle.profiles.last_run
+    phases = run.run.flow_phases
+    assert phases and phases[0]["sample"] is None and not phases[0]["learned"]
     assert phases[0]["sample_reason"] == "timer_after_first_drop", phases
     assert throttle.model.count == 0 and len(throttle.journal) == 0
 

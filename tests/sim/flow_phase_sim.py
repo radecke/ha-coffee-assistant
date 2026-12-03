@@ -158,7 +158,7 @@ def compare(old_path: str, new_path: str) -> None:
         )
         print("|---|---|---|---|---|---|---|---|---|---|")
         go, gn0, gn1 = (
-            group(old, None, lm, keyfn, pump, keep), group(new, False, lm, keyfn, pump, keep),
+            group(old, True if any(r['learn'] is not None for r in old) else None, lm, keyfn, pump, keep), group(new, False, lm, keyfn, pump, keep),
             group(new, True, lm, keyfn, pump, keep),
         )
         for k in sorted(gn1):

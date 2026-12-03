@@ -104,7 +104,9 @@ target flow (``model_power``: the model in PROFILE %, flow ~ 0 at 0 % = F,
 the result mapped with ``pump_power``; the model's start value is flow
 proportional to power, so no learned step is needed; 1.1.3b5, decision
 0067), not limited: from the flow the scale shows at the phase change and
-the power in effect (``measured_flow``); after a pause (no flow to go
+the power in effect (``measured_flow``) if that flow is reliable (frames of
+this shot, no power change within FLOW_WAIT, no weight jump; ``flow_unreliable``
+in the record); after a pause (no flow to go
 by) from *Flow at 100 %* (``full_flow``), at least half of the power
 before (100 %) in profile %, because a puck delivers less than the flow
 measured without one (``start_floored`` in the record); else the power
@@ -130,6 +132,7 @@ plausible, for "no coffee -> abort" automations (see the property).
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Iterable
 import copy
 import logging
@@ -352,6 +355,21 @@ FLOW_START_PREVIOUS = "previous"
 # After a pause the start from the flow at 100 % is at least this share of
 # the power before (in profile %; a puck delivers less than without one).
 FLOW_START_FLOOR_SHARE = 0.5
+# The scale flow at a phase change counts for the start power only if it is
+# reliable (decision 0067, P1a): frames of this shot in the flow window, no
+# power change within FLOW_WAIT (the flow does not show it yet), no jump of
+# the weight (the scale's timer key, a touched cup; the outlier filter holds
+# back only more than 5 g, the flow estimate would read 4.5 g as flow).
+FLOW_RELIABLE_FRAMES = 5
+FLOW_JUMP_GRAMS = 3.0
+# A flow phase learns from its first step only with this much flow since the
+# first drop before it (a short history gives a biased trend, decision 0067, P2).
+FLOW_LEARN_HISTORY = 4.0  # s
+# Why a flow was not used for the start power (stored in the record).
+FLOW_UNRELIABLE_CHANGED = "power_changed"
+FLOW_UNRELIABLE_FRAMES = "few_frames"
+FLOW_UNRELIABLE_JUMP = "disturbed"
+SAMPLE_SHORT_FLOW = "short_flow"
 # A flow phase without a measured step: none of at least LEARN_STEP_MIN.
 SAMPLE_NO_STEP = "no_step"
 # The phase ended (or the run) before its step was measured / the pump did
@@ -1990,6 +2008,9 @@ class ProfileRun:
         # sample or why there is none, whether it was learned.
         self.flow_phases: list[dict[str, Any]] = []
         self.start_floored = False
+        self.flow_unreliable: str | None = None
+        self._frames: deque[tuple[float, float]] = deque()
+        self._drop_shot: float | None = None
         self._flow_entry: dict[str, Any] | None = None
         self._entry_done = True
         self._blocked: str | None = None
@@ -2082,13 +2103,14 @@ class ProfileRun:
         self._flow_reached = False
         self._met_since = {}
         if phase.flow is not None:
-            self.flow_start, source = self._flow_start_power(phase.flow, flow, power)
+            self.flow_start, source = self._flow_start_power(phase.flow, flow, power, t)
             entry = {
                 "phase": index,
                 "target_flow": phase.flow,
                 "start_power": round(self.quantize(self.flow_start), 2),
                 "source": source,
                 "start_floored": self.start_floored,
+                "flow_unreliable": self.flow_unreliable,
                 "sample": None,
                 "sample_reason": None,
                 "learned": False,
@@ -2100,19 +2122,23 @@ class ProfileRun:
                 self.meter.new_phase()
 
     def _flow_start_power(
-        self, target: float, flow: float | None, power: float | None
+        self, target: float, flow: float | None, power: float | None, t: float = 0.0
     ) -> tuple[float, str]:
         """The start power of a flow phase (physical %, not limited above)
         and where it comes from (decision 0067): the pump model - the start
         value (flow ~ power) before anything is learned - from the flow now
-        and the power in effect; after a pause (no flow to go by) from the
+        and the power in effect, if that flow is reliable (``_flow_unreliable``,
+        P1a); after a pause (no flow to go by) from the
         flow at 100 %, at least FLOW_START_FLOOR_SHARE of the power before
         (100 % after a pause), in profile %; else the power commanded
         before. ``self.start_floored`` tells that the floor acted."""
         base = power if power is not None else self.from_power
         model = self.model if self.model is not None else ThrottleModel()
         self.start_floored = False
+        self.flow_unreliable = None
         if flow is not None and flow > FLOW_MIN and base > 0:
+            self.flow_unreliable = self._flow_unreliable(t)
+        if flow is not None and flow > FLOW_MIN and base > 0 and self.flow_unreliable is None:
             return (
                 self._clamp(
                     model_power(model, base, target / flow, self.pump_min, FLOW_STEP_MAX)
@@ -2129,6 +2155,22 @@ class ProfileRun:
             return self._clamp(max(wanted, floor)), FLOW_START_FULL
         previous = self.from_power if not after_pause else POWER_MAX
         return previous, FLOW_START_PREVIOUS
+
+    def _flow_unreliable(self, t: float) -> str | None:
+        """Why the scale flow cannot be paired with the power now, or None.
+        The estimate is a slope over FLOW_WINDOW of frames: it needs frames
+        of this shot (idle frames before the pump started flatten it), no
+        power change within FLOW_WAIT (it does not show it yet) and no jump
+        of the weight in that time (phantom flow)."""
+        if self.last_change_t is not None and t - self.last_change_t < FLOW_WAIT - 1e-9:
+            return FLOW_UNRELIABLE_CHANGED
+        if sum(1 for ft, _ in self._frames if ft >= t - FLOW_WINDOW) < FLOW_RELIABLE_FRAMES:
+            return FLOW_UNRELIABLE_FRAMES
+        recent = [f for f in self._frames if f[0] >= t - FLOW_WAIT]
+        for (_, w1), (_, w2) in zip(recent, recent[1:]):  # noqa: B905
+            if abs(w2 - w1) >= FLOW_JUMP_GRAMS:
+                return FLOW_UNRELIABLE_JUMP
+        return None
 
     def _close_flow_entry(self) -> None:
         """The flow phase ends: what its step measured, or why nothing."""
@@ -2151,13 +2193,13 @@ class ProfileRun:
         disturbed_t: float | None,
         flow_count: int,
         blocked: str | None,
-        dropped: bool,
+        drop_t: float | None,
     ) -> dict[str, Any] | None:
         """One accepted frame for the step measurement (shot time ``t``;
         ``disturbed_t``, ``flow_count`` as ``FlowStepMeter.feed``). ``blocked``:
         why this brew cannot teach the pump (REASON_LATE_TIMER / REASON_NO_DROP:
-        cup not tared, scale timer after the first drops), ``dropped``: the
-        first drop was seen. Returns the phase's record when its sample is
+        cup not tared, scale timer after the first drops), ``drop_t``: shot
+        time of the first drop (None: not seen). Returns the phase's record when its sample is
         ready (``sample`` set), else None. An error here ends the measuring,
         never the profile."""
         meter, entry = self.meter, self._flow_entry
@@ -2165,6 +2207,7 @@ class ProfileRun:
             return None
         try:
             self._blocked = blocked
+            self._drop_shot = drop_t
             meter.feed(t, weight, flow, disturbed_t, flow_count)
             if blocked is not None:
                 meter.drop(blocked)
@@ -2174,7 +2217,7 @@ class ProfileRun:
             if sample is None and reason is None:
                 return None
             self._entry_done = True
-            if sample is not None and (blocked is not None or not dropped):
+            if sample is not None and (blocked is not None or drop_t is None):
                 sample, reason = None, blocked or REASON_NO_DROP
             entry["sample"] = dict(sample) if sample is not None else None
             entry["sample_reason"] = reason
@@ -2198,6 +2241,13 @@ class ProfileRun:
             return
         try:
             meter.begin(t, old, new)
+            if meter._step is not None and self._blocked is None:  # noqa: SLF001
+                # P2: a flow phase learns only after enough flow since the
+                # first drop (a short history biases the trend).
+                if self._drop_shot is None:
+                    meter.drop(REASON_NO_DROP)
+                elif t - self._drop_shot < FLOW_LEARN_HISTORY:
+                    meter.drop(SAMPLE_SHORT_FLOW)
             if self._blocked is not None:
                 meter.drop(self._blocked)
         except Exception:  # noqa: BLE001 - measuring is optional
@@ -2298,8 +2348,15 @@ class ProfileRun:
         weight: float | None = None,
         flow: float | None = None,
         power: float | None = None,
+        fresh: bool = True,
     ) -> float | None:
-        """Advance to shot time ``t``; the new power or None (unchanged)."""
+        """Advance to shot time ``t``; the new power or None (unchanged).
+        ``fresh``: ``weight`` is a new scale frame (not the last one repeated
+        on a clock tick); only those count for the flow's reliability."""
+        if fresh and weight is not None:
+            self._frames.append((t, weight))
+            while self._frames and self._frames[0][0] < t - FLOW_WAIT - FLOW_WINDOW:
+                self._frames.popleft()
         if weight is not None and self.drop_t is None:
             if weight >= DROP_GRAMS:
                 self._drop_since = t if self._drop_since is None else self._drop_since
