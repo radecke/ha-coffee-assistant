@@ -1354,6 +1354,13 @@ async function mount(hass) {
   const clock = fakeClock();
   const press = (el, target, dir = "1") => {
     const btn = { dataset: { step: dir, target }, disabled: false, isConnected: true };
+    // R2-1: every redraw removes the focused, pressed button: the browser
+    // fires a blur on it that a window capture listener sees.
+    if (!el._blurHooked) {
+      const r = el._render;
+      el._blurHooked = true;
+      el._render = function (...a) { win.fire("blur", { target: btn }); return r.apply(this, a); };
+    }
     el.shadowRoot.fire("pointerdown", { target: { closest: (sel) => (sel === "[data-step]" ? btn : null) }, button: 0, isPrimary: true, clientX: 5, clientY: 5 });
     return {
       lift: () => win.fire("pointerup"),
@@ -1461,12 +1468,14 @@ async function mount(hass) {
   {
     const el = new Feature();
     const seen = [];
-    el._stepPour = (dir, key) => { seen.push([dir, key]); return seen.length < 5; };
+    el._stepPour = (dir, key) => { win.fire("blur", { target: {} }); seen.push([dir, key]); return seen.length < 5; };
     clock.install();
     press(el, "pour:temperature", "-1");
     clock.advance(5000);
     clock.restore();
     assert.deepEqual(seen, Array(5).fill([-1, "temperature"]), "stops when the step says so");
+    win.fire("pointerup"); // the finger's lift (the claim on its click starts)
+    clock.advance(600);
     assert.equal(win.list.length, 0);
   }
   // Keyboard (a click without a pointer press): one step, one call.

@@ -362,4 +362,4 @@ def test_card_step_hold() -> None:
         text=True,
         timeout=60,
     )
-    assert "8 scenarios OK" in out.stdout
+    assert "10 scenarios OK" in out.stdout

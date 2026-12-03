@@ -480,6 +480,13 @@ const setCalls = (h) => h.ws.filter((m) => m.type === "coffee_assistant/recipe/s
   const clock = fakeClock();
   const press = (el, key, dir = "1") => {
     const btn = { dataset: { step: dir, target: `param:${key}` }, disabled: false, isConnected: true };
+    // R2-1: every redraw removes the focused, pressed button: the browser
+    // fires a blur on it that a window capture listener sees.
+    if (!el._blurHooked) {
+      const r = el._render;
+      el._blurHooked = true;
+      el._render = function (...a) { win.fire("blur", { target: btn }); return r.apply(this, a); };
+    }
     el.shadowRoot.fire("pointerdown", { target: { closest: (sel) => (sel === "[data-step]" ? btn : null) }, button: 0, isPrimary: true, clientX: 1, clientY: 1 });
     return {
       lift: () => win.fire("pointerup"),

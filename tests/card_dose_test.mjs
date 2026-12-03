@@ -543,6 +543,13 @@ const doseCalls = (hass) => hass.calls.filter((c) => c[0] === "number" && c[2].e
   const clock = fakeClock();
   const press = (el, action) => {
     const btn = { dataset: { action }, disabled: false, isConnected: true };
+    // R2-1: every redraw removes the focused, pressed button: the browser
+    // fires a blur on it that a window capture listener sees.
+    if (!el._blurHooked) {
+      const r = el._render;
+      el._blurHooked = true;
+      el._render = function (...a) { win.fire("blur", { target: btn }); return r.apply(this, a); };
+    }
     el.shadowRoot.fire("pointerdown", { target: { closest: () => btn }, button: 0, isPrimary: true, clientX: 2, clientY: 2 });
     return {
       lift: () => win.fire("pointerup"),

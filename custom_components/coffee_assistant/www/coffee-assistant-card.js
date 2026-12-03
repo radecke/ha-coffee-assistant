@@ -5929,6 +5929,7 @@ const HOLD_INTERVAL_MS = 100; // ~10 steps/s
 const HOLD_FAST_AFTER_MS = 1500; // held this long: faster
 const HOLD_FAST_INTERVAL_MS = 40; // ~25 steps/s
 const HOLD_MOVE_PX = 24; // the finger slid this far: not a hold
+const HOLD_CLICK_GUARD_MS = 500; // after a press: the click of that press is still ours
 
 // ``bind(root, {match(ev) -> button|null, begin(button) -> {step, end}|null})``:
 // ``step(repeating)`` does one step and returns false when nothing more can
@@ -5962,16 +5963,24 @@ class StepHold {
     const act = opts.begin(btn);
     if (!act) return;
     this._pressed = true;
-    const run = { act, btn, repeated: false, held: 0, timer: null, x: ev.clientX, y: ev.clientY };
+    clearTimeout(this._guard);
+    this._guard = null;
+    if (this._liftOff) this._liftOff();
+    const run = { act, btn, repeated: false, held: 0, timer: null, x: ev.clientX, y: ev.clientY, id: ev.pointerId };
     this._run = run;
     const on = (target, type, fn) => {
       if (target && target.addEventListener) target.addEventListener(type, fn, true);
       return () => target && target.removeEventListener && target.removeEventListener(type, fn, true);
     };
+    // The window's own events only: ``blur`` does not bubble but is captured
+    // from every element, and a redraw that removes the focused (pressed)
+    // button fires one on it. Pointer events of another pointer (a second
+    // finger) are not this press's.
+    const mine = (e) => !e || e.pointerId == null || run.id == null || e.pointerId === run.id;
     const offs = [
-      on(globalThis, "pointerup", () => this._release()),
-      on(globalThis, "pointercancel", () => this._abort()),
-      on(globalThis, "blur", () => this._abort()),
+      on(globalThis, "pointerup", (e) => { if (mine(e)) this._release(); }),
+      on(globalThis, "pointercancel", (e) => { if (mine(e)) this._abort(true); }),
+      on(globalThis, "blur", (e) => { if (!e || e.target == null || e.target === globalThis) this._abort(); }),
       on(globalThis, "pointermove", (e) => {
         if (Math.hypot((e.clientX ?? run.x) - run.x, (e.clientY ?? run.y) - run.y) > HOLD_MOVE_PX) this._abort();
       }),
@@ -6011,22 +6020,29 @@ class StepHold {
     const run = this._run;
     if (!run) return;
     if (!run.repeated) run.act.step(false); // a tap: the one step
-    this._finish(true);
+    this._finish(true, true);
   }
 
   // The press did not end in a lift (cancel, left, hidden, disconnected):
   // a tap that never stepped is dropped; a hold keeps what was shown.
-  _abort() {
+  _abort(lifted = false) {
     const run = this._run;
     if (!run) return;
-    this._finish(run.repeated);
+    this._finish(run.repeated, lifted);
   }
 
   stop() {
     this._abort();
+    if (this._liftOff) this._liftOff();
+    clearTimeout(this._guard);
+    this._guard = null;
+    this._pressed = false;
   }
 
-  _finish(notify) {
+  // ``lifted``: the finger is up already (its click, if any, follows at
+  // once). Otherwise (a limit, sliding away, blur) the finger may still be
+  // down and its click comes after the real lift, however late.
+  _finish(notify, lifted = false) {
     const run = this._run;
     this._run = null;
     if (!run) return;
@@ -6034,7 +6050,36 @@ class StepHold {
     run.timer = null;
     if (this._off) this._off();
     this._off = null;
+    if (lifted) this._armGuard();
+    else this._armOnLift();
     if (notify) run.act.end(true);
+  }
+
+  // The claim on the press's click ends shortly after the lift: without a
+  // click (cancel, the button replaced) a later click is not this press's.
+  _armGuard() {
+    clearTimeout(this._guard);
+    this._guard = setTimeout(() => { this._pressed = false; this._guard = null; }, HOLD_CLICK_GUARD_MS);
+  }
+
+  _armOnLift() {
+    if (this._liftOff) this._liftOff();
+    const g = globalThis;
+    if (!g.addEventListener) {
+      this._armGuard();
+      return;
+    }
+    const fn = () => {
+      this._liftOff();
+      this._armGuard();
+    };
+    this._liftOff = () => {
+      g.removeEventListener("pointerup", fn, true);
+      g.removeEventListener("pointercancel", fn, true);
+      this._liftOff = null;
+    };
+    g.addEventListener("pointerup", fn, true);
+    g.addEventListener("pointercancel", fn, true);
   }
 
   _click(ev, opts) {
@@ -6049,7 +6094,7 @@ class StepHold {
     }
     this._pressed = false;
     // A click without the lift (no pointerup seen) ends the press quietly.
-    this._finish(false);
+    this._finish(false, true);
     const act = opts.begin(btn);
     if (!act) return;
     act.step(false);

@@ -76,6 +76,7 @@ clock.install();
   assert.equal(log.steps.length, 1, "pointer click swallowed");
   assert.equal(hold.active, false);
   assert.equal(win.list.length, 0, "window listeners removed");
+  clock.advance(600); // the click guard
   assert.equal(clock.pending(), 0);
   scenarios++;
 }
@@ -125,6 +126,8 @@ clock.install();
     assert.equal(h.log.ends, 1, type);
     clock.advance(1000);
     assert.equal(h.log.steps.length, 4, `${type}: no more steps`);
+    win.fire("pointerup"); // a finger still down lifts later
+    clock.advance(600);
     assert.equal(win.list.length, 0);
     const t = setup();
     t.down();
@@ -166,6 +169,7 @@ clock.install();
   assert.equal(log.steps.length, 3);
   assert.equal(log.ends, 1);
   assert.equal(hold.active, false);
+  clock.advance(600);
   assert.equal(clock.pending(), 0, "no timer left");
   win.fire("pointerup"); // the late lift changes nothing
   assert.equal(log.ends, 1);
@@ -205,6 +209,8 @@ clock.install();
 
 // 7. stop() (the card left the page): ends a hold with its end, drops the
 //    timers; a second finger and the other mouse buttons start nothing.
+win.fire("pointerup"); // the earlier scenario's finger lifts
+clock.advance(600);
 {
   const h = setup();
   h.down();
@@ -212,7 +218,7 @@ clock.install();
   h.down({ pointerId: 2, isPrimary: false });
   h.hold.stop();
   assert.equal(h.log.ends, 1);
-  assert.equal(clock.pending(), 0);
+  assert.equal(clock.pending(), 0, "stop() leaves no timer");
   assert.equal(win.list.length, 0);
   const r = setup();
   r.down({ button: 2 });
@@ -242,6 +248,97 @@ clock.install();
   root.fire("contextmenu", { target: btn, preventDefault() { prevented++; } });
   root.fire("contextmenu", { target: {}, preventDefault() { prevented++; } });
   assert.equal(prevented, 1);
+  scenarios++;
+}
+
+// 9. R2-1: a redraw removes the focused, pressed button: the browser fires
+//    ``blur`` on that element, and a capture listener on the window sees it.
+//    It must not end the press (nor lose the step in progress); only the
+//    window's own blur does. Chromium focuses a button on click.
+{
+  const listeners = [];
+  const root = {
+    addEventListener: (type, fn) => listeners.push({ type, fn }),
+    fire: (type, ev) => listeners.filter((l) => l.type === type).forEach((l) => l.fn(ev)),
+  };
+  const log = { steps: 0, ends: 0 };
+  const btn = { dataset: {}, disabled: false, isConnected: true, addEventListener() {}, removeEventListener() {} };
+  const hold = new StepHold();
+  hold.bind(root, {
+    match: (ev) => (ev.target === btn ? btn : null),
+    // As the cards: each step redraws, which blurs the focused button.
+    begin: () => ({
+      step: () => { win.fire("blur", { target: btn }); log.steps++; return true; },
+      end: () => { log.ends++; },
+    }),
+  });
+  const down = () => root.fire("pointerdown", { target: btn, button: 0, isPrimary: true, pointerId: 1, clientX: 1, clientY: 1 });
+  // A tap: the step, then its end (the send) - the blur on the way is nothing.
+  down();
+  win.fire("pointerup", { pointerId: 1 });
+  assert.deepEqual([log.steps, log.ends], [1, 1], "tap: one step, one end");
+  // A hold of 1.25 s: 9 steps although every step blurs.
+  log.steps = log.ends = 0;
+  down();
+  clock.advance(1250);
+  assert.equal(log.steps, 9);
+  assert.equal(hold.active, true);
+  win.fire("pointerup", { pointerId: 1 });
+  assert.equal(log.ends, 1);
+  // Another finger's pointer events do not end it.
+  down();
+  clock.advance(500);
+  win.fire("pointerup", { pointerId: 2 });
+  win.fire("pointercancel", { pointerId: 2 });
+  assert.equal(hold.active, true);
+  // The window losing focus does end it.
+  win.fire("blur", { target: globalThis });
+  assert.equal(hold.active, false);
+  assert.equal(log.ends, 2);
+  clock.advance(600);
+  scenarios++;
+}
+
+// 10. R2-6: the claim on a press's click ends with the press: a click with
+//    detail > 0 and no press of ours (the button was replaced, the press
+//    cancelled) after the guard time is a real click and steps.
+{
+  const { log, down, click } = setup();
+  down();
+  clock.advance(100);
+  win.fire("pointercancel"); // no click follows
+  clock.advance(100);
+  click({ detail: 1 }); // within the guard: still the cancelled press's
+  assert.equal(log.steps.length, 0);
+  down();
+  clock.advance(100);
+  win.fire("pointercancel");
+  clock.advance(600);
+  click({ detail: 1 }); // later: its own
+  assert.deepEqual([log.steps.length, log.ends], [1, 1]);
+  // A press's own click soon after the lift is swallowed, then a later
+  // detail-click (no pointerdown seen) goes through.
+  const t = setup();
+  t.down();
+  win.fire("pointerup");
+  t.click({ detail: 1 });
+  assert.equal(t.log.steps.length, 1);
+  t.click({ detail: 1 });
+  assert.equal(t.log.steps.length, 2, "no claim left");
+  clock.advance(600);
+  // A hold that ended by itself (a limit) long before the lift: the click of
+  // that press comes after the lift, however late, and is still its own
+  // (a tap on "-" at the minimum would else clear the value).
+  const l = setup({ limit: 2 });
+  l.down();
+  clock.advance(3000);
+  assert.equal(l.log.steps.length, 2);
+  assert.equal(l.hold.active, false);
+  win.fire("pointerup");
+  l.click({ detail: 1 });
+  assert.equal(l.log.steps.length, 2, "the click is swallowed");
+  clock.advance(600);
+  assert.equal(win.list.length, 0);
   scenarios++;
 }
 
