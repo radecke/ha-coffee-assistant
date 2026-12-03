@@ -319,9 +319,11 @@ Both issues close automatically when the cause no longer exists (other profile, 
 
 ### Flow phases
 
-**Start power.** The start power is the prediction of the learned pump model for the target flow (`flow ∝ p^γ`, p in profile %).
+**Start power.** The start power comes from the pump model (`flow ∝ p^γ`, p in profile %). The model works from the first shot. It needs no learned step. Before it learns, `γ` is 1.
 
-- The integration uses the prediction only after the model learned at least one step and the scale shows a flow. If not, the start power is the power before (after a pause: 100 %).
+- **The scale shows a flow** (for example a flow phase after a power phase): the start power is the prediction for the target flow. It uses the measured flow and the power now. The prediction has no upper limit.
+- **After a pause** (no flow to go by): the start power comes from *Flow at 100 %*. It is the prediction for the target flow from the flow at 100 % power. It is at least half of 100 % in profile %, because a puck delivers less water than the flow measured without a puck. Without *Flow at 100 %* (0 = not measured), the start power is 100 %.
+- **Otherwise:** the start power is the power before.
 - A transition goes to the start power.
 - At 0 % (the pump minimum), the model has no answer. A necessary increase is then a step of 15 points.
 - Before the first drops (1.5 g for 1 s), the power stays the same.
@@ -339,7 +341,7 @@ These gains are **not tuned**. They come from a simulation only (`tests/throttle
 
 - With a total lag of 1–1.5 s and pump exponents 1–2.2, the flow becomes stable at the target (mean within 0.15 g/s). The power moves up and down by up to 8 % points.
 - On a short, coarse shot of 20 s, the controller reacts late. The flow goes above the target only late in the shot.
-- After a bloom without a learned pump model, the flow phase starts at 100 %. It then goes down in steps of at most 15 points every 3.5 s. Expect that the flow goes above the target in the first seconds.
+- After a bloom without *Flow at 100 %*, the flow phase starts at 100 %. It then goes down in steps of at most 15 points every 3.5 s. Expect that the flow goes above the target in the first seconds.
 
 ### Scale data and clock
 
@@ -412,13 +414,23 @@ The cautious check is a compromise. The throttle can possibly not throttle a fla
 
 ### Pump throttle learning
 
-Switch *Pump throttle learning*, default off. The throttle learns from the first power step of at least 15 % in a throttled shot.
+Switch *Pump throttle learning*, default off. The throttle learns from the first power step of at least 15 % in a throttled shot. Flow phases of pump profiles teach the same pump model (see below).
 
 1. The throttle waits until the flow reacts visibly: half the expected change, 3 frames in sequence. If the flow does not react within 6 s, there is no sample.
 2. It compares the window after that point with the trend of the weight before the step. The trend is the power law with the exponent of the running shot, extrapolated.
 3. It learns `γ` with recursive least squares and a forgetting factor of 0.93. `γ` starts at 1 (that is, flow proportional to power) and is limited to 0.3–3.
 
 With learning on, corrections wait for this measurement. While the model has fewer than 4 samples, they wait at most 8 s after the step. After that, they wait at most 5.5 s. With learning off, they never wait.
+
+**Learning in flow phases.** A flow phase of a pump profile also teaches the pump model. It measures the step in the same way as Target time. A flow phase gives at most one value. The phase gives a value only if all of these are true:
+
+- *Pump throttle learning* is on, and the pump gets the power values.
+- You tared the cup, and the integration saw the first drop after the brew start. The scale timer must not start after the first drops.
+- The first power step in the phase is at least 15 points. This step is usually the start power of the phase.
+- Before the step, the scale delivered enough flow data to find the trend: at least 4 flow values in the last 3 s. A flow phase that starts after less than about 3 s of flow gives no value. This is normal at the start of a short profile.
+- The flow reacts within 6 s, and no other power change or disturbance occurs during the measurement.
+
+A first step from or to the pump minimum (for example the step out of a pause) gives no value. The flow controller of the phase waits for the measurement in the same way as the throttle: at most 8 s while the model has fewer than 4 samples, then at most 5.5 s. With learning off, it never waits.
 
 The integration keeps the samples in a learning journal, as for the auto-stop. If you delete a brew, its sample goes out of the journal. *Reset pump throttle learning* sets `γ` and the prediction exponent back to their start values.
 
@@ -449,13 +461,13 @@ All results come from `tests/throttle_sim.py`, not from a machine. If not stated
 
 ### How to measure the flow at 100 %
 
-The profile previews can show a flow phase at its necessary height on the power axis. They can also draw the transitions into and out of the flow phase.
+The setting has two uses. The profile previews can show a flow phase at its necessary height on the power axis. They can also draw the transitions into and out of the flow phase. A flow phase after a pause also calculates its start power from the setting (see [Flow phases](#flow-phases)).
 
 - Example: 2 g/s with a pump that gives 4 g/s at full power is at half the height, 50 % on the profile % axis.
 - The formula is flow ÷ flow at 100 % × 100, at most 100 %.
 - The formula has no pump minimum term, because the pump model is also in profile %.
 
-For this, the previews must have the setting **Flow at 100 %**:
+For this, measure the setting **Flow at 100 %**:
 
 1. Put an **empty portafilter** in the machine (normal basket, no coffee), or remove the portafilter.
 2. Put the cup on the scale.
@@ -464,7 +476,7 @@ For this, the previews must have the setting **Flow at 100 %**:
 5. Read the flow when it is stable. The flow line of the brew card or the flow entity of the scale shows it.
 6. Enter the value in **Flow at 100 %**.
 
-Without the setting (0 = not measured), the previews draw flow phases over the full height. They do not draw the transitions into and out of flow phases, as before.
+Without the setting (0 = not measured), the previews draw flow phases over the full height. They do not draw the transitions into and out of flow phases, as before. A flow phase after a pause then starts at 100 %.
 
 ## Entities
 
@@ -475,9 +487,9 @@ Without the setting (0 = not measured), the previews draw flow phases over the f
 | Target shot time | Number, 10–90 s (default 30): the target shot time that the next shot gets. This is the value of the recipe, else of the active bean, else the global value. Set it to change the value where it applies (see [Pump throttle](#pump-throttle-profile-target-time)). Attributes: `effective` (the same value) and `global` (the global setting, for beans without their own value). |
 | Pump minimum | Number, 0–90 % of the maximum of the pump entity (`value / max`), step 1, default 0 = **not measured**. The lowest power at which the pump still supplies water ([how to measure it](#pump-minimum-and-scaled-powers)). The integration scales profile powers to [pump minimum, 100 %]. The throttle goes down to the pump minimum, rounded up to the next step of the entity. The `min` of the entity also applies. At 0, profiles apply their values 1:1, and Target time only observes. The integration keeps the value through restarts. No recipe stores it. |
 | Standard pump power | Number, 0–100 % (profile %, scaled like each profile power: 0 % = the pump minimum), step 1, default 100. The power of the profile **Standard** in `throttle` mode. 100 % = full power, as before. In `observe`, the integration only records it. Without a pump power entity, it has no effect. Global, not per bean. The integration reads it at the relay start. Thus a change applies from the next shot. The integration keeps the value through restarts. It is a setting, not a part of the profile definition: `export_profile` of Standard exports the definition at 100 %. |
-| Flow at 100 % | Number, 0–15 g/s, step 0.1, default 0 (= not measured, set 0 again to return to "not measured"). The flow of your pump at full power, as the scale measures it. Only the profile previews use it (see [How to measure the flow at 100 %](#how-to-measure-the-flow-at-100-)). The shot does not use it. The integration keeps the value through restarts. |
+| Flow at 100 % | Number, 0–15 g/s, step 0.1, default 0 (= not measured, set 0 again to return to "not measured"). The flow of your pump at full power, as the scale measures it. The profile previews use it (see [How to measure the flow at 100 %](#how-to-measure-the-flow-at-100-)). A flow phase after a pause also uses it for its start power (see [Flow phases](#flow-phases)). The integration keeps the value through restarts. |
 | Allongé flow target | Number, 0.5–10 g/s, step 0.1, default 4.5: the flow target of the profile **Allongé**. Global. The integration reads it at the relay start and keeps it through restarts. It is a setting like the Standard pump power: `export_profile` of Allongé exports the definition at 4.5 g/s. The profile preview draws the set value. |
-| Pump throttle learning | Switch (default off). |
+| Pump throttle learning | Switch (default off). If on, the throttle of Target time and the flow phases of pump profiles teach the pump model (see [Pump throttle learning](#pump-throttle-learning)). |
 | Predicted shot time | Seconds, the prediction of the running brew (written at most one time per second). Attributes: `mode`, `pump_configured`, `stop_switch_configured`, `target_shot_time`, `last_reason`, `prediction_exponent`, `prediction_exponent_samples`, `prediction_exponent_throttled_samples`. `last_reason` tells why the throttle did not throttle the last brew: `no_target`, `no_relay_start`, `no_first_drop` (cup not tared), `timer_after_first_drop` (the scale timer started after the first drops), `no_pump`, `pump_unavailable`, `profile` (a pump profile other than Target time was active). |
 | Last pump power | %. In `observe`, the value that the throttle would set. Attributes of the last brew: `mode`, `applied`, `triggered`, `unreachable`, `unreachable_reason`, `would_set`, `would_need_floor`, `grind_finer`, `target_time`, `predicted_at_trigger`, `end_shot_time`. |
 | Pump power exponent | Learned `γ` (diagnostic). |
@@ -526,6 +538,14 @@ If the mode is not `off`, a brew also stores `throttle`:
     - `profile_ignored_targets`, `first_drop_deadline`, `bloom_not_possible`, `scale_auto_stop_timing`.
     - `reason` `profile`. If a profile in `throttle` mode was only observed because there was no usable pump entity: `no_pump` or `pump_unavailable`.
     - `target_time` null.
+  - `flow_phases`: one record for each flow phase that started:
+    - `phase`: the index of the phase, and `target_flow`.
+    - `start_power`: the start power in physical %.
+    - `source`: where the start power came from. `measured_flow` (from the flow of the scale), `full_flow` (from *Flow at 100 %* after a pause) or `previous` (the power before).
+    - `start_floored`: the lower limit of half of 100 % (profile %) raised the start power from *Flow at 100 %*.
+    - `sample`: the measured step (as `sample` of the throttle), or null.
+    - `sample_reason`: why there is no sample. For example `no_step` (no step of 15 points in the phase), `no_trend`, `no_response`, `below_pump_minimum`, `no_first_drop`, `timer_after_first_drop`, `phase_ended` (the phase ended before the measurement was complete), `not_applied` (the pump did not get the step).
+    - `learned`: the sample went into the pump model.
   - Without *Prepare brew*: `profile_reason` `not_prepared` and no trace.
 
 The websocket API and the [brew-completed event](brews.md#event-coffee_assistant_brew_completed) have the same fields. `subscribe_live` has them as the current value `throttle`, with `profile`, the current `phase` and the power trace. The card does these things (see [card](card.md#pump-power-band)):

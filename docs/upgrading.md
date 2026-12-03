@@ -247,3 +247,20 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
 - If you change between the versions more than one time, you can lose bean changes. When 1.0.1 writes the bean file, it drops the list of beans. A later update then copies the beans from the options again, as they are at that time.
 
 (Read from the code of v1.0.1, not tested on an installation.)
+
+## From 1.1.3b4 to 1.1.3b5
+
+1.1.3b5 changes how a flow phase of a pump profile starts. It also lets flow phases teach the pump model. You do not need to do anything. The stored data keep their format.
+
+- **Start of a flow phase.**
+  - The flow phase starts at the power that the pump model predicts for its target flow. The model works from the first shot, also if it learned nothing yet.
+  - After a pause (for example a bloom), the flow phase uses *Flow at 100 %*. The start power is at least half of 100 % in profile %. Without that setting, it starts at 100 %, as before.
+  - If you measured *Flow at 100 %*, flow phases after a pause can start at another power than in 1.1.3b4.
+- **Learning in flow phases.**
+  - If *Pump throttle learning* is on, a flow phase can give one value to the pump model. It needs a tared cup and a first drop after the brew start.
+  - A flow phase that starts after less than about 3 s of flow gives no value.
+  - While a flow phase measures its first step, its flow controller waits for the result. With learning off, it never waits.
+  - The setting *Pump throttle learning* stays as you set it.
+- **Stored brews.** A brew with flow phases now also stores `flow_phases` (start power, source, lower limit, measured value or reason, learned). Older brews have no `flow_phases`. They load as before.
+
+(Read from the code, not tested on an installation.)

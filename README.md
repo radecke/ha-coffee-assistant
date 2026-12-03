@@ -653,7 +653,8 @@ The auto-stop still ends the shot. A profile only shapes the pump power during t
 
 - A shot can end **5 s or more before the target shot time**. The target shot time comes from the entity *Target shot time* (10–90 s, default 30) or from the bean. In this case, the throttle makes the shot slower: it decreases the pump power so that the shot ends at the target.
 - The power never goes below the *Pump minimum*. The throttle acts only after you measured the pump minimum. If the pump minimum is 0 (not measured), mode `throttle` only observes, and a repair issue tells you this.
-- If *Pump throttle learning* is on, the throttle learns how your pump responds.
+- If *Pump throttle learning* is on, the throttle learns how your pump responds. The flow phases of pump profiles also teach the pump model, at most one value in each flow phase.
+- A flow phase starts at the power that the pump model predicts for its target flow. After a pause, it uses *Flow at 100 %* (at least half of 100 % in profile %). Without that setting, it starts at 100 %.
 - If a shot was too fast, the card shows **grind finer**.
 
 **Pump minimum** (setting): the lowest power at which your pump still supplies water. Measure it one time:
