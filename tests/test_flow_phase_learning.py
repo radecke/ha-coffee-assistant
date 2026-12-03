@@ -84,24 +84,67 @@ def test_start_power_uses_the_power_in_effect(pump_min, step, gamma) -> None:
     assert new == _expected(70.0, 1.5 / 3.0, gamma, pump_min, grid)
 
 
-@pytest.mark.parametrize(("pump_min", "step", "gamma"), PUMPS)
-def test_start_power_from_the_flow_at_100_without_a_flow(pump_min, step, gamma) -> None:
-    """(b) No flow yet (before the first drops, after a pause): from *Flow
-    at 100 %*: profile % for ``target / full_flow``, Q(p)/Q(100) = (p/100)^gamma."""
+def _after_pause(pump_min, step, gamma, target, full_flow=5.4):
     grid = tm.PowerGrid(0.0, 100.0, step)
     model = tm.ThrottleModel()
     model.gamma, model.count = gamma, 2
-    for before in (_power(100, 1), _power(0, 4, "Pause")):
-        prof = _profile(before, _flow(2.0))
-        r = pf.ProfileRun(prof, pump_min=pump_min, grid=grid, model=model, full_flow=5.4)
-        r.update(0.0, 0.0, 0.0, 100.0)
-        new = r.update(5.0, 0.0, 0.0, 0.0 if before["pump"] == 0 else 100.0)
-        assert r.index == 1
-        assert new == _expected(100.0, 2.0 / 5.4, gamma, pump_min, grid)
-        assert r.flow_phases[0]["source"] == pf.FLOW_START_FULL
+    prof = _profile(_power(100, 1), _power(0, 4, "Pause"), _flow(target))
+    r = pf.ProfileRun(prof, pump_min=pump_min, grid=grid, model=model, full_flow=full_flow)
+    r.update(0.0, 0.0, 0.0, 100.0)
+    r.update(1.0, 0.0, 0.0, 100.0)
+    r.update(1.5, 0.0, 0.0, 0.0)
+    new = r.update(5.0, 0.0, 0.0, 0.0)
+    assert r.index == 2
+    return r, new, grid
 
 
-def test_start_power_from_the_flow_at_100_for_a_pump_started_from_a_pause() -> None:
+@pytest.mark.parametrize(("pump_min", "step", "gamma"), PUMPS)
+def test_start_power_after_a_pause_from_the_flow_at_100(pump_min, step, gamma) -> None:
+    """(b) After a pause: from *Flow at 100 %*, profile % for
+    ``target / full_flow`` (Q(p)/Q(100) = (p/100)^gamma), when that is above
+    half of the power before (100 %, in profile %)."""
+    target = 4.0  # 4 / 5.4 -> above the floor for every gamma here
+    r, new, grid = _after_pause(pump_min, step, gamma, target)
+    wanted = _expected(100.0, target / 5.4, gamma, pump_min, grid)
+    floor = _expected(100.0, 0.5, 1.0, pump_min, grid)  # 50 % profile
+    assert wanted > floor
+    assert new == wanted
+    assert r.flow_phases[0]["source"] == pf.FLOW_START_FULL
+    assert r.flow_phases[0]["start_floored"] is False
+
+
+@pytest.mark.parametrize(("pump_min", "step", "gamma"), PUMPS)
+def test_start_power_after_a_pause_has_a_floor_of_half(pump_min, step, gamma) -> None:
+    """A target far below *Flow at 100 %* (a puck delivers less than the
+    flow measured without one): at least 50 % in profile % (before the
+    pump minimum mapping and the grid), marked in the record."""
+    r, new, grid = _after_pause(pump_min, step, gamma, 0.8)
+    assert _expected(100.0, 0.8 / 5.4, gamma, pump_min, grid) < new
+    assert new == _expected(100.0, 0.5, 1.0, pump_min, grid)
+    assert pf.profile_percent(new, pump_min) == pytest.approx(50.0, abs=step)
+    assert r.flow_phases[0]["source"] == pf.FLOW_START_FULL
+    assert r.flow_phases[0]["start_floored"] is True
+
+
+@pytest.mark.parametrize(("pump_min", "step", "gamma"), PUMPS)
+def test_no_flow_without_a_pause_is_the_power_before(pump_min, step, gamma) -> None:
+    """Before the first drops (no flow yet, no pause): not *Flow at 100 %*
+    (the puck is not in it) but the power before, as before 1.1.3b5."""
+    grid = tm.PowerGrid(0.0, 100.0, step)
+    model = tm.ThrottleModel()
+    model.gamma, model.count = gamma, 2
+    r = pf.ProfileRun(
+        _profile(_power(100, 1), _flow(2.0)), pump_min=pump_min, grid=grid, model=model,
+        full_flow=5.4,
+    )
+    r.update(0.0, 0.0, 0.0, 100.0)
+    r.update(1.0, 0.0, 0.0, 100.0)
+    assert r.index == 1 and r.command == 100.0
+    assert r.flow_phases[0]["source"] == pf.FLOW_START_PREVIOUS
+    assert r.flow_phases[0]["start_floored"] is False
+
+
+def test_a_flow_shown_while_the_pump_is_off_is_not_a_base() -> None:
     """A flow shown while the pump is off (the cup still drips) is not a
     base: the power in effect is 0, so the flow at 100 % is used."""
     model = tm.ThrottleModel()
@@ -110,7 +153,7 @@ def test_start_power_from_the_flow_at_100_for_a_pump_started_from_a_pause() -> N
     r.update(0.0, 0.0, 0.0, 100.0)
     new = r.update(4.0, 1.0, 0.8, 0.0)
     assert r.flow_phases[0]["source"] == pf.FLOW_START_FULL
-    assert new == pytest.approx(10.0 + 90.0 * 2.0 / 5.4, abs=1.0)
+    assert new == pytest.approx(10.0 + 90.0 * 0.5, abs=1.0)  # the floor of half
 
 
 @pytest.mark.parametrize("full_flow", [None, 0.0, -1.0])
@@ -636,6 +679,7 @@ def test_flow_phase_records_are_plain_json() -> None:
     entry = prun.flow_phases[0]
     assert json.loads(json.dumps(entry)) == entry
     assert set(entry) == {
-        "phase", "target_flow", "start_power", "source", "sample", "sample_reason", "learned",
+        "phase", "target_flow", "start_power", "source", "start_floored", "sample",
+        "sample_reason", "learned",
     }
     assert math.isfinite(entry["sample"]["ratio"])

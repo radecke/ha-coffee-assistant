@@ -104,9 +104,11 @@ target flow (``model_power``: the model in PROFILE %, flow ~ 0 at 0 % = F,
 the result mapped with ``pump_power``; the model's start value is flow
 proportional to power, so no learned step is needed; 1.1.3b5, decision
 0067), not limited: from the flow the scale shows at the phase change and
-the power in effect (``measured_flow``), else from *Flow at 100 %*
-(``full_flow``: before the first drops, after a pause), else the power
-commanded before (after a pause: 100 %; ``previous``). The
+the power in effect (``measured_flow``); after a pause (no flow to go
+by) from *Flow at 100 %* (``full_flow``), at least half of the power
+before (100 %) in profile %, because a puck delivers less than the flow
+measured without one (``start_floored`` in the record); else the power
+commanded before (``previous``). The
 transition runs to that start power; then the controller corrects at most
 once per FLOW_WAIT (the scale's flow window must hold only frames from
 after the last power change plus the pump/puck lag, the same principle as
@@ -347,6 +349,9 @@ FLOW_MIN = 0.2  # g/s
 FLOW_START_MEASURED = "measured_flow"
 FLOW_START_FULL = "full_flow"
 FLOW_START_PREVIOUS = "previous"
+# After a pause the start from the flow at 100 % is at least this share of
+# the power before (in profile %; a puck delivers less than without one).
+FLOW_START_FLOOR_SHARE = 0.5
 # A flow phase without a measured step: none of at least LEARN_STEP_MIN.
 SAMPLE_NO_STEP = "no_step"
 # The phase ended (or the run) before its step was measured / the pump did
@@ -1984,6 +1989,7 @@ class ProfileRun:
         # target flow, start power (commanded) and its source, the measured
         # sample or why there is none, whether it was learned.
         self.flow_phases: list[dict[str, Any]] = []
+        self.start_floored = False
         self._flow_entry: dict[str, Any] | None = None
         self._entry_done = True
         self._blocked: str | None = None
@@ -2082,6 +2088,7 @@ class ProfileRun:
                 "target_flow": phase.flow,
                 "start_power": round(self.quantize(self.flow_start), 2),
                 "source": source,
+                "start_floored": self.start_floored,
                 "sample": None,
                 "sample_reason": None,
                 "learned": False,
@@ -2095,13 +2102,16 @@ class ProfileRun:
     def _flow_start_power(
         self, target: float, flow: float | None, power: float | None
     ) -> tuple[float, str]:
-        """The start power of a flow phase (physical %, not limited) and
-        where it comes from (decision 0067): the pump model - the start
+        """The start power of a flow phase (physical %, not limited above)
+        and where it comes from (decision 0067): the pump model - the start
         value (flow ~ power) before anything is learned - from the flow now
-        and the power in effect, else from the flow at 100 %, else the
-        power commanded before."""
+        and the power in effect; after a pause (no flow to go by) from the
+        flow at 100 %, at least FLOW_START_FLOOR_SHARE of the power before
+        (100 % after a pause), in profile %; else the power commanded
+        before. ``self.start_floored`` tells that the floor acted."""
         base = power if power is not None else self.from_power
         model = self.model if self.model is not None else ThrottleModel()
+        self.start_floored = False
         if flow is not None and flow > FLOW_MIN and base > 0:
             return (
                 self._clamp(
@@ -2109,16 +2119,15 @@ class ProfileRun:
                 ),
                 FLOW_START_MEASURED,
             )
-        if self.full_flow is not None:
-            return (
-                self._clamp(
-                    model_power(
-                        model, POWER_MAX, target / self.full_flow, self.pump_min, FLOW_STEP_MAX
-                    )
-                ),
-                FLOW_START_FULL,
+        after_pause = self.from_power <= self.off + 1e-9
+        if self.full_flow is not None and after_pause:
+            wanted = model_power(
+                model, POWER_MAX, target / self.full_flow, self.pump_min, FLOW_STEP_MAX
             )
-        previous = self.from_power if self.from_power > self.off + 1e-9 else POWER_MAX
+            floor = pump_power(FLOW_START_FLOOR_SHARE * POWER_MAX, self.pump_min)
+            self.start_floored = wanted < floor - 1e-9
+            return self._clamp(max(wanted, floor)), FLOW_START_FULL
+        previous = self.from_power if not after_pause else POWER_MAX
         return previous, FLOW_START_PREVIOUS
 
     def _close_flow_entry(self) -> None:
