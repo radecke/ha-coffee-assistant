@@ -411,11 +411,12 @@ def test_flow_phase_start_power() -> None:
         _phase(pump=80, duration=2),
         _phase(pump={"target": "flow", "flow": 2.0}, duration=30),
     ))
-    # Not learned: the power before (80 %).
+    # Not learned (1.1.3b5, decision 0067): the model's start value (flow
+    # proportional to power) from the flow now: 80 * 2 / 3.
     r = pf.ProfileRun(flow_prof, model=tm.ThrottleModel(), pump_min=0.0)
     r.update(0.0, 1.0, 3.0, 80.0)
     r.update(2.0, 5.0, 3.0, 80.0)
-    assert r.index == 1 and r.command == 80.0
+    assert r.index == 1 and r.command == round(80 * 2 / 3)
     # Learned (gamma 2, one step): g^-1(g(80) * 2 / 3) = 80 * sqrt(2/3).
     model = tm.ThrottleModel()
     model.gamma, model.count = 2.0, 1

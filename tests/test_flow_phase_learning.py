@@ -1,0 +1,641 @@
+"""Flow phases of pump profiles: start power and learning (1.1.3b5).
+
+Decision 0067: the start power of a flow phase is the pump model's
+prediction (also before anything is learned), the first large step of a
+flow phase is measured like Target time's and teaches the pump model, and
+the flow controller holds its next correction until the step is measured.
+Pure tests (no Home Assistant): the profile run is driven by a small
+synthetic pump and scale; ``test_flow_phase_learning_ha`` covers the
+integration around it.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+import json
+import math
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from throttle_sim import Shot, pf, run_profile, tm  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures"
+# Pumps: (pump minimum F, entity step, true exponent).
+PUMPS = [(0.0, 1.0, 1.0), (10.0, 1.0, 1.5), (10.0, 2.0, 0.7), (0.0, 2.0, 2.2)]
+
+
+def _profile(*phases) -> pf.Profile:
+    return pf.parse_profile({"label": "T", "type": "pro", "phases": list(phases)})
+
+
+def _flow(target: float = 2.0, duration: float = 15.0, name: str = "Flow", **kw) -> dict:
+    return {"name": name, "duration": duration, "pump": {"target": "flow", "flow": target}, **kw}
+
+
+def _power(power: float, duration: float, name: str = "P") -> dict:
+    return {"name": name, "duration": duration, "pump": power}
+
+
+def _expected(power: float, ratio: float, gamma: float, pump_min: float, grid) -> float:
+    """The start power by hand: profile %, power law, back, on the grid."""
+    base = (power - pump_min) / (100.0 - pump_min) * 100.0
+    wanted = min(100.0, base * ratio ** (1.0 / gamma))
+    physical = pump_min + wanted / 100.0 * (100.0 - pump_min)
+    return grid.quantize(physical, pump_min)
+
+
+# ------------------------------------------------------------ start power
+
+
+@pytest.mark.parametrize(("pump_min", "step", "gamma"), PUMPS)
+@pytest.mark.parametrize("count", [0, 3])
+def test_start_power_from_the_flow_at_the_phase_change(pump_min, step, gamma, count) -> None:
+    """(a) The flow now and the power in effect, with the model - at count 0
+    the start value, flow proportional to power - or a learned exponent."""
+    grid = tm.PowerGrid(0.0, 100.0, step)
+    model = tm.ThrottleModel()
+    model.gamma = gamma if count else 1.0
+    model.count = count
+    use = model.gamma
+    prof = _profile(_power(100, 2), _flow(2.0))
+    r = pf.ProfileRun(prof, pump_min=pump_min, grid=grid, model=model, full_flow=5.4)
+    r.update(0.0, 0.0, 0.0, 100.0)
+    new = r.update(2.0, 6.0, 4.6, 100.0)
+    assert r.index == 1
+    assert new == _expected(100.0, 2.0 / 4.6, use, pump_min, grid)
+    entry = r.flow_phases[0]
+    assert entry["source"] == pf.FLOW_START_MEASURED
+    assert entry["start_power"] == new and entry["target_flow"] == 2.0 and entry["phase"] == 1
+
+
+@pytest.mark.parametrize(("pump_min", "step", "gamma"), PUMPS)
+def test_start_power_uses_the_power_in_effect(pump_min, step, gamma) -> None:
+    grid = tm.PowerGrid(0.0, 100.0, step)
+    model = tm.ThrottleModel()
+    model.gamma, model.count = gamma, 2
+    prof = _profile(_power(70, 2), _flow(1.5))
+    r = pf.ProfileRun(prof, pump_min=pump_min, grid=grid, model=model)
+    r.update(0.0, 0.0, 0.0, 70.0)
+    new = r.update(2.0, 6.0, 3.0, 70.0)
+    assert new == _expected(70.0, 1.5 / 3.0, gamma, pump_min, grid)
+
+
+@pytest.mark.parametrize(("pump_min", "step", "gamma"), PUMPS)
+def test_start_power_from_the_flow_at_100_without_a_flow(pump_min, step, gamma) -> None:
+    """(b) No flow yet (before the first drops, after a pause): from *Flow
+    at 100 %*: profile % for ``target / full_flow``, Q(p)/Q(100) = (p/100)^gamma."""
+    grid = tm.PowerGrid(0.0, 100.0, step)
+    model = tm.ThrottleModel()
+    model.gamma, model.count = gamma, 2
+    for before in (_power(100, 1), _power(0, 4, "Pause")):
+        prof = _profile(before, _flow(2.0))
+        r = pf.ProfileRun(prof, pump_min=pump_min, grid=grid, model=model, full_flow=5.4)
+        r.update(0.0, 0.0, 0.0, 100.0)
+        new = r.update(5.0, 0.0, 0.0, 0.0 if before["pump"] == 0 else 100.0)
+        assert r.index == 1
+        assert new == _expected(100.0, 2.0 / 5.4, gamma, pump_min, grid)
+        assert r.flow_phases[0]["source"] == pf.FLOW_START_FULL
+
+
+def test_start_power_from_the_flow_at_100_for_a_pump_started_from_a_pause() -> None:
+    """A flow shown while the pump is off (the cup still drips) is not a
+    base: the power in effect is 0, so the flow at 100 % is used."""
+    model = tm.ThrottleModel()
+    prof = _profile(_power(0, 4, "Pause"), _flow(2.0))
+    r = pf.ProfileRun(prof, pump_min=10.0, model=model, full_flow=5.4)
+    r.update(0.0, 0.0, 0.0, 100.0)
+    new = r.update(4.0, 1.0, 0.8, 0.0)
+    assert r.flow_phases[0]["source"] == pf.FLOW_START_FULL
+    assert new == pytest.approx(10.0 + 90.0 * 2.0 / 5.4, abs=1.0)
+
+
+@pytest.mark.parametrize("full_flow", [None, 0.0, -1.0])
+def test_start_power_falls_back_without_the_flow_at_100(full_flow) -> None:
+    """(c) Neither flow nor a measured *Flow at 100 %* (0 = not measured):
+    the power before, after a pause 100 % - as before 1.1.3b5."""
+    model = tm.ThrottleModel()
+    r = pf.ProfileRun(_profile(_power(80, 2), _flow(2.0)), model=model, full_flow=full_flow)
+    r.update(0.0, 0.0, 0.0, 80.0)
+    r.update(2.0, 0.0, 0.0, 80.0)
+    assert r.index == 1 and r.command == 80.0
+    assert r.flow_phases[0]["source"] == pf.FLOW_START_PREVIOUS
+    r = pf.ProfileRun(_profile(_power(0, 2, "Pause"), _flow(2.0)), model=model, full_flow=full_flow)
+    r.update(0.0, 0.0, 0.0, 100.0)
+    assert r.update(2.0, 0.0, 0.0, 0.0) == 100.0
+    assert r.flow_phases[0]["source"] == pf.FLOW_START_PREVIOUS
+
+
+def test_start_power_without_a_model_uses_the_start_value() -> None:
+    """A run without a pump model (a test, a caller) predicts with the start
+    value, not 100 %."""
+    r = pf.ProfileRun(_profile(_power(80, 2), _flow(2.0)))
+    r.update(0.0, 0.0, 0.0, 80.0)
+    assert r.update(2.0, 5.0, 4.0, 80.0) == 40.0
+
+
+def test_start_power_is_not_limited() -> None:
+    """Unlike Target time's first step (half the power at most) the start
+    goes all the way: 100 % -> 5.9 g/s to 1.5 g/s is a quarter."""
+    r = pf.ProfileRun(_profile(_power(100, 1), _flow(1.5)), model=tm.ThrottleModel())
+    r.update(0.0, 0.0, 0.0, 100.0)
+    assert r.update(1.0, 6.0, 6.0, 100.0) == 25.0
+    # Beyond 100 %: clamped.
+    r = pf.ProfileRun(_profile(_power(100, 1), _flow(4.5)), model=tm.ThrottleModel())
+    r.update(0.0, 0.0, 0.0, 100.0)
+    r.update(1.0, 2.0, 1.0, 100.0)
+    assert r.index == 1 and r.command == 100.0
+
+
+def test_start_power_on_the_pump_floor() -> None:
+    """Pump minimum 10: a target far below what the pump delivers goes to
+    the floor (0 % profile), not below."""
+    r = pf.ProfileRun(
+        _profile(_power(100, 1), _flow(0.3)), pump_min=10.0, model=tm.ThrottleModel()
+    )
+    r.update(0.0, 0.0, 0.0, 100.0)
+    assert r.update(1.0, 6.0, 6.0, 100.0) == pytest.approx(10.0 + 90.0 * 0.05, abs=0.51)
+
+
+def test_fixture_start_power_of_the_first_test_brew() -> None:
+    """The real brew of 2026-12-03 (no coffee): "New profile", phase 2 a
+    flow phase of 2 g/s after one second at 100 %, pump minimum 10 %. The
+    code before 1.1.3b5 started it at 100 % (stored power trace) and went
+    down 14 points per 3.5 s; now it starts at 100 x 2 / flow at the phase
+    change (profile %). The value is computed from the stored frames."""
+    data = json.loads((FIXTURES / "flow_phase_new_profile_2026-12-03.json").read_text())
+    assert data["stored_power"][0][1] == 100.0 and data["stored_power"][1][1] == 86.0
+    assert data["stored_phases"][1][0] < data["stored_power"][1][0]  # phase 2 before 86 %
+    prof = _profile(*data["profile_phases"])
+    grid = tm.PowerGrid(0.0, 100.0, 1.0)
+    r = pf.ProfileRun(
+        prof, pump_min=data["pump_min"], grid=grid, model=tm.ThrottleModel(),
+        full_flow=data["full_flow"],
+    )
+    offset = data["relay_offset"]
+    power = 100.0
+    change = None
+    r.update(0.0, None, None, power)
+    for t, weight, flow in data["frames"]:
+        shot = t + offset
+        new = r.update(shot, weight, flow, power)
+        if new is not None:
+            power = new
+        if change is None and r.index == 1:
+            change = (shot, flow, new)
+            break
+    assert change is not None
+    _, flow_at_change, start = change
+    # Computed from the frames, not entered: 100 % x 2 / flow, in profile %.
+    assert 4.0 < flow_at_change < 7.0
+    expected = _expected(100.0, 2.0 / flow_at_change, 1.0, data["pump_min"], grid)
+    assert start == expected and 30.0 < start < 50.0
+    assert r.flow_phases[0]["source"] == pf.FLOW_START_MEASURED
+    assert r.flow_phases[0]["start_power"] == start
+
+
+# -------------------------------------------------------- synthetic pump
+
+
+class Plant:
+    """A pump and a scale for the profile run: the flow follows the power in
+    effect with a dead time and a lag (``Q = q100 (p / 100) ** gamma`` in
+    profile %), the scale's flow estimate trails it by ``flow_lag``."""
+
+    def __init__(
+        self, prun, *, q100=4.0, gamma=1.5, dead=1.0, lag=0.5, flow_lag=1.0,
+        first_flow=0.0, pump_min=0.0, blocked=None, dropped=True, disturb_at=None, dt=0.1,
+    ) -> None:
+        self.prun, self.q100, self.gamma, self.dead = prun, q100, gamma, dead
+        self.lag, self.flow_lag, self.first_flow = lag, flow_lag, first_flow
+        self.pump_min, self.blocked, self.dropped = pump_min, blocked, dropped
+        self.disturb_at, self.dt = disturb_at, dt
+        self.t = 0.0
+        self.weight = 0.0
+        self.flow = 0.0
+        self.power = 100.0
+        self.pending: list[tuple[float, float]] = []
+        self.history: deque[tuple[float, float]] = deque()
+        self.commands: list[tuple[float, float]] = []
+        self.ready: list[dict] = []
+
+    def run(self, until: float) -> None:
+        prun = self.prun
+        while self.t < until - 1e-9:
+            self.t = round(self.t + self.dt, 6)
+            while self.pending and self.pending[0][0] <= self.t:
+                self.power = self.pending.pop(0)[1]
+            share = max(0.0, (self.power - self.pump_min) / (100.0 - self.pump_min))
+            want = self.q100 * share**self.gamma if self.t >= self.first_flow else 0.0
+            self.flow += (want - self.flow) * self.dt / self.lag
+            self.weight += self.flow * self.dt
+            self.history.append((self.t, self.flow))
+            while self.history and self.history[0][0] < self.t - self.flow_lag:
+                self.history.popleft()
+            seen = self.history[0][1]
+            new = prun.update(self.t, self.weight, seen, self.power)
+            if new is not None:
+                self.pending.append((self.t + self.dead, new))
+                self.commands.append((self.t, new))
+            disturbed = (
+                self.disturb_at if self.disturb_at is not None and self.t >= self.disturb_at else None
+            )
+            entry = prun.measure_frame(
+                self.t, self.weight, seen, disturbed, 10, self.blocked,
+                self.dropped and self.weight > 1.5,
+            )
+            if entry is not None:
+                self.ready.append(entry)
+
+
+def _meter(model=None, pump_min=0.0, learn=True, exponent=1.0):
+    return tm.FlowStepMeter(model or tm.ThrottleModel(), pump_min, exponent, learn)
+
+
+def _plant(prun, **kw) -> Plant:
+    return Plant(prun, **kw)
+
+
+def _run(phases, *, pump_min=0.0, learn=True, model=None, until=30.0, grid_step=1.0, **plant):
+    model = model or tm.ThrottleModel()
+    meter = _meter(model, pump_min, learn)
+    prun = pf.ProfileRun(
+        _profile(*phases), pump_min=pump_min, grid=tm.PowerGrid(0.0, 100.0, grid_step),
+        model=model, full_flow=5.4, meter=meter,
+    )
+    p = _plant(prun, pump_min=pump_min, **plant)
+    p.run(until)
+    return prun, p, model
+
+
+# ---------------------------------------------------------------- learning
+
+
+@pytest.mark.parametrize(("pump_min", "step", "gamma"), PUMPS)
+def test_a_flow_phase_start_step_is_measured(pump_min, step, gamma) -> None:
+    """One sample per flow phase, from its start step (100 % to the start
+    power): the measured flow ratio, which moves the model to the pump's
+    exponent."""
+    prun, plant, model = _run(
+        [_power(100, 6), _flow(2.0, 20.0)], pump_min=pump_min, grid_step=step,
+        gamma=gamma, q100=4.0,
+    )
+    entry = prun.flow_phases[0]
+    assert entry["sample"] is not None and entry["sample_reason"] is None, entry
+    sample = entry["sample"]
+    assert sample["d_from"] == 100.0 and sample["d_to"] == entry["start_power"]
+    assert 0.05 < sample["ratio"] < 1.0
+    assert plant.ready == [entry]
+    # The model is the caller's (``ThrottleControl.learn_flow_sample``): the
+    # run itself never touches it.
+    assert model.count == 0 and not entry["learned"]
+    assert tm.throttle_update(model, sample, pump_min)
+    if gamma != 1.0:
+        assert (model.gamma - 1.0) * (gamma - 1.0) > 0  # towards the pump's exponent
+    else:
+        assert abs(model.gamma - 1.0) < 0.35
+
+
+def test_one_sample_per_flow_phase_from_the_first_large_step() -> None:
+    """Later steps of the phase (the controller's corrections) are not
+    measured: one value per phase, the model forgets with 0.93."""
+    prun, plant, _ = _run([_power(100, 6), _flow(2.0, 25.0)], gamma=1.5, q100=4.0)
+    entry = prun.flow_phases[0]
+    assert entry["sample"] is not None
+    assert len(plant.ready) == 1
+    assert len(plant.commands) >= 2  # the start step and later corrections
+
+
+def test_two_flow_phases_in_one_brew_give_two_samples() -> None:
+    prun, plant, _ = _run(
+        [_power(100, 6), _flow(2.0, 14.0), _power(100, 8, "Open"), _flow(1.5, 16.0, "Flow 2")],
+        gamma=1.5, q100=4.0, until=50.0,
+    )
+    first, second = prun.flow_phases
+    assert [first["phase"], second["phase"]] == [1, 3]
+    assert first["sample"] is not None, first
+    assert second["sample"] is not None, second
+    assert plant.ready == [first, second]
+
+
+def test_no_step_of_at_least_15_points_gives_no_sample() -> None:
+    """Start 100 -> 90 % (the flow target is nearly met): no first large
+    step; the phase ends with the reason ``no_step``."""
+    prun, _, _ = _run([_power(100, 6), _flow(3.6, 10.0)], gamma=1.0, q100=4.0, until=22.0)
+    entry = prun.flow_phases[0]
+    assert entry["sample"] is None and entry["sample_reason"] == pf.SAMPLE_NO_STEP
+    assert abs(entry["start_power"] - 100.0) < tm.LEARN_STEP_MIN
+
+
+def test_a_pause_before_the_phase_gives_no_sample() -> None:
+    """The pump was off: the step starts at the pump minimum, there is no
+    flow to scale (the throttle's ``below_pump_minimum``)."""
+    prun, _, _ = _run(
+        [_power(100, 4), _power(0, 4, "Pause"), _flow(2.0, 15.0)], pump_min=10.0, until=30.0,
+        q100=4.0, gamma=1.5,
+    )
+    entry = prun.flow_phases[0]
+    assert entry["source"] == pf.FLOW_START_FULL
+    assert entry["sample"] is None and entry["sample_reason"] == tm.SAMPLE_BELOW_PUMP_MIN
+
+
+def test_a_timer_press_in_the_step_gives_no_sample() -> None:
+    """The scale's timer key (a jump of >= 3 g, a level change) shortly
+    before or in the step spoils it: ``disturbed``."""
+    prun, plant, _ = _run(
+        [_power(100, 6), _flow(2.0, 20.0)], gamma=1.5, q100=4.0, disturb_at=7.0
+    )
+    entry = prun.flow_phases[0]
+    assert entry["sample"] is None and entry["sample_reason"] == "disturbed", entry
+    assert plant.ready == []
+
+
+def test_a_cup_not_tared_or_a_late_timer_gives_no_sample() -> None:
+    for blocked in (tm.REASON_NO_DROP, tm.REASON_LATE_TIMER):
+        prun, plant, _ = _run(
+            [_power(100, 6), _flow(2.0, 20.0)], gamma=1.5, q100=4.0, blocked=blocked
+        )
+        entry = prun.flow_phases[0]
+        assert entry["sample"] is None and entry["sample_reason"] == blocked, entry
+        assert plant.ready == []
+
+
+def test_a_drop_after_the_step_is_no_first_drop_after_the_start() -> None:
+    """The first drop is not seen when the step is measured: no value."""
+    prun, plant, _ = _run(
+        [_power(100, 6), _flow(2.0, 20.0)], gamma=1.5, q100=4.0, dropped=False
+    )
+    entry = prun.flow_phases[0]
+    assert entry["sample"] is None and entry["sample_reason"] == tm.REASON_NO_DROP
+    assert plant.ready == []
+
+
+def test_no_response_and_a_phase_ending_early_give_reasons() -> None:
+    """A pump that does not respond (a stuck entity): ``no_response`` after
+    the timeout; a phase that ends before the step is measured:
+    ``phase_ended``."""
+    prun, _, _ = _run([_power(100, 6), _flow(2.0, 20.0)], gamma=1.5, q100=4.0, dead=99.0)
+    assert prun.flow_phases[0]["sample_reason"] == "no_response"
+    prun, _, _ = _run([_power(100, 6), _flow(2.0, 2.0), _power(100, 5, "Open")], q100=4.0, until=14.0)
+    assert prun.flow_phases[0]["sample_reason"] == pf.SAMPLE_PHASE_ENDED
+
+
+def test_a_second_command_before_the_measurement_drops_the_step() -> None:
+    """Learning off: the controller does not wait for the measurement, its
+    next correction changes the power again (``changed_again``, as with
+    Target time)."""
+    prun, _, _ = _run([_power(100, 6), _flow(2.0, 20.0)], learn=False, gamma=1.5, q100=4.0)
+    assert prun.flow_phases[0]["sample_reason"] == "changed_again"
+
+
+def test_a_step_the_pump_did_not_get_is_dropped() -> None:
+    prun, _, _ = _run([_power(100, 6), _flow(2.0, 20.0)], gamma=1.5, q100=4.0, until=6.5)
+    assert prun.meter._step is not None  # noqa: SLF001 - the step is open
+    prun.step_unsent()
+    assert prun.meter.sample_reason == pf.SAMPLE_NOT_APPLIED
+
+
+def test_without_a_meter_nothing_is_measured() -> None:
+    """Observe (the pump is not driven) and old callers: the record of the
+    phase has the start power and no sample, no reason."""
+    prun = pf.ProfileRun(
+        _profile(_power(100, 6), _flow(2.0, 12.0)), model=tm.ThrottleModel(), full_flow=5.4
+    )
+    p = _plant(prun, gamma=1.5)
+    p.run(20.0)
+    entry = prun.flow_phases[0]
+    assert entry["sample"] is None and entry["sample_reason"] is None
+    assert entry["source"] == pf.FLOW_START_MEASURED and not entry["learned"]
+    assert prun.measure_frame(1.0, 0.0, 0.0, None, 10, None, True) is None
+
+
+def test_a_failing_measurement_never_breaks_the_profile() -> None:
+    class Broken(tm.FlowStepMeter):
+        def feed(self, *args, **kwargs):  # noqa: ANN002, ANN003
+            raise RuntimeError("boom")
+
+    model = tm.ThrottleModel()
+    prun = pf.ProfileRun(
+        _profile(_power(100, 6), _flow(2.0, 20.0)), model=model, full_flow=5.4,
+        meter=Broken(model, 0.0, 1.0, True),
+    )
+    p = _plant(prun, gamma=1.5)
+    p.run(20.0)  # no exception; the controller goes on
+    assert prun.meter is None and len(p.commands) >= 2
+
+
+@pytest.mark.parametrize(("pump_min", "step", "gamma"), PUMPS[:2])
+def test_the_sample_matches_the_throttle_measurement(pump_min, step, gamma) -> None:
+    """The same measurement as Target time (``StepMeasure``): the same
+    values from the same frames through a ShotThrottle-style call."""
+    prun, _, _ = _run(
+        [_power(100, 6), _flow(2.0, 20.0)], pump_min=pump_min, grid_step=step, gamma=gamma,
+    )
+    sample = prun.flow_phases[0]["sample"]
+    assert set(sample) == {"d_from", "d_to", "ratio", "pump_min"}
+    assert sample["pump_min"] == pump_min
+    assert isinstance(tm.FlowStepMeter.__mro__[1], type) and tm.StepMeasure in tm.ShotThrottle.__mro__
+
+
+# ------------------------------------------------------------------- waiting
+
+
+def _corrections(prun, plant) -> list[float]:
+    """Command times after the start step."""
+    return [t for t, _ in plant.commands if t > 6.0 + 0.5][1:]
+
+
+def _wait_case(count: int, learn: bool, **plant):
+    model = tm.ThrottleModel()
+    model.count = count
+    prun, p, _ = _run([_power(100, 6), _flow(2.0, 30.0)], learn=learn, model=model, **plant)
+    step_t = next(t for t, _ in p.commands if t > 6.0)
+    after = [t for t, _ in p.commands if t > step_t + 1e-6]
+    return step_t, (after[0] - step_t if after else None)
+
+
+def test_wait_with_learning_few_samples_is_up_to_8_s() -> None:
+    """Dead time 2.5 s (a slow pump): the step is measured late; the
+    controller waits for it, at most STEP_BLOCK_MAX_EARLY with < 4 samples."""
+    step_t, wait = _wait_case(0, True, gamma=1.5, q100=4.0, dead=2.5, lag=1.2)
+    assert tm.STEP_BLOCK_MAX_EARLY == 8.0
+    assert wait is not None and pf.FLOW_WAIT < wait <= tm.STEP_BLOCK_MAX_EARLY + 0.5
+
+
+def test_wait_with_learning_and_a_known_pump_is_up_to_5_5_s() -> None:
+    step_t, wait = _wait_case(tm.LEARN_HOLD_COUNT, True, gamma=1.5, q100=4.0, dead=2.5, lag=1.2)
+    assert tm.STEP_BLOCK_MAX == 5.5
+    assert wait is not None and pf.FLOW_WAIT < wait <= tm.STEP_BLOCK_MAX + 0.5
+
+
+def test_wait_without_learning_is_flow_wait() -> None:
+    step_t, wait = _wait_case(0, False, gamma=1.5, q100=4.0, dead=2.5, lag=1.2)
+    assert pf.FLOW_WAIT == 3.5
+    assert wait is not None and pf.FLOW_WAIT <= wait < pf.FLOW_WAIT + 0.5
+
+
+@pytest.mark.parametrize(
+    ("learn", "count", "release"),
+    [
+        (True, 0, 8.0),  # fewer than LEARN_HOLD_COUNT samples
+        (True, tm.LEARN_HOLD_COUNT - 1, 8.0),
+        (True, tm.LEARN_HOLD_COUNT, 5.5),
+        (True, 12, 5.5),
+        (False, 0, 3.5),  # learning off: FLOW_WAIT as before
+        (False, 12, 3.5),
+    ],
+)
+def test_the_flow_controller_waits_for_an_open_step(learn, count, release) -> None:
+    """The correction after the step comes at its release time and not
+    before (8 s / 5.5 s with learning, 3.5 s without), counted from the step;
+    the step is held open here, never measured."""
+    model = tm.ThrottleModel()
+    model.count = count
+    meter = _meter(model, learn=learn)
+    prun = pf.ProfileRun(
+        _profile(_power(100, 1), _flow(2.0, 60.0)), model=model, full_flow=5.4, meter=meter,
+    )
+    # The phase's start step at t0; drops seen (weight held), flow 4 g/s.
+    for t in (0.0, 0.5, 1.0, 1.5):
+        prun.update(t, 2.0 + t, 4.0, 100.0)
+    assert prun.index == 1
+    t0 = prun.last_change_t
+    assert t0 is not None and prun.command < 100.0
+    meter._step = {"t": t0}  # noqa: SLF001 - an open step
+    power = prun.command
+    seen: list[float] = []
+    t = t0
+    while t < t0 + 10.0:
+        t = round(t + 0.1, 3)
+        before = prun.command
+        new = prun.update(t, 4.0 + t, 3.0, power)  # 1 g/s too much: corrects down
+        if new is not None and new != before:
+            seen.append(t - t0)
+            break
+    assert seen and release <= seen[0] < release + 0.15, (seen, release)
+
+
+def test_wait_ends_when_the_step_is_measured() -> None:
+    """A fast pump: the measurement is done after ~4 s, the controller
+    does not wait longer than FLOW_WAIT then."""
+    step_t, wait = _wait_case(0, True, gamma=1.5, q100=4.0, dead=0.5, lag=0.3)
+    assert wait is not None and wait < 5.0
+
+
+def test_the_hold_is_bounded_by_the_constants_of_target_time() -> None:
+    """Shared constants, not copies."""
+    meter = tm.FlowStepMeter(tm.ThrottleModel(), 0.0)
+    assert meter._hold_max() == tm.STEP_BLOCK_MAX_EARLY  # noqa: SLF001
+    meter.model.count = tm.LEARN_HOLD_COUNT
+    assert meter._hold_max() == tm.STEP_BLOCK_MAX  # noqa: SLF001
+    assert tm.ShotThrottle._hold_max is tm.StepMeasure._hold_max  # noqa: SLF001
+    assert tm.FlowStepMeter._watch_step is tm.ShotThrottle._watch_step  # noqa: SLF001
+
+
+# ------------------------------------------------ simulated shots, journal
+
+
+def _sim_shot(**kw):
+    """A mid-flow puck (constant 4 g/s at 100 %, so the installation's
+    exponent is 1), tared cup, first drops after the start."""
+    return Shot(
+        puck_p=1.0, w_detect=8.0, first_drop=5.0, q_max=6.0, step=1.0, target=None,
+        max_time=24.0, outliers=False, exponent=1.0, **kw,
+    )
+
+
+@pytest.mark.parametrize(
+    ("floor", "dead_zone", "gamma"), [(0.0, 0.0, 1.5), (10.0, 10.0, 1.5), (10.0, 10.0, 0.7)]
+)
+def test_simulated_shot_learns_from_the_flow_phase(floor, dead_zone, gamma) -> None:
+    shot = _sim_shot(gamma_true=gamma, floor=floor, dead_zone=dead_zone, pump_min=floor, seed=2)
+    prof = _profile(_power(100, 6), _flow(2.0, 15.0))
+    model = tm.ThrottleModel()
+    res = run_profile(shot, prof, model=model, learn=True, full_flow=5.4)
+    entry = res.run.flow_phases[0]
+    assert entry["sample"] is not None and entry["learned"] is True, entry
+    assert model.count == 1
+    assert (model.gamma - 1.0) * (gamma - 1.0) > 0
+    # Learning off: the controller does not wait for the measurement (its
+    # next correction drops the step, as with Target time); nothing learned.
+    model = tm.ThrottleModel()
+    res = run_profile(shot, prof, model=model, learn=False, full_flow=5.4)
+    entry = res.run.flow_phases[0]
+    assert entry["learned"] is False and model.count == 0
+    assert entry["sample_reason"] == "changed_again"
+
+
+def test_simulated_shot_without_coffee_does_not_learn() -> None:
+    """A test shot with water from the first second (the timer starts after
+    the first drops): no sample."""
+    shot = Shot(
+        puck_p=1.0, w_detect=10.8, first_drop=1.0, q_max=6.0, step=1.0, target=None,
+        max_time=24.0, gamma_true=1.5, seed=2, outliers=False,
+    )
+    model = tm.ThrottleModel()
+    res = run_profile(shot, _profile(_power(100, 6), _flow(2.0, 15.0)), model=model, learn=True)
+    entry = res.run.flow_phases[0]
+    assert entry["sample"] is None and entry["sample_reason"] == tm.REASON_LATE_TIMER
+    assert model.count == 0
+
+
+# ----------------------------------------------- store, journal, record
+
+
+def test_journal_holds_several_entries_per_brew_and_removes_them_together() -> None:
+    from custom_components.coffee_assistant.stop_model import LearningJournal
+
+    journal = tm.throttle_journal()
+    model = tm.ThrottleModel()
+    for phase, (a, b, r) in enumerate([(100, 50, 0.4), (100, 60, 0.55), (90, 60, 0.6)]):
+        assert tm.throttle_update(model, {"d_from": a, "d_to": b, "ratio": r})
+        journal.add(
+            LearningJournal.make(
+                {"d_from": a, "d_to": b, "ratio": r, "phase": phase},
+                None if phase < 2 else "other", "2026-12-03T10:00:00+00:00" if phase < 2 else None, "t",
+            )
+        )
+    # The brew's id arrives with its storage: both entries get it.
+    assert journal.set_brew_id("2026-12-03T10:00:00+00:00", "b1")
+    assert [e["brew_id"] for e in journal.entries] == ["b1", "b1", "other"]
+    assert journal.index_of("b1", None) == 0
+    # Stored and restored: the phase stays, the replay is the model.
+    again = tm.parse_throttle_journal(json.loads(json.dumps(journal.to_dict())))
+    assert [e["phase"] for e in again.entries] == [0, 1, 2]
+    assert again.replay().to_dict() == model.to_dict()
+    # Deleting the brew takes both out and the replay forgets them.
+    assert again.remove("b1", None) == 2
+    only = tm.ThrottleModel()
+    tm.throttle_update(only, {"d_from": 90, "d_to": 60, "ratio": 0.6})
+    assert again.replay().to_dict() == only.to_dict()
+
+
+def test_old_journals_and_records_load_unchanged() -> None:
+    """Entries without a ``phase`` (every journal before 1.1.3b5) replay as
+    before; a brew record without ``flow_phases`` is a plain record."""
+    old = {
+        "base": tm.ThrottleModel().to_dict(),
+        "entries": [
+            {"brew_id": "b1", "start": "s", "d_from": 100.0, "d_to": 60.0, "ratio": 0.55,
+             "pump_min": 10.0, "t": "x"},
+        ],
+    }
+    journal = tm.parse_throttle_journal(old, 10.0)
+    assert "phase" not in journal.entries[0] and journal.entries[0]["pump_min"] == 10.0
+    model = tm.ThrottleModel()
+    tm.throttle_update(model, journal.entries[0], 10.0)
+    assert journal.replay().to_dict() == model.to_dict()
+    assert journal.to_dict()["entries"][0] == old["entries"][0]
+
+
+def test_flow_phase_records_are_plain_json() -> None:
+    prun, _, _ = _run([_power(100, 6), _flow(2.0, 20.0)], gamma=1.5, q100=4.0)
+    entry = prun.flow_phases[0]
+    assert json.loads(json.dumps(entry)) == entry
+    assert set(entry) == {
+        "phase", "target_flow", "start_power", "source", "sample", "sample_reason", "learned",
+    }
+    assert math.isfinite(entry["sample"]["ratio"])

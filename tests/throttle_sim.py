@@ -247,6 +247,8 @@ class ProfileResult:
     # after the cut is simulated) and the shot time it ended.
     final_weight: float | None = None
     stopped_at: float | None = None
+    # 1.1.3b5: the true flow (s, g/s) every 0.1 s, to judge a flow phase.
+    true_flows: list[tuple[float, float]] = field(default_factory=list)
 
 
 def run_profile(
@@ -257,6 +259,8 @@ def run_profile(
     dose: float | None = 18.0,
     scale: bool = True,
     stop_exits_end_shot: bool = False,
+    learn: bool | None = None,
+    full_flow: float | None = None,
 ) -> ProfileResult:
     """One shot of ``profile`` on the simulated machine ``shot``.
 
@@ -269,7 +273,12 @@ def run_profile(
     ``stop_exits_end_shot`` (1.0.0b3): a machine switch is configured, the
     last phase's stop exits do not end it (the integration passes it).
     ``shot.target`` None or <= 0 (1.0.0b4: a profile stopped by hand, or
-    the auto-stop off): no cut, the shot runs ``max_time``."""
+    the auto-stop off): no cut, the shot runs ``max_time``.
+    1.1.3b5: ``learn`` not None - the flow phases' step measurement runs
+    (``FlowStepMeter``, as the integration does in throttle mode) and with
+    ``learn`` True its samples go into ``model``; ``full_flow``: the flow at
+    100 % (g/s) the start of a flow phase may use. Both only where the
+    code under test knows them."""
     if profile.throttle == pf.THROTTLE_TARGET_TIME:
         res = run(shot, stop_model=stop_model, model=model)
         return ProfileResult(end=res.end, trace=res.trace, throttle=res)
@@ -282,7 +291,18 @@ def run_profile(
         model.gamma = shot.gamma_model
     grid = tm.PowerGrid(*(shot.grid or (0.0, 100.0, shot.step)))
     kwargs = {"stop_exits_end_shot": True} if stop_exits_end_shot else {}
+    meter = None
+    if hasattr(tm, "FlowStepMeter"):
+        if full_flow is not None:
+            kwargs["full_flow"] = full_flow
+        if learn is not None:
+            meter = tm.FlowStepMeter(
+                model, shot.floor,
+                shot.exponent if shot.exponent is not None else tm.PREDICT_EXPONENT, learn,
+            )
+            kwargs["meter"] = meter
     prun = pf.ProfileRun(profile, pump_min=shot.floor, grid=grid, model=model, dose=dose, **kwargs)
+    drop_det = brew.FirstDropDetector()
     can_cut = shot.target is not None and shot.target > 0
     filt = sm.SampleFilter()
     est = sm.FlowEstimator()
@@ -320,6 +340,8 @@ def run_profile(
             )
             weight_true += q100 * mult * dt
         history.append((s, weight_true))
+        if abs(s / 0.1 - round(s / 0.1)) < 0.5 * dt / 0.1:
+            out.true_flows.append((round(s, 2), q100 * mult if age > 0 else 0.0))
         in_effect = power if shot.apply else 100.0
         if s >= next_tick:
             next_tick = s + TICK
@@ -351,6 +373,21 @@ def run_profile(
             out.flows.append((round(s, 2), flow))
             out.weights.append((round(s, 2), fw))
             command(s, prun.update(s, fw, flow, in_effect))
+            drop = drop_det.feed(ft, fw)
+            if meter is not None:
+                blocked = (
+                    tm.REASON_LATE_TIMER if drop_det.late_start
+                    else tm.REASON_NO_DROP if drop_det.untared else None
+                )
+                entry = prun.measure_frame(
+                    ft + shot.timer_offset, fw, flow,
+                    None if filt.disturbed_t is None else filt.disturbed_t + shot.timer_offset,
+                    est.count, blocked, drop is not None,
+                )
+                if entry is not None and learn and tm.throttle_update(
+                    model, entry["sample"], shot.floor
+                ):
+                    entry["learned"] = True
         if out.end is not None:
             break
     prun.finish(out.end if out.end is not None else s)

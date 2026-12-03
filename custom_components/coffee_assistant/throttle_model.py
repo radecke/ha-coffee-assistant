@@ -223,6 +223,12 @@ LEARN_RESPONSE_TIMEOUT = 6.0  # s
 # the flow rose for another reason).
 RATIO_MIN, RATIO_MAX = 0.05, 1.5
 
+# Why there is no first drop to learn from (a throttled brew's ``reason``,
+# a flow phase's ``sample_reason``): the cup was not tared; the scale timer
+# started after the first drops.
+REASON_NO_DROP = "no_first_drop"
+REASON_LATE_TIMER = "timer_after_first_drop"
+
 THROTTLE_FIELDS = ("d_from", "d_to", "ratio")
 
 # Modes (select options) and event types.
@@ -648,7 +654,260 @@ class PowerGrid:
         return self.percent(max(self.floor_value(floor), self.value(percent)))
 
 
-class ShotThrottle:
+class StepMeasure:
+    """The measurement of the first large power step, shared by the
+    Target time throttle (``ShotThrottle``) and the flow phases of pump
+    profiles (``FlowStepMeter``).
+
+    Needs: ``model``, ``pump_min``, ``learn``, ``exponent``,
+    ``exponent_used``, the frame buffers ``_flows`` / ``_weights`` and the
+    step state of ``_init_step``. ``_watch_step`` follows the step with
+    every frame (onset of the response, trend before the step, timeout);
+    the result is ``sample`` or ``sample_reason``.
+    """
+
+    def _init_step(self) -> None:
+        """The step state: the first large step and its response."""
+        self._step: dict[str, Any] | None = None
+        self._step_done = False
+        self.dead_time = 0.0  # measured at the first step (s)
+        self.dead_time_known = False
+        self.sample: dict[str, float] | None = None
+        self.sample_reason: str | None = None
+
+    def _step_change(self, t: float, old: float, new: float) -> None:
+        """The power changed from ``old`` to ``new`` at ``t``: the first
+        change of at least LEARN_STEP_MIN starts the measurement of the
+        step; a later change while it is measured drops it."""
+        if not self._step_done and self._step is None and abs(new - old) >= LEARN_STEP_MIN:
+            window = [p for p in self._flows if t - LEARN_TREND_WINDOW <= p[0] <= t]
+            fit = self._trend_fit(window)
+            # The measured ratio is taken against the trend with the running
+            # shot's own exponent (frozen at the trigger): with the
+            # installation's mean, steep or flat pucks read gamma 20-30 %
+            # off (puck 1.8: 1.0 -> 0.77). The response onset keeps the
+            # installation's trend (changing it moved the hold timing and
+            # cost control accuracy in the simulation).
+            fit_ratio = self._trend_fit(window, self.exponent_used) or fit
+            if fit is None or len(window) < LEARN_TREND_MIN_POINTS:
+                self._step_done = True
+                self.sample_reason = "no_trend"
+            else:
+                self._step = {
+                    "t": t, "from": old, "to": new, "fit": fit, "fit_ratio": fit_ratio,
+                    "expected": self.model.flow_ratio(
+                        profile_percent(old, self.pump_min),
+                        profile_percent(new, self.pump_min),
+                    ) - 1.0,
+                    "onset": None, "run": 0, "run_t": None,
+                }
+        elif self._step is not None:
+            # Changed again before the measurement: not clean.
+            self._step = None
+            self._step_done = True
+            self.sample_reason = "changed_again"
+
+    def _hold_max(self) -> float:
+        """How long the learning step may hold corrections."""
+        if self.model.count < LEARN_HOLD_COUNT:
+            return STEP_BLOCK_MAX_EARLY
+        return STEP_BLOCK_MAX
+
+    def holding(self, t: float) -> bool:
+        """The step is still measured and may hold corrections at ``t``
+        (bounded by ``_hold_max``; the caller checks ``learn``)."""
+        step = self._step
+        return step is not None and t < step["t"] + self._hold_max()
+
+    def _record_frame(self, t: float, weight: float, flow: float) -> None:
+        """Keep the frames the trend before a step and the flow window need."""
+        self._flows.append((t, flow))
+        self._weights.append((t, weight))
+        while self._weights and self._weights[0][0] < t - LEARN_FIT_WINDOW - 1.0:
+            self._weights.popleft()
+        keep = max(TREND_WINDOW, LEARN_TREND_WINDOW) + LEARN_RESPONSE_TIMEOUT + FLOW_WINDOW
+        while self._flows and self._flows[0][0] < t - keep:
+            self._flows.popleft()
+
+    def _trend_fit(
+        self, window: list[tuple[float, float]], exponent: float | None = None
+    ) -> Any:
+        """The trend before the step, to extrapolate the flow past it.
+
+        The shot's own shape, not a straight line: the weight follows the
+        power law of the prediction, ``w = (m t + c) ** p`` with
+        ``exponent`` (default: the installation's; for the measured ratio
+        the running shot's, see ``_set``), so ``w ** (1 / p)`` is a line in t;
+        it is fitted to the weights of the last LEARN_FIT_WINDOW s before
+        the step (weights are far less noisy than flow estimates, and the
+        line also finds where the power law starts, which the first drop
+        rule only estimates). The flow the Theil-Sen estimator would show
+        is then the mean slope of that curve over the flow window. A line
+        through the flow estimates overestimated the flow a few seconds
+        later (simulation: gamma 1.5 read as ~2.0); the first drop as the
+        anchor moved with the scale noise (+30 %). Falls back to the line
+        through the flow estimates with too few weights.
+        """
+        if exponent is None:
+            exponent = self.exponent
+        t_step = window[-1][0] if window else 0.0
+        pts = [
+            (pt, w ** (1.0 / exponent))
+            for pt, w in self._weights
+            if t_step - LEARN_FIT_WINDOW <= pt <= t_step and w > LEARN_FIT_LOW
+        ]
+        if len(pts) >= LEARN_TREND_MIN_POINTS:
+            line = linear_fit(pts)
+            if line is not None and line[1] > 0:
+                return ("pow", (line[1], line[0], exponent))
+        line = linear_fit(window)
+        return None if line is None else ("line", line)
+
+    @staticmethod
+    def _trend_at(fit: Any, t: float) -> float:
+        kind, params = fit
+        if kind == "line":
+            a, b = params
+            return a + b * t
+        m, c, p = params
+
+        def weight(x: float) -> float:
+            return max(m * x + c, 0.0) ** p
+
+        return (weight(t) - weight(t - FLOW_WINDOW)) / FLOW_WINDOW
+
+    def _watch_step(
+        self, t: float, flow: float, disturbed_t: float | None, flow_count: int
+    ) -> None:
+        """Follow the first large step: find the flow's response, then
+        measure it against the trend before the step."""
+        step = self._step
+        if step is None:
+            return
+        predicted = self._trend_at(step["fit"], t)
+        expected = predicted * step["expected"]
+        if step["onset"] is None:
+            moved = (flow - predicted) / expected if abs(expected) > 1e-9 else 0.0
+            if moved >= LEARN_ONSET_SHARE:
+                if step["run"] == 0:
+                    step["run_t"] = t
+                step["run"] += 1
+                if step["run"] >= LEARN_ONSET_FRAMES:
+                    step["onset"] = step["run_t"]
+                    self.dead_time = max(0.0, step["onset"] - step["t"])
+                    self.dead_time_known = True
+            else:
+                step["run"] = 0
+            if step["onset"] is None and t > step["t"] + LEARN_RESPONSE_TIMEOUT:
+                self._step = None
+                self._step_done = True
+                self.sample_reason = "no_response"
+            return
+        due = step["onset"] + LEARN_SETTLE + FLOW_WINDOW
+        if self.learn:
+            # Normally after LEARN_SETTLE + FLOW_WINDOW past the onset; if
+            # the hold ends earlier, then already at its end - provided the
+            # flow window lies past the onset by then (else, as without
+            # learning, the next correction drops the sample).
+            due = min(due, max(step["t"] + self._hold_max(), step["onset"] + FLOW_WINDOW))
+        if t < due:
+            return
+        self._step = None
+        self._step_done = True
+        if disturbed_t is not None and disturbed_t >= step["t"] - LEARN_TREND_WINDOW:
+            self.sample_reason = "disturbed"
+            return
+        if flow_count < FLOW_MIN_FRAMES:
+            self.sample_reason = "gap"
+            return
+        # Checked once, on the trend the ratio is taken against.
+        predicted = self._trend_at(step.get("fit_ratio") or step["fit"], t)
+        if predicted < LEARN_FLOW_MIN:
+            self.sample_reason = "no_flow"
+            return
+        ratio = flow / predicted
+        # Checked in profile % with this shot's pump minimum (the model
+        # learns there, 1.0.0b2); stored in physical % with that F for
+        # information (refitted with the current F, ``throttle_update``).
+        steps = sample_profile(step["from"], step["to"], self.pump_min)
+        if steps is None:
+            self.sample_reason = SAMPLE_BELOW_PUMP_MIN
+            return
+        if not ThrottleModel.plausible(steps[0], steps[1], ratio):
+            self.sample_reason = "outlier"
+            return
+        self.sample = {
+            "d_from": step["from"], "d_to": step["to"], "ratio": ratio,
+            "pump_min": self.pump_min,
+        }
+
+
+class FlowStepMeter(StepMeasure):
+    """The step measurement for the flow phases of a pump profile: one per
+    profile run, fed with every frame from the run's start (the trend before
+    a phase's first step comes from the frames before it); ``new_phase``
+    starts the next flow phase's step. Same measurement as Target time
+    (``StepMeasure``). ``learn``: the learning switch (the step then holds
+    the flow controller's corrections, ``holding``)."""
+
+    def __init__(
+        self,
+        model: ThrottleModel,
+        pump_min: float,
+        exponent: float = PREDICT_EXPONENT,
+        learn: bool = False,
+    ) -> None:
+        self.model = model
+        self.pump_min = pump_min
+        self.learn = learn
+        self.exponent = exponent
+        self.exponent_used = exponent
+        self._flows: deque[tuple[float, float]] = deque()
+        self._weights: deque[tuple[float, float]] = deque()
+        self._init_step()
+
+    def new_phase(self) -> None:
+        """A flow phase starts: its first large step is the next one."""
+        self._init_step()
+
+    def feed(
+        self,
+        t: float,
+        weight: float,
+        flow: float,
+        disturbed_t: float | None = None,
+        flow_count: int = FLOW_MIN_FRAMES,
+    ) -> None:
+        """One accepted frame (``disturbed_t``, ``flow_count`` as in
+        ``ShotThrottle.feed``; all times on one clock)."""
+        self._record_frame(t, weight, flow)
+        self._watch_step(t, flow, disturbed_t, flow_count)
+
+    def begin(self, t: float, old: float, new: float) -> None:
+        """The power changed from ``old`` to ``new`` (physical %) at ``t``.
+        A first large step from or to the pump minimum (a pause before the
+        phase) has no profile-% sample: it ends at once."""
+        if (
+            not self._step_done
+            and self._step is None
+            and abs(new - old) >= LEARN_STEP_MIN
+            and sample_profile(old, new, self.pump_min) is None
+        ):
+            self._step_done = True
+            self.sample_reason = SAMPLE_BELOW_PUMP_MIN
+            return
+        self._step_change(t, old, new)
+
+    def drop(self, reason: str) -> None:
+        """The open step cannot be measured any more (the phase ended, the
+        pump did not get it): no sample, ``reason`` says why."""
+        if self._step is not None:
+            self._step = None
+            self._step_done = True
+            self.sample_reason = reason
+
+
+class ShotThrottle(StepMeasure):
     """Prediction, trigger, control and the learning step of one shot.
 
     Fed with every accepted frame of the brew (after the outlier filter).
@@ -740,12 +999,7 @@ class ShotThrottle:
         self.target_flow: float | None = None
         self.target_now: float | None = None  # weight the curve wants now
         # Learning: the first large step and its response.
-        self._step: dict[str, Any] | None = None
-        self._step_done = False
-        self.dead_time = 0.0  # measured at the first step (s)
-        self.dead_time_known = False
-        self.sample: dict[str, float] | None = None
-        self.sample_reason: str | None = None
+        self._init_step()
 
     # -------------------------------------------------------- prediction
 
@@ -823,13 +1077,7 @@ class ShotThrottle:
         ``power``: power in effect now (%), ``disturbed_t``: last dropped
         frame or level change (same clock as ``t``). Returns the power to
         set now, or None."""
-        self._flows.append((t, flow))
-        self._weights.append((t, weight))
-        while self._weights and self._weights[0][0] < t - LEARN_FIT_WINDOW - 1.0:
-            self._weights.popleft()
-        keep = max(TREND_WINDOW, LEARN_TREND_WINDOW) + LEARN_RESPONSE_TIMEOUT + FLOW_WINDOW
-        while self._flows and self._flows[0][0] < t - keep:
-            self._flows.popleft()
+        self._record_frame(t, weight, flow)
         self._power_now = power
         if self.command is None:
             self.command = power  # the shot starts at the power in effect
@@ -973,7 +1221,7 @@ class ShotThrottle:
         if self.target_time - shot_time <= END_GUARD:
             return None  # a measured correction would act after the end
         step = self._step
-        if step is not None and self.learn and t < step["t"] + self._hold_max():
+        if self.learn and self.holding(t):
             return None  # learning: the step is measured first (bounded)
         # The onset is seen in the flow estimate, which trails by about half
         # its window: only the dead time beyond that adds to the wait. While
@@ -1000,12 +1248,6 @@ class ShotThrottle:
         self.target_flow = max(FLOW_WANTED_MIN, wanted)
         self.target_now = w_ref
         return self._command(t, flow, self.target_flow)
-
-    def _hold_max(self) -> float:
-        """How long the learning step may hold corrections."""
-        if self.model.count < LEARN_HOLD_COUNT:
-            return STEP_BLOCK_MAX_EARLY
-        return STEP_BLOCK_MAX
 
     def _dead_capped(self) -> float:
         """The measured dead time, at most DEAD_TIME_MAX: a slowly rising
@@ -1089,147 +1331,8 @@ class ShotThrottle:
         self.command = new
         self._last_change_t = t
         self.power_trace.append([round(t, 2), round(new, 2)])
-        if not self._step_done and self._step is None and abs(new - old) >= LEARN_STEP_MIN:
-            window = [p for p in self._flows if t - LEARN_TREND_WINDOW <= p[0] <= t]
-            fit = self._trend_fit(window)
-            # The measured ratio is taken against the trend with the running
-            # shot's own exponent (frozen at the trigger): with the
-            # installation's mean, steep or flat pucks read gamma 20-30 %
-            # off (puck 1.8: 1.0 -> 0.77). The response onset keeps the
-            # installation's trend (changing it moved the hold timing and
-            # cost control accuracy in the simulation).
-            fit_ratio = self._trend_fit(window, self.exponent_used) or fit
-            if fit is None or len(window) < LEARN_TREND_MIN_POINTS:
-                self._step_done = True
-                self.sample_reason = "no_trend"
-            else:
-                self._step = {
-                    "t": t, "from": old, "to": new, "fit": fit, "fit_ratio": fit_ratio,
-                    "expected": self.model.flow_ratio(
-                        profile_percent(old, self.pump_min),
-                        profile_percent(new, self.pump_min),
-                    ) - 1.0,
-                    "onset": None, "run": 0, "run_t": None,
-                }
-        elif self._step is not None:
-            # Changed again before the measurement: not clean.
-            self._step = None
-            self._step_done = True
-            self.sample_reason = "changed_again"
+        self._step_change(t, old, new)
         return new
-
-    def _trend_fit(
-        self, window: list[tuple[float, float]], exponent: float | None = None
-    ) -> Any:
-        """The trend before the step, to extrapolate the flow past it.
-
-        The shot's own shape, not a straight line: the weight follows the
-        power law of the prediction, ``w = (m t + c) ** p`` with
-        ``exponent`` (default: the installation's; for the measured ratio
-        the running shot's, see ``_set``), so ``w ** (1 / p)`` is a line in t;
-        it is fitted to the weights of the last LEARN_FIT_WINDOW s before
-        the step (weights are far less noisy than flow estimates, and the
-        line also finds where the power law starts, which the first drop
-        rule only estimates). The flow the Theil-Sen estimator would show
-        is then the mean slope of that curve over the flow window. A line
-        through the flow estimates overestimated the flow a few seconds
-        later (simulation: gamma 1.5 read as ~2.0); the first drop as the
-        anchor moved with the scale noise (+30 %). Falls back to the line
-        through the flow estimates with too few weights.
-        """
-        if exponent is None:
-            exponent = self.exponent
-        t_step = window[-1][0] if window else 0.0
-        pts = [
-            (pt, w ** (1.0 / exponent))
-            for pt, w in self._weights
-            if t_step - LEARN_FIT_WINDOW <= pt <= t_step and w > LEARN_FIT_LOW
-        ]
-        if len(pts) >= LEARN_TREND_MIN_POINTS:
-            line = linear_fit(pts)
-            if line is not None and line[1] > 0:
-                return ("pow", (line[1], line[0], exponent))
-        line = linear_fit(window)
-        return None if line is None else ("line", line)
-
-    @staticmethod
-    def _trend_at(fit: Any, t: float) -> float:
-        kind, params = fit
-        if kind == "line":
-            a, b = params
-            return a + b * t
-        m, c, p = params
-
-        def weight(x: float) -> float:
-            return max(m * x + c, 0.0) ** p
-
-        return (weight(t) - weight(t - FLOW_WINDOW)) / FLOW_WINDOW
-
-    def _watch_step(
-        self, t: float, flow: float, disturbed_t: float | None, flow_count: int
-    ) -> None:
-        """Follow the first large step: find the flow's response, then
-        measure it against the trend before the step."""
-        step = self._step
-        if step is None:
-            return
-        predicted = self._trend_at(step["fit"], t)
-        expected = predicted * step["expected"]
-        if step["onset"] is None:
-            moved = (flow - predicted) / expected if abs(expected) > 1e-9 else 0.0
-            if moved >= LEARN_ONSET_SHARE:
-                if step["run"] == 0:
-                    step["run_t"] = t
-                step["run"] += 1
-                if step["run"] >= LEARN_ONSET_FRAMES:
-                    step["onset"] = step["run_t"]
-                    self.dead_time = max(0.0, step["onset"] - step["t"])
-                    self.dead_time_known = True
-            else:
-                step["run"] = 0
-            if step["onset"] is None and t > step["t"] + LEARN_RESPONSE_TIMEOUT:
-                self._step = None
-                self._step_done = True
-                self.sample_reason = "no_response"
-            return
-        due = step["onset"] + LEARN_SETTLE + FLOW_WINDOW
-        if self.learn:
-            # Normally after LEARN_SETTLE + FLOW_WINDOW past the onset; if
-            # the hold ends earlier, then already at its end - provided the
-            # flow window lies past the onset by then (else, as without
-            # learning, the next correction drops the sample).
-            due = min(due, max(step["t"] + self._hold_max(), step["onset"] + FLOW_WINDOW))
-        if t < due:
-            return
-        self._step = None
-        self._step_done = True
-        if disturbed_t is not None and disturbed_t >= step["t"] - LEARN_TREND_WINDOW:
-            self.sample_reason = "disturbed"
-            return
-        if flow_count < FLOW_MIN_FRAMES:
-            self.sample_reason = "gap"
-            return
-        # Checked once, on the trend the ratio is taken against.
-        predicted = self._trend_at(step.get("fit_ratio") or step["fit"], t)
-        if predicted < LEARN_FLOW_MIN:
-            self.sample_reason = "no_flow"
-            return
-        ratio = flow / predicted
-        # Checked in profile % with this shot's pump minimum (the model
-        # learns there, 1.0.0b2); stored in physical % with that F for
-        # information (refitted with the current F, ``throttle_update``).
-        steps = sample_profile(step["from"], step["to"], self.pump_min)
-        if steps is None:
-            self.sample_reason = SAMPLE_BELOW_PUMP_MIN
-            return
-        if not ThrottleModel.plausible(steps[0], steps[1], ratio):
-            self.sample_reason = "outlier"
-            return
-        self.sample = {
-            "d_from": step["from"], "d_to": step["to"], "ratio": ratio,
-            "pump_min": self.pump_min,
-        }
-        self.sample_reason = None
 
     # ------------------------------------------------------------- end
 

@@ -107,6 +107,8 @@ from .throttle_model import (
     MODES,
     POWER_MAX,
     POWER_STEP_DEFAULT,
+    REASON_LATE_TIMER,
+    REASON_NO_DROP,
     TARGET_TIME_DEFAULT,
     ExponentModel,
     ShotThrottle,
@@ -169,8 +171,6 @@ PUMP_MIN_MIN, PUMP_MIN_MAX = 0.0, 90.0
 # Why the throttle was not active in a brew (``reason``).
 REASON_NO_TARGET = "no_target"
 REASON_NO_RELAY = "no_relay_start"
-REASON_NO_DROP = "no_first_drop"  # cup not tared
-REASON_LATE_TIMER = "timer_after_first_drop"
 REASON_PUMP_UNAVAILABLE = "pump_unavailable"
 REASON_NO_PUMP = "no_pump"
 # The shot ran another pump profile than Zielzeit (0.7.0): no throttle.
@@ -738,6 +738,12 @@ class ThrottleControl:
         if drop is not None and brew.drop_t is None:
             brew.drop_t = drop
         self.profiles.frame(brew)
+        # Flow phases measure their first large step (1.1.3b5); not tied to
+        # the Target time conditions below.
+        self.profiles.measure(
+            brew, rel, weight, flow,
+            None if disturbed_t is None else disturbed_t - start, flow_count,
+        )
         if brew.mode == MODE_OFF:
             return
         if brew.relay_mono is None:
@@ -910,6 +916,25 @@ class ThrottleControl:
                     dict(shot.sample), None, _iso(brew.start), dt_util.utcnow().isoformat()
                 )
             )
+            brew.learned = True
+            self.autostop.learned_changed()
+            self._changed()
+
+    def learn_flow_sample(self, brew: _Brew, run: Any, entry: dict[str, Any]) -> None:
+        """A flow phase's step was measured (``entry["sample"]``): into the
+        pump model and its journal (one entry per phase, with the phase's
+        index) if learning is on and the pump got the step."""
+        sample = entry["sample"]
+        if sample is None or not (self.learning and run.apply and run.touched):
+            return
+        if throttle_update(self.model, sample, self.pump_min):
+            self.journal.add(
+                LearningJournal.make(
+                    {**sample, "phase": entry["phase"]},
+                    None, _iso(brew.start), dt_util.utcnow().isoformat(),
+                )
+            )
+            entry["learned"] = True
             brew.learned = True
             self.autostop.learned_changed()
             self._changed()

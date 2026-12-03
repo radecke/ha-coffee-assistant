@@ -99,18 +99,25 @@ the same as interpolating the mapped values); a transition into a pause
 runs to 0 % (F) and turns the pump off at its end, one out of a pause
 starts at 0 % (F).
 
-Flow phases: the start power is the learned pump model's prediction for
-the target flow (``model_power``: the model in PROFILE %, flow ~ 0 at
-0 % = F, the result mapped with ``pump_power``; only
-once the model has learned at least one step and the scale shows a flow),
-else the power commanded before (after a pause: 100 %). The
+Flow phases: the start power is the pump model's prediction for the
+target flow (``model_power``: the model in PROFILE %, flow ~ 0 at 0 % = F,
+the result mapped with ``pump_power``; the model's start value is flow
+proportional to power, so no learned step is needed; 1.1.3b5, decision
+0067), not limited: from the flow the scale shows at the phase change and
+the power in effect (``measured_flow``), else from *Flow at 100 %*
+(``full_flow``: before the first drops, after a pause), else the power
+commanded before (after a pause: 100 %; ``previous``). The
 transition runs to that start power; then the controller corrects at most
 once per FLOW_WAIT (the scale's flow window must hold only frames from
 after the last power change plus the pump/puck lag, the same principle as
 the throttle, decision 0052), by a partial relative step through the
 pump model, bounded by FLOW_STEP_MAX profile % points and clamped to
 0-100 % (= [F, 100] physical). At F = 0 a flow phase may go down to 0
-physical (the pump stalls briefly before the controller raises it). Gains
+physical (the pump stalls briefly before the controller raises it). With pump
+throttle learning the first step of at least LEARN_STEP_MIN (usually the
+start) of a flow phase is measured like Target time's (``FlowStepMeter``):
+one sample per phase into the pump model, and the controller holds its next
+correction until it is measured. Gains
 are UNTUNED starting values, chosen in the simulation only
 (``tests/throttle_sim.py``), never on a machine. Before the first drops
 (DROP_GRAMS held DROP_HOLD, the first-drop rule) the start power is held.
@@ -137,6 +144,8 @@ from .brew import FIRST_DROP_GRAMS, FIRST_DROP_SUSTAIN
 from .stop_model import FLOW_WINDOW
 from .throttle_model import (  # noqa: F401 - pump_power/profile_percent re-exported
     POWER_MAX,
+    REASON_NO_DROP,
+    FlowStepMeter,
     PowerGrid,
     ThrottleModel,
     model_power,
@@ -334,6 +343,16 @@ FLOW_STEP_MAX = 15.0
 FLOW_TOLERANCE = 0.1  # g/s
 # Below this flow no relative correction is possible: raise by a step.
 FLOW_MIN = 0.2  # g/s
+# Where a flow phase's start power came from (stored per flow phase).
+FLOW_START_MEASURED = "measured_flow"
+FLOW_START_FULL = "full_flow"
+FLOW_START_PREVIOUS = "previous"
+# A flow phase without a measured step: none of at least LEARN_STEP_MIN.
+SAMPLE_NO_STEP = "no_step"
+# The phase ended (or the run) before its step was measured / the pump did
+# not get the step.
+SAMPLE_PHASE_ENDED = "phase_ended"
+SAMPLE_NOT_APPLIED = "not_applied"
 # First drops (the brew metrics' rule): the cup weight at least DROP_GRAMS
 # for DROP_HOLD s. Before, the flow controller holds and flow exits wait.
 DROP_GRAMS = FIRST_DROP_GRAMS  # 1.5 g
@@ -1920,7 +1939,10 @@ class ProfileRun:
     pump's real power, 100 %): the flow controller's relative corrections
     start from it. ``pump_min``: the pump minimum F (physical %, 0 = not
     measured): phase powers are profile % mapped by ``pump_power``; every
-    command is physical %."""
+    command is physical %. ``full_flow`` (1.1.3b5): the flow at 100 %
+    (g/s, > 0 when measured), the start of a flow phase before any flow is
+    seen. ``meter``: measures a flow phase's first large step for the pump
+    model (pump throttle learning; None: nothing is measured)."""
 
     TRACE_MAX = 400
 
@@ -1934,6 +1956,8 @@ class ProfileRun:
         dose: float | None = None,
         start_power: float = POWER_MAX,
         stop_exits_end_shot: bool = False,
+        full_flow: float | None = None,
+        meter: FlowStepMeter | None = None,
     ) -> None:
         self.profile = profile
         # 1.0.0b3 (module doc): the last phase's stop exits are the
@@ -1948,12 +1972,21 @@ class ProfileRun:
         # min is above 0).
         self.off = self.grid.percent(self.grid.value(0.0))
         self.model = model
+        self.full_flow = full_flow if full_flow is not None and full_flow > 0 else None
+        self.meter = meter
         self.dose = dose
         self.start_power = start_power
         self.index = -1
         self.phase_start = 0.0
         self.from_power = start_power
         self.flow_start: float | None = None  # flow phase: start power
+        # One record per flow phase (stored with the brew): phase index,
+        # target flow, start power (commanded) and its source, the measured
+        # sample or why there is none, whether it was learned.
+        self.flow_phases: list[dict[str, Any]] = []
+        self._flow_entry: dict[str, Any] | None = None
+        self._entry_done = True
+        self._blocked: str | None = None
         self.command: float | None = None
         self.last_change_t: float | None = None
         self.done = False
@@ -2028,6 +2061,7 @@ class ProfileRun:
     def _enter(
         self, index: int, t: float, reason: str | None, flow: float | None, power: float | None
     ) -> None:
+        self._close_flow_entry()
         self.from_power = self.command if self.command is not None else self.start_power
         if index >= len(self.profile.phases):
             self.done = True
@@ -2042,23 +2076,124 @@ class ProfileRun:
         self._flow_reached = False
         self._met_since = {}
         if phase.flow is not None:
-            self.flow_start = self._flow_start_power(phase.flow, flow, power)
+            self.flow_start, source = self._flow_start_power(phase.flow, flow, power)
+            entry = {
+                "phase": index,
+                "target_flow": phase.flow,
+                "start_power": round(self.quantize(self.flow_start), 2),
+                "source": source,
+                "sample": None,
+                "sample_reason": None,
+                "learned": False,
+            }
+            self.flow_phases.append(entry)
+            self._flow_entry = entry
+            self._entry_done = False
+            if self.meter is not None:
+                self.meter.new_phase()
 
     def _flow_start_power(
         self, target: float, flow: float | None, power: float | None
-    ) -> float:
+    ) -> tuple[float, str]:
+        """The start power of a flow phase (physical %, not limited) and
+        where it comes from (decision 0067): the pump model - the start
+        value (flow ~ power) before anything is learned - from the flow now
+        and the power in effect, else from the flow at 100 %, else the
+        power commanded before."""
         base = power if power is not None else self.from_power
-        if (
-            self.model is not None
-            and self.model.count > 0
-            and flow is not None
-            and flow > FLOW_MIN
-            and base > 0
-        ):
-            return self._clamp(
-                model_power(self.model, base, target / flow, self.pump_min, FLOW_STEP_MAX)
+        model = self.model if self.model is not None else ThrottleModel()
+        if flow is not None and flow > FLOW_MIN and base > 0:
+            return (
+                self._clamp(
+                    model_power(model, base, target / flow, self.pump_min, FLOW_STEP_MAX)
+                ),
+                FLOW_START_MEASURED,
             )
-        return self.from_power if self.from_power > self.off + 1e-9 else POWER_MAX
+        if self.full_flow is not None:
+            return (
+                self._clamp(
+                    model_power(
+                        model, POWER_MAX, target / self.full_flow, self.pump_min, FLOW_STEP_MAX
+                    )
+                ),
+                FLOW_START_FULL,
+            )
+        previous = self.from_power if self.from_power > self.off + 1e-9 else POWER_MAX
+        return previous, FLOW_START_PREVIOUS
+
+    def _close_flow_entry(self) -> None:
+        """The flow phase ends: what its step measured, or why nothing."""
+        entry, meter = self._flow_entry, self.meter
+        if entry is None or self._entry_done:
+            return
+        self._entry_done = True
+        if meter is None:
+            return
+        meter.drop(SAMPLE_PHASE_ENDED)
+        entry["sample_reason"] = meter.sample_reason or SAMPLE_NO_STEP
+
+    # --------------------------------------------------- flow step measure
+
+    def measure_frame(
+        self,
+        t: float,
+        weight: float,
+        flow: float,
+        disturbed_t: float | None,
+        flow_count: int,
+        blocked: str | None,
+        dropped: bool,
+    ) -> dict[str, Any] | None:
+        """One accepted frame for the step measurement (shot time ``t``;
+        ``disturbed_t``, ``flow_count`` as ``FlowStepMeter.feed``). ``blocked``:
+        why this brew cannot teach the pump (REASON_LATE_TIMER / REASON_NO_DROP:
+        cup not tared, scale timer after the first drops), ``dropped``: the
+        first drop was seen. Returns the phase's record when its sample is
+        ready (``sample`` set), else None. An error here ends the measuring,
+        never the profile."""
+        meter, entry = self.meter, self._flow_entry
+        if meter is None:
+            return None
+        try:
+            self._blocked = blocked
+            meter.feed(t, weight, flow, disturbed_t, flow_count)
+            if blocked is not None:
+                meter.drop(blocked)
+            if entry is None or self._entry_done:
+                return None
+            sample, reason = meter.sample, meter.sample_reason
+            if sample is None and reason is None:
+                return None
+            self._entry_done = True
+            if sample is not None and (blocked is not None or not dropped):
+                sample, reason = None, blocked or REASON_NO_DROP
+            entry["sample"] = dict(sample) if sample is not None else None
+            entry["sample_reason"] = reason
+            return entry if sample is not None else None
+        except Exception:  # noqa: BLE001 - measuring is optional
+            _LOGGER.exception("flow phase step measurement failed; not measured")
+            self.meter = None
+            return None
+
+    def step_unsent(self) -> None:
+        """A command was not sent to the pump (held back after a cut, failed):
+        an open step is not measurable."""
+        if self.meter is not None and not self._entry_done:
+            self.meter.drop(SAMPLE_NOT_APPLIED)
+
+    def _step_changed(self, t: float, old: float, new: float) -> None:
+        """The command changed inside a flow phase: its first large step
+        starts the measurement."""
+        meter = self.meter
+        if meter is None or self._entry_done:
+            return
+        try:
+            meter.begin(t, old, new)
+            if self._blocked is not None:
+                meter.drop(self._blocked)
+        except Exception:  # noqa: BLE001 - measuring is optional
+            _LOGGER.exception("flow phase step measurement failed; not measured")
+            self.meter = None
 
     def _clamp(self, value: float) -> float:
         return min(POWER_MAX, max(self.floor, value))
@@ -2086,6 +2221,11 @@ class ProfileRun:
         current = self.command if self.command is not None else self.from_power
         if flow is None or weight is None or self.drop_t is None:
             return current  # no scale data or no drops yet: hold
+        meter = self.meter
+        if meter is not None and meter.learn and meter.holding(t):
+            # Pump throttle learning: the step is measured first (bounded by
+            # STEP_BLOCK_MAX_EARLY / STEP_BLOCK_MAX, as with Target time).
+            return current
         if self.last_change_t is not None and t - self.last_change_t < FLOW_WAIT:
             return current  # the flow does not show the last change yet
         assert phase.flow is not None
@@ -2170,9 +2310,17 @@ class ProfileRun:
         new = self.quantize(self._want(t, weight, flow, power))
         if self.command is not None and abs(new - self.command) < 1e-6:
             return None
+        old = (
+            self.command
+            if self.command is not None
+            else (power if power is not None else self.start_power)
+        )
         self.command = new
         self.last_change_t = t
         self._trace(t, new)
+        phase = self.phase
+        if phase is not None and phase.flow is not None:
+            self._step_changed(t, old, new)
         return new
 
     def _trace(self, t: float, value: float) -> None:
@@ -2186,6 +2334,7 @@ class ProfileRun:
         """The shot ended (relay off, cut, unload)."""
         if not self.done and t is not None:
             self.phases.append([round(t, 2), self.index, None, EXIT_END])
+        self._close_flow_entry()
         self.done = True
 
 
