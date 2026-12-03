@@ -259,7 +259,6 @@ def run_profile(
     dose: float | None = 18.0,
     scale: bool = True,
     stop_exits_end_shot: bool = False,
-    learn: bool | None = None,
     full_flow: float | None = None,
 ) -> ProfileResult:
     """One shot of ``profile`` on the simulated machine ``shot``.
@@ -274,11 +273,8 @@ def run_profile(
     last phase's stop exits do not end it (the integration passes it).
     ``shot.target`` None or <= 0 (1.0.0b4: a profile stopped by hand, or
     the auto-stop off): no cut, the shot runs ``max_time``.
-    1.1.3b5: ``learn`` not None - the flow phases' step measurement runs
-    (``FlowStepMeter``, as the integration does in throttle mode) and with
-    ``learn`` True its samples go into ``model``; ``full_flow``: the flow at
-    100 % (g/s) the start of a flow phase may use. Both only where the
-    code under test knows them."""
+    1.1.3b5: ``full_flow``: the flow at 100 % (g/s) the start of a flow
+    phase after a pause may use (only where the code under test knows it)."""
     if profile.throttle == pf.THROTTLE_TARGET_TIME:
         res = run(shot, stop_model=stop_model, model=model)
         return ProfileResult(end=res.end, trace=res.trace, throttle=res)
@@ -291,22 +287,13 @@ def run_profile(
         model.gamma = shot.gamma_model
     grid = tm.PowerGrid(*(shot.grid or (0.0, 100.0, shot.step)))
     kwargs = {"stop_exits_end_shot": True} if stop_exits_end_shot else {}
-    meter = None
-    if hasattr(tm, "FlowStepMeter"):
-        if full_flow is not None:
-            kwargs["full_flow"] = full_flow
-        if learn is not None:
-            meter = tm.FlowStepMeter(
-                model, shot.floor,
-                shot.exponent if shot.exponent is not None else tm.PREDICT_EXPONENT, learn,
-            )
-            kwargs["meter"] = meter
-    prun = pf.ProfileRun(profile, pump_min=shot.floor, grid=grid, model=model, dose=dose, **kwargs)
-    drop_det = brew.FirstDropDetector()
-    # Frames and clock ticks differ for the flow's reliability (1.1.3b5);
-    # code before that has no such argument.
     import inspect
 
+    if full_flow is not None and "full_flow" in inspect.signature(pf.ProfileRun).parameters:
+        kwargs["full_flow"] = full_flow
+    prun = pf.ProfileRun(profile, pump_min=shot.floor, grid=grid, model=model, dose=dose, **kwargs)
+    # Frames and clock ticks differ for the flow's reliability (1.1.3b5);
+    # code before that has no such argument.
     tick_kw = {"fresh": False} if "fresh" in inspect.signature(prun.update).parameters else {}
     can_cut = shot.target is not None and shot.target > 0
     filt = sm.SampleFilter()
@@ -378,21 +365,6 @@ def run_profile(
             out.flows.append((round(s, 2), flow))
             out.weights.append((round(s, 2), fw))
             command(s, prun.update(s, fw, flow, in_effect))
-            drop = drop_det.feed(ft, fw)
-            if meter is not None:
-                blocked = (
-                    tm.REASON_LATE_TIMER if drop_det.late_start
-                    else tm.REASON_NO_DROP if drop_det.untared else None
-                )
-                entry = prun.measure_frame(
-                    ft + shot.timer_offset, fw, flow,
-                    None if filt.disturbed_t is None else filt.disturbed_t + shot.timer_offset,
-                    est.count, blocked, None if drop is None else drop + shot.timer_offset,
-                )
-                if entry is not None and learn and tm.throttle_update(
-                    model, entry["sample"], shot.floor
-                ):
-                    entry["learned"] = True
         if out.end is not None:
             break
     prun.finish(out.end if out.end is not None else s)

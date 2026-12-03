@@ -1,11 +1,11 @@
-"""Flow phase simulation: start power and learning (1.1.3b5, decision 0067).
+"""Flow phase simulation: start power (1.1.3b5, decision 0067).
 
 Runs a profile with one flow phase on the simulated machine of
 ``tests/throttle_sim.py`` over a grid of pumps, dead times, pucks, target
-flows, with and without a pause before and with and without learning, and
-prints one JSON line per run. Run it in the tree under test (it imports
-that tree's ``custom_components``); ``compare`` joins two result files
-into the tables of ``flow_phase_1_1_3b5.md``.
+flows and phases before, and prints the result of every run as JSON. Run it
+in the tree under test (it imports that tree's ``custom_components``);
+``compare`` joins two result files into the tables of
+``flow_phase_1_1_3b5.md``.
 
     python3 tests/sim/flow_phase_sim.py run out.json
     python3 tests/sim/flow_phase_sim.py compare old.json new.json > tables.md
@@ -34,8 +34,8 @@ PUCKS = {
 }
 FULL_FLOW = 5.4  # g/s measured without coffee (the "Flow at 100 %")
 PHASE_S = 15.0
-PRES = (1.0, 6.0)  # s of full power before: no history / a flow history
 PAUSE_S = 4.0
+PRES = (1.0, 6.0)  # s of full power before: no history / a flow history
 BAND = 0.3  # g/s
 HOLD_S = 2.0  # s within the band to count as reached
 SEEDS = (1, 2, 3)
@@ -52,7 +52,7 @@ def _profile(target: float, pause: bool, pre: float):
 
 
 def one(args):
-    gamma, dead, puck, target, pause, learn, seed, pump, learned_model, pre = args
+    gamma, dead, puck, target, pause, seed, pump, learned_model, pre = args
     floor, dead_zone = PUMPS[pump]
     start = pre + (PAUSE_S if pause else 0.0)
     shot = Shot(
@@ -62,12 +62,8 @@ def one(args):
     model = tm.ThrottleModel()
     if learned_model:
         model.gamma, model.count = gamma, 6
-    res = run_profile(
-        shot, _profile(target, pause, pre), model=model, learn=learn, full_flow=FULL_FLOW
-    )
+    res = run_profile(shot, _profile(target, pause, pre), model=model, full_flow=FULL_FLOW)
     flows = [(t, q) for t, q in res.true_flows if start <= t <= start + PHASE_S]
-    # Reached: the flow is within the band for HOLD_S in a row (passing
-    # through it on the way up does not count).
     reached = next(
         (
             t - start
@@ -77,7 +73,7 @@ def one(args):
         ),
         None,
     )
-    # Over- and undershoot: from the time the first command can show in the
+    # Over- and undershoot from the time the first command can show in the
     # flow (dead time + the pump's lag) on, not the flow left over from the
     # phase before.
     settle = start + dead + 1.5
@@ -85,26 +81,20 @@ def one(args):
     over = max([q - target for q in late] + [0.0])
     under = max([target - q for q in late] + [0.0])
     last = [abs(q - target) for t, q in flows if t >= start + PHASE_S - 5.0]
-    powers = [p for t, p in res.applied if t >= start - 1e-6] or [None]
-    entry = next((e for e in getattr(res.run, "flow_phases", [])), None)
-    first = next(((t, p) for t, p in res.applied if t >= start - 1e-6), (None, None))
+    powers = [p for t, p in res.applied if t >= start - 1e-6]
+    entry = res.run.flow_phases[0] if getattr(res.run, "flow_phases", None) else {}
     return {
         "key": [gamma, dead, puck, target, pause, pump, seed, pre],
-        "learn": learn, "learned_model": learned_model,
+        "learned_model": learned_model,
         "reach": reached, "over": over, "under": under,
         "err5": statistics.fmean(last) if last else None,
-        "pmin": min(p for p in powers if p is not None) if powers[0] is not None else None,
-        "pmax": max(p for p in powers if p is not None) if powers[0] is not None else None,
-        "p0": first[1],
-        "source": entry.get("source") if entry else None,
-        "sample": (entry or {}).get("sample") is not None,
-        "reason": (entry or {}).get("sample_reason"),
-        "learned": bool((entry or {}).get("learned")),
+        "pmin": min(powers) if powers else None, "pmax": max(powers) if powers else None,
+        "source": entry.get("source"), "floored": entry.get("start_floored"),
+        "unreliable": entry.get("flow_unreliable"),
     }
 
 
 def run_all(out: str) -> None:
-    has_learn = hasattr(tm, "FlowStepMeter")
     jobs = []
     for pump in PUMPS:
         for gamma in GAMMAS:
@@ -113,22 +103,19 @@ def run_all(out: str) -> None:
                     for target in TARGETS:
                         for pause, pre in [(p, r) for p in (False, True) for r in PRES]:
                             for seed in SEEDS:
-                                for learn in ((False, True) if has_learn else (None,)):
-                                    for lm in (False, True):
-                                        if lm and pump != "F10":
-                                            continue
-                                        jobs.append(
-                                            (gamma, dead, puck, target, pause, learn, seed, pump, lm, pre)
-                                        )
+                                for lm in (False, True):
+                                    if lm and pump != "F10":
+                                        continue
+                                    jobs.append((gamma, dead, puck, target, pause, seed, pump, lm, pre))
     with Pool() as pool:
         rows = pool.map(one, jobs, chunksize=8)
     Path(out).write_text(json.dumps(rows))
     print(len(rows), "runs ->", out)
 
 
-def _agg(rows, field, fn=statistics.fmean, missing=None):
+def _agg(rows, field, fn=statistics.fmean):
     vals = [r[field] for r in rows if r[field] is not None]
-    return fn(vals) if vals else missing
+    return fn(vals) if vals else None
 
 
 def _fmt(v, nd=1):
@@ -139,30 +126,29 @@ def compare(old_path: str, new_path: str) -> None:
     old = json.loads(Path(old_path).read_text())
     new = json.loads(Path(new_path).read_text())
 
-    def group(rows, learn, lm, keyfn, pump, keep=None):
+    def group(rows, lm, keyfn, pump, keep=None):
         out = {}
         for r in rows:
-            if r["learned_model"] != lm or (r["learn"] not in (learn, None)) or r["key"][5] != pump:
+            if r["learned_model"] != lm or r["key"][5] != pump:
                 continue
             if keep is not None and not keep(r["key"]):
                 continue
             out.setdefault(keyfn(r["key"]), []).append(r)
         return out
 
+    def before(k):
+        return ("pause " if k[4] else "") + f"{k[7]:g} s full power"
+
     def table(title, keyname, keyfn, pump, lm=False, keep=None):
         print(f"\n### {title}\n")
         print(
-            f"| {keyname} | n | reach s old | reach s new (no learn) | reach s new (learn) | "
-            "no-reach old/new/new-L | over g/s old / new / new-L | under g/s old / new / new-L | "
-            "err last 5 s old / new / new-L | power span % old / new-L |"
+            f"| {keyname} | n | reach s old / new | no-reach old / new | over g/s old / new | "
+            "under g/s old / new | err last 5 s old / new | power span % old / new |"
         )
-        print("|---|---|---|---|---|---|---|---|---|---|")
-        go, gn0, gn1 = (
-            group(old, True if any(r['learn'] is not None for r in old) else None, lm, keyfn, pump, keep), group(new, False, lm, keyfn, pump, keep),
-            group(new, True, lm, keyfn, pump, keep),
-        )
-        for k in sorted(gn1):
-            o, a, b = go.get(k, []), gn0.get(k, []), gn1[k]
+        print("|---|---|---|---|---|---|---|---|")
+        go, gn = group(old, lm, keyfn, pump, keep), group(new, lm, keyfn, pump, keep)
+        for k in sorted(gn):
+            o, n = go.get(k, []), gn[k]
             if not o:
                 continue
 
@@ -170,55 +156,36 @@ def compare(old_path: str, new_path: str) -> None:
                 return sum(1 for r in rows if r["reach"] is None)
 
             def span(rows):
-                lo, hi = _agg(rows, "pmin", min), _agg(rows, "pmax", max)
-                return f"{_fmt(lo, 0)}-{_fmt(hi, 0)}"
+                return f"{_fmt(_agg(rows, 'pmin', min), 0)}-{_fmt(_agg(rows, 'pmax', max), 0)}"
 
             print(
-                f"| {k} | {len(b)} | {_fmt(_agg(o, 'reach'))} | {_fmt(_agg(a, 'reach'))} | "
-                f"{_fmt(_agg(b, 'reach'))} | {nr(o)}/{nr(a)}/{nr(b)} | "
-                f"{_fmt(_agg(o, 'over'), 2)} / {_fmt(_agg(a, 'over'), 2)} / {_fmt(_agg(b, 'over'), 2)} | "
-                f"{_fmt(_agg(o, 'under'), 2)} / {_fmt(_agg(a, 'under'), 2)} / {_fmt(_agg(b, 'under'), 2)} | "
-                f"{_fmt(_agg(o, 'err5'), 2)} / {_fmt(_agg(a, 'err5'), 2)} / {_fmt(_agg(b, 'err5'), 2)} | "
-                f"{span(o)} / {span(b)} |"
+                f"| {k} | {len(n)} | {_fmt(_agg(o, 'reach'))} / {_fmt(_agg(n, 'reach'))} | "
+                f"{nr(o)} / {nr(n)} | {_fmt(_agg(o, 'over'), 2)} / {_fmt(_agg(n, 'over'), 2)} | "
+                f"{_fmt(_agg(o, 'under'), 2)} / {_fmt(_agg(n, 'under'), 2)} | "
+                f"{_fmt(_agg(o, 'err5'), 2)} / {_fmt(_agg(n, 'err5'), 2)} | {span(o)} / {span(n)} |"
             )
 
     for pump in PUMPS:
         label = f"pump minimum {PUMPS[pump][0]:g} %"
+        table(f"{label}: by puck and what comes before the flow phase", "puck / before",
+              lambda k: f"{k[2]} / {before(k)}", pump)
+        table(f"{label}: espresso puck, targets it can deliver (1.5 and 2 g/s)", "before", before,
+              pump, keep=lambda k: k[2] == "espresso" and k[3] <= 2.0)
         table(f"{label}: by true gamma", "gamma", lambda k: k[0], pump)
         table(f"{label}: by dead time (s)", "dead", lambda k: k[1], pump)
-        table(f"{label}: by puck", "puck", lambda k: k[2], pump)
         table(f"{label}: by target flow (g/s)", "target", lambda k: k[3], pump)
-        table(f"{label}: by puck and what comes before the flow phase", "puck / before",
-              lambda k: f"{k[2]} / " + ("pause " if k[4] else "") + f"{k[7]:g} s full power", pump)
-        table(f"{label}: by what comes before the flow phase", "before",
-              lambda k: ("pause " if k[4] else "") + f"{k[7]:g} s full power", pump)
-    table("pump minimum 10 %: espresso puck, targets the puck can deliver (1.5 and 2 g/s), "
-          "by what comes before", "before",
-          lambda k: ("pause " if k[4] else "") + f"{k[7]:g} s full power", "F10",
-          keep=lambda k: k[2] == "espresso" and k[3] <= 2.0)
-    table("pump minimum 10 %: free flow (no puck), by what comes before", "before",
-          lambda k: ("pause " if k[4] else "") + f"{k[7]:g} s full power", "F10",
-          keep=lambda k: k[2] == "free")
     table("pump minimum 10 %: gamma already learned (model gamma = true, 6 samples)",
           "gamma", lambda k: k[0], "F10", lm=True)
-    print("\n### Start power source and samples (new, learning on, fresh model)\n")
-    print("| pump | before | puck | source | runs | with sample | learned | top reasons |")
-    print("|---|---|---|---|---|---|---|---|")
-    rows = [r for r in new if r["learn"] is True and not r["learned_model"]]
-    def kk(r):
-        return (r["key"][5], ("pause " if r["key"][4] else "") + f"{r['key'][7]:g} s", r["key"][2], r["source"])
-
-    for k in sorted({kk(r) for r in rows}):
-        sel = [r for r in rows if kk(r) == k]
-        reasons: dict[str, int] = {}
-        for r in sel:
-            if r["reason"]:
-                reasons[r["reason"]] = reasons.get(r["reason"], 0) + 1
-        top = ", ".join(f"{a} {b}" for a, b in sorted(reasons.items(), key=lambda x: -x[1])[:4])
-        print(
-            f"| {k[0]} | {k[1]} | {k[2]} | {k[3]} | {len(sel)} | "
-            f"{sum(1 for r in sel if r['sample'])} | {sum(1 for r in sel if r['learned'])} | {top} |"
-        )
+    print("\n### Start power source (new, fresh model)\n")
+    print("| pump | before | puck | source | floored | scale flow not used | runs |")
+    print("|---|---|---|---|---|---|---|")
+    rows = [r for r in new if not r["learned_model"]]
+    keys = sorted({(r["key"][5], before(r["key"]), r["key"][2], r["source"], bool(r["floored"]),
+                    r["unreliable"] or "-") for r in rows})
+    for k in keys:
+        n = sum(1 for r in rows if (r["key"][5], before(r["key"]), r["key"][2], r["source"],
+                                    bool(r["floored"]), r["unreliable"] or "-") == k)
+        print(f"| {k[0]} | {k[1]} | {k[2]} | {k[3]} | {k[4]} | {k[5]} | {n} |")
 
 
 if __name__ == "__main__":

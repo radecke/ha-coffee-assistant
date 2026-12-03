@@ -59,15 +59,7 @@ from .profiles import (
     params_revision,
     with_params,
 )
-from .throttle_model import (
-    MODE_OFF,
-    MODE_THROTTLE,
-    POWER_MAX,
-    REASON_LATE_TIMER,
-    REASON_NO_DROP,
-    FlowStepMeter,
-    PowerGrid,
-)
+from .throttle_model import MODE_OFF, MODE_THROTTLE, POWER_MAX, PowerGrid
 
 if TYPE_CHECKING:
     from .throttle import ThrottleControl, _Brew
@@ -228,26 +220,12 @@ class ProfileControl:
                 )
             else:
                 run.grid = self.throttle.grid_of(state)
-        # Flow phases teach the pump model (1.1.3b5, decision 0067) only
-        # where the pump is really driven; the measurement follows Target
-        # time's (``FlowStepMeter``), the switch is the same.
-        meter = (
-            FlowStepMeter(
-                self.throttle.model,
-                self.throttle.pump_min,
-                self.throttle.prediction_exponent,
-                self.throttle.learning,
-            )
-            if run.apply and any(ph.flow is not None for ph in profile.phases)
-            else None
-        )
         run.run = ProfileRun(
             profile,
             pump_min=self.throttle.pump_min,
             grid=run.grid,
             model=self.throttle.model,
             full_flow=self.throttle.full_flow,
-            meter=meter,
             dose=self._dose(),
             # 1.0.0b3: with a machine switch the last phase's weight/ratio
             # exits are the auto-stop's target, not a phase end.
@@ -385,57 +363,6 @@ class ProfileControl:
         run.brew_start = brew.start
         run.relay_offset = brew.relay_offset
 
-    @callback
-    def measure(
-        self,
-        brew: _Brew,
-        rel: float,
-        weight: float,
-        flow: float,
-        disturbed: float | None,
-        flow_count: int,
-    ) -> None:
-        """An accepted frame of a brew (brew time ``rel``; ``disturbed`` on
-        that clock): the flow phases' step measurement (``ProfileRun.
-        measure_frame``); a ready sample goes to the pump model
-        (``ThrottleControl.learn_flow_sample``). Learning is optional: an
-        error here never touches the run."""
-        run = self.current
-        if (
-            run is None
-            or run.ended
-            or run.run is None
-            or run.run.meter is None
-            or brew.relay_mono != run.relay_mono
-            or brew.relay_offset is None
-        ):
-            return
-        try:
-            offset = brew.relay_offset
-            drop = brew.drop
-            blocked = (
-                REASON_LATE_TIMER if drop.late_start else REASON_NO_DROP if drop.untared else None
-            )
-            entry = run.run.measure_frame(
-                rel + offset,
-                weight,
-                flow,
-                None if disturbed is None else disturbed + offset,
-                flow_count,
-                blocked,
-                None if brew.drop_t is None else brew.drop_t + offset,
-            )
-            if entry is not None:
-                self.throttle.learn_flow_sample(brew, run, entry)
-        except Exception:
-            # Once per run: the learning is switched off for it, not logged
-            # again with every frame.
-            _LOGGER.exception(
-                "%s: error in the flow phase learning; not learned in this shot",
-                self.throttle.station.address,
-            )
-            run.run.meter = None
-
     def _safe_update(
         self, run: _Run, t: float, weight: float | None, flow: float | None,
         fresh: bool = True,
@@ -520,8 +447,6 @@ class ProfileControl:
         if current is not None and abs(current - value) < 1e-6:
             return
         if self.throttle.restore_held:
-            if run.run is not None:
-                run.run.step_unsent()
             return  # held back after a cut: not sent, so not in effect
         run.touched = True
         run.command_value = value
@@ -533,8 +458,6 @@ class ProfileControl:
         run = self.current
         if run is not None and run.pump == pump and run.command_value == value:
             run.command_value = None
-            if run.run is not None:
-                run.run.step_unsent()
 
     @callback
     def end(self, reason: str) -> Any:
@@ -760,8 +683,8 @@ class ProfileControl:
         if run.reason is not None:
             data["reason"] = run.reason
         if prun.flow_phases:
-            # 1.1.3b5: per flow phase the start power and its source, the
-            # step's sample or why there is none, whether it was learned.
+            # 1.1.3b5: per flow phase the start power, its source, whether
+            # the lower limit acted and why the scale flow was not used.
             data["flow_phases"] = [dict(e) for e in prun.flow_phases]
         return data
 
