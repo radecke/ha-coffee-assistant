@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { fakeClock } from "./step_hold_clock.mjs";
 
 class FakeHTMLElement {
   constructor() {
@@ -1238,6 +1239,102 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   // Theme tokens only (no literal colours) in the editor's styles.
   const css = (Editor.styles || "");
   assert.doesNotMatch(css, /#[0-9a-f]{3,6}\b|rgba?\(/i);
+  scenarios++;
+}
+
+// 23. Holding a phase value's − / + (1.1.3b5, D420-D424): a tap is one step
+//     and redraws as before; a hold counts the draft and the value field up
+//     in place (the pressed button is not replaced), and the redraw and the
+//     validation follow once, at the lift; a limit ends it; read-only
+//     profiles take no step; leaving the page while held keeps the draft.
+{
+  const clock = fakeClock();
+  const { el, be, html } = await makeEditor();
+  const root = el.shadowRoot;
+  const ph = el._draft.phases[0];
+  const input = { value: "" };
+  const btn = (dir, field = "duration") => ({
+    dataset: { action: "step", dir: String(dir), field, uid: ph.uid }, disabled: false, isConnected: true,
+    parentElement: { querySelector: () => input },
+  });
+  const press = (b) => {
+    root.fire("pointerdown", { target: { closest: (sel) => (sel.includes('"step"') ? b : null) }, button: 0, isPrimary: true, clientX: 3, clientY: 3 });
+    return {
+      lift: () => { fireWindow("pointerup"); },
+      click: () => root.fire("click", { target: { closest: () => b }, detail: 1, stopPropagation() {} }),
+    };
+  };
+  const validations = () => be.calls.filter((c) => c.type === "coffee_assistant/profile/validate").length;
+  const start = ph.raw.duration;
+  // Hold 1.2 s = 9 steps of 0.5 s.
+  let writes = root.writes;
+  let v0 = validations();
+  clock.install();
+  let p = press(btn(1));
+  clock.advance(1200);
+  assert.equal(ph.raw.duration, start + 4.5);
+  assert.equal(input.value, String(start + 4.5), "the value field follows in place");
+  assert.equal(root.writes, writes, "no rebuild while held");
+  assert.equal(validations(), v0);
+  p.lift();
+  p.click();
+  clock.advance(10);
+  clock.restore();
+  await flush();
+  assert.ok(root.writes > writes, "redrawn at the lift");
+  assert.match(html(), new RegExp(`data-focus="duration-${ph.uid}"[^>]*value="${start + 4.5}"`));
+  assert.equal(validations(), v0 + 1, "one validation");
+  assert.equal(ph.raw.duration, start + 4.5, "the click was no second step");
+  assert.match(html(), /data-role="modified"/);
+  // A tap: one step, redrawn and validated.
+  writes = root.writes;
+  v0 = validations();
+  clock.install();
+  p = press(btn(-1));
+  clock.advance(60);
+  p.lift();
+  p.click();
+  clock.advance(10);
+  clock.restore();
+  await flush();
+  assert.equal(ph.raw.duration, start + 4);
+  assert.ok(root.writes > writes);
+  assert.equal(validations(), v0 + 1);
+  // The limit: power 5 % steps up to the maximum and the hold ends there.
+  ph.raw.pump = 90;
+  el._render(true);
+  v0 = validations();
+  clock.install();
+  p = press(btn(1, "power"));
+  clock.advance(10000);
+  assert.equal(ph.raw.pump, el._limits.power_max);
+  assert.equal(clock.pending(), 0, "no timer left at the limit");
+  clock.restore();
+  await flush();
+  assert.equal(validations(), v0 + 1);
+  p.lift();
+  assert.equal(validations(), v0 + 1, "the late lift does nothing more");
+  // Left the page while held: the draft keeps what was shown, redrawn.
+  const d0 = ph.raw.duration;
+  clock.install();
+  press(btn(1));
+  clock.advance(700);
+  el.disconnectedCallback();
+  assert.equal(ph.raw.duration, d0 + 2);
+  clock.advance(5000);
+  assert.equal(ph.raw.duration, d0 + 2);
+  clock.restore();
+  assert.equal(winListeners.filter((l) => l.type.startsWith("pointer")).length, 0);
+  // A built-in (read only): nothing.
+  const ro = await makeEditor({ profile: "blooming" });
+  const rp = ro.el._draft.phases[0];
+  const rbtn = { dataset: { action: "step", dir: "1", field: "duration", uid: rp.uid }, disabled: false, isConnected: true, parentElement: { querySelector: () => input } };
+  const was = rp.raw.duration;
+  clock.install();
+  ro.el.shadowRoot.fire("pointerdown", { target: { closest: () => rbtn }, button: 0, isPrimary: true, clientX: 1, clientY: 1 });
+  clock.advance(2000);
+  clock.restore();
+  assert.equal(rp.raw.duration, was);
   scenarios++;
 }
 

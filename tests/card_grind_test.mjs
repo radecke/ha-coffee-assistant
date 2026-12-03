@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { fakeClock, fakeWindow } from "./step_hold_clock.mjs";
 
 // Plain text of a detail line (the markup only structures it for the layout).
 const plain = (html) => html.replace(/<[^>]*>/g, "");
@@ -40,7 +41,9 @@ class FakeHTMLElement {
     this.shadowRoot = {
       children,
       appendChild: (c) => children.push(c),
-      addEventListener: () => {},
+      _l: [],
+      addEventListener(t, f) { this._l.push({ t, f }); },
+      fire(t, ev) { this._l.filter((x) => x.t === t).forEach((x) => x.f(ev)); },
     };
     return this.shadowRoot;
   }

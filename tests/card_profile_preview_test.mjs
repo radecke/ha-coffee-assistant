@@ -8,13 +8,18 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
+import { fakeClock, fakeWindow } from "./step_hold_clock.mjs";
 
 class FakeHTMLElement {
   constructor() {
     this.style = {};
   }
   attachShadow() {
-    this.shadowRoot = {};
+    const l = [];
+    this.shadowRoot = {
+      addEventListener: (t, f) => l.push({ t, f }),
+      fire: (t, ev) => l.filter((x) => x.t === t).forEach((x) => x.f(ev)),
+    };
     return this.shadowRoot;
   }
 }
@@ -1336,6 +1341,142 @@ async function mount(hass) {
   assert.ok(paths.length >= 2);
   assert.ok(paths.every((t) => !/stroke-dasharray/.test(t) && /data-role="fixed"/.test(t)), paths.join("\n"));
   assert.match(art.marks, /<g data-role="pause" data-uncertain="true">.*stroke-dasharray="4 3"/);
+  scenarios++;
+}
+
+// 30. Holding a − / + (1.1.3b5, D420-D424): the target time / ratio buttons.
+//     A tap sends once, like before; a hold shows each step at once and
+//     sends once when the finger lets go; the last value is the one sent;
+//     a limit ends it; a failing call goes back; leaving the page while
+//     held sends what was shown.
+{
+  const win = fakeWindow();
+  const clock = fakeClock();
+  const press = (el, target, dir = "1") => {
+    const btn = { dataset: { step: dir, target }, disabled: false, isConnected: true };
+    el.shadowRoot.fire("pointerdown", { target: { closest: (sel) => (sel === "[data-step]" ? btn : null) }, button: 0, isPrimary: true, clientX: 5, clientY: 5 });
+    return {
+      lift: () => win.fire("pointerup"),
+      click: () => el.shadowRoot.fire("click", { target: { closest: () => btn }, detail: 1, stopPropagation() {} }),
+    };
+  };
+  const shown = (el) => (/data-role="value">([^<]*)</.exec(el.shadowRoot.innerHTML) || [])[1];
+  // Tap: one send, with the click after it not a second step.
+  {
+    const h = makeHass({ profile: "Zielzeit", numberState: "30" });
+    const el = await mount(h);
+    clock.install();
+    const p = press(el, "main");
+    clock.advance(100);
+    p.lift();
+    p.click();
+    clock.advance(1000);
+    clock.restore();
+    assert.deepEqual(h.calls, [["number", "set_value", { entity_id: NUMBER, value: 31 }]]);
+    assert.equal(shown(el), "31 s");
+  }
+  // Hold 1.2 s: 9 steps shown, nothing sent until the lift, then one call.
+  {
+    const h = makeHass({ profile: "Zielzeit", numberState: "30" });
+    const el = await mount(h);
+    clock.install();
+    const p = press(el, "main");
+    clock.advance(1200);
+    assert.equal(shown(el), "39 s", "the value counts up while held");
+    assert.equal(h.calls.length, 0, "no call while held");
+    p.lift();
+    p.click();
+    clock.advance(2000);
+    clock.restore();
+    assert.deepEqual(h.calls, [["number", "set_value", { entity_id: NUMBER, value: 39 }]]);
+    assert.equal(shown(el), "39 s");
+  }
+  // Hold on the ratio's −: faster after 1.5 s (24 steps in 2 s), one call.
+  {
+    const h = makeHass({ profile: "Zielzeit", withRatio: true, ratioState: "4.5" });
+    const el = await mount(h);
+    clock.install();
+    const p = press(el, "ratio", "-1");
+    clock.advance(2000);
+    p.lift();
+    clock.restore();
+    assert.deepEqual(h.calls, [["number", "set_value", { entity_id: RATIO, value: 2.1 }]]);
+  }
+  // A limit ends the hold by itself: sent once, the + is disabled.
+  {
+    const h = makeHass({ profile: "Zielzeit", numberState: "57" });
+    const el = await mount(h);
+    clock.install();
+    const p = press(el, "main");
+    clock.advance(5000);
+    assert.equal(h.calls.length, 1, "sent at the limit, not at the lift");
+    assert.equal(h.calls[0][2].value, 60);
+    assert.match(el.shadowRoot.innerHTML, /data-step="1" data-target="main" aria-label="Increase target shot time" disabled/);
+    p.lift();
+    clock.advance(1000);
+    clock.restore();
+    assert.equal(h.calls.length, 1);
+  }
+  // Cancelled (the finger left the glass area): the shown value is sent.
+  {
+    const h = makeHass({ profile: "Zielzeit", numberState: "30" });
+    const el = await mount(h);
+    clock.install();
+    press(el, "main");
+    clock.advance(700);
+    win.fire("pointercancel");
+    clock.advance(3000);
+    clock.restore();
+    assert.deepEqual(h.calls, [["number", "set_value", { entity_id: NUMBER, value: 34 }]]);
+  }
+  // A failing call: back to the entity's value.
+  {
+    const h = makeHass({ profile: "Zielzeit", numberState: "30" });
+    h.callService = () => Promise.reject(new Error("no"));
+    const el = await mount(h);
+    clock.install();
+    const p = press(el, "main");
+    clock.advance(700);
+    p.lift();
+    clock.restore();
+    await flush();
+    assert.equal(shown(el), "30 s");
+  }
+  // The card leaves the page while held: timers gone, the shown value sent.
+  {
+    const h = makeHass({ profile: "Zielzeit", numberState: "30" });
+    const el = await mount(h);
+    clock.install();
+    press(el, "main");
+    clock.advance(700);
+    el.disconnectedCallback();
+    assert.deepEqual(h.calls, [["number", "set_value", { entity_id: NUMBER, value: 34 }]]);
+    clock.advance(3000);
+    assert.equal(h.calls.length, 1);
+    assert.equal(win.list.length, 0);
+    clock.restore();
+  }
+  // The pour-over recipe's ratio / temperature buttons go the same way
+  // (routing only; their debounce is the recipe values').
+  {
+    const el = new Feature();
+    const seen = [];
+    el._stepPour = (dir, key) => { seen.push([dir, key]); return seen.length < 5; };
+    clock.install();
+    press(el, "pour:temperature", "-1");
+    clock.advance(5000);
+    clock.restore();
+    assert.deepEqual(seen, Array(5).fill([-1, "temperature"]), "stops when the step says so");
+    assert.equal(win.list.length, 0);
+  }
+  // Keyboard (a click without a pointer press): one step, one call.
+  {
+    const h = makeHass({ profile: "Zielzeit", numberState: "30" });
+    const el = await mount(h);
+    const btn = { dataset: { step: "1", target: "main" }, disabled: false };
+    el.shadowRoot.fire("click", { target: { closest: () => btn }, detail: 0, stopPropagation() {} });
+    assert.deepEqual(h.calls, [["number", "set_value", { entity_id: NUMBER, value: 31 }]]);
+  }
   scenarios++;
 }
 

@@ -5916,6 +5916,147 @@ function layoutChips(items, width) {
 const ICON_MINUS = "M19,13H5V11H19V13Z";
 const ICON_PLUS = "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z";
 
+// ---------------------------------------------------------------- hold
+// 1.1.3b5: holding a − / + repeats its step until the finger lets go (one
+// helper for every stepper of the tile and the profile editor, D420-D424).
+// A short press is one step, taken when the finger lifts (as the click did);
+// from HOLD_DELAY_MS on the step repeats every HOLD_INTERVAL_MS, from
+// HOLD_FAST_AFTER_MS of holding every HOLD_FAST_INTERVAL_MS. The hold follows
+// the finger, not the button: the cards redraw (and replace the button) at
+// each step, so the end is found on the window.
+const HOLD_DELAY_MS = 400; // first repeat (a tap is shorter)
+const HOLD_INTERVAL_MS = 100; // ~10 steps/s
+const HOLD_FAST_AFTER_MS = 1500; // held this long: faster
+const HOLD_FAST_INTERVAL_MS = 40; // ~25 steps/s
+const HOLD_MOVE_PX = 24; // the finger slid this far: not a hold
+
+// ``bind(root, {match(ev) -> button|null, begin(button) -> {step, end}|null})``:
+// ``step(repeating)`` does one step and returns false when nothing more can
+// change (the hold ends; ``repeating``: not the tap's step); ``end(repeated)`` is called once when the press ends
+// (``repeated``: it was a hold, or a tap that stepped) so the card can send.
+class StepHold {
+  constructor() {
+    this._run = null;
+    this._pressed = false; // a pointer press was seen: its click is ours
+    this._off = null;
+  }
+
+  get active() {
+    return !!this._run;
+  }
+
+  bind(root, opts) {
+    if (!root || !root.addEventListener) return;
+    root.addEventListener("pointerdown", (ev) => this._down(ev, opts));
+    root.addEventListener("click", (ev) => this._click(ev, opts));
+    // Long press on a touch screen: no context menu / callout.
+    root.addEventListener("contextmenu", (ev) => {
+      if (opts.match(ev) && ev.preventDefault) ev.preventDefault();
+    });
+  }
+
+  _down(ev, opts) {
+    if (this._run || !ev || ev.isPrimary === false || (ev.button != null && ev.button > 0)) return;
+    const btn = opts.match(ev);
+    if (!btn || btn.disabled) return;
+    const act = opts.begin(btn);
+    if (!act) return;
+    this._pressed = true;
+    const run = { act, btn, repeated: false, held: 0, timer: null, x: ev.clientX, y: ev.clientY };
+    this._run = run;
+    const on = (target, type, fn) => {
+      if (target && target.addEventListener) target.addEventListener(type, fn, true);
+      return () => target && target.removeEventListener && target.removeEventListener(type, fn, true);
+    };
+    const offs = [
+      on(globalThis, "pointerup", () => this._release()),
+      on(globalThis, "pointercancel", () => this._abort()),
+      on(globalThis, "blur", () => this._abort()),
+      on(globalThis, "pointermove", (e) => {
+        if (Math.hypot((e.clientX ?? run.x) - run.x, (e.clientY ?? run.y) - run.y) > HOLD_MOVE_PX) this._abort();
+      }),
+      on(globalThis.document, "visibilitychange", () => {
+        if (globalThis.document && globalThis.document.hidden) this._abort();
+      }),
+    ];
+    // Left the button (mouse) or lost the pointer: only while it is still
+    // the pressed one; a redraw that replaced it is not a leave.
+    for (const type of ["pointerleave", "lostpointercapture"]) {
+      if (btn.addEventListener) {
+        const fn = (e) => {
+          if (this._run === run && btn.isConnected !== false && (type !== "pointerleave" || !e || e.pointerType === "mouse")) this._abort();
+        };
+        btn.addEventListener(type, fn);
+        offs.push(() => btn.removeEventListener && btn.removeEventListener(type, fn));
+      }
+    }
+    this._off = () => offs.forEach((f) => f());
+    run.timer = setTimeout(() => this._tick(run, HOLD_DELAY_MS), HOLD_DELAY_MS);
+  }
+
+  _tick(run, waited) {
+    if (this._run !== run) return;
+    run.timer = null;
+    run.held += waited;
+    run.repeated = true;
+    if (run.act.step(true) === false) {
+      this._finish(true);
+      return;
+    }
+    const wait = run.held >= HOLD_FAST_AFTER_MS ? HOLD_FAST_INTERVAL_MS : HOLD_INTERVAL_MS;
+    run.timer = setTimeout(() => this._tick(run, wait), wait);
+  }
+
+  _release() {
+    const run = this._run;
+    if (!run) return;
+    if (!run.repeated) run.act.step(false); // a tap: the one step
+    this._finish(true);
+  }
+
+  // The press did not end in a lift (cancel, left, hidden, disconnected):
+  // a tap that never stepped is dropped; a hold keeps what was shown.
+  _abort() {
+    const run = this._run;
+    if (!run) return;
+    this._finish(run.repeated);
+  }
+
+  stop() {
+    this._abort();
+  }
+
+  _finish(notify) {
+    const run = this._run;
+    this._run = null;
+    if (!run) return;
+    if (run.timer) clearTimeout(run.timer);
+    run.timer = null;
+    if (this._off) this._off();
+    this._off = null;
+    if (notify) run.act.end(true);
+  }
+
+  _click(ev, opts) {
+    const btn = opts.match(ev);
+    if (!btn) return;
+    if (ev.stopPropagation) ev.stopPropagation();
+    // The click of a press already handled on pointerdown/up: nothing more.
+    // (A keyboard or assistive click has no pointer press: detail 0.)
+    if (this._pressed && ev.detail > 0) {
+      this._pressed = false;
+      return;
+    }
+    this._pressed = false;
+    // A click without the lift (no pointerup seen) ends the press quietly.
+    this._finish(false);
+    const act = opts.begin(btn);
+    if (!act) return;
+    act.step(false);
+    act.end(true);
+  }
+}
+
 class CoffeeAssistantProfilePreview extends HTMLElement {
   constructor() {
     super();
@@ -5944,18 +6085,26 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     // 1.1.0: the scale's recipes (a pour-over recipe replaces the pump
     // profile preview); its taps live in ``_pv`` under "pour:<key>".
     this._rl = new RecipeListLoader(() => this._onRecipeList());
-    if (this.shadowRoot && this.shadowRoot.addEventListener) {
-      this.shadowRoot.addEventListener("click", (ev) => {
-        const btn = ev.target && ev.target.closest ? ev.target.closest("[data-step]") : null;
-        if (btn) {
-          ev.stopPropagation();
-          const target = btn.dataset.target || "main";
-          if (target.startsWith("param:")) this._stepParam(Number(btn.dataset.step), target.slice(6));
-          else if (target.startsWith("pour:")) this._stepPour(Number(btn.dataset.step), target.slice(5));
-          else this._step(Number(btn.dataset.step), target);
-        }
-      });
-    }
+    // 1.1.3b5: − / + : a tap is one step, holding repeats (StepHold).
+    this._press = new StepHold();
+    this._press.bind(this.shadowRoot, {
+      match: (ev) => (ev.target && ev.target.closest ? ev.target.closest("[data-step]") : null),
+      begin: (btn) => this._pressAct(btn),
+    });
+    // Deferred sends of the held main/ratio buttons: {entity: value}.
+    this._sendLater = {};
+  }
+
+  // What a press of one − / + does: ``step`` shows the next value (false:
+  // nothing more to step), ``end`` sends what the finger left (the recipe
+  // values are sent by their own debounce, so their end is a no-op).
+  _pressAct(btn) {
+    const dir = Number(btn.dataset.step);
+    const target = btn.dataset.target || "main";
+    const noop = () => {};
+    if (target.startsWith("param:")) return { step: () => this._stepParam(dir, target.slice(6)), end: noop };
+    if (target.startsWith("pour:")) return { step: () => this._stepPour(dir, target.slice(5)), end: noop };
+    return { step: () => this._step(dir, target, true), end: () => this._flushSteps() };
   }
 
   static getStubConfig() {
@@ -6008,6 +6157,9 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   }
 
   disconnectedCallback() {
+    // A hold under way ends (its timer goes; what was shown is sent).
+    if (this._press) this._press.stop();
+    this._flushSteps();
     if (this._resize) this._resize.disconnect();
     this._resize = null;
     // The Brew Ratio is no longer shown: withdraw it for the hint line.
@@ -6470,18 +6622,19 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // definition brings the server's value).
   _stepParam(dir, key) {
     const d = this._paramDetail(key);
-    if (!d || !this._hass || !(this._def && this._def.recipe) || this._defStale()) return;
+    if (!d || !this._hass || !(this._def && this._def.recipe) || this._defStale()) return false;
     const step = Number(d.step) || 1;
     const base = this._paramValue(d);
     let next = Math.round((base + dir * step) / step) * step;
     next = Math.min(Number(d.max), Math.max(Number(d.min), next));
     next = Math.round(next * 100) / 100;
-    if (Math.abs(next - base) < 1e-9) return;
+    if (Math.abs(next - base) < 1e-9) return false;
     const p = this._pv[key] || (this._pv[key] = { wanted: null, timer: null, inflight: 0, server: null, own: [], known: Number(d.value) });
     p.wanted = next;
     if (p.timer) clearTimeout(p.timer);
     p.timer = setTimeout(() => this._sendParam(key), CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS);
     this._render();
+    return true;
   }
 
   _sendParam(key) {
@@ -6650,20 +6803,21 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // (as _stepParam); locked while the list is the previous recipe's.
   _stepPour(dir, key) {
     const view = this._pourView();
-    if (!view || view.stale || !view.fits || !this._hass || (key !== "ratio" && key !== "temperature")) return;
+    if (!view || view.stale || !view.fits || !this._hass || (key !== "ratio" && key !== "temperature")) return false;
     const lim = this._pourLimits(view, key);
     const base = this._pourValue(view, key);
-    if (!Number.isFinite(base)) return;
+    if (!Number.isFinite(base)) return false;
     let next = Math.round((base + dir * lim.step) / lim.step) * lim.step;
     next = Math.min(lim.max, Math.max(lim.min, next));
     next = Math.round(next * 100) / 100;
-    if (Math.abs(next - base) < 1e-9) return;
+    if (Math.abs(next - base) < 1e-9) return false;
     const pk = `pour:${key}`;
     const p = this._pv[pk] || (this._pv[pk] = { wanted: null, timer: null, inflight: 0, server: null, own: [], known: this._pourServer(key) });
     p.wanted = next;
     if (p.timer) clearTimeout(p.timer);
     p.timer = setTimeout(() => this._sendParam(pk), CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS);
     this._render();
+    return true;
   }
 
   // The profile's own target (1.0.0b3), read-only: "Target 1 : 2.7 (from
@@ -6832,32 +6986,54 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // − / + : one step, snapped and clamped like HA's number buttons; sent
   // at once (number.set_value). target: "main" (target shot time or
   // Standard power) or "ratio".
-  _step(dir, target = "main") {
+  // ``defer`` (a held button, D423): the value is shown at once and sent by
+  // ``_flushSteps`` when the finger lets go. Returns false if nothing can
+  // be stepped (a hold ends there).
+  _step(dir, target = "main", defer = false) {
     const view = this._view();
-    if (!view || !this._hass) return;
+    if (!view || !this._hass) return false;
     let entity;
     let st;
     if (target === "ratio") {
-      if (!view.ratio) return;
+      if (!view.ratio) return false;
       ({ entity, state: st } = view.ratio);
     } else {
-      if (view.mode === "graph") return;
-      if (view.mode === "none") return;
-      if (view.mode === "standard" && !this._flag("pump_controllable")) return; // locked
+      if (view.mode === "graph") return false;
+      if (view.mode === "none") return false;
+      if (view.mode === "standard" && !this._flag("pump_controllable")) return false; // locked
       ({ entity, state: st } = view);
     }
-    if (st.state === "unavailable" || st.state === "unknown") return;
+    if (st.state === "unavailable" || st.state === "unknown") return false;
     const a = st.attributes || {};
     const base = this._shownValue(entity, st);
-    if (!Number.isFinite(base)) return;
+    if (!Number.isFinite(base)) return false;
     const step = Number(a.step) || 1;
     let value = Math.round((base + dir * step) / step) * step;
     if (a.min != null) value = Math.max(Number(a.min), value);
     if (a.max != null) value = Math.min(Number(a.max), value);
     value = Number(value.toFixed(6));
-    if (value === base) return;
+    if (value === base) return false;
     this._pending[entity] = { value, for: st };
     this._render();
+    if (defer) {
+      (this._sendLater || (this._sendLater = {}))[entity] = value;
+      return true;
+    }
+    this._sendNumber(entity, value);
+    return true;
+  }
+
+  // The values a held button left: one number.set_value each.
+  _flushSteps() {
+    const later = this._sendLater;
+    if (!later) return;
+    this._sendLater = {};
+    for (const [entity, value] of Object.entries(later)) {
+      if (this._hass) this._sendNumber(entity, value);
+    }
+  }
+
+  _sendNumber(entity, value) {
     const done = this._hass.callService("number", "set_value", { entity_id: entity, value });
     if (done && typeof done.catch === "function") {
       done.catch(() => {
@@ -6889,7 +7065,7 @@ CoffeeAssistantProfilePreview.styles = `
   .number.locked { opacity: 0.6; }
   .number.compact { width: ${PREVIEW_RATIO_W}px; height: ${PREVIEW_ROW_H}px; flex: none; }
   .value { position: relative; flex: 1; text-align: center; font-variant-numeric: tabular-nums; }
-  .button { position: relative; width: 35px; height: 100%; padding: 0; border: none; background: none; color: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; position: relative; width: 35px; height: 100%; padding: 0; border: none; background: none; color: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; }
   .button svg { width: 16px; height: 16px; fill: currentColor; }
   .button[disabled] { opacity: 0.4; cursor: not-allowed; }
   .button:focus-visible { outline: 2px solid var(--control-number-buttons-focus-color, var(--secondary-text-color)); outline-offset: -2px; border-radius: var(--feature-border-radius, 12px); }
@@ -8008,12 +8184,14 @@ class GrindController {
   // − / + (dir): shown at once, sent once the taps pause
   // (GRIND_DEBOUNCE_MS); back to where the number ends anyway: nothing
   // sent.
-  tap(dir) {
+  // Returns false if nothing was stepped. ``repeating`` (a held button):
+  // never into "not set" - that takes a tap of its own.
+  tap(dir, repeating = false) {
     const st = this.hass && this.hass.states[this.entity];
-    if (!st || st.state === "unavailable") return;
+    if (!st || st.state === "unavailable") return false;
     const a = st.attributes || {};
     const next = grindStep(this.shown(st), dir, Number(a.min), Number(a.max), Number(a.step) || 1, a.first_step);
-    if (next === null) return;
+    if (next === null || (repeating && next === STEP_CLEAR)) return false;
     this.wanted = next;
     this.resent = false;
     this.wantedConfirmed = false;
@@ -8027,6 +8205,7 @@ class GrindController {
       this.timer = setTimeout(() => this.send(), CoffeeAssistantGrindSelect.GRIND_DEBOUNCE_MS);
     }
     this._emit("change");
+    return true;
   }
 
   // A waiting tap is sent now (not awaited).
@@ -8135,9 +8314,16 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
         this._render();
       }
     };
-    if (this.shadowRoot && this.shadowRoot.addEventListener) {
-      this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
-    }
+    // 1.1.3b5: a tap is one step, holding repeats (StepHold); the value is
+    // sent by the controller once the steps pause.
+    this._press = new StepHold();
+    this._press.bind(this.shadowRoot, {
+      match: (ev) => {
+        const b = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
+        return b && /^(grind|dose)-(dec|inc)$/.test(b.dataset.action || "") ? b : null;
+      },
+      begin: (btn) => this._pressAct(btn),
+    });
   }
 
   static getStubConfig() {
@@ -8181,6 +8367,7 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
   }
 
   disconnectedCallback() {
+    if (this._press) this._press.stop();
     RECIPE_SHARED.listeners.delete(this._shared);
     restoreFeatureWrapper(this);
     // A tap waiting for the pause is sent now, not lost.
@@ -8338,17 +8525,29 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     return `<p class="recipe-hint" data-role="recipe-hint">${escapeHtml(text)}</p>`;
   }
 
+  // What a press of one − / + of the grind or dose row does (the
+  // controller sends once the steps pause, so a press has no end work).
+  _pressAct(target) {
+    const m = /^(grind|dose)-(dec|inc)$/.exec((target.dataset && target.dataset.action) || "");
+    if (!m) return null;
+    const ctrl = m[1] === "grind" ? this._ctrl : this._doseCtrl;
+    if (!ctrl) return null;
+    return {
+      step: (repeating) => {
+        ctrl.hass = this._hass;
+        return ctrl.tap(m[2] === "inc" ? 1 : -1, !!repeating);
+      },
+      end: () => {},
+    };
+  }
+
+  // One tap (the click path).
   _onClick(ev) {
     const target = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
     if (!target || target.disabled) return;
     ev.stopPropagation();
-    const action = target.dataset.action;
-    const m = /^(grind|dose)-(dec|inc)$/.exec(action || "");
-    if (!m) return;
-    const ctrl = m[1] === "grind" ? this._ctrl : this._doseCtrl;
-    if (!ctrl) return;
-    ctrl.hass = this._hass;
-    ctrl.tap(m[2] === "inc" ? 1 : -1);
+    const act = this._pressAct(target);
+    if (act) act.step(false);
   }
 }
 
@@ -8364,7 +8563,7 @@ CoffeeAssistantGrindSelect.styles = `
   .grind .number.unavailable { color: var(--disabled-text-color, var(--disabled-color)); }
   .grind .value { position: relative; flex: 1; text-align: center; font-variant-numeric: tabular-nums; }
   .grind .value.out { color: var(--warning-color); }
-  .grind .button { position: relative; width: 35px; height: 100%; padding: 0; border: none; background: none; color: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .grind .button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; position: relative; width: 35px; height: 100%; padding: 0; border: none; background: none; color: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; }
   .grind .button svg { width: 16px; height: 16px; fill: currentColor; }
   .grind .button[disabled] { opacity: 0.4; cursor: not-allowed; }
   .grind .button:focus-visible { outline: 2px solid var(--control-number-buttons-focus-color, var(--secondary-text-color)); outline-offset: -2px; border-radius: var(--feature-border-radius, 12px); }
@@ -9299,7 +9498,39 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         this._focusTimer = setTimeout(() => this._settle(), 0);
       });
       root.addEventListener("pointerdown", (ev) => this._pointerStart(ev), true);
+      // 1.1.3b5: − / + of a phase value: a tap is one step, holding repeats.
+      this._press = new StepHold();
+      this._press.bind(root, {
+        match: (ev) => (ev.target && ev.target.closest ? ev.target.closest('[data-action="step"]') : null),
+        begin: (btn) => this._pressAct(btn),
+      });
     }
+  }
+
+  // What a press of one stepper button does. The draft follows each step and
+  // the value field is set in place (the pressed button is not replaced while
+  // the finger is on it); the redraw, validation and preview come once the
+  // press ends.
+  _pressAct(btn) {
+    if (this._readOnly || !this._draft) return null;
+    const d = { ...btn.dataset };
+    let changed = false;
+    return {
+      step: () => {
+        const ph = d.uid ? this._phase(d.uid) : null;
+        if (!this._setNumber(ph, d, Number(d.dir))) return false;
+        changed = true;
+        const spec = this._numberSpec(ph, d);
+        const input = btn.parentElement && btn.parentElement.querySelector ? btn.parentElement.querySelector("input") : null;
+        if (input && spec) input.value = this._num(spec.get(), spec.digits);
+        return true;
+      },
+      end: () => {
+        // The press is over: the redraw must not wait for its click.
+        this._endTap();
+        if (changed) this._changed();
+      },
+    };
   }
 
   static getStubConfig() {
@@ -9345,7 +9576,9 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   }
 
   disconnectedCallback() {
-    // A tap or drag under way ends (their window listeners go).
+    // A tap or drag under way ends (their window listeners go); a held
+    // stepper keeps what it showed.
+    if (this._press) this._press.stop();
     this._endTap();
     clearTimeout(this._focusTimer);
     this._focusTimer = null;
@@ -10189,6 +10422,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     }
     if (text || field || action === "drag") return;
     ev.stopPropagation();
+    // The steppers' presses (tap, hold, keyboard) are StepHold's.
+    if (action === "step") return;
     this._act(action, { ...el.dataset });
   }
 
@@ -11417,7 +11652,7 @@ CoffeeAssistantProfileEditor.styles = `
   .seg button.on { color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-color) 24%, transparent); box-shadow: inset 0 0 0 1px var(--primary-color); border-radius: 12px; }
   .step { display: flex; align-items: center; height: 44px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, transparent)); box-sizing: border-box; }
   .step.invalid { box-shadow: inset 0 0 0 1px var(--error-color); }
-  .step button { width: 44px; height: 44px; border: none; background: none; color: var(--primary-text-color); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .step button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; width: 44px; height: 44px; border: none; background: none; color: var(--primary-text-color); cursor: pointer; display: flex; align-items: center; justify-content: center; }
   .step input { width: 56px; height: 44px; box-sizing: border-box; border: none; background: transparent; color: var(--primary-text-color); font: inherit; font-size: 16px; font-weight: var(--ha-font-weight-medium, 500); text-align: right; font-variant-numeric: tabular-nums; }
   .step .unit { min-width: 24px; padding-left: 4px; font-size: 13px; color: var(--secondary-text-color); }
   .sw { height: 44px; border: none; background: none; color: var(--secondary-text-color); display: flex; align-items: center; gap: 8px; font: inherit; font-size: 12px; padding: 0 4px; cursor: pointer; white-space: nowrap; }
@@ -11532,7 +11767,7 @@ class CoffeeAssistantPouroverEditor extends HTMLElement {
 }
 
 // Pure helpers, for tests (tests/card_flow_test.mjs).
-CoffeeAssistantBrewCard.math = { observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems };
+CoffeeAssistantBrewCard.math = { StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems };
 
 if (!customElements.get("coffee-assistant-brew-card")) {
   customElements.define("coffee-assistant-brew-card", CoffeeAssistantBrewCard);

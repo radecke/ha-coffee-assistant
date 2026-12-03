@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { fakeClock, fakeWindow } from "./step_hold_clock.mjs";
 
 class FakeNode {
   constructor(tag) {
@@ -37,7 +38,9 @@ class FakeHTMLElement {
     this.shadowRoot = {
       children,
       appendChild: (c) => children.push(c),
-      addEventListener: () => {},
+      _l: [],
+      addEventListener(t, f) { this._l.push({ t, f }); },
+      fire(t, ev) { this._l.filter((x) => x.t === t).forEach((x) => x.f(ev)); },
     };
     return this.shadowRoot;
   }
@@ -527,6 +530,97 @@ const doseCalls = (hass) => hass.calls.filter((c) => c[0] === "number" && c[2].e
   // German.
   card._hass = { language: "de" };
   assert.equal(card._targetText(null, "none").length > 0, true);
+  scenarios++;
+}
+
+// 12. Holding the dose's − / + (1.1.3b5, D420-D424; the grind row is the same
+//     code): each step shows at once, the controller's one call goes after
+//     the lift with the last value; a hold never steps into "not set" (a tap
+//     of its own does); the click after a pointer press is no second step;
+//     leaving the page keeps what was shown.
+{
+  const win = fakeWindow();
+  const clock = fakeClock();
+  const press = (el, action) => {
+    const btn = { dataset: { action }, disabled: false, isConnected: true };
+    el.shadowRoot.fire("pointerdown", { target: { closest: () => btn }, button: 0, isPrimary: true, clientX: 2, clientY: 2 });
+    return {
+      lift: () => win.fire("pointerup"),
+      click: () => el.shadowRoot.fire("click", { target: { closest: () => btn }, detail: 1, stopPropagation() {} }),
+    };
+  };
+  const calls = (h) => h.calls.filter((c) => c[0] !== "ws");
+  Grind.GRIND_DEBOUNCE_MS = 400;
+  {
+    const h = makeHass({ dose: doseState("15") });
+    const el = mount(h);
+    clock.install();
+    const p = press(el, "dose-inc");
+    clock.advance(1200); // 9 steps of 0.5
+    assert.match(shown(el), /19\.5/);
+    assert.equal(calls(h).length, 0, "nothing sent while held");
+    p.lift();
+    p.click();
+    clock.advance(399);
+    assert.equal(calls(h).length, 0);
+    clock.advance(2);
+    assert.deepEqual(doseCalls(h), [19.5]);
+    clock.advance(10000);
+    clock.restore();
+    assert.equal(calls(h).length, 1);
+    assert.equal(win.list.length, 0);
+  }
+  // Down from 13: 12.5, 12, then it stops (no clear_value from a hold).
+  {
+    const h = makeHass({ dose: doseState("13") });
+    const el = mount(h);
+    clock.install();
+    const p = press(el, "dose-dec");
+    clock.advance(5000);
+    assert.equal(clock.pending() <= 1, true, "the hold ended by itself");
+    p.lift();
+    clock.advance(10000);
+    clock.restore();
+    assert.deepEqual(calls(h).map((c) => [c[0], c[1], c[2].value]), [["number", "set_value", 12]]);
+    // A tap on the minimum clears (as before).
+    clock.install();
+    setState(el, h, doseState("12"));
+    const t = press(el, "dose-dec");
+    clock.advance(50);
+    t.lift();
+    t.click();
+    clock.advance(1000);
+    clock.restore();
+    assert.equal(calls(h).filter((c) => c[1] === "clear_value").length, 1);
+  }
+  // A tap: one step, one call.
+  {
+    const h = makeHass({ dose: doseState("15") });
+    const el = mount(h);
+    clock.install();
+    const t = press(el, "dose-inc");
+    clock.advance(90);
+    t.lift();
+    t.click();
+    clock.advance(1000);
+    clock.restore();
+    assert.deepEqual(doseCalls(h), [15.5]);
+  }
+  // Leaving the page while held: the controller sends what was shown now.
+  {
+    const h = makeHass({ dose: doseState("15") });
+    const el = mount(h);
+    clock.install();
+    press(el, "dose-inc");
+    clock.advance(700);
+    el.disconnectedCallback();
+    assert.deepEqual(doseCalls(h), [17]);
+    clock.advance(5000);
+    clock.restore();
+    assert.equal(doseCalls(h).length, 1);
+    assert.equal(win.list.length, 0);
+  }
+  Grind.GRIND_DEBOUNCE_MS = 20;
   scenarios++;
 }
 

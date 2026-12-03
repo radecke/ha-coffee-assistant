@@ -117,7 +117,7 @@ def test_card_profile_preview() -> None:
         text=True,
         timeout=60,
     )
-    assert "29 scenarios OK" in out.stdout
+    assert "30 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -132,7 +132,7 @@ def test_card_profile_params() -> None:
         text=True,
         timeout=60,
     )
-    assert "18 scenarios OK" in out.stdout
+    assert "19 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -196,7 +196,7 @@ def test_card_profile_editor() -> None:
         text=True,
         timeout=60,
     )
-    assert "29 scenarios OK" in out.stdout
+    assert "30 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -226,7 +226,7 @@ def test_card_dose() -> None:
         text=True,
         timeout=60,
     )
-    assert "9 scenarios OK" in out.stdout
+    assert "10 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -348,3 +348,18 @@ def test_card_pour_motion() -> None:
         timeout=120,
     )
     assert "24 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_step_hold() -> None:
+    """1.1.3b5: holding a - / + repeats its step until the finger lets go
+    (timing, speed-up, ends on lift / cancel / move / hide / limit / leaving
+    the page, a redraw does not end it, tap = one step, keyboard click)."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_step_hold_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "8 scenarios OK" in out.stdout

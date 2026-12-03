@@ -14,13 +14,18 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
+import { fakeClock, fakeWindow } from "./step_hold_clock.mjs";
 
 class FakeHTMLElement {
   constructor() {
     this.style = {};
   }
   attachShadow() {
-    this.shadowRoot = {};
+    const l = [];
+    this.shadowRoot = {
+      addEventListener: (t, f) => l.push({ t, f }),
+      fire: (t, ev) => l.filter((x) => x.t === t).forEach((x) => x.f(ev)),
+    };
     return this.shadowRoot;
   }
 }
@@ -464,6 +469,77 @@ const setCalls = (h) => h.ws.filter((m) => m.type === "coffee_assistant/recipe/s
 {
   const css = Feature.styles;
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|rgba?\(|input-fill|mdc-text-field-fill/);
+  scenarios++;
+}
+
+// 25. Holding a recipe value's − / + (1.1.3b5, D420-D424): each step shows
+//     at once, the one debounced set_param goes after the lift with the
+//     last value; a tap is still one step; a limit ends the hold.
+{
+  const win = fakeWindow();
+  const clock = fakeClock();
+  const press = (el, key, dir = "1") => {
+    const btn = { dataset: { step: dir, target: `param:${key}` }, disabled: false, isConnected: true };
+    el.shadowRoot.fire("pointerdown", { target: { closest: (sel) => (sel === "[data-step]" ? btn : null) }, button: 0, isPrimary: true, clientX: 1, clientY: 1 });
+    return {
+      lift: () => win.fire("pointerup"),
+      click: () => el.shadowRoot.fire("click", { target: { closest: () => btn }, detail: 1, stopPropagation() {} }),
+    };
+  };
+  Feature.PARAM_DEBOUNCE_MS = 400;
+  {
+    const h = setup();
+    const el = await mount(h);
+    clock.install();
+    const p = press(el, "p_fill_power");
+    clock.advance(1200); // 9 steps
+    assert.equal(rowOf(el, "p_fill_power").text, "Fill · Pump power 69 %");
+    assert.equal(setCalls(h).length, 0, "nothing sent while held");
+    p.lift();
+    p.click();
+    clock.advance(399);
+    assert.equal(setCalls(h).length, 0);
+    clock.advance(2);
+    assert.deepEqual(setCalls(h).map((m) => m.value), [69]);
+    clock.advance(5000);
+    assert.equal(setCalls(h).length, 1);
+    // A tap: one step, one call.
+    const t = press(el, "p_fill_power", "-1");
+    clock.advance(80);
+    t.lift();
+    t.click();
+    clock.advance(1000);
+    assert.deepEqual(setCalls(h).map((m) => m.value), [69, 68]);
+    clock.restore();
+  }
+  // The limit (max 100): a long hold stops there, one call with 100.
+  {
+    const h = setup();
+    const el = await mount(h);
+    clock.install();
+    const p = press(el, "p_fill_power");
+    clock.advance(60000);
+    assert.equal(clock.pending(), 0, "no timer left: the hold ended at the limit, the send went");
+    assert.equal(rowOf(el, "p_fill_power").text, "Fill · Pump power 100 %");
+    assert.deepEqual(setCalls(h).map((m) => m.value), [100]);
+    p.lift();
+    clock.restore();
+  }
+  // Leaving the page while held: the shown value is sent at once.
+  {
+    const h = setup();
+    const el = await mount(h);
+    clock.install();
+    press(el, "p_fill_power");
+    clock.advance(700);
+    el.disconnectedCallback();
+    assert.deepEqual(setCalls(h).map((m) => m.value), [64]);
+    clock.advance(5000);
+    assert.equal(setCalls(h).length, 1);
+    assert.equal(win.list.length, 0);
+    clock.restore();
+  }
+  Feature.PARAM_DEBOUNCE_MS = 20;
   scenarios++;
 }
 
