@@ -11012,7 +11012,12 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const nameErr = this._errorAt(`${b}.name`);
     // Same box model as the folded row's .txt: the input is the name line,
     // the field label takes the place of the summary line.
-    const name = `<label class="txt pname-field"><input type="text" class="pn" data-action="phase-name"${uid} data-focus="name-${ph.uid}" maxlength="40" aria-label="${escapeHtml(this._t("phase_name"))}" value="${escapeHtml(raw.name ?? "")}"${dis}><span class="line">${escapeHtml(this._t("phase_name"))}</span></label>`;
+    const nameInput = `<label class="txt pname-field"><input type="text" class="pn" data-action="phase-name"${uid} data-focus="name-${ph.uid}" maxlength="40" aria-label="${escapeHtml(this._t("phase_name"))}" value="${escapeHtml(raw.name ?? "")}"${dis}><span class="line">${escapeHtml(this._t("phase_name"))}</span></label>`;
+    // A built-in profile is read-only: the name is text, as in the folded row.
+    const shownName = raw.name && String(raw.name).trim() ? raw.name : this._t("phase_default", { n: i + 1 });
+    const name = ro
+      ? `<span class="txt"><span class="pn" data-role="phase-name">${escapeHtml(shownName)}</span><span class="line" data-role="summary">${escapeHtml(this._summary(ph))}</span></span>`
+      : nameInput;
     const tools = ro ? "" : `<span class="otools">
         <button class="btn icon" data-action="move-up"${uid} aria-label="${escapeHtml(this._t("move_up"))}"${i === 0 ? " disabled" : ""}>${this._icon(ICON_UP)}</button>
         <button class="btn icon" data-action="move-down"${uid} aria-label="${escapeHtml(this._t("move_down"))}"${i === this._draft.phases.length - 1 ? " disabled" : ""}>${this._icon(ICON_DOWN)}</button>
@@ -11072,8 +11077,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           </div>
         </div>
         <div class="obody">
-        ${this._narrow ? tools : ""}
         ${this._errHtml(nameErr, "", `${ph.uid}-name`)}
+        ${this._narrow ? tools : ""}
         <div class="form${this._narrow ? " narrow" : ""}">
           <span class="lbl">${escapeHtml(this._t("pump"))}</span>
           <div class="ctl">${pumpSeg}${pumpValue}${this._hintHtml(ph.uid, mode, null, mode === "flow" ? "g/s" : "%")}${this._errHtml(pumpErr, mode === "flow" ? "g/s" : "%", `${ph.uid}-pump`)}${this._errHtml(this._errorAt(`${b}.valve`), "", `${ph.uid}-valve`)}</div>
@@ -11698,7 +11703,7 @@ CoffeeAssistantProfileEditor.styles = `
   .sum { box-sizing: border-box; flex: 1; min-width: 0; min-height: 56px; display: flex; align-items: center; gap: 10px; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 6px 0 6px 0; }
   .num { min-width: 20px; font-variant-numeric: tabular-nums; color: var(--secondary-text-color); font-size: 13px; }
   .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .pn { font-size: 16px; line-height: 22px; font-weight: var(--ha-font-weight-medium, 500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pn { font-size: 14px; font-weight: var(--ha-font-weight-medium, 500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .line { font-size: 12px; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot { color: var(--error-color); display: flex; }
   .chev { width: 44px; height: 44px; flex: none; align-items: center; justify-content: center; color: var(--secondary-text-color); display: flex; }
@@ -11706,11 +11711,13 @@ CoffeeAssistantProfileEditor.styles = `
      the fold button keep their place; only the tools are added. */
   .ohead { display: flex; align-items: center; gap: 4px; }
   .otools { display: flex; align-items: center; gap: 4px; flex: none; }
+  .phase .pn { font-size: 16px; line-height: 22px; }
+  .phase > .sum:first-child, .ohead > .sum:first-child { padding-left: 14px; }
   .pname-field { cursor: text; }
   .ohead .sum { cursor: default; }
   .ohead .btn.chev { background: none; }
-  input.pn { display: block; width: 100%; box-sizing: border-box; height: 22px; line-height: 22px; margin: 0; padding: 0; border: none; border-radius: 0; background: transparent; color: inherit; font: inherit; font-size: 16px; font-weight: var(--ha-font-weight-medium, 500); box-shadow: 0 1px 0 color-mix(in srgb, var(--primary-text-color) 30%, transparent); outline: none; text-overflow: ellipsis; }
-  input.pn:focus { box-shadow: 0 2px 0 var(--primary-color); }
+  .phase input.pn { display: block; width: 100%; box-sizing: border-box; height: 22px; line-height: 22px; margin: 0; padding: 0; border: none; border-radius: 0; background: transparent; color: inherit; font: inherit; font-size: 16px; font-weight: var(--ha-font-weight-medium, 500); box-shadow: 0 1px 0 color-mix(in srgb, var(--primary-text-color) 30%, transparent); outline: none; text-overflow: ellipsis; }
+  .phase input.pn:focus { box-shadow: 0 2px 0 var(--primary-color); }
   .form { display: grid; grid-template-columns: max-content 1fr; align-items: center; gap: 10px 14px; }
   .ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
   .seg { display: flex; border-radius: 12px; overflow: hidden; background: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, transparent)); min-width: 0; }

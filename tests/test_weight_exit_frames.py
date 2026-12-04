@@ -132,6 +132,54 @@ def test_the_frame_that_ended_a_phase_does_not_count_for_the_next() -> None:
     assert run.index == 2
 
 
+def test_ratio_exit_uses_the_frame_count_not_the_hold() -> None:
+    """Two fresh frames 0.1 s apart end a ratio phase (a hold would need 1 s);
+    a repeated frame does not count."""
+    run = pf.ProfileRun(_soup(0.125, "ratio"), dose=16.0)  # 2 g
+    run.update(1.0, 2.5, 0.0)
+    run.update(1.05, 2.5, 0.0, fresh=False)
+    assert run.index == 0
+    run.update(1.1, 2.6, 0.0)
+    assert run.index == 1 and run.phases[-1][3] == "ratio"
+    assert run.phases[-1][0] < 1.0 + pf.TARGET_HOLD
+
+
+def test_flow_exit_does_not_use_the_frame_count() -> None:
+    """Two fresh frames that meet a flow target do not end the phase."""
+    prof = pf.parse_profile(_profile(
+        {"name": "A", "duration": 60, "pump": 100,
+         "targets": [{"type": "flow", "operator": "gte", "value": 2}]},
+        {"name": "B", "duration": 5, "pump": 100},
+    ))
+    run = pf.ProfileRun(prof)
+    for t in (0.0, 0.3, 0.6, 0.9, 1.2):
+        run.update(t, 3.0, 0.0)  # the first drops
+    assert run.drop_t is not None
+    run.update(1.5, 3.0, 3.0)
+    run.update(1.8, 3.0, 3.0)
+    assert run.index == 0, "two fresh frames are not enough for a flow exit"
+
+
+def test_a_flow_exit_does_not_use_up_the_frame() -> None:
+    """The frame that ends a flow phase still counts as the first frame of the
+    next phase's weight exit (only a weight or ratio exit uses its frame)."""
+    prof = pf.parse_profile(_profile(
+        {"name": "A", "duration": 60, "pump": 100,
+         "targets": [{"type": "flow", "operator": "gte", "value": 2}]},
+        {"name": "B", "duration": 30, "pump": 100,
+         "targets": [{"type": "volumetric", "value": 2}]},
+        {"name": "C", "duration": 5, "pump": 100},
+    ))
+    run = pf.ProfileRun(prof)
+    t = 0.0
+    while run.index <= 0 and t < 10:
+        run.update(round(t, 3), 3.0, 3.0 if t > 1.5 else 0.0)
+        t += 0.3
+    assert run.index == 1 and run.phases[-1][3] == "flow"
+    run.update(round(t, 3), 3.0, 3.0)  # the second frame of B: A's frame was the first
+    assert run.index == 2 and run.phases[-1][3] == "volumetric"
+
+
 @pytest.mark.parametrize("step", [0.25, 0.4])
 def test_flow_exit_keeps_its_one_second_hold(step) -> None:
     prof = pf.parse_profile(_profile(
