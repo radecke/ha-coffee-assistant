@@ -559,6 +559,9 @@ class Profile:
     def first_drop_deadline(self) -> float | None:
         """Shot time (s) after which "no coffee" is plausible (module doc).
 
+        An own profile: the sum of all phase durations (a transition runs
+        inside its phase) plus DEADLINE_BUFFER. A built-in, as follows:
+
         The first phase with a weight exit (``gte``): its maximum end, plus
         the next phase's transition, plus any 0 % phases right after it
         (pause phases, drops may come during a pause) and the transition
@@ -574,6 +577,13 @@ class Profile:
         if self.deadline_override is not None:
             return self.deadline_override
         phases = self.phases
+        if not self.builtin:
+            # An own profile (1.1.3b7, decision 0068): the whole run. A phase
+            # ends at its duration at the latest and its transition runs
+            # inside it (``ProfileRun``: ``phase_start`` + ``duration``), so
+            # the sum of the durations is the run's maximum length, with or
+            # without a weight exit and also at 100 % all the way.
+            return round(sum(p.duration for p in phases) + DEADLINE_BUFFER, 1)
         i = next(
             (
                 k

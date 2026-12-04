@@ -374,35 +374,81 @@ def test_first_drop_deadline() -> None:
     assert pf.builtin("lever").first_drop_deadline is None
     assert pf.builtin("soft_preinfusion").first_drop_deadline == 15 + 4 + buf  # 22
     assert pf.builtin("blooming").first_drop_deadline == 12 + 30 + 5 + buf  # 50
-    # Reduced power before the weight phase: the time before it counts.
+    # An own profile (1.1.3b7): the sum of the durations, not the weight exit.
     p = pf.parse_profile(_profile(
         _phase(pump=60, duration=5),
         _phase(pump=80, duration=10, targets=[{"type": "volumetric", "value": 2}]),
         _phase(pump=100, duration=30, transition={"type": "ease-in", "duration": 3}),
     ))
-    assert p.first_drop_deadline == 5 + 10 + 3 + buf
-    # A pause after a 100 % fill makes it meaningful; two pauses add up.
+    assert p.first_drop_deadline == 5 + 10 + 30 + buf
     p = pf.parse_profile(_profile(
         _phase(pump=100, duration=8, targets=[{"type": "volumetric", "value": 1.5}]),
         _phase(pump=0, duration=10),
         _phase(pump=0, duration=5, transition={"type": "linear", "duration": 1}),
         _phase(pump=90, duration=30),
     ))
-    assert p.first_drop_deadline == 8 + 10 + 1 + 5 + buf
-    # lte weight targets are no first-drop exits.
+    assert p.first_drop_deadline == 8 + 10 + 5 + 30 + buf
+    # lte weight targets: the same rule.
     p = pf.parse_profile(_profile(
         _phase(
             pump=50, duration=8,
             targets=[{"type": "volumetric", "operator": "lte", "value": 1}],
         ),
     ))
-    assert p.first_drop_deadline is None
+    assert p.first_drop_deadline == 8 + buf
     over = pf.parse_profile(_profile(_phase(), x_first_drop_deadline=35))
     assert over.first_drop_deadline == 35.0
     assert over.to_json()["x_first_drop_deadline"] == 35
     _raises(_profile(_phase(), x_first_drop_deadline=0), "x_first_drop_deadline")
     _raises(_profile(_phase(), x_first_drop_deadline="20"), "must be a number")
     assert pf.builtin("blooming").has_bloom and not pf.builtin("standard").has_bloom
+
+
+def test_first_drop_deadline_own_profile_is_total_duration() -> None:
+    """1.1.3b7: an own profile's deadline is the sum of all phase durations
+    + DEADLINE_BUFFER; a transition runs inside its phase (no extra time)."""
+    buf = pf.DEADLINE_BUFFER
+    pause = {"target": "pause"}
+    # Soup 2: 8 s, 2 s pause, 20 s, 20 s (a pause, then 100 %, no weight exit).
+    soup2 = pf.parse_profile(_profile(
+        _phase(pump=100, duration=8),
+        _phase(pump=pause, duration=2),
+        _phase(pump=100, duration=20),
+        _phase(pump=100, duration=20),
+    ))
+    assert soup2.first_drop_deadline == 50 + buf
+    # Slow soup (rebuilt from "flow phase 3 g/s after a 3 s pause"; its
+    # real durations are not recorded: test values).
+    slow = pf.parse_profile(_profile(
+        _phase(pump=pause, duration=3),
+        _phase(pump={"target": "flow", "flow": 3.0}, duration=45),
+    ))
+    assert slow.first_drop_deadline == 48 + buf
+    # 100 % all the way, no weight exit, two profiles of different length.
+    full = pf.parse_profile(_profile(_phase(pump=100, duration=25), _phase(pump=100, duration=15)))
+    assert full.first_drop_deadline == 40 + buf
+    assert pf.parse_profile(_profile(_phase(pump=100, duration=7))).first_drop_deadline == 7 + buf
+    # A transition is inside the phase's duration: no addition.
+    ramp = pf.parse_profile(_profile(
+        _phase(pump=50, duration=10),
+        _phase(pump=100, duration=10, transition={"type": "linear", "duration": 4}),
+    ))
+    assert ramp.first_drop_deadline == 20 + buf
+    # The override wins.
+    over = pf.parse_profile(_profile(_phase(pump=100, duration=25), x_first_drop_deadline=12))
+    assert over.first_drop_deadline == 12.0
+
+
+def test_first_drop_deadline_builtins_unchanged() -> None:
+    """The built-ins keep their deadlines (their last phases run 120 s)."""
+    buf = pf.DEADLINE_BUFFER
+    expected = {
+        "standard": None, "target_time": None, "allonge": None, "lever": None,
+        "soft_preinfusion": 15 + 4 + buf, "blooming": 12 + 30 + 5 + buf,
+    }
+    assert {b.label: b.first_drop_deadline for b in pf.BUILTINS} == expected
+    assert pf.builtin("blooming").first_drop_deadline == 50.0
+    assert pf.builtin("soft_preinfusion").first_drop_deadline == 22.0
 
 
 def _frames_to(r, t_to: float, flow: float, power: float) -> None:
