@@ -58,6 +58,7 @@ For an ESPHome sensor:
 - If you must filter, add `heartbeat: 200ms` as the last filter. It sends the last value again at that interval.
 - The default `update_interval` of an ESPHome sensor is 60 s. That is too slow.
 
+## What the integration records
 
 The integration records the pressure from the moment the pump relay turns on (or from the brew start, if the station has no machine switch) to the end of the brew, including the capture tail.
 
@@ -104,6 +105,8 @@ A **power** phase and a **flow** phase can have a pressure cap in bar (**Max. pr
 - There is no global cap. The *Maximum machine pressure* option is not a cap.
 - Range: 0.1–16 bar. The value `0` means no cap (as in GaggiMate). A profile with `0` runs as without a cap.
 - A cap is not adjustable in a recipe.
+- **Soft start.** A cap starts softly while no pressure has built up yet (the pressure is below 25 % of the cap, and below 0.5 bar). The phase does not start at the wanted power. It starts at the power that a pressure phase with the cap as target starts with: 20 % of the cap divided by the *Maximum machine pressure*, in percent of the maximum power. For a 9 bar cap on a 9 bar machine, this is 20 %. The power then climbs, and the cap limits it as soon as the pressure reaches the cap.
+- **Why.** Full power into a dry or stiff puck can raise the pressure faster than the control can react, and the pressure then goes above the cap. You see a power or flow phase with a cap build up more slowly at the start. If the puck takes a long time to fill, the phase reaches its wanted power later.
 
 ## Pressure exits
 
