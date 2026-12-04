@@ -368,10 +368,10 @@ FLOW_START_RECIPE = "recipe_pair"
 # need seconds to reach their flow): the slope of the flow estimate, least
 # squares over FLOW_RISE_WINDOW s of fresh frames (at least
 # FLOW_RISE_MIN_FRAMES). At the phase start such a flow is not a base for
-# the start power (``flow_unreliable`` FLOW_UNRELIABLE_RISING); after a pause
-# the controller does not raise the power while it runs up, at most
-# FLOW_RISE_MAX s from the phase start (a backstop: after it the controller
-# acts again whatever the flow does).
+# the start power (``flow_unreliable`` FLOW_UNRELIABLE_RISING). Since 1.1.4b1
+# the raise after a pause is held by ``flat_flow`` (below) instead;
+# FLOW_RISE_MAX stays as its backstop: this many s from the phase start the
+# controller acts again whatever the flow does.
 FLOW_RISE_SLOPE = 0.5  # g/s^2
 FLOW_RISE_WINDOW = 1.2  # s
 FLOW_RISE_MIN_FRAMES = 3

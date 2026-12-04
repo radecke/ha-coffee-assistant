@@ -286,7 +286,7 @@ Tested on an installation.
   - Before, the controller did not turn the power up while the flow of the scale rose by 0.5 g/s² or more. A flow that stood still for a moment (uneven scale frames), or a run-up that ran out slowly, released the raise too early. The power then went too high, and the flow overshot the target.
   - Now the controller turns the power up only when the flow is flat: the last 3 s of frames cover at least 2.5 s, the flow changes by at most 0.6 g/s over them, and its slope is 0.3 g/s² or less over the 3 s and over each half of them. It still waits at most 9 s after the start of the phase.
   - The controller turns the power down as before. A flow phase without a pause before it works as before. The start power of the phase and the start pair of a recipe work as before.
-  - A scale that sends fewer than 3 frames per second never gives a flat flow. The raise then comes 9 s after the start of the phase.
+  - A scale that sends fewer than about 8 values in 3 s (about 2.3 values per second) never gives a flat flow. After a pause, the controller then raises the power only 9 s after the start of the phase. The controller still lowers the power as usual.
   - Side effects: a press of the timer key of the scale (a jump of 3 g or more) can move the power by some points, because the controller waits for the jump to leave the 3 s window. If the pump is much weaker than the recipe pair says, the first raise comes later, at the latest 9 s after the start of the phase.
 
 Not tested on an installation yet.

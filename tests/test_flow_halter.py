@@ -58,10 +58,28 @@ def test_a_standing_estimate_after_a_run_up_is_not_flat() -> None:
 
 def test_a_valley_or_few_points_are_not_flat() -> None:
     valley = [2.5, 2.3, 2.1, 2.0, 2.0, 2.0, 2.1, 2.3, 2.5, 2.6]
+    # The range of this one is 0.6000000000000001: the range check alone rejects it.
     assert not tm.flat_flow(_pts(valley, dt=0.3), 2.5, 0.6, 0.3)
     assert not tm.flat_flow(_pts([2.0] * 7, dt=0.45), 2.5, 0.6, 0.3)  # 7 < 2 x 4 points
     assert not tm.flat_flow([], 2.5, 0.6, 0.3)
     assert tm.flat_flow(_pts([2.0] * 10, dt=0.3), 2.5, 0.6, 0.3)
+
+
+def test_a_valley_inside_the_range_is_not_flat_because_of_its_halves() -> None:
+    """Range 0.5 g/s (inside the 0.6 limit) and a slope of 0 over the whole
+    window: only the slopes of the two halves (-0.33 and +0.33 g/s^2) reject
+    it. A valley of half the depth (halves at +-0.17) is flat."""
+
+    def v(depth: float) -> list[tuple[float, float]]:
+        down = [2.0 - depth * i / 5 for i in range(6)]
+        return _pts(down + down[-2::-1], dt=0.3)  # 11 points over 3.0 s
+
+    deep, shallow = v(0.5), v(0.25)
+    values = [f for _, f in deep]
+    assert max(values) - min(values) <= 0.6
+    assert abs(tm.ls_slope(deep)) < 1e-9
+    assert not tm.flat_flow(deep, 2.5, 0.6, 0.3)
+    assert tm.flat_flow(shallow, 2.5, 0.6, 0.3)
 
 
 # ------------------------------------------- the brew of 15:49 (real frames)
@@ -274,7 +292,9 @@ def test_timer_key_during_the_hold_a_raise_follows_only_a_flat_window(kw) -> Non
     """The timer key makes a step of 3.5 g or a spike of two frames in the
     weight; the estimate then is no flat flow for 3 s. Every raise in the
     first 9 s after the pause finds the estimates of the last 3 s inside a
-    range of 0.6 g/s, and a raise follows before the backstop is over."""
+    range of 0.6 g/s, and a raise follows before the backstop is over.
+    (The case key+3.5@7 runs as in 1.1.3: the step first lowers the power;
+    it is a case of "unchanged", not of the hold.)"""
     cmds, estimates = _signal_run(_ramp(4.0, 1.0, 2.0), **kw)
     raises = _raises(cmds)
     assert raises, "the controller releases when the key's disturbance has left the window"
@@ -282,6 +302,27 @@ def test_timer_key_during_the_hold_a_raise_follows_only_a_flat_window(kw) -> Non
         window = [f for ft, f in estimates if t - 3.0 - 1e-9 <= ft <= t]
         assert max(window) - min(window) <= pf.FLOW_FLAT_RANGE_MAX + 1e-9, (t, window)
     assert raises[0] < 13.0 + 0.4
+
+
+@pytest.mark.parametrize(
+    ("step", "lowest"),
+    [((7.0, 3.5), 37.0), ((7.0, -3.5), 50.0), ((5.5, 3.5), 50.0)],
+    ids=["key+3.5@7", "key-3.5@7", "key+3.5@5.5"],
+)
+def test_a_step_of_the_timer_key_is_raised_only_after_it_left_the_window(step, lowest) -> None:
+    """A step of the weight that is still inside the 3 s window holds the
+    raise: the first raise comes at least FLOW_FLAT_WINDOW s after the step
+    (1.1.3 raised at 7.8 s in two of the three cases). The key moves the
+    power down at most by one correction step (key+3.5@7: 50 -> 37 %, as in
+    1.1.3), and the lowest value does not fall further."""
+    cmds, _estimates = _signal_run(_ramp(4.0, 1.0, 2.0), step=step)
+    raises = _raises(cmds)
+    assert raises
+    assert raises[0] >= step[0] + 3.0 - 1e-9  # the window of the hold
+    start = [p for t, p in cmds if t > 4.0][0]
+    low = min(p for t, p in cmds if t > 4.0)
+    assert low == lowest
+    assert start - low <= pf.FLOW_STEP_MAX
 
 
 def test_the_start_sequence_unknown_then_a_value() -> None:
@@ -294,3 +335,62 @@ def test_the_start_sequence_unknown_then_a_value() -> None:
     assert raises
     assert raises[0] >= first_estimate + pf.FLOW_FLAT_MIN_SPAN - 1e-9
     assert raises[0] < 13.0 + 0.4
+
+
+# --------------- the three checks of ``flat_flow`` through the hold itself
+
+
+def _polyline(points):
+    """A flow that is 4 g/s in the first second, 0 until the first point,
+    then the line through ``points`` (time, g/s), constant after the last."""
+
+    def fn(t: float) -> float:
+        if t <= 1.0:
+            return 4.0
+        if t < points[0][0]:
+            return 0.0
+        for (t1, v1), (t2, v2) in zip(points, points[1:]):  # noqa: B905
+            if t < t2:
+                return v1 + (v2 - v1) * (t - t1) / (t2 - t1)
+        return points[-1][1]
+
+    return fn
+
+
+def _first_raise(flow_fn, shown=None) -> float:
+    """The first raise (shot time s) after the phase start (target 3.0 g/s,
+    the estimate stays below it)."""
+    feed = Feed(_after_pause_run(3.0), flow_fn)
+    if shown is not None:
+        feed.flow_shown = shown
+    feed.until(6.0)
+    start_power = feed.power
+    feed.until(18.0)
+    return min(t for t, p in feed.commands if p > start_power)
+
+
+def test_a_valley_in_the_estimate_holds_the_raise() -> None:
+    """After a run-up the estimate dips by 0.55 g/s and comes back (a
+    range inside 0.6 g/s, a slope of 0 over the 3 s): only the slopes of the
+    halves hold the raise until the valley has left the window. Without the
+    check of the halves the raise comes at 8.5 s, with it at 9.25 s."""
+    first = _first_raise(_polyline([(4.0, 0.0), (6.0, 2.0), (6.5, 2.0), (7.25, 1.45), (8.0, 2.0), (30.0, 2.0)]))
+    assert first >= 9.0
+
+
+def test_a_run_up_that_slows_down_holds_the_raise_by_its_slope() -> None:
+    """The estimate runs up by 1.0 g/s^2 to 2.0 g/s and then creeps up by
+    0.38 g/s^2 for 1.5 s (range inside 0.6 g/s, slope of the 3 s inside 0.3
+    g/s^2): the half-window slope of 0.38 is above the limit of 0.3 and holds
+    the raise until 9.5 s (a limit of 0.45 raises at 9.0 s)."""
+    first = _first_raise(_polyline([(4.0, 0.0), (6.0, 2.0), (7.5, 2.0 + 0.38 * 1.5), (30.0, 2.57)]))
+    assert first >= 9.25
+
+
+def test_an_estimate_known_for_less_than_the_minimum_span_holds_the_raise() -> None:
+    """The scale sends no value until 6.0 s (start sequence), then a flat 2.0
+    g/s: 8 frames over 1.75 s would do for the count, but the span must be
+    2.5 s. The first raise comes at 8.5 s (a minimum span of 1.5 s raises at
+    7.75 s)."""
+    first = _first_raise(lambda t: 4.0 if t <= 1.0 else (0.0 if t < 4.0 else 2.0), shown=lambda t: None if t < 6.0 else 2.0)
+    assert first >= 6.0 + 2.5 - 1e-9
