@@ -558,7 +558,7 @@ From top to bottom:
     - If that ratio is 0, the copy gets no *Ratio ≥* exit.
   - You cannot duplicate *Target time*. It is an adaptive throttle, not a course of phases.
   - If you duplicate your own profile while it has unsaved changes, the copy opens with those changes. You must still save the copy. The original stays as stored.
-- **Preview:** The pump power course of the profile while you edit it. The card draws it as the [profile preview](#profile-preview-tile-feature) and draws it again a moment after each change. The phase that is open below is highlighted. **Tap a phase in the preview** to open it in the list. The open phase closes, and the list scrolls to the new phase. You can also tap very short phases.
+- **Preview:** The pump power course of the profile while you edit it. The card draws it as the [profile preview](#profile-preview-tile-feature) and draws it again a moment after each change. The phase that is open below is highlighted. **Tap a phase in the preview** to open it in the list. The open phase closes, and the list scrolls to the new phase. Tap the phase that is already open to close it. Then no phase is open or highlighted. You can also tap very short phases.
 - **Phases** (1–20) as cards. A closed card shows one line: pump, maximum duration and exits. One card is open with the full form:
   - **Name** of the phase (at most 40 characters).
   - **Pump:** one of these types:

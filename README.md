@@ -265,7 +265,7 @@ A pour-over profile has its own form: name, ratio, temperature, target time, and
   - the maximum duration
   - the exit conditions: weight, flow or ratio
 - To change the order of the phases, drag a phase by its handle. You can also use the arrow keys or the up and down buttons.
-- To open a phase, tap it in the preview.
+- To open a phase, tap it in the preview. Tap it again to close it.
 - The card shows each problem at its field. While a problem remains, the card does not save.
 - Built-in profiles are read-only. **Duplicate** makes a copy that you can edit (not for *Target time*). The last phase of the copy gets *Ratio ≥ <the ratio the built-in would stop at if chosen now>*. For the active profile, this is the ratio in use. For another profile, it is the ratio of the chosen recipe if that recipe uses the profile, else the ratio in use. Thus the copy stops at that ratio automatically.
 - **New** starts an empty own profile. You can save it when it has a phase.

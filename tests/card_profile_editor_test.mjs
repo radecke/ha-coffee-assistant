@@ -997,11 +997,17 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   el._watchOptions();
   await flush();
   assert.equal(el._fullFlow, 5);
-  // Tapping the open phase again changes nothing and shows no focus ring.
+  // Tapping the selected phase folds it and clears the selection; a second
+  // tap selects it again. No focus ring either way.
   const open = el._open;
-  el._act("tap-phase", { index: String(el._previewUids.indexOf(open)) });
-  el._act("tap-phase", { index: String(el._previewUids.indexOf(open)) });
+  const idx = String(el._previewUids.indexOf(open));
+  el._act("tap-phase", { index: idx });
+  assert.equal(el._open, null, "second tap on the selected phase: nothing open");
+  assert.doesNotMatch(el.shadowRoot.innerHTML, /data-role="selected"/, "no band left");
+  assert.doesNotMatch(el.shadowRoot.innerHTML, /class="phase open"/, "no open phase left");
+  el._act("tap-phase", { index: idx });
   assert.equal(el._open, open);
+  assert.match(el.shadowRoot.innerHTML, /data-role="selected"/);
   assert.match(Editor.styles, /\.graph \.hit \{[^}]*outline: none;[^}]*-webkit-tap-highlight-color: transparent;/);
   assert.match(Editor.styles, /\.graph \.hit:focus, \.graph \.hit:focus-visible \{ outline: none; \}/);
   scenarios++;

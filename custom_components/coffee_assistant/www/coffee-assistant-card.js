@@ -10082,6 +10082,12 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         const uid = this._previewUids[Number(d.index)];
         const p = uid ? this._phase(uid) : null;
         if (!p) return;
+        // A second tap on the selected phase folds it and clears the selection.
+        if (this._open === p.uid) {
+          this._open = null;
+          this._render();
+          return;
+        }
         this._open = p.uid;
         this._render();
         this._scrollTo(p.uid);
@@ -11004,12 +11010,13 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const dis = ro ? " disabled" : "";
     const uid = ` data-uid="${ph.uid}"`;
     const nameErr = this._errorAt(`${b}.name`);
-    const name = `<label class="pname-field"><span class="lbl">${escapeHtml(this._t("phase_name"))}</span>`
-      + `<input type="text" class="text" data-action="phase-name"${uid} data-focus="name-${ph.uid}" maxlength="40" value="${escapeHtml(raw.name ?? "")}"${dis}></label>`;
-    const tools = ro ? "" : `
+    // Same box model as the folded row's .txt: the input is the name line,
+    // the field label takes the place of the summary line.
+    const name = `<label class="txt pname-field"><input type="text" class="pn" data-action="phase-name"${uid} data-focus="name-${ph.uid}" maxlength="40" aria-label="${escapeHtml(this._t("phase_name"))}" value="${escapeHtml(raw.name ?? "")}"${dis}><span class="line">${escapeHtml(this._t("phase_name"))}</span></label>`;
+    const tools = ro ? "" : `<span class="otools">
         <button class="btn icon" data-action="move-up"${uid} aria-label="${escapeHtml(this._t("move_up"))}"${i === 0 ? " disabled" : ""}>${this._icon(ICON_UP)}</button>
         <button class="btn icon" data-action="move-down"${uid} aria-label="${escapeHtml(this._t("move_down"))}"${i === this._draft.phases.length - 1 ? " disabled" : ""}>${this._icon(ICON_DOWN)}</button>
-        <button class="btn icon" data-action="remove-phase"${uid} aria-label="${escapeHtml(this._t("remove_phase"))}"${this._draft.phases.length <= 1 ? " disabled" : ""}>${this._icon(ICON_DELETE)}</button>`;
+        <button class="btn icon" data-action="remove-phase"${uid} aria-label="${escapeHtml(this._t("remove_phase"))}"${this._draft.phases.length <= 1 ? " disabled" : ""}>${this._icon(ICON_DELETE)}</button></span>`;
     const pumpErr = this._errorAt(`${b}.pump`) || this._errorAt(`${b}.pump.flow`);
     const pumpSeg = this._seg("pump-mode", [["power", this._t("power")], ["flow", this._t("flow")], ["pause", this._t("pause")]], mode, uid, ro);
     let pumpValue = "";
@@ -11055,13 +11062,17 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const addExit = ro ? "" : `<button class="btn" data-action="add-exit"${uid} aria-label="${escapeHtml(this._t("add_exit_label"))}"${ph.targets.length >= lim.targets_max ? " disabled" : ""}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_exit"))}</span></button>`;
     return `
       <div class="phase open" data-uid="${ph.uid}" data-role="phase">
-        <div class="ohead${this._narrow ? " narrow" : ""}">
+        <div class="ohead">
           ${this._handleHtml(ph)}
-          <span class="num">${i + 1}</span>
-          ${name}
-          ${tools}
-          <button class="btn icon" data-action="expand"${uid} aria-expanded="true" aria-label="${escapeHtml(this._t("collapse"))}">${this._icon(ICON_COLLAPSE)}</button>
+          <div class="sum">
+            <span class="num">${i + 1}</span>
+            ${name}
+            ${this._narrow ? "" : tools}
+            <button class="btn icon chev" data-action="expand"${uid} aria-expanded="true" aria-label="${escapeHtml(this._t("collapse"))}">${this._icon(ICON_COLLAPSE)}</button>
+          </div>
         </div>
+        <div class="obody">
+        ${this._narrow ? tools : ""}
         ${this._errHtml(nameErr, "", `${ph.uid}-name`)}
         <div class="form${this._narrow ? " narrow" : ""}">
           <span class="lbl">${escapeHtml(this._t("pump"))}</span>
@@ -11076,6 +11087,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           ${this._errHtml(exitsErr, "", `${ph.uid}-exits`)}
           ${exits}
           ${addExit}
+        </div>
         </div>
       </div>`;
   }
@@ -11680,17 +11692,25 @@ CoffeeAssistantProfileEditor.styles = `
   .phase { display: flex; align-items: center; gap: 4px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 5%, var(--card-background-color, transparent)); border: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
   .phase.bad { border-color: var(--error-color); }
   .phase.dragging { position: relative; z-index: 2; box-shadow: 0 4px 12px color-mix(in srgb, var(--primary-text-color) 30%, transparent); }
-  .phase.open { flex-direction: column; align-items: stretch; gap: 12px; padding: 8px 12px 12px; }
+  .phase.open { flex-direction: column; align-items: stretch; gap: 0; }
+  .obody { display: flex; flex-direction: column; gap: 12px; padding: 4px 12px 12px; }
   .handle { width: 44px; height: 44px; flex: none; border: none; background: none; color: var(--secondary-text-color); cursor: grab; touch-action: none; display: flex; align-items: center; justify-content: center; }
-  .sum { flex: 1; min-width: 0; min-height: 56px; display: flex; align-items: center; gap: 10px; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 6px 8px 6px 0; }
+  .sum { box-sizing: border-box; flex: 1; min-width: 0; min-height: 56px; display: flex; align-items: center; gap: 10px; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 6px 0 6px 0; }
   .num { min-width: 20px; font-variant-numeric: tabular-nums; color: var(--secondary-text-color); font-size: 13px; }
   .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .pn { font-size: 14px; font-weight: var(--ha-font-weight-medium, 500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pn { font-size: 16px; line-height: 22px; font-weight: var(--ha-font-weight-medium, 500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .line { font-size: 12px; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot { color: var(--error-color); display: flex; }
-  .chev { color: var(--secondary-text-color); display: flex; }
-  .ohead { display: flex; align-items: flex-end; gap: 6px; flex-wrap: wrap; }
-  .pname-field { flex: 1 1 160px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .chev { width: 44px; height: 44px; flex: none; align-items: center; justify-content: center; color: var(--secondary-text-color); display: flex; }
+  /* The open head repeats the folded row's geometry: handle, number, name and
+     the fold button keep their place; only the tools are added. */
+  .ohead { display: flex; align-items: center; gap: 4px; }
+  .otools { display: flex; align-items: center; gap: 4px; flex: none; }
+  .pname-field { cursor: text; }
+  .ohead .sum { cursor: default; }
+  .ohead .btn.chev { background: none; }
+  input.pn { display: block; width: 100%; box-sizing: border-box; height: 22px; line-height: 22px; margin: 0; padding: 0; border: none; border-radius: 0; background: transparent; color: inherit; font: inherit; font-size: 16px; font-weight: var(--ha-font-weight-medium, 500); box-shadow: 0 1px 0 color-mix(in srgb, var(--primary-text-color) 30%, transparent); outline: none; text-overflow: ellipsis; }
+  input.pn:focus { box-shadow: 0 2px 0 var(--primary-color); }
   .form { display: grid; grid-template-columns: max-content 1fr; align-items: center; gap: 10px 14px; }
   .ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
   .seg { display: flex; border-radius: 12px; overflow: hidden; background: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, transparent)); min-width: 0; }
@@ -11711,9 +11731,7 @@ CoffeeAssistantProfileEditor.styles = `
   .exits-head { display: flex; justify-content: space-between; gap: 8px; }
   .exit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 4%, transparent); }
   .seg.op button { min-width: 44px; padding: 0; font-size: 16px; }
-  .ohead.narrow { align-items: center; }
-  .ohead.narrow .pname-field { order: 10; flex-basis: 100%; }
-  .ohead.narrow .num { flex: 1; }
+  .obody > .otools { justify-content: flex-end; }
   .head.narrow .actions { margin-left: 0; width: 100%; justify-content: flex-end; }
   .confirm { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; border-radius: inherit; background: color-mix(in srgb, var(--card-background-color) 85%, transparent); }
   .confirm .box { max-width: 360px; padding: 16px; border-radius: 12px; background: var(--card-background-color); box-shadow: 0 4px 16px color-mix(in srgb, var(--primary-text-color) 25%, transparent); }
