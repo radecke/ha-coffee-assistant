@@ -132,24 +132,48 @@ def test_the_frame_that_ended_a_phase_does_not_count_for_the_next() -> None:
     assert run.index == 2
 
 
-def test_flow_exit_keeps_its_one_second_hold() -> None:
+@pytest.mark.parametrize("step", [0.25, 0.4])
+def test_flow_exit_keeps_its_one_second_hold(step) -> None:
     prof = pf.parse_profile(_profile(
         {"name": "A", "duration": 60, "pump": 100,
          "targets": [{"type": "flow", "operator": "gte", "value": 2}]},
         {"name": "B", "duration": 5, "pump": 100},
     ))
-    for step in (0.25, 0.4):
-        run = pf.ProfileRun(prof)
-        t = 0.0
-        while t < 3.0:  # the first drop (1.5 g held 1 s) first
-            run.update(round(t, 3), 3.0, 3.0)
-            t += step
-        # drop_t is set: the flow target now needs 1 s from its first frame
-        assert run.drop_t is not None
-        met = run.phases[-1][0] if run.index == 1 else None
-        assert met is not None
-        assert met - run.drop_t >= pf.TARGET_HOLD - 1e-6
-        assert pf.TARGET_HOLD == 1.0
+    run = pf.ProfileRun(prof)
+    t = 0.0
+    while t < 3.0:  # the first drops (1.5 g for 1 s) come with a low flow
+        run.update(round(t, 3), 3.0, 0.0)
+        t += step
+    assert run.drop_t is not None and run.index == 0
+    t0 = round(t, 3)  # the flow target is met for the first time
+    while run.index == 0 and t < t0 + 3.0:
+        run.update(round(t, 3), 3.0, 3.0)
+        t += step
+    assert run.index == 1 and run.phases[-1][3] == "flow"
+    ended = run.phases[-1][0]
+    assert ended >= t0 + pf.TARGET_HOLD - 1e-6  # not at the second frame
+    assert ended < t0 + pf.TARGET_HOLD + step + 1e-6
+    assert ended - t0 > step + 1e-6
+    assert pf.TARGET_HOLD == 1.0
+
+
+def test_duration_exit_leaves_the_frame_for_the_next_phase() -> None:
+    """Only a weight or ratio exit uses the frame that ended its phase: after a
+    duration exit the frame counts for the next phase's weight exit."""
+    prof = pf.parse_profile(_profile(
+        {"name": "A", "duration": 2, "pump": 100},
+        {"name": "B", "duration": 30, "pump": 100,
+         "targets": [{"type": "volumetric", "value": 2}]},
+        {"name": "C", "duration": 5, "pump": 100},
+    ))
+    run = pf.ProfileRun(prof)
+    run.update(0.0, 0.0, 0.0)
+    run.update(1.5, 0.5, 0.0)
+    run.update(2.0, 2.0, 0.0)  # A ends by duration; this frame counts for B
+    assert run.index == 1 and run.phases[-1][3] == "duration"
+    run.update(2.3, 2.3, 0.0)  # the second frame at or above 2 g
+    assert run.index == 2 and run.phases[-1][:2] == [2.3, 2]
+    assert run.phases[-1][3] == "volumetric"
 
 
 def test_last_phase_stop_exit_is_unchanged() -> None:

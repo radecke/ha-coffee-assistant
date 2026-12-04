@@ -2309,8 +2309,10 @@ class ProfileRun:
             if reason is None:
                 break
             self._enter(self.index + 1, t, reason, flow, power)
-            # The frame that ended a phase is not a frame of the next one.
-            self._fresh = False
+            # A weight or ratio exit used the frame: it is not a frame of
+            # the next phase. After a duration or flow exit it still counts.
+            if reason in (TARGET_VOLUMETRIC, TARGET_RATIO):
+                self._fresh = False
         new = self.quantize(self._want(t, weight, flow, power))
         if self.command is not None and abs(new - self.command) < 1e-6:
             return None

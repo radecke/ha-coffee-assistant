@@ -158,7 +158,7 @@ Read-only. The values are start values, not tuned. They come from published prof
 | `lever` — Lever approximation | 100 % until 4 g in the cup (at most 20 s). Then 100 % for 8 s. Then a linear decrease to 60 % in 20 s, and then 60 % until the end. Lever profiles such as LRv3 of Decent have a low-pressure preinfusion before the peak. This profile does not have it, because that must have pressure control. |
 | `target_time` — Target time | 100 % plus the [pump throttle](#pump-throttle-profile-target-time). If the prediction for a shot is too fast, the throttle makes the shot slower to the target shot time. This is the only profile that runs the throttle. |
 
-The auto-stop handles this exit (see [Auto-stop](auto-stop.md)). The first-drop rule is separate: "the first drops" means 1.5 g for 1 s.
+A weight exit of a phase (for example "until 2 g in the cup") ends the phase at the second fresh scale frame at or above the value. This is also true for the fill phases of `blooming` and `allonge` ("until 1.5 g"). The detection of the first drops is a separate rule (brew metrics and [first drop deadline](#first-drop-deadline)): it needs at least 1.5 g for 1 s.
 
 ### First drop deadline
 

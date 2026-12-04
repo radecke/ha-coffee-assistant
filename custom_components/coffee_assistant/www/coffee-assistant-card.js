@@ -6906,8 +6906,9 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // What ends a phase (ProfileRun._exit), for its chip: the exit targets in
   // their order — weight = the cup weight the scale shows (net, after the
   // tare), flow = the scale flow (after the first drops), ratio = x the
-  // brew's dose as a weight; "≥" (gte, the default) or "≤" (lte), each held
-  // 1 s; the first met ends the phase — then the duration, which ends it at
+  // brew's dose as a weight; "≥" (gte, the default) or "≤" (lte); a weight or
+  // ratio exit counts at the second fresh scale frame that meets it, a flow
+  // exit when held 1 s; the first met ends the phase — then the duration, which ends it at
   // the latest. The open last phase's cap is not shown (it runs until the
   // shot ends).
   _criteria(ph) {

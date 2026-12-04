@@ -196,6 +196,10 @@ async def test_set_param_rejections_change_nothing(
     _fails("p_hold_power", 100.5, "recipe_param_range")
     _fails("p_hold_power", -1, "recipe_param_range")
     _fails("p_hold_exit2", 20.01, "recipe_param_range")
+    # 1.1.3b6: a weight exit (p_hold_exit1) is at least 1 g; 1.0 is accepted.
+    _fails("p_hold_exit1", 0.5, "recipe_param_range")
+    _fails("p_hold_exit1", 0, "recipe_param_range")
+    assert recipes.set_param("p_hold_exit1", 1.0) == 1.0
     _fails("p_fill_duration", 601, "recipe_param_range")
     _fails("p_fill_duration", 0, "recipe_param_range")
     # A built-in profile has no own parameters.

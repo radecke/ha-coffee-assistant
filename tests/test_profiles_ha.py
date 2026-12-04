@@ -1167,3 +1167,26 @@ async def test_import_profile_with_a_top_level_ratio_target_lifts_it_into_the_la
     profile = entry.runtime_data.autostop.throttle.profiles.library.get("Top")
     assert "targets" not in profile.raw
     assert profile.raw["phases"][-1]["targets"] == [{"type": "ratio", "operator": "gte", "value": 4.0}]
+
+
+async def test_clock_tick_repeats_a_frame_without_counting_it(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """1.1.3b6: a weight exit needs two fresh scale frames; the clock tick
+    hands the last frame again (``fresh=False``) and must not count."""
+    await _setup_profiles(hass, entry, profile="soft_preinfusion")
+    Pump(hass)
+    station = entry.runtime_data
+    profiles = station.autostop.throttle.profiles
+    _tare(Scale(station, tclock))
+    _relay(hass, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    run = profiles.current
+    assert run is not None and run.run is not None and run.run.index == 0
+    profiles.sample(2.5, 0.0)  # one fresh frame at or above 2 g
+    for _ in range(8):
+        tclock.t = round(tclock.t + 0.1, 3)
+        profiles.tick()
+    assert run.run.index == 0
+    profiles.sample(2.6, 0.0)  # the second fresh frame
+    assert run.run.index == 1

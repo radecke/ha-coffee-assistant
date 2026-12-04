@@ -88,7 +88,7 @@ const flush = () => new Promise((r) => setTimeout(r, 5));
 // ---------------------------------------------------------------- backend
 // What the integration sends (tests/test_profile_editor.py checks the same
 // shapes against Home Assistant).
-const LIMITS = { label_max: 60, phases_max: 20, targets_max: 8, duration_max: 600, power_max: 100, flow_max: 10, weight_max: 500, ratio_max: 20 };
+const LIMITS = { label_max: 60, phases_max: 20, targets_max: 8, duration_max: 600, power_max: 100, flow_max: 10, weight_min: 2, weight_max: 500, ratio_max: 20 };
 // As the integration stores and sends them since 1.0.0b2: the current
 // format (``x_format: 2``, a pause as ``{target: "pause"}``).
 const MINE = {
@@ -1346,10 +1346,17 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   const t = ph.targets[0];
   const d = { field: "target", tuid: t.tuid };
   assert.equal(t.raw.type, "volumetric");
+  // The server's limit (2 g in the test) wins over the card's own default.
+  assert.equal(el._numberSpec(ph, d).min, 2);
+  t.raw.value = 2.5;
+  el._setNumber(ph, d, -1);
+  assert.equal(t.raw.value, 2);
+  el._setNumber(ph, d, -1);
+  assert.equal(t.raw.value, 2);
+  // A server without the limit: the card's default of 1 g.
+  delete el._loaded.limits.weight_min;
   assert.equal(el._numberSpec(ph, d).min, 1);
   t.raw.value = 1.5;
-  el._setNumber(ph, d, -1);
-  assert.equal(t.raw.value, 1);
   el._setNumber(ph, d, -1);
   assert.equal(t.raw.value, 1);
   t.raw.type = "ratio";

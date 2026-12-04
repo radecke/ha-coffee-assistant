@@ -269,6 +269,6 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
   - A phase with a `volumetric` or `ratio` exit in the middle of a profile now ends at the **second fresh scale frame in a row** that meets the target. Before, the target had to hold for 1 s, which gave an overshoot of 4 to 5 g at 3 to 4 g/s.
   - A repeated frame (a clock tick without new scale data) does not count. A frame below the target starts the count again.
   - A `flow` exit still needs 1 s. The last phase and the auto-stop work as before.
-- **Minimum of 1 g.** A weight target is at least 1 g. The profile editor, `import_profile` and the value of a recipe do not accept less. A stored profile or recipe with less than 1 g continues to load and runs with 1 g. The stored value does not change until you save the profile again.
+- **Minimum of 1 g.** A weight target is at least 1 g. The profile editor, `import_profile` and the value of a recipe do not accept less. A stored profile or recipe with less than 1 g continues to load and runs with 1 g. The stored value does not change, and the profile runs with 1 g. To save the profile in the profile editor, set the value to at least 1 g.
 
 (Read from the code, tested with a simulation of a stored brew, not tested on an installation.)
