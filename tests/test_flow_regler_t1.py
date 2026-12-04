@@ -141,14 +141,19 @@ def test_the_same_run_up_without_a_pause_is_corrected_at_once() -> None:
     assert raised and raised[0][0] == pytest.approx(start[0] + pf.FLOW_WAIT, abs=0.3)
 
 
-def test_a_flow_that_runs_up_slower_than_the_limit_is_corrected() -> None:
-    """0.3 g/s^2 is below 0.5: the hold does not apply."""
+def test_a_slow_run_up_is_not_flat_and_is_held_to_the_backstop() -> None:
+    """1.1.4b1: 0.3 g/s^2 (0.9 g/s over the 3 s window) is no flat flow: the
+    raise waits for the backstop, 9 s after the phase start (13.0 s). 1.1.3
+    released it from 7.5 s (a slope below 0.5)."""
     r = _after_pause_run(8.0)
     feed = Feed(r, _ramp(4.0, 0.3, 20.0))
     feed.until(6.0)
     start_power = feed.power
-    feed.until(9.0)
-    assert feed.power > start_power  # corrected from 7.5 s on
+    feed.until(12.75)
+    assert feed.power == start_power
+    feed.until(14.0)
+    assert feed.power > start_power
+    assert min(t for t, p in feed.commands if p > start_power) == pytest.approx(13.0, abs=0.3)
 
 
 def test_the_hold_only_stops_a_raise_not_a_lowering() -> None:
@@ -161,13 +166,16 @@ def test_the_hold_only_stops_a_raise_not_a_lowering() -> None:
     assert feed.power < start_power
 
 
-def test_too_few_frames_do_not_make_a_run_up() -> None:
-    """Two fresh frames in 1.2 s (a slow scale) cannot show a slope."""
+def test_too_few_frames_are_not_flat_the_backstop_releases() -> None:
+    """A scale with a frame every 0.7 s gives 4 frames in 3 s: too few to call
+    a flow flat (2 x PAIR_MIN_POINTS), so only the backstop releases."""
     r = _after_pause_run(8.0)
     feed = Feed(r, _ramp(4.0, 0.6, 20.0), dt=0.7)
     feed.until(6.0)
     start_power = feed.power
     feed.until(12.5)
+    assert feed.power == start_power
+    feed.until(14.0)
     assert feed.power > start_power
 
 

@@ -157,6 +157,7 @@ from .throttle_model import (  # noqa: F401 - pump_power/profile_percent re-expo
     PowerGrid,
     SteadyPair,
     ThrottleModel,
+    flat_flow,
     ls_slope,
     model_power,
     profile_percent,
@@ -375,6 +376,14 @@ FLOW_RISE_SLOPE = 0.5  # g/s^2
 FLOW_RISE_WINDOW = 1.2  # s
 FLOW_RISE_MIN_FRAMES = 3
 FLOW_RISE_MAX = 9.0  # s
+# 1.1.4b1 (decision 0069): after a pause the controller raises the power only
+# when the flow estimate is flat (``flat_flow``) over the last FLOW_FLAT_WINDOW
+# s of fresh frames, or at FLOW_RISE_MAX. A flow that stands still for a
+# moment or runs out slowly is not flat.
+FLOW_FLAT_WINDOW = 3.0  # s
+FLOW_FLAT_MIN_SPAN = 2.5  # s
+FLOW_FLAT_RANGE_MAX = 0.6  # g/s
+FLOW_FLAT_SLOPE_MAX = 0.3  # g/s^2
 # After a pause the start from the flow at 100 % is at least this share of
 # the power before (in profile %; a puck delivers less than without one).
 FLOW_START_FLOOR_SHARE = 0.5
@@ -2264,6 +2273,11 @@ class ProfileRun:
     def _rising(self, t: float) -> bool:
         return self._rise_slope(t) >= FLOW_RISE_SLOPE
 
+    def _flow_flat(self, t: float) -> bool:
+        """The flow estimate is flat over the last FLOW_FLAT_WINDOW s."""
+        points = [f for f in self._rise if f[0] >= t - FLOW_FLAT_WINDOW]
+        return flat_flow(points, FLOW_FLAT_MIN_SPAN, FLOW_FLAT_RANGE_MAX, FLOW_FLAT_SLOPE_MAX)
+
     def _flow_unreliable(self, t: float) -> str | None:
         """Why the scale flow cannot be paired with the power now, or None.
         The estimate is a slope over FLOW_WINDOW of frames: it needs frames
@@ -2319,11 +2333,11 @@ class ProfileRun:
             error > 0
             and self._flow_after_pause
             and t - self._flow_phase_t < FLOW_RISE_MAX
-            and self._rising(t)
+            and not self._flow_flat(t)
         ):
-            # After a pause the flow still runs up to what this power gives:
-            # not "too little power" (a raise would overshoot). Down is
-            # corrected as usual.
+            # After a pause the flow still runs up to what this power gives
+            # (or the estimate stands still for a moment): not "too little
+            # power" (a raise would overshoot). Down is corrected as usual.
             return current
         base = power if power is not None else current
         # In profile % (1.0.0b2): the pump model, the step bound and the

@@ -480,6 +480,26 @@ PAIR_LONG_RANGE_MAX = 0.8  # g/s
 PAIR_MODEL_MIN_SHARE = 10.0
 
 
+def flat_flow(
+    points: list[tuple[float, float]], min_span: float, range_max: float, slope_max: float
+) -> bool:
+    """True if the flow estimates ``points`` (time, g/s) are flat: at least
+    2 x PAIR_MIN_POINTS of them over at least ``min_span`` s, a range (max -
+    min) of at most ``range_max`` g/s, and a least-squares slope of the whole
+    window and of both halves of at most ``slope_max`` g/s^2 (a valley or a
+    run-up has a half with a slope)."""
+    if len(points) < 2 * PAIR_MIN_POINTS or points[-1][0] - points[0][0] < min_span:
+        return False
+    if max(f for _, f in points) - min(f for _, f in points) > range_max:
+        return False
+    half = len(points) // 2
+    for part in (points, points[: half + 1], points[half:]):
+        slope = ls_slope(part)
+        if slope is None or abs(slope) > slope_max:
+            return False
+    return True
+
+
 class SteadyPair:
     """The last steady pair (physical power, flow) of a shot."""
 
@@ -496,15 +516,8 @@ class SteadyPair:
         if not ok or power is None or power <= 0 or flow <= FLOW_MIN:
             return
         long = list(self._flows)
-        if len(long) < 2 * PAIR_MIN_POINTS or long[-1][0] - long[0][0] < PAIR_LONG_MIN_SPAN:
+        if not flat_flow(long, PAIR_LONG_MIN_SPAN, PAIR_LONG_RANGE_MAX, PAIR_SLOPE_MAX):
             return
-        if max(f for _, f in long) - min(f for _, f in long) > PAIR_LONG_RANGE_MAX:
-            return
-        half = len(long) // 2
-        for part in (long, long[: half + 1], long[half:]):
-            slope = ls_slope(part)
-            if slope is None or abs(slope) > PAIR_SLOPE_MAX:
-                return
         window = [f for f in long if f[0] >= t - PAIR_WINDOW]
         if len(window) < PAIR_MIN_POINTS or window[-1][0] - window[0][0] < PAIR_WINDOW * 0.5:
             return
