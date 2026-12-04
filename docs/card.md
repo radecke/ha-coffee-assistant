@@ -320,7 +320,7 @@ With the pump throttle or a pump profile, the card does these steps:
 
 The band, its legend key and the hover value must have a *Pump power* entity. Without this entity, the integration does not set or read the power, and the card draws nothing.
 
-The line is yellow by default. The theme variable `coffee-assistant-pump-color` changes it (fallback `yellow-color`). In the profile preview and in the profile editor, the colours are the same everywhere: pump power yellow, flow green (the colour of the flow line), pressure raspberry. Below the time, the card can show these texts:
+The line is yellow by default. The theme variable `coffee-assistant-pump-color` changes it (fallback `yellow-color`). In the profile preview and in the profile editor, the colours are the same everywhere: pump power yellow, flow in the primary colour of the theme (the colour of the flow line), pressure raspberry. Below the time, the card can show these texts:
 
 - **grind finer**: the throttle found the shot too fast. The throttle triggered, also in `observe`, and the record contains `grind_finer`.
 - "*profile* skipped (not prepared): full power": the profile was skipped.
@@ -381,7 +381,7 @@ From top to bottom:
   - A pause that can end early (exits) has a stronger dashed frame. A very short pause keeps a visible width.
   - A pause directly after a pause stays off. There is no ramp between them.
   - A phase with a set pump power is always a solid line to its maximum duration. This also applies when a weight, flow or ratio exit can end it earlier. Each phase has an exit, at minimum its duration. The ramps of the phase are also solid lines.
-  - A pressure phase (with a [pressure sensor](pressure.md)) is hatched in raspberry up to its target as a share of the maximum machine pressure, with the target in the middle (for example "9 bar"). The chips show the exits of a phase, then its limits ("≤ 9 bar" for a pressure cap, "≤ 4 g/s" for the flow limit of a pressure phase), then its duration. The preview draws a flow phase in green, as the flow line of the card.
+  - A pressure phase (with a [pressure sensor](pressure.md)) is hatched in raspberry up to its target as a share of the maximum machine pressure, with the target in the middle (for example "9 bar"). The chips show the exits of a phase, then its limits ("≤ 9 bar" for a pressure cap, "≤ 4 g/s" for the flow limit of a pressure phase), then its duration. The preview draws a flow phase in the primary colour of the theme, as the flow line of the card.
   - The graph hatches these items over the full height: a flow phase (the controller sets the power live) with its target flow in the middle, and a transition that starts from a flow phase. If the area is too narrow, the graph omits the target flow.
   - A flow phase with an exit (weight, flow or ratio) gets a dashed outline.
   - With the **Flow at 100 %** setting (see [Pump control](pump-control.md#how-to-measure-the-flow-at-100-)), the graph hatches a flow phase only up to the height of its flow on the profile % axis. This is flow ÷ flow at 100 % × 100, at most 100 %. The pump model also uses profile %, with no flow at 0 % = the pump minimum. With a measured *Flow at pump minimum*, the graph places the flow phase with the pump model of the integration. The graph draws the transitions into and out of the flow phase as curves, the same as other transitions.

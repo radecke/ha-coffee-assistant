@@ -710,7 +710,7 @@ Requirements, safety rules, the profile format, the first-drop deadline for "no 
 
 ## Pressure sensor
 
-**Status: pre-release (1.2.0a1), not tuned.** An optional pressure sensor on the brew line adds pressure to the brew card and to the pump profiles. Without the sensor, nothing changes.
+**Status: pre-release (1.2.0a2), not tuned.** An optional pressure sensor on the brew line adds pressure to the brew card and to the pump profiles. Without the sensor, nothing changes.
 
 **Set up:** Go to **Settings → Devices & services → Coffee Assistant → Configure → Pressure sensor**.
 
@@ -720,7 +720,7 @@ Requirements, safety rules, the profile format, the first-drop deadline for "no 
 
 **What you get:**
 
-- **Brew card:** A blue pressure line with its own fixed scale at the right edge, the tile **Pressure**, the peak pressure in the detail line and the pressure at your pointer. The line grows live. Brews without pressure data look as before.
+- **Brew card:** A raspberry pressure line with its own fixed scale at the right edge, the tile **Pressure**, the peak pressure in the detail line and the pressure at your pointer. The line grows live. Brews without pressure data look as before.
 - **Pressure phase:** A pump kind next to Power, Flow and Pause. The integration steers the pump power to a pressure target in bar. An optional **Max. flow** limits the scale flow from the first drop.
 - **Pressure cap:** A power or flow phase can have a maximum pressure (**Max. pressure**). The integration reduces the power when the pressure reaches it. The value `0` means no cap.
 - **Pressure exit:** A phase can end when the pressure is at or above (or at or below) a value for 0.3 s. It ends only the phase, not the brew.

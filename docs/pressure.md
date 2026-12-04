@@ -73,7 +73,7 @@ Without a sensor, and for brews that you recorded before you set up the sensor, 
 
 With pressure data, the [brew card](card.md#pressure) shows:
 
-- a **blue pressure line** in the main chart, with its own scale at the right edge in bar,
+- a **raspberry pressure line** in the main chart, with its own scale at the right edge in bar,
 - the tile **Pressure** next to Dose, Yield, Ratio and Time,
 - the peak pressure in the detail line of a stored brew,
 - the pressure at the position of your pointer,

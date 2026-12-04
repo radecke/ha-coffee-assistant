@@ -149,7 +149,7 @@ const stored = (summary, full, max = 9) => (c) => {
   for (const e of all) for (const k of ["stroke", "fill"]) {
     const v = e.attrs[k];
     if (v === undefined || v === "none") continue;
-    assert.match(v, /^(var|color-mix)\(/, `${k}=${v}`);
+    assert.match(v, /^(var\(--|color-mix\(in srgb, var\(--)/, `${k}=${v}`);
   }
   scenarios++;
 }
