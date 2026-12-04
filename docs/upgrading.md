@@ -272,3 +272,18 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
 - **Minimum of 1 g.** A weight target is at least 1 g. The profile editor, `import_profile` and the value of a recipe do not accept less. A stored profile or recipe with less than 1 g continues to load and runs with 1 g. The stored value does not change. To save the profile in the profile editor, set the value to at least 1 g.
 
 (Read from the code, tested with a simulation of a stored brew, not tested on an installation.)
+
+## From 1.1.3b6 to 1.1.3b7
+
+1.1.3b7 changes three things of the pump profiles and adds one setting. You do not need to do anything. The stored data keep their format. Without the new measured value, everything works as before, except the three changes below.
+
+- **Start of a flow phase after a pause.** The controller does not turn the power up while the flow that the scale shows is still rising. It waits for this at most 9 s after the start of the phase. It turns the power down as before. A flow that was still rising at the start of the phase does not count as a measured flow. The start uses *Flow at 100 %* then.
+- **Start pair for each recipe.** At the end of each flow phase and of each Target time throttle, the integration stores the physical power and the steady flow for the recipe of the shot. The next shot with this recipe starts a flow phase from this pair. A pair counts only if the power was stable and the flow was steady. A recipe without a pair, and a shot without a recipe, start as before. The stored brews show the source `recipe_pair` in `flow_phases`. This is an additional entry in the store. Older data load as before.
+- **Stronger correction.** The controller corrects a flow that is off target with a gain of 0.85 (before: 0.7). The wait between two changes, the largest step and the tolerance do not change.
+- **New setting *Flow at pump minimum*** (g/s, a number entity of the station, 0 = not measured). It is the flow that your pump supplies at the *Pump minimum*. It needs *Flow at 100 %*. With both values, the pump model knows the flow at low powers and chooses start powers more exactly. Without it (0), the model is the same as in 1.1.3b6. To measure it:
+  1. Remove the portafilter and put the cup on the scale.
+  2. Set the pump to the *Pump minimum* and run it for 10 s.
+  3. Enter the steady flow that the scale shows.
+- **First drop deadline of own profiles.** `first_drop_deadline` (and `running_first_drop_deadline`) of an own profile is now the sum of all phase durations plus 3 s. A transition is part of its phase and adds nothing. This is also true for a profile without a weight exit and for a profile at 100 % all the way. Before, such a profile had no deadline (`null`), and a profile with a weight exit had the end of its first weight phase. An automation that stops "no coffee" at this time now waits for the whole profile, so in the case of a real failure the shot runs longer. Set `x_first_drop_deadline` in the profile to choose another time. The built-in profiles keep their values.
+
+(Read from the code, tested with simulations, not tested on an installation.)

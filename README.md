@@ -676,6 +676,17 @@ Profile powers are **profile %**. The integration scales 0–100 % to the range 
 
 The profile previews then draw flow phases at the correct height, and the transitions into and out of them. See [Pump control](docs/pump-control.md#how-to-measure-the-flow-at-100-).
 
+**Flow at pump minimum** (setting, optional): Measure one time how much water your pump still supplies at the *Pump minimum*. The pump model then knows that low powers still give some flow, and it chooses better start powers for flow phases and for Target time. You need *Flow at 100 %* for this.
+
+1. Remove the portafilter.
+2. Set the pump to the *Pump minimum* and run it for 10 s on the scale.
+3. Read the steady flow.
+4. Enter the value in g/s (0 = not measured, then everything works as before).
+
+**Flow phases** (1.1.3b7): After a pause, the controller does not turn the power up while the flow is still rising (for up to 9 s). A recipe also remembers the power and the steady flow at the end of each flow phase, and the next shot with this recipe starts from that pair. The controller reacts a little stronger to a flow that is off target.
+
+**No coffee → abort:** For your own profiles, `first_drop_deadline` is now the total length of all phases plus 3 s. This is also true if the profile has no weight exit or runs at 100 % all the way. A pause or a slow flow phase can no longer cause an early abort. The built-in profiles keep their values.
+
 For profiles with a pause, turn off the **Auto timer stop** of the scale. If not, the scale can end the brew during the pause. A repair issue tells you when this function is on, or when the pump entity cannot go to 0.
 
 Requirements, safety rules, the profile format, the first-drop deadline for "no coffee" automations, the maths of the throttle and the simulation results, all entities and stored fields: [Pump control](docs/pump-control.md).
