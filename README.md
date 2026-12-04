@@ -14,13 +14,13 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 - **Brew detection and history:** The station saves each brew automatically. It saves the dose, yield, ratio, brew time, the full flow profile and the shot metrics (first drop, peak flow, mean flow and its variation). Sensors show the latest brew, the totals and the dose of the next brew. An event lets you start your own automations.
 - **Brew switch:** Each station has a switch that starts and ends a brew from Home Assistant. It operates with or without a timer on the scale.
 - **Auto-stop:** The auto-stop turns off the espresso machine through the *machine switch*. The machine switch can be any switch, for example the smart plug of the machine. The auto-stop turns it off early. Then the cup stops at a target ratio (× the dose) or at the *weight ≥* exit of the last phase of the pump profile. It learns its timing from each shot and measures the delay of the machine switch. If a switch-off does not operate correctly, it tries again. It reports each attempt on an event entity and in repair issues.
-- **Pump profiles and pump throttle (experimental):** These features are for machines whose pump power Home Assistant can set. This is a number entity, for example a dimmer in the pump circuit. Pump profiles shape the shot: gentle preinfusion, blooming, allongé, a lever-like decline, or your own profiles in a subset of the GaggiMate format. The pump throttle makes a shot slower if the shot would end too early (profile *Target time*).
+- **Pump profiles and pump throttle (experimental):** These features are for machines whose pump power Home Assistant can set. This is a number entity, for example a dimmer in the pump circuit. Pump profiles shape the shot: gentle preinfusion, blooming, allongé, a lever-like decline, or your own profiles in a subset of the GaggiMate format. A flow phase holds a target flow. It starts at a power that a pump model predicts, and it gets more exact with two measured flows of your pump. A weight or ratio exit ends a phase at the second fresh scale frame. The pump throttle makes a shot slower if the shot would end too early (profile *Target time*).
 - **Beans, recipes and grind setting:** A bean is a name, a note and optionally a target shot time. A recipe saves these values under a name: a bean, a brew profile (pump or pour-over), a ratio, a grind setting, a dose and the settings of the profile. One choice sets all of them again.
-- **Pour-over:** The station guides a hand pour on the scale. You choose a pour-over profile or a recipe that uses one. The pour-over profiles are the built-in *One and Done* and *Two and Done*, or your own. The card gives a 5-second countdown. Then it shows the poured weight against the target of each pour and the time to the next pour. The station stores the brew like each other brew. Pour-over does not control the machine.
+- **Pour-over:** The station guides a hand pour on the scale. You choose a pour-over profile or a recipe that uses one. The pour-over profiles are the built-in *One and Done* and *Two and Done*, or your own. The card gives a 5-second countdown. Then it shows the poured weight against the target of each pour and the time to the next pour. The chart moves smoothly with the clock. The station stores the brew like each other brew, and the card replays it in the same view. Pour-over does not control the machine.
 - **Profile editor:** A dashboard card lets you create and change your own profiles. Each profile has a live preview.
   - Pump profiles: phases, pump power or flow, transitions and exit conditions.
   - Pour-over profiles: pours with their start and share of the final water, ratio, temperature and target time.
-- **Brew card:** The integration includes a dashboard card. The card draws the flow curve live. It shows the target, bean, profile and metrics of each brew (espresso and pour-over). You can browse the last 20 brews (also with a swipe), replay them and delete them. The card can expand to full screen while a brew is prepared or runs.
+- **Brew card:** The integration includes a dashboard card. The card draws the flow curve live. It shows the target, bean, profile and metrics of each brew (espresso and pour-over). You can browse the last 20 brews (also with a swipe), replay them and delete them. The card can expand to full screen while a brew is prepared or runs. A hold on a − or + button repeats its step.
 - **Provider or basic mode:** With a scale integration, the station gets every frame, the timer of the scale and its commands (precise). Without a scale integration, the station reads the scale from entities (basic mode, less precise).
 - **Import from DiFluid:** The station takes brews, learning data, beans, recipes and options from DiFluid Microbalance 0.7.0 / 1.0.0b. You must update DiFluid Microbalance to the new version first. The setup offers the import only after that update (see the [upgrade guide](docs/upgrading.md)).
 - **Diagnostics** download and repair issues.
@@ -117,7 +117,7 @@ The entity IDs in the examples are for a station with the name "Kitchen". The en
 | Brews | **Next dose** (sensor: the dose of the next brew, with the attribute `dose_source`), **Last dose**, **Last yield**, **Brew ratio**, **Brew duration**, **Brew count**, **Coffee ground total**, **Dose correction** (number: sets the dose of the latest brew), **Brew** (switch: on while a brew runs. Turn it on to start a brew. Turn it off to end the brew.), **Prepare brew** (switch) — [details](docs/brews.md#brew-entities) |
 | Auto-stop | **Target ratio**, **Learned stop latency**, **Stop drip**, **Last switch latency**, **Stop learning samples**, **Stop deviation**, **Auto-stop** (event), **Reset stop learning** — [details](docs/auto-stop.md#entities) |
 | Beans and recipes | **Bean**, **Recipe** (selects. The *Brew profile* select also lists the [pour-over profiles](#pour-over-profiles)), **Grind setting** (number), **Dose** (number: the station uses it when it did not weigh a dose) — [recipes](#recipes) |
-| Pump control | **Brew profile**, **Pump throttle** (mode select), **Target shot time**, **Pump minimum**, **Standard pump power**, **Allongé flow target**, **Flow at 100 %**, **Pump throttle learning**, **Predicted shot time**, **Last pump power**, **Pump power exponent**, **Pump throttle learning samples**, **Reset pump throttle learning**, **Pump throttle** (event) — [details](docs/pump-control.md#entities) |
+| Pump control | **Brew profile**, **Pump throttle** (mode select), **Target shot time**, **Pump minimum**, **Standard pump power**, **Allongé flow target**, **Flow at 100 %**, **Flow at pump minimum**, **Pump throttle learning**, **Predicted shot time**, **Last pump power**, **Pump power exponent**, **Pump throttle learning samples**, **Reset pump throttle learning**, **Pump throttle** (event) — [details](docs/pump-control.md#entities) |
 
 The brew entities keep their values while the scale is off.
 
@@ -590,6 +590,15 @@ The card during a pour-over brew:
 
 <sub>A real brew recorded by the integration on 2026-11-30: One and Done, 15.0 g dose, 224.5 g water, 2:07 (127.1 s).</sub>
 
+Press **Replay** on a stored pour-over brew. The card plays the brew in real time in the pour-over view, with the badge *Replay*.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-replay-dark.png">
+  <img alt="Brew card replaying a stored pour-over brew: badge Replay, 106 g poured of the 225 g target of pour 3 at time 1:04, the next figure Last pour, and the chart with the weight against the target ramps" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-replay-light.png" width="100%">
+</picture>
+
+<sub>The replay of a real brew recorded by the integration on 2026-12-04: One and Done, 15.0 g dose, 229.0 g water, 3:14 (193.6 s). The image shows the replay at 1:04.</sub>
+
 The card announces the next pour **by time**, not by weight. The pour is due at the start time of the profile, independent of the water in the cup. If a pour goes above its target, the card shows it as over target. The targets of the subsequent pours do not move, and the end weight does not change.
 
 **Scale to your dose.** Each target is the share of the pour times the final water. The final water is *measured dose × ratio* (the ratio of the recipe, else the ratio of the profile). Thus 18 g of coffee at 1 : 15 gives 270 g of final water, and a pour at 45 % ends at 121.5 g. If the station did not weigh a dose, it uses the dose of the recipe or the *Dose* number.
@@ -654,7 +663,6 @@ The auto-stop still ends the shot. A profile only shapes the pump power during t
 - A shot can end **5 s or more before the target shot time**. The target shot time comes from the entity *Target shot time* (10–90 s, default 30) or from the bean. In this case, the throttle makes the shot slower: it decreases the pump power so that the shot ends at the target.
 - The power never goes below the *Pump minimum*. The throttle acts only after you measured the pump minimum. If the pump minimum is 0 (not measured), mode `throttle` only observes, and a repair issue tells you this.
 - If *Pump throttle learning* is on, the throttle learns how your pump responds.
-- A flow phase starts at the power that the pump model predicts for its target flow, from the flow that the scale shows. It uses this flow only if it is reliable (frames of this shot, no power change or weight jump in the last 3.5 s). After a pause, it uses *Flow at 100 %* (at least half of 100 % in profile %). Without a reliable flow and without a pause, the phase starts at the power before.
 - If a shot was too fast, the card shows **grind finer**.
 
 **Pump minimum** (setting): the lowest power at which your pump still supplies water. Measure it one time:
@@ -683,9 +691,15 @@ The profile previews then draw flow phases at the correct height, and the transi
 3. Read the steady flow.
 4. Enter the value in g/s (0 = not measured, then everything works as before).
 
-**Flow phases** (1.1.3b7): After a pause, the controller does not turn the power up while the flow is still rising (for up to 9 s). A recipe also remembers the power and the steady flow at the end of each flow phase, and the next shot with this recipe starts from that pair. The controller reacts a little stronger to a flow that is off target.
+**Flow phases:** A flow phase starts at the power that the pump model predicts for its target flow. The prediction uses the flow that the scale shows, but only if this flow is reliable (frames of this shot, no power change or weight jump in the last 3.5 s, and the flow does not still rise).
 
-**No coffee → abort:** For your own profiles without a weight exit, `first_drop_deadline` is now the total length of all phases plus 3 s. This is also true if the profile runs at 100 % all the way. A pause or a slow flow phase can no longer cause an early abort. A profile with a weight exit (also a copy of a built-in) and the built-in profiles keep their values.
+- After a pause, the phase uses *Flow at 100 %* (at least half of 100 % in profile %). Without that setting, it starts at 100 %.
+- After a pause, the controller does not turn the power up while the flow is still rising. It waits for this at most 9 s.
+- A recipe also remembers the power and the steady flow at the end of each flow phase. The next shot with this recipe starts from that pair.
+- The controller reacts a little stronger to a flow that is off target.
+- A flow phase does not change the learned pump model.
+
+**No coffee → abort:** For your own profiles without a weight exit before the last phase, `first_drop_deadline` is the total length of all phases plus 3 s. This is also true if the profile runs at 100 % all the way. A pause or a slow flow phase can no longer cause an early abort. A profile with a weight exit before the last phase (also a copy of a built-in) and the built-in profiles keep their values.
 
 For profiles with a pause, turn off the **Auto timer stop** of the scale. If not, the scale can end the brew during the pause. A repair issue tells you when this function is on, or when the pump entity cannot go to 0.
 

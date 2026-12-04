@@ -248,42 +248,32 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
 
 (Read from the code of v1.0.1, not tested on an installation.)
 
-## From 1.1.3b4 to 1.1.3b5
+## From 1.1.2 to 1.1.3
 
-1.1.3b5 changes how a flow phase of a pump profile starts. You do not need to do anything. The stored data keep their format.
+1.1.3 changes the pump profiles (flow phases, weight exits, first drop deadline) and the pour-over chart. It adds the replay of stored pour-over brews and one setting. You do not need to do anything. The stored data keep their format. Without the new setting, everything works as before, except the changes below.
 
+- **Replay of a stored pour-over brew.** The card plays a stored pour-over brew in the pour-over view, in real time. The badge says *Replay*. There is no countdown. See [Pour-over](card.md).
+- **Smoother pour-over chart.** The *now* line and the end of the curves move with the clock. The axes grow smoothly when the brew needs more room. With the system setting "reduce motion", the chart changes at once.
+- **Hold − and + to repeat the step.** A tap is still one step. If you hold the button, the card repeats the step, and it gets faster after some time. This applies to the tile, the grind and dose rows, the recipe values, the target time and ratio buttons of the profile preview, and the values in the profile editor. The card sends the value when you let go.
+- **Profile editor.** An open phase keeps the position of its number, name, handle and fold button. To close the open phase, tap it in the preview again. Then no phase is open or highlighted.
+- **Weight and ratio exits.**
+  - A phase with a weight or ratio exit in the middle of a profile now ends at the **second fresh scale frame in a row** that meets the target. Before, the target had to hold for 1 s. This removes an overshoot of 4 to 5 g at 3 to 4 g/s.
+  - A repeated frame (a clock tick without new scale data) does not count. A frame below the target starts the count again.
+  - A flow exit still needs 1 s. The last phase and the auto-stop work as before.
+- **Minimum of 1 g.** A weight target is at least 1 g. The profile editor, `import_profile` and the value of a recipe do not accept less. A stored profile or recipe with less than 1 g continues to load and runs with 1 g. The stored value does not change.
 - **Start of a flow phase.**
   - The flow phase starts at the power that the pump model predicts for its target flow. The model works from the first shot, also if it learned nothing yet.
+  - The scale flow counts only if it is reliable: frames of this shot, no power change and no weight jump in the last 3.5 s, and the flow does not still rise.
   - After a pause (for example a bloom), the flow phase uses *Flow at 100 %*. The start power is at least half of 100 % in profile %. Without that setting, it starts at 100 %, as before.
-  - If you measured *Flow at 100 %*, flow phases after a pause can start at another power than in 1.1.3b4.
-  - The flow that the scale shows counts only if it is reliable: frames of this shot, no power change and no weight jump in the last 3.5 s. A flow phase after a short phase (for example 1 s at 100 %) starts at the power before, as in 1.1.3b4.
-- **Stored brews.** A brew with flow phases now also stores `flow_phases` (start power, source, lower limit, reason for not using the scale flow). Older brews have no `flow_phases`. They load as before.
-
-(Read from the code, not tested on an installation.)
-
-## From 1.1.3b5 to 1.1.3b6
-
-1.1.3b6 changes when a weight exit of a pump profile phase ends the phase. You do not need to do anything. The stored data keep their format.
-
-- **Weight and ratio exits.**
-  - A phase with a `volumetric` or `ratio` exit in the middle of a profile now ends at the **second fresh scale frame in a row** that meets the target. Before, the target had to hold for 1 s, which gave an overshoot of 4 to 5 g at 3 to 4 g/s.
-  - A repeated frame (a clock tick without new scale data) does not count. A frame below the target starts the count again.
-  - A `flow` exit still needs 1 s. The last phase and the auto-stop work as before.
-- **Minimum of 1 g.** A weight target is at least 1 g. The profile editor, `import_profile` and the value of a recipe do not accept less. A stored profile or recipe with less than 1 g continues to load and runs with 1 g. The stored value does not change. To save the profile in the profile editor, set the value to at least 1 g.
-
-(Read from the code, tested with a simulation of a stored brew, not tested on an installation.)
-
-## From 1.1.3b6 to 1.1.3b7
-
-1.1.3b7 changes four things of the pump profiles (the start of a flow phase, the start pair for each recipe, the correction of the flow, the first drop deadline) and adds one setting. You do not need to do anything. The stored data keep their format. Without the new measured value, everything works as before, except the four changes below.
-
-- **Start of a flow phase after a pause.** The controller does not turn the power up while the flow that the scale shows is still rising. It waits for this at most 9 s after the start of the phase. It turns the power down as before. A flow that was still rising at the start of the phase does not count as a measured flow. The start uses *Flow at 100 %* then.
-- **Start pair for each recipe.** At the end of a shot, the integration stores the last steady pair of the shot's flow phases or of its Target time throttle for the recipe that was chosen at the start: the physical power and the flow. The next shot with this recipe starts a flow phase from this pair. A pair counts only if the power was stable for 3.5 s and the flow was flat for 4 s (not falling, not rising, not a valley). The pair is stored in the recipe storage (key `pairs`), not in the recipe, and goes with the recipe when you delete it. A pair at a power where the pump model has hardly any flow is not used. A recipe without a pair, and a shot without a recipe, start as before. The stored brews show the source `recipe_pair` in `flow_phases`. This is an additional entry in the store. Older data load as before.
+  - After a pause, the controller does not turn the power up while the flow that the scale shows is still rising. It waits for this at most 9 s. It turns the power down as before.
+  - A flow phase does not change the learned pump model. Only the Target time throttle learns, as before.
+- **Start pair for each recipe.** At the end of a shot, the integration stores the last steady pair (physical power and flow) of the shot's flow phases or of its Target time throttle for the chosen recipe. The next shot with this recipe starts a flow phase from this pair. A pair counts only if the power was stable for 3.5 s and the flow was flat for 4 s. A pair at a power where the pump model has hardly any flow is not used. A recipe without a pair, and a shot without a recipe, start as before. The pairs are in the recipe storage (key `pairs`). When you delete a recipe, its pair is deleted too.
 - **Stronger correction.** The controller corrects a flow that is off target with a gain of 0.85 (before: 0.7). The wait between two changes, the largest step and the tolerance do not change.
-- **New setting *Flow at pump minimum*** (g/s, a number entity of the station, 0 = not measured). It is the flow that your pump supplies at the *Pump minimum*. It needs *Flow at 100 %*. With both values, the pump model knows the flow at low powers and chooses start powers more exactly. Without it (0), the model is the same as in 1.1.3b6. To measure it:
+- **New setting *Flow at pump minimum*** (g/s, a number entity of the station, 0 = not measured). It is the flow that your pump supplies at the *Pump minimum*. It needs *Flow at 100 %*. With both values, the pump model knows the flow at low powers and chooses start powers more exactly. Without it, the pump model is the same as in 1.1.2. To measure it:
   1. Remove the portafilter. Put the cup on the scale.
   2. Set the pump to the *Pump minimum* and run it for 10 s.
   3. Enter the steady flow that the scale shows.
-- **First drop deadline of own profiles without a weight exit.** `first_drop_deadline` (and `running_first_drop_deadline`) of an own profile **without** a weight exit (no `gte` weight or ratio exit in a phase that is not the last one) is now the sum of all phase durations plus 3 s. A transition is part of its phase and adds nothing. This is also true for a profile at 100 % all the way. Before, such a profile had no deadline (`null`) or a profile with a pause had a too short one. An automation that stops "no coffee" at this time now waits for the whole profile, so in the case of a real failure the shot runs longer. An own profile **with** a weight exit (also a copy of a built-in) has the value as before: to its first weight exit, plus transition and pauses, plus 3 s. The built-in profiles keep their values. Set `x_first_drop_deadline` in the profile to choose another time.
+- **First drop deadline of own profiles without a weight exit.** `first_drop_deadline` (and `running_first_drop_deadline`) of an own profile **without** a weight exit (no weight or ratio exit in a phase that is not the last one) is now the sum of all phase durations plus 3 s. A transition is part of its phase and adds nothing. This is also true for a profile at 100 % all the way. Before, such a profile had no deadline (`null`), or a profile with a pause had a too short one. An automation that stops "no coffee" at this time now waits for the whole profile. In the case of a real failure, the shot runs longer. An own profile **with** a weight exit (also a copy of a built-in) and the built-in profiles keep their values. Set `x_first_drop_deadline` in the profile to choose another time.
+- **Stored brews.** A brew with flow phases now also stores `flow_phases` (start power, source, lower limit, reason for not using the scale flow). Older brews have no `flow_phases`. They load as before.
 
-(Read from the code, tested with simulations, not tested on an installation.)
+Tested on an installation.

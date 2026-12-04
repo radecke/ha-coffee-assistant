@@ -552,7 +552,7 @@ If the mode is not `off`, a brew also stores `throttle`:
   - `triggered`, `too_late`, `trigger_shot_time`, `predicted_at_trigger`, `prediction_exponent`, `unreachable`, `unreachable_reason`, `would_set`, `would_need_floor`, `grind_finer`, `end_shot_time`, `end_reason`.
   - `power`: `[t, %]`, t in profile time.
   - `learned`.
-  - `sample`: `d_from`, `d_to` in physical %, `ratio`, and also `pump_min` of the shot (always the *Pump minimum*; the integration fits the model with the pump model's minimum that it calculates from the current settings, see [How to measure the flow at pump minimum](#how-to-measure-the-flow-at-pump-minimum)).
+  - `sample`: `d_from`, `d_to` in physical %, `ratio`, and also `pump_min` of the shot (always the *Pump minimum*). The integration fits the model with the pump model's minimum that it calculates from the current settings. See [How to measure the flow at pump minimum](#how-to-measure-the-flow-at-pump-minimum).
   - `sample_reason`: for example `outlier`, `no_response`, `below_pump_minimum`.
 - Profile fields:
   - `profile`: the label of the active profile.
