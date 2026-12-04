@@ -1002,6 +1002,37 @@ def _pressure_value(chk: _Check, value: Any, what: str, path: str) -> float | No
     return number
 
 
+def _pressure_cap(chk: _Check, value: Any, what: str, path: str) -> float | None | bool:
+    """The cap of a power or flow phase: a number in
+    PRESSURE_TARGET_MIN-PRESSURE_TARGET_MAX, None for no cap (0 or less) or
+    one that is ignored (out of range or no number when stored, or without
+    a sensor), False for an error (import and editor with a sensor)."""
+    strict = chk.strict_min and chk.pressure
+    number = None
+    try:
+        number = _num(value, what)
+    except ProfileError as err:
+        if strict:
+            chk.fail(path, str(err), CODE_NUMBER)
+            return False
+    if number is not None:
+        if number <= 0.0:
+            return None
+        if PRESSURE_TARGET_MIN - 1e-9 <= number <= PRESSURE_TARGET_MAX:
+            return number
+        if strict:
+            chk.fail(
+                path,
+                f"{what} must be {PRESSURE_TARGET_MIN:g}-{PRESSURE_TARGET_MAX:g} bar"
+                " (0 = no limit)",
+                CODE_RANGE, min=PRESSURE_TARGET_MIN, max=PRESSURE_TARGET_MAX,
+            )
+            return False
+    if chk.pressure:
+        _LOGGER.warning("%s (%r) is not a valid pressure cap: ignored", what, value)
+    return None
+
+
 def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
     base = f"phases[{index}]"
     where = f"phase {index + 1}"
@@ -1069,15 +1100,19 @@ def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
             if pressure is None:
                 ok = False
             if pump.get("flow") is not None:
+                # 0 (or less) = no limit (GaggiMate writes ``flow: 0`` on a
+                # pressure phase, 1.2.0a1 review F1).
                 flow_limit = chk.number(
                     pump.get("flow"), f"{where}: pump flow", f"{base}.pump.flow"
                 )
                 if flow_limit is None:
                     ok = False
-                elif not 0.0 < flow_limit <= FLOW_TARGET_MAX:
+                elif flow_limit <= 0.0:
+                    flow_limit = None
+                elif flow_limit > FLOW_TARGET_MAX:
                     chk.fail(
                         f"{base}.pump.flow",
-                        f"{where}: pump flow must be > 0 and <= {FLOW_TARGET_MAX:g} g/s",
+                        f"{where}: pump flow limit must be <= {FLOW_TARGET_MAX:g} g/s",
                         CODE_RANGE, min=0.0, max=FLOW_TARGET_MAX, min_open=True,
                     )
                     flow_limit = None
@@ -1112,10 +1147,15 @@ def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
                 ok = False
         if target in (PUMP_TARGET_FLOW, PUMP_TARGET_POWER) and pump.get("pressure") is not None:
             # The cap of a power or flow phase (GaggiMate: the pressure as a limit).
-            pressure_cap = _pressure_value(
+            # 0 (or less) = no cap (GaggiMate writes ``pressure: 0`` on
+            # switching to flow). A cap out of range is refused by the
+            # import and the editor (with a sensor); a stored profile or one
+            # without a sensor is never dropped for it: the cap is ignored.
+            pressure_cap = _pressure_cap(
                 chk, pump.get("pressure"), f"{where}: pressure limit", f"{base}.pump.pressure"
             )
-            if pressure_cap is None:
+            if pressure_cap is False:
+                pressure_cap = None
                 ok = False
     elif pump is None:
         chk.fail(
@@ -1975,6 +2015,9 @@ class ProfileLibrary:
         # 1.0.0b4: a stored profile's top-level ratio target was moved into
         # its last phase at the last ``load``: written once like that.
         self.top_ratio_lifted = False
+        # 1.2.0a1: a stored profile was renamed at the last ``load`` because
+        # its name became a built-in's: written once.
+        self.labels_renamed = False
         # A working pressure sensor is set up (1.2.0a1, the control sets
         # ``pressure_fn``): the built-ins that need it are listed only then,
         # and a profile that needs it cannot be chosen without it.
@@ -2141,10 +2184,19 @@ class ProfileLibrary:
         self.params_dropped = False
         self.format_migrated = False
         self.top_ratio_lifted = False
+        self.labels_renamed = False
         skipped = 0
         if not isinstance(data, dict):
             self.active_label = default_active
             return 0
+        # A stored own profile named like a built-in that came later (1.2.0a1:
+        # "Classic 9 bar", "Lever 9->6 bar") is kept as "<name> (imported)"
+        # (the rename of ``migrate_profile_ids``), stored once.
+        renamed = migrate_profile_ids({"profiles": data})["profiles"]
+        self.labels_renamed = [
+            r.get("label") if isinstance(r, dict) else r for r in renamed["user"]
+        ] != [r.get("label") if isinstance(r, dict) else r for r in data.get("user") or []]
+        data = renamed
         for raw in data.get("user") or []:
             try:
                 try:
@@ -2730,7 +2782,9 @@ class ProfileRun:
             ceiling = self._pcap.ceiling
             return value if ceiling is None else self._clamp(pump_power(min(wanted, ceiling), f))
         assert phase.pressure_cap is not None
-        limited = self._pcap.update(t, phase.pressure_cap, self._pressure, wanted)
+        limited = self._pcap.update(
+            t, phase.pressure_cap, self._pressure, wanted, self.max_pressure
+        )
         return self._clamp(pump_power(limited, f))
 
     def _pressure_target(self, phase: Phase, t: float) -> float:

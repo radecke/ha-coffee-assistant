@@ -17,6 +17,15 @@ the output (anti-windup by back-calculation). Measurement noise and pump
 vibration are filtered by a first-order low pass (PRESSURE_FILTER), errors
 within PRESSURE_TOLERANCE bar are not corrected (a noise tolerance, no delay).
 
+Fill guard (review F4): on a dry puck no pressure builds while the water
+fills it, and an integral part that keeps raising the power for 5-30 mL
+overshoots when the puck suddenly holds back. As long as the pressure has
+never yet reached a share of the target (PRESSURE_FILL_FRACTION, at least
+PRESSURE_FILL_MIN bar), the power may not rise above PRESSURE_FILL_BOOST times
+its start value (the ceiling itself rises slowly, PRESSURE_FILL_RAMP in ln
+units per second, so a very slow fill still gets there); the first time the
+pressure reaches that share the guard is off for good (until the next start).
+
 ``CapLoop``: the same loop with the cap as target, active only where it
 limits: its output is a ceiling for the wanted power (the lower of both
 is commanded) and follows the wanted power while the pressure is below the
@@ -59,6 +68,17 @@ PRESSURE_SEED_SHARE = 0.2
 # With a measured pressure above this (bar) the start power follows from the
 # power commanded before and the pressure it made (linear guess).
 PRESSURE_SEED_MIN_PRESSURE = 1.0
+# Fill guard (module doc): the share of the target the pressure has to reach
+# once (bar: at least the minimum) before the power may rise freely, the factor
+# on the start power it may rise to meanwhile and how fast that ceiling grows.
+PRESSURE_FILL_FRACTION = 0.25
+PRESSURE_FILL_MIN = 0.5
+PRESSURE_FILL_BOOST = 2.0
+PRESSURE_FILL_RAMP = 0.05  # ln(power) per s
+# The guard looks at the pressure through this low pass (s): the pump's
+# ripple on a pressure still near zero must not lift it (a single peak above
+# the share would end the guard on a puck that is still filling).
+PRESSURE_FILL_FILTER = 0.6
 # The cap's loop follows the wanted power at most this share above it (so it
 # takes over quickly when the pressure reaches the cap).
 CAP_HEADROOM = 0.12
@@ -79,6 +99,46 @@ CAP_KI_OVER = 3.0
 # Largest cut of ln(power) in one step (the pressure loop's is smaller).
 CAP_STEP_MAX = 0.8
 CAP_SLOPE_WINDOW = 0.4
+# ``RiseEstimator``: the window is at least this many sensor intervals, the
+# samples older than RISE_KEEP s are dropped, at most RISE_MAX_SAMPLES kept.
+RISE_SAMPLES = 2.5
+RISE_KEEP = 3.0
+RISE_MAX_SAMPLES = 40
+
+
+class RiseEstimator:
+    """The rise of the pressure (bar/s): a least-squares slope over the last
+    samples (far less noisy than the difference of two). The loops are called
+    with every sensor value, every scale frame and every clock tick, so the
+    same value comes again; a repeated value is not a new sample (that would
+    flatten the slope of a slow sensor to nothing). The window is
+    CAP_SLOPE_WINDOW s, or as long as RISE_SAMPLES sensor intervals when the
+    sensor is slower (a 1 Hz sensor has no three samples in 0.4 s)."""
+
+    def __init__(self) -> None:
+        self.samples: list[tuple[float, float]] = []
+
+    def reset(self) -> None:
+        self.samples = []
+
+    def update(self, t: float, pressure: float) -> float:
+        """The rise in bar/s (never below 0) with ``pressure`` at ``t``."""
+        if not self.samples or pressure != self.samples[-1][1]:
+            self.samples.append((t, pressure))
+        self.samples = [s for s in self.samples if s[0] >= t - RISE_KEEP][-RISE_MAX_SAMPLES:]
+        gaps = sorted(b[0] - a[0] for a, b in zip(self.samples, self.samples[1:], strict=False))
+        window = CAP_SLOPE_WINDOW
+        if gaps:
+            window = max(window, RISE_SAMPLES * gaps[len(gaps) // 2])
+        recent = [s for s in self.samples if s[0] >= self.samples[-1][0] - window - 1e-9]
+        if len(recent) < 3 or recent[-1][0] - recent[0][0] < 0.5 * window:
+            return 0.0
+        n = len(recent)
+        mt = sum(x for x, _ in recent) / n
+        mp = sum(y for _, y in recent) / n
+        var = sum((x - mt) ** 2 for x, _ in recent)
+        slope = sum((x - mt) * (y - mp) for x, y in recent) / var if var > 0 else 0.0
+        return max(0.0, slope)
 
 
 class PressureLoop:
@@ -86,9 +146,13 @@ class PressureLoop:
 
     def __init__(
         self, kp: float = PRESSURE_KP, ki: float = PRESSURE_KI, ki_over: float | None = None,
-        step_max: float = PRESSURE_STEP_MAX,
+        step_max: float = PRESSURE_STEP_MAX, fill_guard: bool = True,
     ) -> None:
         self.step_max = step_max
+        self.fill_guard = fill_guard
+        self.holding = False  # the pressure reached its share once (fill guard)
+        self._slow: float | None = None
+        self.u_dry = math.inf
         self.kp = kp
         self.ki = ki
         # Integral gain while the pressure is above the target (None: ``ki``).
@@ -109,6 +173,9 @@ class PressureLoop:
         self.t = t
         self.filtered = None
         self.measured_prev = None
+        self.holding = False
+        self._slow = None
+        self.u_dry = self.u + math.log(PRESSURE_FILL_BOOST)
 
     def update(
         self, t: float, target: float, pressure: float, hi: float = 100.0,
@@ -137,10 +204,13 @@ class PressureLoop:
             err_bar = 0.0
         ref = max(target, PRESSURE_REF_MIN)
         err = err_bar / ref
-        # Proportional part on the measurement only (no kick when the target
-        # moves: a step or a ramp of the target is followed by the integral
-        # part alone, which does not overshoot on a step); integral part on
-        # the error, limited (PRESSURE_INT_MAX) so a long rise does not wind up.
+        # Proportional part on the filtered measurement (a rise of the
+        # pressure is damped at once, never kicked by the error); integral part
+        # on the error, limited (PRESSURE_INT_MAX) so a long rise does not wind
+        # up. A move of the target still changes the step a little: the
+        # relative scale (ref = target) turns the measurement into
+        # measured/target, so a new target rescales the P term - a small feed
+        # forward, harmless in the simulation (review F11).
         measured = self.filtered / ref
         kick = 0.0 if self.measured_prev is None else -self.kp * (measured - self.measured_prev)
         self.measured_prev = measured
@@ -148,6 +218,15 @@ class PressureLoop:
         du = kick + ki * min(PRESSURE_INT_MAX, max(-PRESSURE_INT_MAX, err)) * dt
         du = min(self.step_max, max(-self.step_max, du))
         self.u += du
+        if self.fill_guard and not self.holding:
+            self._slow = pressure if self._slow is None else (
+                self._slow + (pressure - self._slow) * (1.0 - math.exp(-dt / PRESSURE_FILL_FILTER))
+            )
+            if self._slow >= max(PRESSURE_FILL_MIN, PRESSURE_FILL_FRACTION * target):
+                self.holding = True
+            else:
+                self.u_dry += PRESSURE_FILL_RAMP * dt
+                self.u = min(self.u, self.u_dry)
         power = math.exp(self.u)
         self.limited = power > top * (1.0 + 1e-9)
         if power > top:
@@ -164,34 +243,38 @@ class CapLoop:
     """The loop of a pressure cap (module doc): a ceiling for the power."""
 
     def __init__(self) -> None:
-        self.loop = PressureLoop(CAP_KP, CAP_KI, CAP_KI_OVER, CAP_STEP_MAX)
+        self.loop = PressureLoop(CAP_KP, CAP_KI, CAP_KI_OVER, CAP_STEP_MAX, fill_guard=False)
         self.ceiling: float | None = None  # profile %, None = not limiting
-        self._samples: list[tuple[float, float]] = []
+        self._rise = RiseEstimator()
 
     def reset(self) -> None:
-        self.loop = PressureLoop(CAP_KP, CAP_KI, CAP_KI_OVER, CAP_STEP_MAX)
+        self.loop = PressureLoop(CAP_KP, CAP_KI, CAP_KI_OVER, CAP_STEP_MAX, fill_guard=False)
         self.ceiling = None
-        self._samples = []
+        self._rise.reset()
 
     def _lead(self, t: float, pressure: float) -> float:
         """``pressure`` plus its rise over CAP_LEAD s (never below it)."""
-        self._samples.append((t, pressure))
-        self._samples = [s for s in self._samples if s[0] >= t - CAP_SLOPE_WINDOW]
-        if len(self._samples) < 3 or self._samples[-1][0] - self._samples[0][0] < 0.5 * CAP_SLOPE_WINDOW:
-            return pressure
-        n = len(self._samples)
-        mt = sum(x for x, _ in self._samples) / n
-        mp = sum(y for _, y in self._samples) / n
-        var = sum((x - mt) ** 2 for x, _ in self._samples)
-        slope = sum((x - mt) * (y - mp) for x, y in self._samples) / var if var > 0 else 0.0
-        return pressure + CAP_LEAD * max(0.0, slope)
+        return pressure + CAP_LEAD * self._rise.update(t, pressure)
 
     def update(
-        self, t: float, cap: float, pressure: float, wanted: float
+        self, t: float, cap: float, pressure: float, wanted: float,
+        max_pressure: float = 9.0,
     ) -> float:
-        """The power (profile %) to command: ``wanted`` limited by the cap."""
+        """The power (profile %) to command: ``wanted`` limited by the cap.
+        ``max_pressure``: the machine's maximum (bar), for the soft start."""
         if self.ceiling is None:
-            self.loop.start(min(100.0, wanted * (1.0 + CAP_HEADROOM)), None)
+            start = wanted * (1.0 + CAP_HEADROOM)
+            if pressure < max(PRESSURE_FILL_MIN, PRESSURE_FILL_FRACTION * cap):
+                # Nothing has built up yet: the ceiling does not start at the
+                # wanted power (100 % into a stiff line rises faster than the
+                # command's dead time lets any loop react, review F5) but at
+                # the share a pressure phase of that target starts with and
+                # climbs from there with the loop's own speed.
+                start = min(
+                    start,
+                    max(PRESSURE_P_MIN, PRESSURE_SEED_SHARE * 100.0 * cap / max(max_pressure, 1.0)),
+                )
+            self.loop.start(min(100.0, start), None)
             self.ceiling = self.loop.power
         # The ceiling never runs further above the wanted power than the
         # headroom: tracking, so it limits as soon as the cap is reached.

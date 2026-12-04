@@ -129,7 +129,7 @@ async def test_own_profile_with_pressure_stays_listed_but_is_locked_without_a_se
     assert "Druck 6" in options and "Mit Deckel" in options
     attrs = hass.states.get(SELECT).attributes
     ids = {p.label: p.id for p in entry.runtime_data.autostop.throttle.profiles.library.user}
-    assert attrs["unavailable_profiles"] == {ids["Druck 6"]: "needs_pressure_sensor"}
+    assert attrs["unavailable_profiles"] == {"Druck 6": "needs_pressure_sensor"}
     # A cap alone does not lock a profile; one without pressure never.
     for label in ("Ohne", "standard"):
         await hass.services.async_call(

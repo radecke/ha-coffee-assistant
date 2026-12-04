@@ -261,6 +261,10 @@ class PressureMonitor:
         # the entity shows a number now (False: unavailable/unknown/other).
         self.latest: float | None = None
         self.latest_at: float | None = None
+        # When the monitor (re)started following the sensor (brew clock):
+        # silence is never counted from before it (a reload or an option
+        # change within a shot gives the sensor a fresh window, F3).
+        self.started_at: float | None = None
         self.current_ok = False
         self.unit_state = UNIT_OK
         self.session: Session | None = None
@@ -291,6 +295,7 @@ class PressureMonitor:
         self.sensor = sensor_of(options)
         self.max_pressure = max_pressure_of(options)
         self.latest = self.latest_at = None
+        self.started_at = self._now()
         self.current_ok = False
         self.unit_state = UNIT_OK
         self._set_issue(None)  # a changed sensor starts clean
@@ -445,9 +450,14 @@ class PressureMonitor:
         return self._now()
 
     def silent_for(self, since: float) -> float:
-        """Seconds without a value, counted from the newer of the last value
-        and ``since`` (the start of what is watched)."""
-        ref = since if self.latest_at is None else max(since, self.latest_at)
+        """Seconds without a value, counted from the newest of the last
+        value, ``since`` (the start of what is watched) and the start of
+        the monitoring (``started_at``)."""
+        ref = since
+        if self.latest_at is not None:
+            ref = max(ref, self.latest_at)
+        if self.started_at is not None:
+            ref = max(ref, self.started_at)
         return self._now() - ref
 
     # ---------------------------------------------------------- capture

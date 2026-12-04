@@ -560,6 +560,60 @@ async def test_reload_in_the_shot_keeps_the_values_so_far(
     assert len(restored.finished()) >= len(before["points"])
 
 
+async def _midshot(hass: HomeAssistant, entry, clock, seconds: float = 10.0):
+    """A station with the sensor and a shot running for ``seconds`` s."""
+    station = await _station(hass, entry, **{CONF_PRESSURE_SENSOR: SENSOR})
+    scale = Scale(station, clock)
+    scale.weigh_dose(18.0)
+    t0 = clock.t
+    scale.status(DeviceState.TIMING)
+    scale.timer_start = clock.t
+    for _ in range(round(seconds * 10)):
+        await _put(hass, _curve(clock.t - t0))
+        scale.run(0.1, round(max(0.0, clock.t - t0 - 3) * 1.8, 1), 1.8)
+    return station
+
+
+async def test_reload_in_the_shot_does_not_lose_the_sensor_at_once(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    """Review F3: silence counts from the restart of the monitoring, not from
+    the brew start - one brew tick right after the reload must not mark the
+    sensor lost (nor the running profile, which asks ``silent_for`` too)."""
+    station = await _midshot(hass, entry, clock)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    monitor = entry.runtime_data.pressure
+    session = monitor.session
+    assert session is not None and session.start is not None
+    assert monitor.silent_for(session.start) < 1.0
+    monitor.check()
+    assert session.lost_at is None and monitor.lost() is None
+    # A sensor that stays silent is still lost after PRESSURE_LOST_AFTER s.
+    clock.t += pressure_mod.PRESSURE_LOST_AFTER + 0.5
+    monitor.check()
+    assert session.lost_at is not None
+    assert station is not entry.runtime_data
+
+
+async def test_option_change_in_the_shot_does_not_lose_the_sensor_at_once(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    """Review F3: the same after "Maximum machine pressure" changed in a shot."""
+    await _midshot(hass, entry, clock)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_MAX_PRESSURE: 12.0}
+    )
+    await hass.async_block_till_done()
+    monitor = entry.runtime_data.pressure
+    assert monitor.max_pressure == 12.0
+    session = monitor.session
+    assert session is not None and session.start is not None
+    assert monitor.silent_for(session.start) < 1.0
+    monitor.check()
+    assert session.lost_at is None
+
+
 # ----------------------------------------------------------- options, diag
 
 

@@ -79,7 +79,7 @@ A pressure phase holds a pressure target in bar. The integration controls the pu
 - **Recipe.** The pressure target can be adjustable in a [recipe](../README.md#recipes-with-your-own-profiles). The flow limit and the caps cannot.
 - **Deadline for "no coffee".** A pressure phase counts as a power phase for the [first drop deadline](pump-control.md#first-drop-deadline).
 
-The control is not tuned for a real machine. The simulation in `tests/sim/` shows no sustained oscillation up to 0.3 s of dead time. The overshoot is 0.5 bar or less at 9 bar. A dry puck at a low target can run above the target.
+The control is not tuned for a real machine. The simulation in `tests/sim/` shows no sustained oscillation up to 0.3 s of dead time. The overshoot is 0.5 bar or less at 9 bar. A dry puck at a low target can still run above the target. While no pressure builds, the control raises the power only to twice its start value, and then slowly. In the simulation, a 3 bar target on a dry puck that holds back after 5 mL reaches at most 4 bar. After 15 mL or more, the puck fills slowly, and a 12 s preinfusion can end before the target is reached.
 
 ## Pressure caps
 

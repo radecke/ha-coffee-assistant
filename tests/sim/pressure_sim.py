@@ -48,6 +48,17 @@ STEP = 1.0  # the pump entity's step (% of its maximum)
 SENSOR_DT = 1.0 / 16.0  # s
 BAND = 0.3  # bar, the settling band
 TICK = 0.25
+# Machine and sensor variants (review round 1, F4/F5): name -> ``simulate``
+# keywords. ``c0.08``: compliance 0.08 mL/bar (stiff line), ``q11``: pump
+# 11 mL/s at 0 bar, ``hz4`` / ``hz1``: the sensor reports at 4 / 1 Hz.
+VARIANTS = {
+    "c0.08": {"machine": {"compliance": 0.08}},
+    "q11": {"machine": {"q0": 11.0}},
+    "hz4": {"sensor_dt": 0.25},
+    "hz1": {"sensor_dt": 1.0},
+    "hz10": {"sensor_dt": 0.1},
+}
+FILLS = (5, 15, 30)
 
 
 class Machine:
@@ -115,9 +126,12 @@ def simulate(
     profile, resistance: float, dead: float, seed: int, *, seconds: float,
     fill: float | None = None, erosion: float = 0.0, dose: float | None = 18.0,
     lose_at: float | None = None, max_pressure: float = 9.0,
+    sensor_dt: float = SENSOR_DT, machine: dict | None = None,
 ) -> dict:
-    """One shot of ``profile``; the series of the true pressure and flow."""
-    m = Machine(resistance, dead, seed, fill=fill, erosion=erosion)
+    """One shot of ``profile``; the series of the true pressure and flow.
+    ``sensor_dt``: the sensor's report interval; ``machine``: overrides of
+    ``Machine`` (compliance, q0, ...)."""
+    m = Machine(resistance, dead, seed, fill=fill, erosion=erosion, **(machine or {}))
     grid = tm.PowerGrid(0.0, 100.0, STEP)
     model = tm.ThrottleModel()
     prun = pf.ProfileRun(
@@ -150,7 +164,7 @@ def simulate(
         t = round(t + 0.005, 6)
         m.advance(t)
         if t >= next_sensor:
-            next_sensor += SENSOR_DT
+            next_sensor += sensor_dt
             if not (lose_at is not None and t >= lose_at):
                 last_p = m.sensor()
             feed(t, False)
@@ -208,6 +222,7 @@ def step_metrics(rows, target: float, start: float = 0.0) -> dict:
 
 def one_step(args):
     scenario, puck, dead, target, seed = args
+    key = scenario
     r = PUCKS[puck]
     if scenario == "target":
         prof = _profile({"pump": {"target": "pressure", "pressure": target}})
@@ -232,10 +247,24 @@ def one_step(args):
             "p_end": statistics.fmean(p for t, p, *_ in res["rows"] if t >= 35.0),
             "q_end": statistics.fmean(q for t, _, q, *_ in res["rows"] if t >= 35.0),
         }
-    elif scenario in ("classic", "lever"):
-        # The built-in profiles with a dry puck that holds back after 5 mL.
+    elif scenario.startswith("cap_power_"):
+        # Variants of the cap on a power phase at 100 % (review F5): a
+        # stiffer line (compliance), a stronger pump, a slow sensor.
+        prof = _profile({"pump": {"target": "power", "power": 100, "pressure": 9.0}})
+        res = simulate(prof, r, dead, seed, seconds=20.0, **VARIANTS[scenario[len("cap_power_"):]])
+        out = step_metrics(res["rows"], 9.0)
+    elif scenario.startswith("target_"):
+        # The pressure step with a slow sensor (review F5/F6).
+        prof = _profile({"pump": {"target": "pressure", "pressure": target}})
+        res = simulate(prof, r, dead, seed, seconds=14.0, **VARIANTS[scenario[len("target_"):]])
+        out = step_metrics(res["rows"], target)
+    elif scenario.split("_fill")[0] in ("classic", "lever"):
+        # The built-in profiles with a dry puck that holds back after 5 mL
+        # (``classic_fill15``: after 15 mL, review F4).
+        fill = float(scenario.split("_fill")[1]) if "_fill" in scenario else 5.0
+        scenario = scenario.split("_fill")[0]
         prof = pf.builtin(pf.PROFILE_CLASSIC_9 if scenario == "classic" else pf.PROFILE_LEVER_9_6)
-        res = simulate(prof, r, dead, seed, seconds=40.0, fill=5.0)
+        res = simulate(prof, r, dead, seed, seconds=40.0, fill=fill)
         rows = res["rows"]
         pre_end = next((p[0] for p in res["phases"] if p[1] == 1), None)
         pre = [p for t, p, *_ in rows if pre_end is not None and t <= pre_end]
@@ -268,7 +297,7 @@ def one_step(args):
         }
     else:
         raise ValueError(scenario)
-    return {"key": [scenario, puck, dead, target, seed], **out}
+    return {"key": [key, puck, dead, target, seed], **out}
 
 
 def run_all(out: str) -> None:
@@ -280,6 +309,15 @@ def run_all(out: str) -> None:
                     jobs.append(("target", puck, dead, target, seed))
                 for scenario in ("cap", "cap_power", "cap_idle", "flow_limit", "classic", "lever"):
                     jobs.append((scenario, puck, dead, 0.0, seed))
+    for puck in PUCKS:
+        for dead in DEAD_TIMES:
+            for seed in SEEDS:
+                for fill in FILLS:
+                    jobs.append((f"classic_fill{fill}", puck, dead, 0.0, seed))
+                for name in VARIANTS:
+                    jobs.append((f"cap_power_{name}", puck, dead, 0.0, seed))
+                    for target in TARGETS:
+                        jobs.append((f"target_{name}", puck, dead, target, seed))
     with Pool() as pool:
         rows = pool.map(one_step, jobs, chunksize=4)
     Path(out).write_text(json.dumps(rows))
@@ -365,6 +403,44 @@ def table(path: str) -> None:
                 f"| {puck} | {dead:g} | {_f(_agg(rs, 'pre_end'), 1)} | {_f(_agg(rs, 'pre_peak', max))} | "
                 f"{_f(_agg(rs, 'peak', max))} | {_f(_agg(rs, 'track', max))} | {_f(_agg(rs, 'end'))} |"
             )
+
+    print("\n### Dry puck: Classic 9 bar after a fill of 5 / 15 / 30 mL (40 s)\n")
+    print("| fill mL | puck | dead s | preinfusion ends s | peak during preinfusion bar (target 3) | peak after bar (target 9) | 9 bar reached s after |")
+    print("|---|---|---|---|---|---|---|")
+    for fill in FILLS:
+        for puck in PUCKS:
+            for dead in DEAD_TIMES:
+                rs = pick(f"classic_fill{fill}", puck, dead)
+                print(
+                    f"| {fill} | {puck} | {dead:g} | {_f(_agg(rs, 'pre_end'), 1)} | {_f(_agg(rs, 'pre_peak', max))} | "
+                    f"{_f(_agg(rs, 'peak', max))} | {_f(_agg(rs, 'reach'), 1)} |"
+                )
+    print("\n### Cap 9 bar on a power phase at 100 %, machine and sensor variants (20 s)\n")
+    print("| variant | puck | dead s | overshoot bar | steady error bar | swing last 5 s bar | oscillation |")
+    print("|---|---|---|---|---|---|---|")
+    for name in VARIANTS:
+        for puck in PUCKS:
+            for dead in DEAD_TIMES:
+                rs = pick(f"cap_power_{name}", puck, dead)
+                print(
+                    f"| {name} | {puck} | {dead:g} | {_f(_agg(rs, 'over', max))} | {_f(_agg(rs, 'sse'))} | "
+                    f"{_f(_agg(rs, 'swing', max))} | {'yes' if any(r['osc'] for r in rs) else 'no'} |"
+                )
+    print("\n### Pressure step to the target with other sensor rates (14 s)\n")
+    print("| rate | target bar | puck | dead s | settle s | overshoot bar | swing last 5 s bar | oscillation |")
+    print("|---|---|---|---|---|---|---|---|")
+    for name in ("hz10", "hz4", "hz1"):
+        for target in TARGETS:
+            for puck in PUCKS:
+                for dead in DEAD_TIMES:
+                    rs = pick(f"target_{name}", puck, dead, target)
+                    never = sum(1 for r in rs if r["settle"] is None)
+                    print(
+                        f"| {name} | {target:g} | {puck} | {dead:g} | "
+                        f"{_f(_agg(rs, 'settle'), 1)}{f' ({never}/{len(rs)} never)' if never else ''} | "
+                        f"{_f(_agg(rs, 'over', max))} | {_f(_agg(rs, 'swing', max))} | "
+                        f"{'yes' if any(r['osc'] for r in rs) else 'no'} |"
+                    )
 
 
 if __name__ == "__main__":

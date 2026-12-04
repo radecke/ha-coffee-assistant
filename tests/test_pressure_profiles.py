@@ -89,13 +89,26 @@ def test_pressure_limits_and_errors() -> None:
         assert err.params == {"min": lo, "max": hi}
     assert _raises(_profile(_press("x")), "must be a number").code == pf.CODE_NUMBER
     assert _raises(_profile(_phase(pump={"target": "pressure"})), "pump pressure").code == pf.CODE_REQUIRED
-    # The flow limit of a pressure phase: > 0 and <= the flow maximum.
-    for flow in (0, -1, pf.FLOW_TARGET_MAX + 0.1):
-        assert _raises(_profile(_press(9, flow=flow)), "pump flow must be").path == "phases[0].pump.flow"
+    # The flow limit of a pressure phase: 0 or less = no limit (GaggiMate
+    # writes 0), above the flow maximum is refused.
+    for flow in (0, -1):
+        assert _ok(_profile(_press(9, flow=flow))).phases[0].flow_limit is None
+    err = _raises(_profile(_press(9, flow=pf.FLOW_TARGET_MAX + 0.1)), "pump flow limit must be")
+    assert err.path == "phases[0].pump.flow"
     assert _ok(_profile(_press(9, flow=pf.FLOW_TARGET_MAX))).phases[0].flow_limit == pf.FLOW_TARGET_MAX
-    # A cap: the same range, on power and flow phases only.
-    for pump in ({"target": "power", "power": 50, "pressure": 17}, {"target": "flow", "flow": 2, "pressure": 0}):
-        assert _raises(_profile(_phase(pump=pump)), "pressure limit must be").path == "phases[0].pump.pressure"
+    # A cap: the same range, on power and flow phases only; 0 or less = no
+    # cap (GaggiMate writes 0). Above the range the import and the editor
+    # (``strict_min``) refuse it, a stored profile ignores it (F1).
+    for pump in ({"target": "power", "power": 50, "pressure": 17}, {"target": "flow", "flow": 2, "pressure": lo - 0.05}):
+        assert _raises(
+            _profile(_phase(pump=pump)), "pressure limit must be", strict_min=True
+        ).path == "phases[0].pump.pressure"
+        assert _ok(_profile(_phase(pump=pump))).phases[0].pressure_cap is None
+    for value in (0, -1):
+        pump = {"target": "flow", "flow": 2, "pressure": value}
+        for strict in (True, False):
+            assert _ok(_profile(_phase(pump=pump)), strict_min=strict).phases[0].pressure_cap is None
+    assert _ok(_profile(_phase(pump={"target": "flow", "flow": 2, "pressure": 6}))).phases[0].pressure_cap == 6
     assert _raises(_profile(_phase(pump={"target": "power", "power": 101})), "pump power must be")
     assert _raises(_profile(_phase(pump={"target": "volume"})), "'flow', 'power', 'pressure' or 'pause'")
     # An exit: 0 to the maximum, both operators; wrong type or range is refused.
@@ -609,3 +622,116 @@ def test_simulation_acceptance_holds() -> None:
             assert not c["osc"] and c["over"] <= 0.5, (puck, dead, c)
             f = pressure_sim.one_step(("flow_limit", puck, dead, 0.0, 1))
             assert f["flow_swing"] is not None and f["flow_swing"] < 0.5, (puck, dead, f)
+
+
+# ------------------------------------------------- review round 1 (backend)
+
+
+def _stored(*profiles: dict, active: str = "standard") -> dict:
+    return {"active": active, "user": list(profiles)}
+
+
+def test_stored_profiles_with_a_gaggimate_cap_or_flow_limit_load_unchanged() -> None:
+    """F1: GaggiMate writes ``pressure: 0`` (no limit) on a flow phase and
+    ``flow: 0`` on a pressure phase; a 1.1.3 store may hold a cap out of range
+    too. None is dropped for it, with or without a sensor."""
+    stored = [
+        _profile(_phase(pump={"target": "flow", "flow": 2, "pressure": 0}), label="Cap zero"),
+        _profile(_phase(pump={"target": "flow", "flow": 2, "pressure": -1}), label="Cap minus"),
+        _profile(_phase(pump={"target": "flow", "flow": 2, "pressure": 17}), label="Cap high"),
+        _profile(_phase(pump={"target": "power", "power": 50, "pressure": 0}), label="Power zero"),
+        _profile(_press(9, flow=0), label="No flow limit"),
+    ]
+    library = pf.ProfileLibrary()
+    assert library.load(_stored(*stored)) == 0  # no ``skipped``
+    assert [p.label for p in library.user] == [p["label"] for p in stored]
+    caps = {p.label: p.phases[0].pressure_cap for p in library.user}
+    assert caps == {
+        "Cap zero": None, "Cap minus": None, "Cap high": None, "Power zero": None,
+        "No flow limit": None,
+    }
+    assert library.get("No flow limit").phases[0].flow_limit is None
+    assert library.get("No flow limit").phases[0].pressure == 9.0
+
+
+def test_import_and_editor_cap_zero_means_no_cap_and_high_is_refused() -> None:
+    """F1: ``strict_min`` (import, editor): 0 or less = no cap/no limit, a
+    cap above the range is refused with the range in the message; without a
+    sensor a cap of any value is ignored as before 1.2."""
+    for value in (0, -1):
+        for pressure in (True, False):
+            p = _ok(
+                _profile(_phase(pump={"target": "flow", "flow": 2, "pressure": value})),
+                strict_min=True,
+            ) if pressure else pf.parse_profile(
+                _profile(_phase(pump={"target": "flow", "flow": 2, "pressure": value})),
+                strict_min=True,
+            )
+            assert p.phases[0].pressure_cap is None
+    high = _profile(_phase(pump={"target": "flow", "flow": 2, "pressure": 17}))
+    err = _raises(high, "must be 0.1-16 bar (0 = no limit)", strict_min=True)
+    assert err.code == pf.CODE_RANGE and err.path == "phases[0].pump.pressure"
+    _, errors = pf.validate_profile(high, pressure=True)
+    assert [(e.path, e.code) for e in errors] == [("phases[0].pump.pressure", pf.CODE_RANGE)]
+    # Without a sensor: as in 1.1.3 (the key was ignored), even imported.
+    assert pf.parse_profile(high, strict_min=True).phases[0].pressure_cap is None
+    # A pressure phase with ``flow: 0`` is no flow limit; an editor draft too.
+    _, errors = pf.validate_profile(_profile(_press(9, flow=0)), pressure=True)
+    assert errors == []
+
+
+def test_stored_profiles_named_like_the_new_builtins_are_kept_renamed() -> None:
+    """F2: 1.1.3 profiles named like the 1.2 built-ins (labels en/de, the id)
+    are kept as "<name> (imported)", stored once, not skipped."""
+    base = _profile(_phase(pump=60))
+    names = ("Classic 9 bar", "Klassisch 9 bar", "Lever 9→6 bar", "Hebel 9→6 bar", "classic_9_bar")
+    stored = [{**base, "label": n} for n in names]
+    stored.append({**base, "label": "Mine", "x_id": "lever_9_6_bar"})
+    library = pf.ProfileLibrary()
+    assert library.load(_stored(*stored, active="Classic 9 bar")) == 0
+    assert library.labels_renamed
+    assert [p.label for p in library.user] == [f"{n} (imported)" for n in names] + ["Mine"]
+    assert library.active.label == "Classic 9 bar (imported)"
+    assert library.get("Mine") is not None and library.get("Mine").id != "lever_9_6_bar"
+    # The built-ins themselves are untouched; saved and loaded again: stable.
+    assert pf.builtin(pf.PROFILE_CLASSIC_9) is not None
+    again = pf.ProfileLibrary()
+    assert again.load(library.to_store()) == 0 and not again.labels_renamed
+    assert [p.label for p in again.user] == [p.label for p in library.user]
+    # A store without a clash is not marked.
+    clean = pf.ProfileLibrary()
+    clean.load(_stored({**base, "label": "Plain"}))
+    assert not clean.labels_renamed
+
+
+def test_simulation_dry_puck_and_cap_variants_review_f4_f5() -> None:
+    """F4/F5: a dry puck (15 mL until it holds back) no longer turns the 3 bar
+    preinfusion into a ramp, and the cap holds on a stiff line, a stronger
+    pump and slower sensors (full tables: ``tests/sim/pressure_stage2.md``)."""
+    for puck in pressure_sim.PUCKS:
+        r = pressure_sim.one_step(("classic_fill15", puck, 0.3, 0.0, 1))
+        assert r["pre_peak"] <= 4.5 and r["peak"] <= 9.6, (puck, r)
+        for name in ("c0.08", "q11", "hz4", "hz1"):
+            c = pressure_sim.one_step((f"cap_power_{name}", puck, 0.3, 0.0, 1))
+            assert c["over"] <= 0.5, (name, puck, c)
+    # Unchanged on the nominal machine: the pressure step.
+    for puck in pressure_sim.PUCKS:
+        r = pressure_sim.one_step(("target", puck, 0.3, 9.0, 1))
+        assert not r["osc"] and r["over"] <= 0.5, (puck, r)
+
+
+def test_rise_estimator_slow_sensor_and_repeated_values() -> None:
+    """F5: the rise of a 1 Hz sensor is found (a window of 2.5 sensor
+    intervals), and the same value fed again by a clock tick is no new sample."""
+    from custom_components.coffee_assistant.pressure_model import RiseEstimator
+
+    est = RiseEstimator()
+    out = 0.0
+    for sec in range(5):
+        for tick in range(4):  # the value comes again at 0.25 s ticks
+            out = est.update(sec + tick * 0.25, 2.0 * sec)
+    assert out == pytest.approx(2.0, abs=0.01)
+    est = RiseEstimator()
+    for i in range(40):  # 16 Hz, falling: never below 0
+        out = est.update(i / 16.0, 9.0 - i * 0.05)
+    assert out == 0.0

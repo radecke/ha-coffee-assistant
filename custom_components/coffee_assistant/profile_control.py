@@ -678,7 +678,7 @@ class ProfileControl:
                     "bloom_not_possible": run.bloom_not_possible,
                 }
             )
-        unavailable = self.unavailable_profiles()
+        unavailable = self.unavailable_profiles(by_label=True)
         if unavailable:
             # 1.2.0a1: profiles that need the pressure sensor while none
             # works: listed in the select, but not selectable and not run.
@@ -697,14 +697,16 @@ class ProfileControl:
             attrs["last_brew_profile"] = self.last_brew_outcome["profile"]
         return attrs
 
-    def unavailable_profiles(self) -> dict[str, str]:
+    def unavailable_profiles(self, by_label: bool = False) -> dict[str, str]:
         """Profiles that need the pressure sensor while none works: id ->
-        reason (``needs_pressure_sensor``). Built-ins that need it are not
-        listed at all without a sensor."""
+        reason (``needs_pressure_sensor``); ``by_label``: keyed by the
+        option the select shows (the select attribute: a consumer maps it to
+        the options list). Built-ins that need it are not listed at all
+        without a sensor."""
         if self.pressure_active():
             return {}
         return {
-            p.id: UNAVAILABLE_NEEDS_PRESSURE
+            (p.label if by_label else p.id): UNAVAILABLE_NEEDS_PRESSURE
             for p in self.library.profiles
             if p.needs_pressure
         }

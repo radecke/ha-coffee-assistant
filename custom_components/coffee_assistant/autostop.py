@@ -2776,7 +2776,7 @@ class AutoStop:
         library = self.throttle.profiles.library
         if library.ids_added or library.params_dropped or library.format_migrated or (
             self.throttle.pump_min_reset
-        ) or getattr(library, "top_ratio_lifted", False):
+        ) or getattr(library, "top_ratio_lifted", False) or library.labels_renamed:
             # Imported profiles got their ids (stored before 0.9.0): saved
             # once (the ids derive from the labels: the same on every start
             # until then). Same for an ``x_params`` dropped as invalid
