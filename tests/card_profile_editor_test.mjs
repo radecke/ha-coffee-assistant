@@ -1338,4 +1338,25 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   scenarios++;
 }
 
+// 1.1.3b6: a weight exit is at least 1 g in the editor (server limit
+// weight_min, 1 g when the server sends none); a ratio or flow exit keeps 0.
+{
+  const { el } = await makeEditor();
+  const ph = el._draft.phases[0];
+  const t = ph.targets[0];
+  const d = { field: "target", tuid: t.tuid };
+  assert.equal(t.raw.type, "volumetric");
+  assert.equal(el._numberSpec(ph, d).min, 1);
+  t.raw.value = 1.5;
+  el._setNumber(ph, d, -1);
+  assert.equal(t.raw.value, 1);
+  el._setNumber(ph, d, -1);
+  assert.equal(t.raw.value, 1);
+  t.raw.type = "ratio";
+  assert.equal(el._numberSpec(ph, d).min, 0);
+  t.raw.type = "flow";
+  assert.equal(el._numberSpec(ph, d).min, 0);
+  scenarios++;
+}
+
 console.log(`card profile editor: ${scenarios} scenarios OK`);

@@ -158,7 +158,7 @@ Read-only. The values are start values, not tuned. They come from published prof
 | `lever` — Lever approximation | 100 % until 4 g in the cup (at most 20 s). Then 100 % for 8 s. Then a linear decrease to 60 % in 20 s, and then 60 % until the end. Lever profiles such as LRv3 of Decent have a low-pressure preinfusion before the peak. This profile does not have it, because that must have pressure control. |
 | `target_time` — Target time | 100 % plus the [pump throttle](#pump-throttle-profile-target-time). If the prediction for a shot is too fast, the throttle makes the shot slower to the target shot time. This is the only profile that runs the throttle. |
 
-A weight exit counts only when the weight stays at the value for 1 s (see [Profile format](#profile-format)). Thus "until the first drops (1.5 g)" means 1.5 g for 1 s.
+The auto-stop handles this exit (see [Auto-stop](auto-stop.md)). The first-drop rule is separate: "the first drops" means 1.5 g for 1 s.
 
 ### First drop deadline
 
@@ -208,11 +208,12 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - The import does not accept other values (a profile from a newer version).
 - **`transition`:** `{"type": "instant" | "linear" | "ease-in" | "ease-out" | "ease-in-out", "duration": s}` over time (`target` `time` or absent). The integration ignores `adaptive`. It runs from the power commanded at the phase start to the power of the phase, in profile % (see below).
 - **`targets`:** up to 8 of `{"type", "operator": "gte" | "lte" (default gte), "value"}` with
-  - `volumetric`: cup weight in g (at most 500), as the scale shows it: net since tare.
+  - `volumetric`: cup weight in g (1 to 500), as the scale shows it: net since tare. The profile editor, the import and the value of a recipe do not accept less than 1 g. A stored value below 1 g continues to load and runs as 1 g.
   - `flow`: scale flow in g/s. It counts only after the first drops. Before them, the scale flow is approximately 0, and an `lte` exit would fire immediately.
   - `ratio`: × the dose of the brew (at most 20), that is, a weight. The parser of GaggiMate also knows it (`TARGET_TYPE_RATIO`). If the dose is not known, the integration ignores the target and logs it.
-- **Phase end:** a phase ends when its duration is over **or** when the first of its targets is true **for 1 s** without interruption.
-  - Pump vibration moves an empty cup by 0.1–1.0 g. One frame never ends a phase.
+- **Phase end:** a phase ends when its duration is over **or** when the first of its targets is true.
+  - A `volumetric` or `ratio` target is true when **two fresh scale frames in a row** meet it. A repeated frame (a clock tick without a new scale value) does not count. A frame that does not meet the target starts the count again. Thus the phase ends at the second frame at or above the target, and one single frame never ends a phase.
+  - A `flow` target is true when it is met **for 1 s** without interruption. The scale flow is noisy and late.
   - First drops use the rule of the brew metrics: at least 1.5 g for 1 s.
   - Without scale data (no brew detected, cup not tared, no data from the scale), the integration skips weight and flow targets. Only durations end phases. The integration logs this one time per shot.
   - After the last phase, the pump returns to 100 %.

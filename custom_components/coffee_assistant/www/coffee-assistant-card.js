@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.1.3b5";
+const CARD_VERSION = "1.1.3b6";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -8645,7 +8645,7 @@ const EDITOR_TRANSITIONS = ["instant", "linear", "ease-in", "ease-out", "ease-in
 const EDITOR_TARGETS = ["volumetric", "flow", "ratio"];
 const EDITOR_LIMITS = {
   label_max: 60, phases_max: 20, targets_max: 8, duration_max: 600,
-  power_max: 100, flow_max: 10, weight_max: 500, ratio_max: 20,
+  power_max: 100, flow_max: 10, weight_min: 1, weight_max: 500, ratio_max: 20,
 };
 const ICON_DRAG = "M9,3A2,2 0 0,1 11,5A2,2 0 0,1 9,7A2,2 0 0,1 7,5A2,2 0 0,1 9,3M15,3A2,2 0 0,1 17,5A2,2 0 0,1 15,7A2,2 0 0,1 13,5A2,2 0 0,1 15,3M9,10A2,2 0 0,1 11,12A2,2 0 0,1 9,14A2,2 0 0,1 7,12A2,2 0 0,1 9,10M15,10A2,2 0 0,1 17,12A2,2 0 0,1 15,14A2,2 0 0,1 13,12A2,2 0 0,1 15,10M9,17A2,2 0 0,1 11,19A2,2 0 0,1 9,21A2,2 0 0,1 7,19A2,2 0 0,1 9,17M15,17A2,2 0 0,1 17,19A2,2 0 0,1 15,21A2,2 0 0,1 13,19A2,2 0 0,1 15,17Z";
 const ICON_UP = "M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z";
@@ -10159,7 +10159,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         t.raw.type = d.value;
         const v = Number(t.raw.value);
         const max = d.value === "volumetric" ? lim.weight_max : d.value === "flow" ? lim.flow_max : lim.ratio_max;
-        if (!Number.isFinite(v) || v > max) t.raw.value = d.value === "volumetric" ? 36 : d.value === "flow" ? 1 : 2;
+        if (!Number.isFinite(v) || v > max || (d.value === "volumetric" && v < (lim.weight_min ?? 1))) t.raw.value = d.value === "volumetric" ? 36 : d.value === "flow" ? 1 : 2;
         break;
       }
       case "add-exit":
@@ -10243,10 +10243,10 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       const t = ph.targets.find((x) => x.tuid === d.tuid);
       if (!t) return null;
       const type = t.raw.type;
-      const spec = type === "flow" ? { step: 0.1, max: lim.flow_max, digits: 1 }
-        : type === "ratio" ? { step: 0.1, max: lim.ratio_max, digits: 1 }
-          : { step: 0.5, max: lim.weight_max, digits: 1 };
-      return { get: () => t.raw.value, set: (v) => { t.raw.value = v; }, min: 0, ...spec };
+      const spec = type === "flow" ? { min: 0, step: 0.1, max: lim.flow_max, digits: 1 }
+        : type === "ratio" ? { min: 0, step: 0.1, max: lim.ratio_max, digits: 1 }
+          : { min: lim.weight_min ?? 1, step: 0.5, max: lim.weight_max, digits: 1 };
+      return { get: () => t.raw.value, set: (v) => { t.raw.value = v; }, ...spec };
     }
     return null;
   }

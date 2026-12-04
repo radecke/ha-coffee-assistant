@@ -260,3 +260,15 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
 - **Stored brews.** A brew with flow phases now also stores `flow_phases` (start power, source, lower limit, reason for not using the scale flow). Older brews have no `flow_phases`. They load as before.
 
 (Read from the code, not tested on an installation.)
+
+## From 1.1.3b5 to 1.1.3b6
+
+1.1.3b6 changes when a weight exit of a pump profile phase ends the phase. You do not need to do anything. The stored data keep their format.
+
+- **Weight and ratio exits.**
+  - A phase with a `volumetric` or `ratio` exit in the middle of a profile now ends at the **second fresh scale frame in a row** that meets the target. Before, the target had to hold for 1 s, which gave an overshoot of 4 to 5 g at 3 to 4 g/s.
+  - A repeated frame (a clock tick without new scale data) does not count. A frame below the target starts the count again.
+  - A `flow` exit still needs 1 s. The last phase and the auto-stop work as before.
+- **Minimum of 1 g.** A weight target is at least 1 g. The profile editor, `import_profile` and the value of a recipe do not accept less. A stored profile or recipe with less than 1 g continues to load and runs with 1 g. The stored value does not change until you save the profile again.
+
+(Read from the code, tested with a simulation of a stored brew, not tested on an installation.)

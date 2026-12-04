@@ -31,8 +31,13 @@ reserved for stage 2). Target types: ``volumetric`` (cup weight, g, net as
 the scale shows it), ``flow`` (scale flow, g/s), ``ratio`` (x the brew's
 dose, converted to a weight when the dose is known, else that target is
 ignored and reported; GaggiMate's parser has it too: ``TARGET_TYPE_RATIO``).
-Weight and flow targets count only when met for TARGET_HOLD (1 s) on end:
-pump vibration moves an empty cup by 0.1-1.0 g. Flow targets count only
+Weight and ratio targets (1.1.3b6) count when TARGET_FRAMES (2) fresh scale
+frames in a row meet them: a clock tick that repeats a frame does not count,
+a frame that misses the target restarts the count. A weight target is at
+least WEIGHT_TARGET_MIN (1 g): the editor, the import and a recipe's value
+refuse less (a stored value below 1 g loads and runs as 1 g). Flow targets
+count only when met for TARGET_HOLD (1 s): pump vibration moves an empty
+cup by 0.1-1.0 g and the scale flow lags. Flow targets count only
 after the first drops (DROP_GRAMS held DROP_HOLD, the first-drop rule of
 the brew metrics): before them the scale flow is ~0. Unknown fields are
 kept on export (round trip) but ignored. Custom extensions start with
@@ -201,6 +206,9 @@ DURATION_MAX = 600.0  # s
 DURATION_EDITOR_MIN = 0.5  # s: the profile editor's minimum for a duration
 FLOW_TARGET_MAX = 10.0  # g/s, no espresso pours more
 WEIGHT_TARGET_MAX = 500.0  # g
+# The least a weight target may be (1.1.3b6): a vibrating empty cup moves
+# by 0.1-1.0 g. A stored smaller value is read as this (``_parse_target``).
+WEIGHT_TARGET_MIN = 1.0  # g
 RATIO_TARGET_MAX = 20.0
 # Not allowed as a label: states a select or a template yields otherwise.
 # x_params of own profiles (1.0.0): the adjustable values a recipe stores.
@@ -366,10 +374,13 @@ FLOW_UNRELIABLE_JUMP = "disturbed"
 # for DROP_HOLD s. Before, the flow controller holds and flow exits wait.
 DROP_GRAMS = FIRST_DROP_GRAMS  # 1.5 g
 DROP_HOLD = FIRST_DROP_SUSTAIN  # 1 s
-# A weight or flow target counts when met on every update for this long:
-# pump vibration moves an empty cup by 0.1-1.0 g (a noise filter, the same
-# 1 s the first-drop rule holds; not a delay of the profile's own choice).
+# A flow target counts when met on every update for this long: the scale flow
+# is noisy and lags (a noise filter, the same 1 s the first-drop rule holds;
+# not a delay of the profile's own choice).
 TARGET_HOLD = 1.0  # s
+# A weight or ratio target (1.1.3b6) counts when this many fresh scale frames
+# in a row meet it (no time hold: at 3-4 g/s a 1 s hold overshoots by 4-5 g).
+TARGET_FRAMES = 2
 X_FIRST_DROP_DEADLINE = "x_first_drop_deadline"
 # Added to the first drop deadline: scale delay (~0.5 s), the 1 s hold of
 # the first-drop rule and BLE frame gaps.
@@ -531,7 +542,8 @@ class Profile:
         the next phase's transition, plus any 0 % phases right after it
         (pause phases, drops may come during a pause) and the transition
         out of them,
-        plus DEADLINE_BUFFER (scale lag and the 1 s hold). None if no phase
+        plus DEADLINE_BUFFER (scale lag, the first-drop rule's 1 s hold and the
+        two scale frames a weight exit needs; unchanged 3 s). None if no phase
         has a weight exit, or if up to it everything runs at 100 % and no
         pause follows: then the profile does not delay the first drops
         compared to a shot without profile (consumers keep their default).
@@ -801,8 +813,11 @@ class _Check:
     editor). The checks run in the same order either way, so the first
     collected error is the one ``parse_profile`` raises."""
 
-    def __init__(self, collect: bool) -> None:
+    def __init__(self, collect: bool, strict_min: bool = False) -> None:
         self.collect = collect
+        # A weight target below WEIGHT_TARGET_MIN is an error (the editor,
+        # the import); else it is read as the minimum (stored profiles).
+        self.strict_min = strict_min
         self.errors: list[ProfileError] = []
 
     def fail(self, path: str, message: str, code: str = CODE_INVALID, **params: Any) -> None:
@@ -852,6 +867,15 @@ def _parse_target(raw: Any, where: str, path: str, chk: _Check) -> Target | None
     if not ok:
         return None
     high = TARGET_MAX[kind]
+    if kind == TARGET_VOLUMETRIC and 0.0 <= value < WEIGHT_TARGET_MIN:
+        if chk.strict_min:
+            chk.fail(
+                f"{path}.value",
+                f"{where}: {kind} target must be {WEIGHT_TARGET_MIN:g}-{high:g}",
+                CODE_RANGE, min=WEIGHT_TARGET_MIN, max=high,
+            )
+            return None
+        value = WEIGHT_TARGET_MIN
     if not 0.0 <= value <= high:
         chk.fail(
             f"{path}.value", f"{where}: {kind} target must be 0-{high:g}",
@@ -1229,15 +1253,20 @@ def _parse(
     )
 
 
-def parse_profile(data: Any, *, builtin: bool = False, strict_top: bool = False) -> Profile:
+def parse_profile(
+    data: Any, *, builtin: bool = False, strict_top: bool = False, strict_min: bool = False
+) -> Profile:
     """Validate GaggiMate-subset JSON (an object or its JSON text).
 
     Raises ``ProfileError`` (the first problem) with an English reason and
     the field's ``path``. ``x_throttle`` is only allowed for built-ins (the
     Zielzeit profile); ``x_params`` (1.0.0) only counts for own profiles.
     ``strict_top`` (the import, 1.0.0b4): a top-level ratio target that
-    cannot become the last phase's exit is an error (``lift_top_ratio``)."""
-    profile = _parse(data, builtin, _Check(collect=False), strict_top)
+    cannot become the last phase's exit is an error (``lift_top_ratio``).
+    ``strict_min`` (the import, 1.1.3b6): a weight target below
+    ``WEIGHT_TARGET_MIN`` is an error; else (a stored profile) it is read as
+    the minimum."""
+    profile = _parse(data, builtin, _Check(collect=False, strict_min=strict_min), strict_top)
     assert profile is not None  # strict: any problem raised
     return profile
 
@@ -1248,7 +1277,7 @@ def validate_profile(
     """Like ``parse_profile`` but every problem, each with its field path
     (e.g. ``phases[2].duration``): the profile editor shows them at their
     fields. (profile, []) when valid, (None, errors) otherwise."""
-    chk = _Check(collect=True)
+    chk = _Check(collect=True, strict_min=True)
     profile = _parse(data, builtin, chk)
     return (profile, []) if not chk.errors else (None, chk.errors)
 
@@ -1307,6 +1336,8 @@ def own_param_range(profile: Profile, param: OwnParam) -> tuple[float, float]:
     match = _TARGET_FIELD_RE.match(param.field)
     phase = profile.phases[param.phase]
     target = phase.targets[int(match.group(1))] if match else None
+    if target is not None and target.type == TARGET_VOLUMETRIC:
+        return (WEIGHT_TARGET_MIN, TARGET_MAX[target.type])
     return (0.0, TARGET_MAX[target.type] if target else 0.0)
 
 
@@ -2006,6 +2037,9 @@ class ProfileRun:
         self.drop_t: float | None = None
         self._drop_since: float | None = None
         self._met_since: dict[int, float] = {}
+        # Fresh frames in a row that met a weight/ratio target, per target.
+        self._met_frames: dict[int, int] = {}
+        self._fresh = True
 
     @property
     def phase(self) -> Phase | None:
@@ -2043,17 +2077,31 @@ class ProfileRun:
             limit = self._limit(target)
             if limit is None:
                 self._met_since.pop(i, None)
+                self._met_frames.pop(i, None)
                 continue
             value = self._target_value(target, weight, flow)
             if value is None:
                 self.no_scale_skips += 1
                 self._met_since.pop(i, None)
+                self._met_frames.pop(i, None)
                 continue
             if target.type == TARGET_FLOW and self.drop_t is None:
                 # The scale flow is ~0 until the first drops: a flow exit
                 # (above all ``lte``) would fire at once after the tare.
                 continue
-            if not Target(target.type, target.operator, limit).met(value):
+            met = Target(target.type, target.operator, limit).met(value)
+            if target.type != TARGET_FLOW:
+                # Weight and ratio: fresh frames count, a repeated one does not.
+                if not met:
+                    if self._fresh:
+                        self._met_frames.pop(i, None)
+                    continue
+                if self._fresh:
+                    self._met_frames[i] = self._met_frames.get(i, 0) + 1
+                if self._met_frames.get(i, 0) >= TARGET_FRAMES:
+                    return target.type
+                continue
+            if not met:
                 self._met_since.pop(i, None)
                 continue
             since = self._met_since.setdefault(i, t)
@@ -2079,6 +2127,7 @@ class ProfileRun:
         self.flow_start = None
         self._flow_reached = False
         self._met_since = {}
+        self._met_frames = {}
         if phase.flow is not None:
             self.flow_start, source = self._flow_start_power(phase.flow, flow, power, t)
             entry = {
@@ -2253,12 +2302,15 @@ class ProfileRun:
         if self.index < 0:
             self._enter(0, t, None, flow, power)
         guard = len(self.profile.phases) + 1
+        self._fresh = fresh and weight is not None
         while not self.done and guard > 0:
             guard -= 1
             reason = self._exit(t, weight, flow)
             if reason is None:
                 break
             self._enter(self.index + 1, t, reason, flow, power)
+            # The frame that ended a phase is not a frame of the next one.
+            self._fresh = False
         new = self.quantize(self._want(t, weight, flow, power))
         if self.command is not None and abs(new - self.command) < 1e-6:
             return None

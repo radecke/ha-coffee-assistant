@@ -54,6 +54,7 @@ from .profiles import (
     RATIO_TARGET_MAX,
     TARGETS_MAX,
     WEIGHT_TARGET_MAX,
+    WEIGHT_TARGET_MIN,
     FORMAT_CURRENT,
     X_FORMAT,
     X_PARAMS,
@@ -89,6 +90,7 @@ LIMITS = {
     "duration_max": DURATION_MAX,
     "power_max": POWER_MAX,
     "flow_max": FLOW_TARGET_MAX,
+    "weight_min": WEIGHT_TARGET_MIN,
     "weight_max": WEIGHT_TARGET_MAX,
     "ratio_max": RATIO_TARGET_MAX,
 }

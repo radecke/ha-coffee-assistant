@@ -423,7 +423,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         entry = _bean_entry(hass, call)
         throttle = entry.runtime_data.autostop.throttle
         try:
-            profile = parse_profile(call.data[ATTR_PROFILE], strict_top=True)
+            profile = parse_profile(call.data[ATTR_PROFILE], strict_top=True, strict_min=True)
         except ProfileError as err:
             raise _bean_error("profile_invalid", error=str(err)) from err
         library = throttle.profiles.library

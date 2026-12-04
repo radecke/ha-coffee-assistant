@@ -140,7 +140,7 @@ async def test_set_param_each_kind_rounds_and_marks_modified(
     assert profile.phases[1].power == 60.0
     # Boundaries are valid.
     for key, low, high in (
-        ("p_hold_power", 0, 100), ("p_hold_exit1", 0, 500), ("p_hold_exit2", 0, 20),
+        ("p_hold_power", 0, 100), ("p_hold_exit1", 1, 500), ("p_hold_exit2", 0, 20),
         ("p_fill_duration", 0.5, 600),
     ):
         assert recipes.set_param(key, low) == low

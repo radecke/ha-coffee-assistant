@@ -308,16 +308,15 @@ def test_exits_weight_flow_ratio_and_no_scale() -> None:
     r = pf.ProfileRun(prof, pump_min=0.0)
     assert r.update(0.0, 0.0, 0.0) == 40.0
     assert r.update(3.0, 1.9, 0.6) is None
-    r.update(3.5, 2.0, 0.7)  # weight >= 2 g: met, but must hold TARGET_HOLD
+    r.update(3.5, 2.0, 0.7)  # weight >= 2 g: one fresh frame is not enough
     assert r.index == 0
-    r.update(4.0, 1.8, 0.7)  # vibration dip: not held, starts again
+    r.update(4.0, 1.8, 0.7)  # vibration dip: the count starts again
     r.update(4.2, 2.1, 0.7)
-    r.update(5.0, 2.3, 0.7)
     assert r.index == 0
-    r.update(5.2, 2.4, 0.7)  # held 1 s: the ramp starts (at 40 %)
+    r.update(4.4, 2.3, 0.7)  # the second fresh frame in a row: the ramp starts (at 40 %)
     assert r.index == 1 and r.phases[-1][2:] == ["brew", "volumetric"]
     r.update(7.2, 5.0, 1.5)
-    assert math.isclose(r.command, 70.0, abs_tol=0.51)
+    assert math.isclose(r.command, 82.0, abs_tol=0.51)  # 2.8 s into the 4 s ramp
     # A single vibration frame of 2.5 g never ends the fill.
     r = pf.ProfileRun(prof, pump_min=0.0)
     for i in range(40):
@@ -349,9 +348,9 @@ def test_exits_weight_flow_ratio_and_no_scale() -> None:
     assert r.index == 1 and r.ignored == [(1, 1.0)]  # no dose: ignored
     r.dose = 18.0
     r.update(8.5, 17.9, 2.0)
-    _times_from(r, 9.0, 9.75, weight=18.0, flow=2.0)
+    r.update(9.0, 18.0, 2.0)  # the first fresh frame at the ratio's weight
     assert r.index == 1
-    r.update(10.0, 18.2, 2.0)
+    r.update(9.25, 18.2, 2.0)  # the second one ends the phase
     assert r.index == 2 and r.phases[-1][3] == "ratio"
 
 
