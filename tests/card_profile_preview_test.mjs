@@ -251,7 +251,7 @@ function makeHass({
       [SELECT]: {
         entity_id: SELECT, state: profile,
         attributes: {
-          options: DEFS.builtins.map((p) => p.label), profile_revision: "a1b2c3d4e5f6",
+          options: DEFS.builtins.map((p) => p.label),
           pump_controllable: pumpControllable, auto_stop_target: autoStopTarget,
           profile_revision: revision,
         },

@@ -212,6 +212,7 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
 - **Unknown fields:** the integration keeps them (the export returns them), but ignores them. Own extensions start with `x_`:
   - `x_throttle` is reserved for Target time.
   - `x_format` is the format marker.
+  - `x_first_drop_deadline` is the exception. The integration ignores it and does not keep it.
 
 Minimal example (the `import_profile` example):
 

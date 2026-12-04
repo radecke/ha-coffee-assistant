@@ -768,12 +768,6 @@ def stop_target(profile: Profile | None, dose: float | None) -> tuple[float, str
     return best
 
 
-def _transition_time(phase: Phase) -> float:
-    if phase.transition == TRANSITION_INSTANT:
-        return 0.0
-    return phase.transition_duration
-
-
 def label_key(label: str) -> str:
     """The case-insensitive identity of a label."""
     return str(label).strip().casefold()
