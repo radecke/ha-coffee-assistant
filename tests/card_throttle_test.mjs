@@ -165,7 +165,7 @@ function renderCard(setup) {
     for (const k of ["stroke", "fill"]) {
       const val = e.attrs[k];
       if (val === undefined || val === "none") continue;
-      assert.match(val, /^var\(--/, `${k}=${val} must be a theme variable`);
+      assert.match(val, /^(var\(--|color-mix\(in srgb, var\(--)/, `${k}=${val} must be a theme variable`);
     }
   }
   scenarios++;
@@ -307,7 +307,8 @@ function renderCard(setup) {
   assert.ok(power, "profile power drawn");
   assert.equal(power.attrs["stroke-dasharray"], "none");
   assert.equal(all.find((e) => e.attrs["data-role"] === "target-time"), undefined);
-  assert.match(card._els.legend.innerHTML, /Pump \(%\) · <span class="profile-name">Blooming &lt;b&gt;<\/span>/);
+  assert.match(card._els.legend.innerHTML, /Pump \(%\)<\/span><\/span>/);
+  assert.doesNotMatch(card._els.legend.innerHTML, /profile-name|Blooming/, "no profile name in the legend");
   // 0 % lies on the band's bottom line.
   const g = card._geometry(card._chartBrew());
   const ys = [...power.attrs.d.matchAll(/[ML][\d.]+,([\d.]+)/g)].map((m) => Number(m[1]));
@@ -332,7 +333,7 @@ function renderCard(setup) {
   });
   // A record from before 0.7.0b5 (old German label): the built-in's name
   // in the frontend's language.
-  assert.match(live.card._els.legend.innerHTML, /Soft preinfusion/);
+  assert.match(live.card._els.detail.innerHTML, /Soft preinfusion/);
   assert.equal(live.all.find((e) => e.attrs["data-role"] === "pump-power").attrs["stroke-dasharray"], "3 3");
   scenarios++;
 }
@@ -473,7 +474,7 @@ function renderCard(setup) {
   assert.match(applied.card._els.legend.innerHTML, /<span class="key pump">/);
   const observed = show({ ...THROTTLE, mode: "observe", applied: false, pump: true });
   assert.match(observed.card._els.legend.innerHTML, /<span class="key pump observe">/);
-  const pumpColour = "var(--coffee-assistant-pump-color, var(--yellow-color, #fdd835))";
+  const pumpColour = "var(--coffee-assistant-pump-color, var(--color-42))";
   assert.equal(applied.all.find((e) => e.attrs["data-role"] === "pump-power").attrs.stroke, pumpColour);
   assert.equal(
     applied.all.find((e) => e.attrs["data-role"] === "target-time").attrs.stroke,
@@ -482,7 +483,7 @@ function renderCard(setup) {
   const src = fs.readFileSync(CARD, "utf8");
   assert.match(src, /\.legend \.pump \.swatch \{ border-color: \$\{PUMP_COLOR\}; \}/);
   assert.match(src, /\.legend \.pump\.observe \.swatch \{ border-top-style: dashed; \}/);
-  assert.equal((src.match(/#[0-9a-fA-F]{6}\b/g) || []).join(), "#fdd835", "the only hex: the token fallback");
+  assert.equal((src.match(/#[0-9a-fA-F]{6}\b/g) || []).join(), "", "no hex colour: tokens only");
   // Browsing from an observed brew to an applied one re-renders the key.
   const obs = { ...BREW, id: "b2", throttle: { ...THROTTLE, mode: "observe", applied: false, pump: true } };
   const r = renderCard((c) => {
@@ -552,7 +553,7 @@ function renderCard(setup) {
   assert.match(at.card._els.legend.innerHTML, /7\.5 s · .* g · Pump 62 %/);
   const marker = at.all.find((e) => e.attrs["data-role"] === "pump-hover");
   assert.ok(marker, "marker on the pump line");
-  assert.equal(marker.attrs.fill, "var(--coffee-assistant-pump-color, var(--yellow-color, #fdd835))");
+  assert.equal(marker.attrs.fill, "var(--coffee-assistant-pump-color, var(--color-42))");
   assert.ok(Math.abs(marker.attrs.cx - at.g.x(7.5)) < 1e-6);
   const onLine = pathPoints(at.all).filter((q) => Math.abs(q[0] - Number(at.g.x(7.5).toFixed(1))) < 0.06);
   assert.ok(onLine.some((q) => Math.abs(q[1] - marker.attrs.cy) < 0.06), `${onLine} / ${marker.attrs.cy}`);
@@ -768,9 +769,9 @@ function renderCard(setup) {
   const css = fs.readFileSync(CARD, "utf8");
   assert.match(css, /\.detail \.brew-profile \{[^}]*flex: 0 1 auto;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
   assert.match(css, /\.detail \{[^}]*height: 1\.3em;[^}]*white-space: nowrap;[^}]*overflow: hidden;/);
-  // In the legend the name stays as well.
+  // 1.1.4b3: the legend does not repeat the name.
   const band = stored({ ...THROTTLE, profile: "allonge" });
-  assert.match(band.legend, /profile-name">Allongé</);
+  assert.doesNotMatch(band.legend, /profile-name|Allongé/);
   scenarios++;
 }
 
@@ -813,8 +814,74 @@ function renderCard(setup) {
       c._cache.set("b1", { ...brew, profile: PROFILE });
     });
     assert.ok(all.find((e) => e.attrs["data-role"] === "pump-power"), "power drawn");
-    assert.match(card._els.legend.innerHTML, /Soft preinfusion/);
+    assert.match(card._els.detail.innerHTML, /Soft preinfusion/);
     assert.equal(throttleView(rec, 0.6).profile, "soft_preinfusion");
+  }
+  scenarios++;
+}
+
+// 9. Colours 1.1.4b3: the pump band has an area under its step line (live,
+// stored and observed), the pump colour ends in HA's chart colour, the
+// legend key shows line and area, and no warning token stands outside
+// WARN_COLOR.
+{
+  const PUMP = "var(--coffee-assistant-pump-color, var(--color-42))";
+  const AREA = `color-mix(in srgb, ${PUMP} 16%, transparent)`;
+  const areaOf = (all) => all.find((e) => e.attrs["data-role"] === "pump-area");
+  const check = (r, what) => {
+    const line = r.all.find((e) => e.attrs["data-role"] === "pump-power");
+    const area = areaOf(r.all);
+    assert.ok(line && area, `${what}: line and area drawn`);
+    assert.equal(line.attrs.stroke, PUMP, `${what}: line colour`);
+    assert.equal(area.attrs.fill, AREA, `${what}: area colour`);
+    assert.equal(area.attrs.stroke, "none");
+    assert.ok(area.attrs.d.startsWith(line.attrs.d) && /Z$/.test(area.attrs.d), `${what}: area closes the step line down to the band floor`);
+    assert.ok(r.all.indexOf(area) < r.all.indexOf(line), `${what}: area below the line`);
+  };
+  const show = (throttle) => renderCard((c) => {
+    const brew = { ...BREW, throttle };
+    c._brews = [brew];
+    c._index = 0;
+    c._cache.set("b1", { ...brew, profile: PROFILE });
+  });
+  check(show(THROTTLE), "stored");
+  const observed = show({ ...THROTTLE, mode: "observe", applied: false, pump: true });
+  check(observed, "observed");
+  assert.equal(observed.all.find((e) => e.attrs["data-role"] === "pump-power").attrs["stroke-dasharray"], "3 3");
+  check(renderCard((c) => {
+    c._onLive({
+      type: "live_start", start_ts: 0, dose: 18, points: PROFILE.slice(0, 20),
+      weight: 3, flow: 1, elapsed: 5, phase: "brewing",
+      throttle: { relay_offset: 0.6, mode: "observe", applied: false, target_time: null, pump: true,
+        profile: "Sanfte Vorbrühung", phase: "Vorbrühung", power: [[-0.6, 40]] },
+    });
+    c._live.recvAt = performance.now();
+  }), "live");
+  const bare = renderCard((c) => {
+    const brew = { ...BREW, throttle: null };
+    c._brews = [brew];
+    c._index = 0;
+    c._cache.set("b1", { ...brew, profile: PROFILE });
+  });
+  assert.equal(areaOf(bare.all), undefined, "no pump band: no area");
+  // Source: the colour constants, the legend key, and the warning token.
+  const src = fs.readFileSync(CARD, "utf8");
+  assert.match(src, /^const PUMP_COLOR = "var\(--coffee-assistant-pump-color, var\(--color-42\)\)";$/m);
+  assert.match(src, /^const PUMP_AREA = `color-mix\(in srgb, \$\{PUMP_COLOR\} 16%, transparent\)`;$/m);
+  assert.match(src, /\.legend \.pump \.swatch \{[^}]*background: \$\{PUMP_AREA\};/);
+  assert.doesNotMatch(src, /EDITOR_PUMP/, "one pump colour for chart and editor");
+  assert.match(src, /^const WARN_COLOR = "var\(--ha-color-on-warning-quiet, var\(--warning-color\)\)";$/m);
+  const rest = src.replace(/^const WARN_COLOR = .*$/m, "");
+  assert.doesNotMatch(rest, /--warning-color/, "no warning token outside WARN_COLOR");
+  assert.ok((rest.match(/\$\{WARN_COLOR\}/g) || []).length >= 10, "warning elements use WARN_COLOR");
+  for (const sel of [/\.badge\.parked \{ color: \$\{WARN_COLOR\}/, /\.pv-plan\.warn \{ color: \$\{WARN_COLOR\}/, /\.grind \.value\.out \{ color: \$\{WARN_COLOR\}/, /\.badge\.mod \{[^}]*\$\{WARN_COLOR\}/]) {
+    assert.match(src, sel);
+  }
+  assert.doesNotMatch(src, /yellow-color/);
+  // The legend key names no profile.
+  for (const r of [show(THROTTLE), observed]) {
+    assert.match(r.card._els.legend.innerHTML, /<span class="key-text">Pump \(%\)<\/span>/);
+    assert.doesNotMatch(r.card._els.legend.innerHTML, /profile-name| · /);
   }
   scenarios++;
 }

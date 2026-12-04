@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.1.4b2";
+const CARD_VERSION = "1.1.4b3";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -555,9 +555,14 @@ const EDITOR_TAGS = new Set([
 ]);
 const PAD = { left: 36, right: 40, top: 10, bottom: 24 };
 const BAND_H = 26; // pump power band under the plot (gap + band)
-// Pump power line, its hover marker and legend key: a theme token, yellow
-// by default.
-const PUMP_COLOR = "var(--coffee-assistant-pump-color, var(--yellow-color, #fdd835))";
+// Pump power line, its hover marker, legend key and the profile editor's
+// curve: the card's theme token first, then the petrol of Home Assistant's
+// chart palette (the same in light and dark).
+const PUMP_COLOR = "var(--coffee-assistant-pump-color, var(--color-42))";
+// The area under the pump step line in the brew chart and its legend key.
+const PUMP_AREA = `color-mix(in srgb, ${PUMP_COLOR} 16%, transparent)`;
+// Warnings and "modified" marks: Home Assistant's readable warning text colour.
+const WARN_COLOR = "var(--ha-color-on-warning-quiet, var(--warning-color))";
 const BAND_GAP = 6;
 // Live axes start at an espresso-sized range and only grow.
 const LIVE_MIN = { t: 30, f: 3, w: 40 };
@@ -3983,6 +3988,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .legend .trend .swatch { border-color: var(--primary-color); border-top-style: dotted; }
         .legend .weight .swatch { border-color: var(--secondary-text-color); border-top-style: dashed; }
         .legend .pump .swatch { border-color: ${PUMP_COLOR}; }
+        .legend .pump .swatch { height: 6px; background: ${PUMP_AREA}; }
         .legend .pump.observe .swatch { border-top-style: dashed; }
         .legend .readout { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--primary-text-color); }
         .chart { position: relative; height: ${CHART_HEIGHT}px; touch-action: pan-y; }
@@ -4007,7 +4013,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .confirm-actions .confirm-ok { color: var(--error-color); }
         .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--primary-color); padding: 1px 8px 1px 6px; border-radius: 999px; border: 1px solid currentColor; line-height: 1.4; }
         .badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
-        .badge.parked { color: var(--warning-color, var(--secondary-text-color)); }
+        .badge.parked { color: ${WARN_COLOR}; }
         .badge.parked .dot, .badge.tail .dot { animation: none; }
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
         @media (prefers-reduced-motion: reduce) { .badge .dot { animation: none; } }
@@ -4030,7 +4036,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .pv-bar { height: 6px; border-radius: 3px; background: var(--divider-color); margin: 4px 0 6px; overflow: hidden; max-width: 220px; }
         .pv-bar i { display: block; height: 100%; border-radius: 3px; background: var(--primary-color); }
         .pv-plan { font-size: 1.2rem; font-size: clamp(0.8rem, 3.2cqw, 1.2rem); line-height: 1.5; min-height: 1.5em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .pv-plan.warn { color: var(--warning-color, var(--primary-text-color)); font-weight: 600; }
+        .pv-plan.warn { color: ${WARN_COLOR}; font-weight: 600; }
         .stats.live .stat.big .value.txt { font-size: 1.4rem; font-size: clamp(0.95rem, 5cqw, 2rem); line-height: 1.3; }
         .stats.live .stat.big .value.pv-hot { color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-color) 24%, transparent); border-radius: 10px; padding: 0 10px; margin-left: -10px; display: inline-block; font-weight: 700; }
         .legend.pv { flex-wrap: wrap; gap: 2px 14px; white-space: normal; overflow: visible; }
@@ -4549,16 +4555,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       <span class="readout"></span>`;
   }
 
-  // Legend key of the pump band: "Pump (%)", with the profile's name; its
-  // swatch dashed like the line when the power was only observed.
+  // Legend key of the pump band: "Pump (%)"; its swatch shows the line and
+  // the area, the line dashed when the power was only observed.
   _pumpKey() {
     const view = this._chartThrottle();
     if (!view || !view.pump) return "";
-    const name = view.profile
-      ? ` · <span class="profile-name">${escapeHtml(profileName(view.profile, lang(this._hass)))}</span>`
-      : "";
     const cls = view.observe ? "key pump observe" : "key pump";
-    return `<span class="${cls}"><span class="swatch"></span><span class="key-text">${this._t("pump")} (%)${name}</span></span>`;
+    return `<span class="${cls}"><span class="swatch"></span><span class="key-text">${this._t("pump")} (%)</span></span>`;
   }
 
   // Drawn pump power step line of the chart's brew (profile time, like the
@@ -4937,6 +4940,17 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const d = pts
       .map((p, i) => `${i ? "L" : "M"}${g.x(Math.max(0, p[0])).toFixed(1)},${yP(p[1]).toFixed(1)}`)
       .join("");
+    // The area under the step line, also for an observed (dashed) power.
+    const x0 = g.x(Math.max(0, pts[0][0])).toFixed(1);
+    const x1 = g.x(Math.max(0, pts[pts.length - 1][0])).toFixed(1);
+    svg.appendChild(
+      svgEl("path", {
+        d: `${d}L${x1},${(top + h).toFixed(1)}L${x0},${(top + h).toFixed(1)}Z`,
+        fill: PUMP_AREA,
+        stroke: "none",
+        "data-role": "pump-area",
+      })
+    );
     svg.appendChild(
       svgEl("path", {
         d,
@@ -7137,9 +7151,9 @@ CoffeeAssistantProfilePreview.styles = `
   .row.stop { gap: 6px; }
   .stop-value { font-size: 14px; color: var(--primary-text-color); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .stop-from { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; }
-  .row.modified .row-label { color: var(--warning-color); }
+  .row.modified .row-label { color: ${WARN_COLOR}; }
   .row.modified .row-label::after { content: " ●"; }
-  .row.modified .number { outline: 1px solid var(--warning-color); outline-offset: -1px; }
+  .row.modified .number { outline: 1px solid ${WARN_COLOR}; outline-offset: -1px; }
   .params { display: flex; flex-direction: column; gap: ${PREVIEW_PARAM_GAP}px; min-width: 0; }
   .graph + .params, .params + .row { margin-top: ${PREVIEW_BLOCK_GAP}px; }
   .params .row + .row { margin-top: 0; }
@@ -7284,7 +7298,7 @@ class CoffeeAssistantBeanSelect extends HTMLElement {
     // 0.9.0: marked when the bean differs from the chosen recipe.
     const modified = recipeModified(this._hass, this._context).has("bean");
     if (inner.style && (modified || inner.style.outline)) {
-      inner.style.outline = modified ? "1px solid var(--warning-color)" : "";
+      inner.style.outline = modified ? `1px solid ${WARN_COLOR}` : "";
       inner.style.outlineOffset = modified ? "-1px" : "";
       inner.style.borderRadius = modified ? "var(--feature-border-radius, 12px)" : "";
     }
@@ -8055,7 +8069,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
 CoffeeAssistantRecipeSelect.styles = `
   :host { position: relative; gap: 8px; align-items: center; width: 100%; }
   .bar { display: contents; }
-  .badge { position: absolute; right: calc(var(--feature-height, 42px) + 8px + 36px); top: 50%; transform: translateY(-50%); pointer-events: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, var(--warning-color) 22%, transparent); border: 1px solid var(--warning-color); white-space: nowrap; }
+  .badge { position: absolute; right: calc(var(--feature-height, 42px) + 8px + 36px); top: 50%; transform: translateY(-50%); pointer-events: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; white-space: nowrap; }
   .badge.shifted { right: calc(var(--feature-height, 42px) + 8px + 36px + 32px); }
   .mark { flex: none; width: 24px; height: var(--feature-height, 42px); display: flex; align-items: center; justify-content: center; color: var(--primary-color); }
   .mark svg { width: 20px; height: 20px; fill: currentColor; }
@@ -8623,16 +8637,16 @@ CoffeeAssistantGrindSelect.styles = `
   .grind .number::before { content: ""; position: absolute; inset: 0; background-color: var(--control-number-buttons-background-color, var(--disabled-color)); opacity: var(--control-number-buttons-background-opacity, 0.2); pointer-events: none; }
   .grind .number.unavailable { color: var(--disabled-text-color, var(--disabled-color)); }
   .grind .value { position: relative; flex: 1; text-align: center; font-variant-numeric: tabular-nums; }
-  .grind .value.out { color: var(--warning-color); }
+  .grind .value.out { color: ${WARN_COLOR}; }
   .grind .button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; position: relative; width: 35px; height: 100%; padding: 0; border: none; background: none; color: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; }
   .grind .button svg { width: 16px; height: 16px; fill: currentColor; }
   .grind .button[disabled] { opacity: 0.4; cursor: not-allowed; }
   .grind .button:focus-visible { outline: 2px solid var(--control-number-buttons-focus-color, var(--secondary-text-color)); outline-offset: -2px; border-radius: var(--feature-border-radius, 12px); }
   .grind .recipe-hint.reserve { visibility: hidden; }
   .grind .recipe-hint { margin: 0; font-family: var(--ha-font-family-body, inherit); font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-  .grind .row.modified .row-label { color: var(--warning-color); }
+  .grind .row.modified .row-label { color: ${WARN_COLOR}; }
   .grind .row.modified .row-label::after { content: " ●"; }
-  .grind .row.modified .number { outline: 1px solid var(--warning-color); outline-offset: -1px; }
+  .grind .row.modified .number { outline: 1px solid ${WARN_COLOR}; outline-offset: -1px; }
 `;
 CoffeeAssistantGrindSelect.GRIND_DEBOUNCE_MS = 400;
 // A sent value without a confirmation (state change) is given up after this.
@@ -10893,7 +10907,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const band = openIndex >= 0 && sections[openIndex]
       ? `<rect class="band" data-role="selected" x="${sections[openIndex].x0.toFixed(1)}" y="${top}" width="${Math.max(1, sections[openIndex].x1 - sections[openIndex].x0).toFixed(1)}" height="${bottom - top}"></rect>`
       : "";
-    const art = previewArt(preview, { x, y, top, bottom, H, num: (v) => this._num(v), color: EDITOR_PUMP });
+    const art = previewArt(preview, { x, y, top, bottom, H, num: (v) => this._num(v), color: PUMP_COLOR });
     const ticks = preview.phases
       .filter((ph) => ph.t1 < preview.tMax - 1e-9)
       .map((ph) => `<line x1="${x(ph.t1).toFixed(1)}" x2="${x(ph.t1).toFixed(1)}" y1="${top}" y2="${H}" class="tick"></line>`)
@@ -11653,7 +11667,6 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
 
 // The pump colour of the profile preview, without a fixed fallback colour
 // (theme tokens only).
-const EDITOR_PUMP = "var(--coffee-assistant-pump-color, var(--yellow-color, var(--primary-color)))";
 
 // Theme tokens only: fields and surfaces from the text and card colours
 // (color-mix), never the input fill tokens (unset in themes without modes).
@@ -11672,7 +11685,7 @@ CoffeeAssistantProfileEditor.styles = `
   input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
   .badges { display: flex; gap: 6px; align-items: center; min-height: 44px; }
   .badge { padding: 2px 8px; border-radius: 10px; font-size: 11px; line-height: 1.5; color: var(--secondary-text-color); background: color-mix(in srgb, var(--primary-text-color) 9%, transparent); white-space: nowrap; }
-  .badge.mod { color: var(--primary-text-color); background: color-mix(in srgb, var(--warning-color) 22%, transparent); border: 1px solid var(--warning-color); }
+  .badge.mod { color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; }
   .actions { display: flex; gap: 8px; margin-left: auto; }
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; height: 44px; padding: 0 14px; border: none; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); color: var(--primary-text-color); font: inherit; font-size: 14px; cursor: pointer; box-sizing: border-box; }
   .btn.icon { width: 44px; padding: 0; }

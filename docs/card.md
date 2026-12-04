@@ -298,15 +298,14 @@ For brews with a pump relay start, the card uses the shot time (from the relay s
 
 With the pump throttle or a pump profile, the card does these steps:
 
-- It draws the pump power as a step line in a band below the chart.
-- If the power was only observed, the line and its legend key are dashed. Observed means: the integration did not control the pump (mode `observe` or no usable pump entity).
-- It names the profile in the legend.
+- It draws the pump power as a step line with a light area under it in a band below the chart.
+- If the power was only observed, the line and its legend key are dashed. The area stays. Observed means: the integration did not control the pump (mode `observe` or no usable pump entity).
 - It marks the target shot time of the Target time throttle.
 - When you point at the chart, it also shows the pump power at that time ("Pump 62 %") with a marker on the line. This occurs only if the integration controlled the pump. The integration never set an observed power.
 
 The band, its legend key and the hover value must have a *Pump power* entity. Without this entity, the integration does not set or read the power, and the card draws nothing.
 
-The line is yellow by default. The theme variable `coffee-assistant-pump-color` changes it (fallback `yellow-color`). Below the time, the card can show these texts:
+The line is petrol by default. It uses the chart colours of Home Assistant. A light area under the line shows the power. The theme variable `coffee-assistant-pump-color` changes the colour of the line and of the area. Below the time, the card can show these texts:
 
 - **grind finer**: the throttle found the shot too fast. The throttle triggered, also in `observe`, and the record contains `grind_finer`.
 - "*profile* skipped (not prepared): full power": the profile was skipped.
@@ -433,7 +432,7 @@ grid_options:
 A recipe is a bean, a pump profile with its settings, a brew ratio, a grind setting and a dose (see [Recipes](../README.md#recipes)). The tile chooses and shows them. To set the course of a profile, use the [profile editor](#profile-editor-card). With the three `none` actions, the tile does not open more-info. The *Select options* feature keeps the pump profile dropdown in the tile.
 
 - **modified:** A badge in the dropdown. It shows when the current bean, pump profile, brew ratio or one of the settings of the recipe is different from the chosen recipe.
-  - The profile preview marks the changed **Brew Ratio**, **Target time** or **Pump power** row. The label and the outline use the warning colour of the theme.
+  - The profile preview marks the changed **Brew Ratio**, **Target time** or **Pump power** row. The label and the outline use the warning text colour of the theme.
   - The bean select marks its dropdown.
   - The pump profile dropdown has no mark. Only the badge shows a different profile.
 - **Grind setting:** a feature of its own, `custom:coffee-assistant-grind-select`, see [Grind setting](#grind-setting-tile-feature) below.
@@ -480,7 +479,7 @@ A recipe is a bean, a pump profile with its settings, a brew ratio, a grind sett
   - The dialog does not accept an empty name, a name that is already in use or a name that is not permitted. It shows the reason. This also applies when you rename a recipe.
   - The dialog also tells that a target shot time becomes the *Target shot time* setting. The setting keeps the value also without a recipe.
 
-All colours come from the theme: the warning colour for "modified", the error colour for delete, the primary colour for the buttons of the dialog. The menu opens below the ⋮ button, above the dashboard. It closes when the page scrolls. In older browsers (for example Safari before 17), it opens as a small dialog. The name dialog opens over the dashboard.
+All colours come from the theme: the warning text colour for "modified", the error colour for delete, the primary colour for the buttons of the dialog. The menu opens below the ⋮ button, above the dashboard. It closes when the page scrolls. In older browsers (for example Safari before 17), it opens as a small dialog. The name dialog opens over the dashboard.
 
 ## Grind setting (tile feature)
 
@@ -496,7 +495,7 @@ A tile feature for the **Brew profile** select (`custom:coffee-assistant-grind-s
   - Taps can wait or be on their way. If then a value arrives that does not confirm a value from the row, the row discards the taps. The row shows the new value.
   - If a value of the row that was already confirmed arrives again, it counts as a value from a different source.
 - When you choose a recipe or a menu action, the tap series ends. The card first sends a value that waits. If the taps end on the value that the number has anyway, the card sends nothing.
-- If a value is outside the range (after you made the range smaller in the options), the row shows it in the warning colour. The first step in the direction of the range goes to the edge of the range.
+- If a value is outside the range (after you made the range smaller in the options), the row shows it in the warning text colour. The first step in the direction of the range goes to the edge of the range.
 - If the value is different from the chosen recipe, the row has a mark, as the other recipe values. When you choose a recipe without a grind setting, the recipe clears the value ("—"). Thus each value that you set after that has a mark.
 - The row is 32 px high. At a width of 390 px, the tile with all five features fits and does not scroll horizontally.
 - **Dose**: a second row below the grind setting in the same feature. It is for the number *Dose* of the station: the dose that a brew uses when no dose was weighed. It operates as the grind row:
@@ -600,7 +599,7 @@ All colours come from the theme:
 - fields and surfaces: a mix of the text and card colours
 - selection: the primary colour
 - problems: the error colour
-- the curve: the pump colour (`coffee-assistant-pump-color`)
+- the curve: the pump colour (`coffee-assistant-pump-color`, petrol by default)
 
 Texts use the language of Home Assistant (English or German).
 

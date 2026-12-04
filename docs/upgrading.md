@@ -299,3 +299,14 @@ Not tested on an installation yet.
 - **`x_first_drop_deadline` in a profile is ignored.** A stored profile with this key still loads. An import accepts the key and drops it. The integration does not write it on save or export.
 
 Not tested on an installation yet.
+
+## From 1.1.4b2 to 1.1.4b3
+
+1.1.4b3 changes colours of the card. You do not need to do anything. The stored data, the entities, the services and the options do not change.
+
+- **The pump line is petrol.** The card takes the colour from the chart colours of Home Assistant. A light area now shows under the line in the brew chart. The legend key of the pump shows the line and the area. The profile preview and the profile editor use the new colour, without an area.
+- **Warnings use a readable colour.** Hints and "modified" marks use the warning text colour `ha-color-on-warning-quiet` of Home Assistant.
+- **The legend no longer names the profile.** The name of the profile stays at the top of the card.
+- **To get the yellow line back,** set this variable in your theme: `coffee-assistant-pump-color: var(--yellow-color)`.
+
+Not tested on an installation yet.

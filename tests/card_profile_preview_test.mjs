@@ -343,7 +343,10 @@ async function mount(hass) {
   assert.ok(![...html.matchAll(/<path [^>]*data-role="fixed"[^>]*>/g)].some((m) => /stroke-dasharray/.test(m[0])), "power lines solid");
   assert.match(html, /<g data-role="open-end" mask="url\(#coffee-assistant-fade-mask\)">/);
   assert.match(html, /fill="url\(#coffee-assistant-hatch\)"/);
-  assert.match(html, /stroke="var\(--coffee-assistant-pump-color, var\(--yellow-color, #fdd835\)\)"/);
+  assert.match(html, /stroke="var\(--coffee-assistant-pump-color, var\(--color-42\)\)"/);
+  // 1.1.4b3: the preview has no area under its lines (only the brew chart has).
+  assert.doesNotMatch(html.slice(html.indexOf("<svg")), /pump-area|color-mix/);
+  assert.doesNotMatch(html, /yellow-color/);
   assert.doesNotMatch(html, /100 %/, "no axis labels");
   // The only text in the graph: the flow phase's target flow.
   assert.deepEqual([...html.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]), ["2.2 g/s"]);

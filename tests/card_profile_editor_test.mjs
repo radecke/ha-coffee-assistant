@@ -1372,4 +1372,16 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   scenarios++;
 }
 
+// 1.1.4b3: the curve in the editor's preview has the pump colour of the
+// card (token first, then HA's chart colour) and no area under it.
+{
+  const { html } = await makeEditor();
+  const h = html();
+  assert.match(h, /data-role="fixed"/);
+  assert.match(h, /stroke="var\(--coffee-assistant-pump-color, var\(--color-42\)\)"/);
+  assert.doesNotMatch(h, /yellow-color|pump-area/);
+  assert.doesNotMatch(h.slice(h.indexOf("<svg")), /color-mix\(in srgb, var\(--coffee-assistant-pump-color/);
+  scenarios++;
+}
+
 console.log(`card profile editor: ${scenarios} scenarios OK`);
