@@ -63,6 +63,19 @@ def test_card_subscribe_retry() -> None:
 
 
 @pytest.mark.usefixtures("_need_node")
+def test_card_pressure() -> None:
+    """Pressure line, fixed axis, tile, hover, live card, clipping, sensor loss, no data."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_pressure_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "13 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
 def test_card_flow_and_ready() -> None:
     """Flow from weight (monotone weight + trailing slope) and the ready view."""
     out = subprocess.run(

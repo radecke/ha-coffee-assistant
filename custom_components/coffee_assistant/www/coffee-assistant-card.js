@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.1.3";
+const CARD_VERSION = "1.2.0a1";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -224,6 +224,13 @@ const STRINGS = {
     flow_smoothing_helper: "Seconds (0–10): flow curve computed from the weight over this window. 0: the scale's raw values. Empty: 3.",
     first_drop: "first drop",
     peak_flow: "peak flow",
+    pressure: "Pressure",
+    pressure_unit: "Pressure (bar)",
+    peak_pressure: "peak pressure",
+    pressure_main: "max · Ø {mean} bar main phase",
+    pressure_max: "max",
+    pressure_so_far: "max {max} bar so far",
+    pressure_lost: "pressure sensor lost at {t} s",
     target: "target",
     detail_hint: "Bean · pump profile · time to first drop · peak flow · mean flow ± variation in the main phase",
     pump_profile: "Pump profile",
@@ -418,6 +425,13 @@ const STRINGS = {
     flow_smoothing_helper: "Sekunden (0–10): Flusskurve aus dem Gewicht über dieses Fenster berechnet. 0: Rohwerte der Waage. Leer: 3.",
     first_drop: "erster Tropfen",
     peak_flow: "Spitzenfluss",
+    pressure: "Druck",
+    pressure_unit: "Druck (bar)",
+    peak_pressure: "Spitzendruck",
+    pressure_main: "max · Ø {mean} bar Hauptphase",
+    pressure_max: "max",
+    pressure_so_far: "max {max} bar bisher",
+    pressure_lost: "Drucksensor ausgefallen bei {t} s",
     target: "Ziel",
     detail_hint: "Bohne · Brühprofil · Zeit bis zum ersten Tropfen · Spitzenfluss · mittlerer Fluss ± Schwankung in der Hauptphase",
     pump_profile: "Brühprofil",
@@ -559,6 +573,44 @@ const BAND_H = 26; // pump power band under the plot (gap + band)
 // by default.
 const PUMP_COLOR = "var(--coffee-assistant-pump-color, var(--yellow-color, #fdd835))";
 const BAND_GAP = 6;
+// Pressure line, its axis labels, hover marker and legend key: a theme token,
+// blue (--info-color) by default. 1.2.0a1, only with a pressure sensor.
+const PRESSURE_COLOR = "var(--coffee-assistant-pressure-color, var(--info-color))";
+const PRESSURE_PAD_RIGHT = 72; // px: the weight labels plus the pressure axis
+const PRESSURE_BUFFER = 1.1; // the fixed axis reaches 10 % above the maximum
+const PRESSURE_AXIS_STEPS = [0.5, 1, 2, 3, 4, 5]; // label steps (bar), at most 4 spans
+const PRESSURE_HOVER_GAP = 0.6; // s: further from a point there is no value to read
+
+// Fixed pressure axis (never automatic): 0 to ``max`` bar with sensible label
+// steps, the line itself is cut at ``top`` (10 % above ``max``).
+function pressureAxis(max) {
+  const m = Math.max(0.5, Number(max) || 0);
+  let step = PRESSURE_AXIS_STEPS[PRESSURE_AXIS_STEPS.length - 1];
+  for (const c of PRESSURE_AXIS_STEPS) {
+    if (m / c <= 4 + 1e-9) {
+      step = c;
+      break;
+    }
+  }
+  const ticks = [];
+  for (let i = 0; i * step <= m + 1e-9; i++) ticks.push(Math.round(i * step * 100) / 100);
+  return { max: m, top: m * PRESSURE_BUFFER, step, ticks };
+}
+
+// Pressure (bar) at brew time t from [[t, bar], ...]; null before the first
+// value, after the last one (or the sensor loss) and where the gap is wide.
+function pressureAt(points, t, lost) {
+  if (!Array.isArray(points) || !points.length) return null;
+  if (lost != null && t > lost + 1e-6) return null;
+  let k = 0;
+  while (k < points.length && points[k][0] <= t) k++;
+  const a = points[k - 1];
+  const b = points[k];
+  if (!a) return b && b[0] - t <= PRESSURE_HOVER_GAP ? b[1] : null;
+  if (!b) return t - a[0] <= PRESSURE_HOVER_GAP ? a[1] : null;
+  const r = (t - a[0]) / (b[0] - a[0] || 1);
+  return a[1] + (b[1] - a[1]) * r;
+}
 // Live axes start at an espresso-sized range and only grow.
 const LIVE_MIN = { t: 30, f: 3, w: 40 };
 const LIVE_T_STEP = 10; // seconds the time axis extends by
@@ -1261,6 +1313,8 @@ const BUILTIN_PROFILES = {
   allonge: { en: "Allongé", de: "Allongé" },
   lever: { en: "Lever approximation", de: "Hebel-Annäherung" },
   target_time: { en: "Target time", de: "Zielzeit" },
+  classic_9_bar: { en: "Classic 9 bar", de: "Klassisch 9 bar" },
+  lever_9_6_bar: { en: "Lever 9→6 bar", de: "Hebel 9→6 bar" },
 };
 const LEGACY_PROFILES = {
   "sanfte vorbrühung": "soft_preinfusion",
@@ -1806,6 +1860,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         startTs: msg.start_ts,
         dose: msg.dose,
         points: (msg.points || []).slice(),
+        // 1.2.0a1: pressure keys exist only with a working sensor.
+        pressureOn: "pressure_points" in msg || "max_pressure" in msg || "pressure" in msg,
+        pressurePts: (msg.pressure_points || []).slice(),
+        maxPressure: msg.max_pressure != null ? Number(msg.max_pressure) : null,
       });
       this._applyLiveValues(msg);
       this._growAxes(true);
@@ -1828,6 +1886,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         live.splice(cut);
       }
       for (const p of pts) this._live.points.push(p);
+      if (msg.pressure_points) {
+        this._live.pressureOn = true;
+        for (const p of msg.pressure_points) this._live.pressurePts.push(p);
+      }
       const phaseChanged = msg.phase !== this._live.phase;
       this._applyLiveValues(msg);
       this._growAxes(false);
@@ -1844,6 +1906,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         this._cache.set(msg.brew_id, {
           ...msg.brew,
           profile: live ? live.points : [],
+          ...(live && live.pressureOn ? { pressure: live.pressurePts } : {}),
           provisional: true,
         });
       } else if (msg.brew_id) {
@@ -2799,6 +2862,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       l.targetSource = msg.target_source != null ? msg.target_source : null;
     }
     if ("throttle" in msg) l.throttle = msg.throttle || null;
+    if ("pressure" in msg) l.pressureNow = msg.pressure != null ? Number(msg.pressure) : null;
+    if ("pressure_lost" in msg) l.pressureLost = msg.pressure_lost != null ? Number(msg.pressure_lost) : null;
     l.recvAt = performance.now();
   }
 
@@ -2837,7 +2902,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const pts = this._display(l.points); // the displayed (smoothed) values
     let fMax = 0;
     let wMax = 0;
-    const tLast = pts.length ? pts[pts.length - 1][0] : 0;
+    let tLast = pts.length ? pts[pts.length - 1][0] : 0;
+    // The pressure line may run ahead of the flow points: the time axis follows it.
+    if (l.pressureOn && l.pressurePts.length) tLast = Math.max(tLast, l.pressurePts[l.pressurePts.length - 1][0]);
     for (const p of pts) {
       if (p[2] > fMax) fMax = p[2];
       if (p[1] > wMax) wMax = p[1];
@@ -2988,6 +3055,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       target: brew.target != null ? brew.target : null,
       targetSource: brew.target_source != null ? brew.target_source : null,
       points: [],
+      pressureOn: Array.isArray(brew.pressure),
+      pressureSource: brew.pressure || [],
+      pressureCursor: 0,
+      pressurePts: [],
+      pressureLostAt: brew.pressure_lost != null ? Number(brew.pressure_lost) : null,
+      maxPressure: this._pressureMax,
       startedAt: performance.now(),
     });
     this._applyLiveValues({ weight: 0, flow: 0, elapsed: 0, phase: "brewing", stop: null });
@@ -3145,6 +3218,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       l.points.push(src[l.cursor++]);
       added++;
     }
+    if (l.pressureOn) {
+      const ps = l.pressureSource;
+      while (l.pressureCursor < ps.length && ps[l.pressureCursor][0] <= t) {
+        l.pressurePts.push(ps[l.pressureCursor++]);
+        added++;
+      }
+      const pl = l.pressurePts[l.pressurePts.length - 1];
+      l.pressureNow = pl ? pl[1] : null;
+      l.pressureLost = l.pressureLostAt != null && t >= l.pressureLostAt ? l.pressureLostAt : null;
+    }
     const last = l.points[l.points.length - 1];
     const inTail = l.duration != null && t >= l.duration;
     const phaseBefore = l.phase;
@@ -3158,7 +3241,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._growAxes(false);
     this._schedule(true, added > 0 || phaseBefore !== l.phase);
     // Done once every point is out and drawn: back to the stored view.
-    if (l.cursor >= src.length && l.drawT >= src[src.length - 1][0]) {
+    if (l.cursor >= src.length && l.drawT >= src[src.length - 1][0] && (!l.pressureOn || l.pressureCursor >= l.pressureSource.length)) {
       this._setLive(null);
       this._render();
     }
@@ -3314,6 +3397,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       });
       if (token !== this._loadToken) return;
       this._brews = res.brews || [];
+      // 1.2.0a1: only with a working pressure sensor (the key is absent otherwise).
+      this._pressureMax = res.pressure && Number(res.pressure.max_pressure) > 0 ? Number(res.pressure.max_pressure) : null;
       this._error = null;
       this._brewFailed = false;
       this._retrySucceeded();
@@ -3931,6 +4016,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         @container (max-width: 528px) {
           .detail { flex-direction: column; height: 2.6em; min-height: 2.6em; }
           .detail-metrics > .sep:first-child { display: none; }
+          .detail.p3 { height: 3.9em; min-height: 3.9em; }
           /* Three tiers: the title with the recipe chip on a row of its own,
              the buttons (brew switch left, delete / replay / browse right) on
              the row below, then the rest of the header. */
@@ -3941,6 +4027,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         @container (max-width: 340px) {
           /* Four columns share little width: smaller column heads, no tracking, sized by content (not equal quarters), so "VERHÄLTNIS" and "ZEIT" never touch. */
           ha-card .stats { grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 4px; }
+          ha-card .stats.p5 { grid-template-columns: repeat(5, auto); }
           ha-card .stat .label { font-size: 0.62rem; letter-spacing: 0; }
           /* The values give way too (stored 280 px: they overran the content edge by a few px). */
           ha-card .stat .value { font-size: 1.35rem; font-size: clamp(1.05rem, 7.5cqw, 1.35rem); }
@@ -3983,6 +4070,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .legend .trend .swatch { border-color: var(--primary-color); border-top-style: dotted; }
         .legend .weight .swatch { border-color: var(--secondary-text-color); border-top-style: dashed; }
         .legend .pump .swatch { border-color: ${PUMP_COLOR}; }
+        .legend .pressure .swatch { border-color: ${PRESSURE_COLOR}; }
+        .stats.p5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+        .stat.pressure .value { color: ${PRESSURE_COLOR}; }
+        .stat-note .lost { display: inline-block; white-space: normal; vertical-align: top; }
+        .legend.wrap { flex-wrap: wrap; gap: 2px 14px; white-space: normal; }
+        .legend.wrap .key { flex: none; }
         .legend .pump.observe .swatch { border-top-style: dashed; }
         .legend .readout { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--primary-text-color); }
         .chart { position: relative; height: ${CHART_HEIGHT}px; touch-action: pan-y; }
@@ -4102,6 +4195,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         </div>
       </ha-card>`;
     const $ = (s) => this.shadowRoot.querySelector(s);
+    this._pressureLayout = false; // the classes of the new elements start off
     this._els = {
       title: $(".title-text"),
       recipeChip: $(".recipe-chip"),
@@ -4202,7 +4296,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // live frame; espresso is untouched below.
     const pourView = this._pourView();
     e.stats.classList.remove("pv");
+    this._syncPressureLayout(false);
     e.legend.classList.remove("pv");
+    e.legend.classList.remove("wrap");
     if (e.pourNo) e.pourNo.classList.add("hidden");
     if (e.pourFinish) e.pourFinish.classList.add("hidden");
     if (!pourView) this._pvStats = this._pvLegend = this._pvTable = this._pvNo = null;
@@ -4300,8 +4396,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           this._t("time"),
           this._fmt(summary.shot_time != null ? summary.shot_time : summary.duration, 1),
           "s",
-          this._timeNote(summary.throttle)
+          this._lostNote(this._timeNote(summary.throttle), summary.pressure_lost)
         );
+    // 1.2.0a1: the pressure tile only for a brew with pressure data (else the 1.1.3 tiles).
+    const pressureStat = !pourBrew && this._pressureStored(summary) ? this._pressureStat(summary) : "";
+    this._syncPressureLayout(!!pressureStat);
     e.stats.innerHTML =
       stat(
         this._t("dose"),
@@ -4313,7 +4412,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         ? stat(this._t("pv_water"), this._fmt(summary.yield, 1), summary.yield == null ? "" : "g", this._pourWaterNote(summary))
         : stat(this._t("yield"), this._fmt(summary.yield, 1), "g", this._targetText(summary.target, summary.target_source))) +
       stat(this._t(pourBrew ? "pv_ratio" : "ratio"), ratio, "") +
-      timeStat;
+      timeStat +
+      pressureStat;
     // (1.1.0b3, decision 0063: no target-time chip under a stored pour-over brew; the chart carries it.)
     if (e.pourHist) {
       e.pourHist.innerHTML = "";
@@ -4435,11 +4535,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const profile = this._profileHtml(summary.throttle);
     if (profile) lead.push(profile);
     const metrics = this._metricParts(summary).map((p) => `<span>${escapeHtml(p)}</span>`);
+    // 1.2.0a1: the pressure peak after the metrics (a row of its own on a narrow card).
+    const pm = summary.metrics || {};
+    const pressureHtml = pm.peak_pressure != null
+      ? `<span class="detail-metrics detail-pressure">${(lead.length || metrics.length ? [sep] : []).concat(`<span>${escapeHtml(`${this._t("peak_pressure")} ${this._fmt(pm.peak_pressure, 1)} bar`)}</span>`).join("")}</span>`
+      : "";
     const leadHtml = lead.length ? `<span class="detail-lead">${lead.join(sep)}</span>` : "";
     const metricsHtml = metrics.length
       ? `<span class="detail-metrics">${(lead.length ? [sep] : []).concat(metrics.join(sep)).join("")}</span>`
       : "";
-    return leadHtml + metricsHtml;
+    return leadHtml + metricsHtml + pressureHtml;
   }
 
   // The grind setting of a stored brew as text (1.0.0b5: right after the
@@ -4464,6 +4569,49 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       parts.push(`Ø ${this._fmt(m.mean_flow, 1)} g/s${cv}`);
     }
     return parts;
+  }
+
+  // The five tiles of a pressure card, and the third detail row on a narrow one.
+  _syncPressureLayout(on) {
+    const e = this._els;
+    // Only a change touches the classes (the 1.1.3 card is left alone).
+    if (!!this._pressureLayout === on) return;
+    this._pressureLayout = on;
+    for (const [el, cls] of [[e.stats, "p5"], [e.detail, "p3"]]) {
+      if (el) el.classList[on ? "add" : "remove"](cls);
+    }
+  }
+
+  // A stored brew with pressure data (1.2.0a1; the keys are absent otherwise).
+  _pressureStored(summary) {
+    return summary.pressure_points != null || summary.pressure_lost != null || Array.isArray(summary.pressure);
+  }
+
+  // The "Pressure" tile of a stored brew: the peak, and the peak and mean of
+  // the main phase below it. The space is kept without a value.
+  _pressureStat(summary) {
+    const m = summary.metrics || {};
+    const peak = m.peak_pressure;
+    const note =
+      peak == null
+        ? ""
+        : m.mean_pressure != null
+          ? this._t("pressure_main").replace("{mean}", this._fmt(m.mean_pressure, 1))
+          : this._t("pressure_max");
+    return `
+      <div class="stat pressure">
+        <div class="label">${this._t("pressure")}</div>
+        <div class="value">${peak == null ? "–" : this._fmt(peak, 1)}${peak == null ? "" : '<span class="unit">bar</span>'}</div>
+        <div class="stat-note">${note}</div>
+      </div>`;
+  }
+
+  // The note under the time: the existing one, then "pressure sensor lost at x s".
+  _lostNote(note, lostAt) {
+    if (lostAt == null) return note;
+    // May wrap (a narrow tile would cut the one hint that says why the line ends).
+    const lost = `<span class="lost">${this._t("pressure_lost").replace("{t}", this._fmt(lostAt, 1))}</span>`;
+    return note ? `${note} · ${lost}` : lost;
   }
 
   _renderLiveStats() {
@@ -4501,11 +4649,29 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // Shot time (from the pump relay) once the relay start is known.
     const th = l ? l.throttle : null;
     const offset = th && th.relay_offset != null ? th.relay_offset : 0;
+    // 1.2.0a1: with a pressure sensor the current pressure and the maximum so far.
+    let pressureStat = "";
+    if (l ? l.pressureOn : this._pressureMax != null) {
+      const pts = l ? l.pressurePts : [];
+      let peak = null;
+      for (const q of pts) if (peak == null || q[1] > peak) peak = q[1];
+      const nowP = l && l.pressureNow != null ? l.pressureNow : null;
+      if (nowP != null && (peak == null || nowP > peak)) peak = nowP;
+      pressureStat = stat(
+        "big pressure",
+        this._t("pressure"),
+        nowP == null ? "–" : this._fmt(nowP, 1),
+        nowP == null ? "" : "bar",
+        peak == null ? "" : this._t("pressure_so_far").replace("{max}", this._fmt(peak, 1))
+      );
+    }
     const html =
-      stat("big", this._t("time"), this._fmt(elapsed + offset, 1), "s", this._timeNote(th)) +
+      stat("big", this._t("time"), this._fmt(elapsed + offset, 1), "s", this._lostNote(this._timeNote(th), l ? l.pressureLost : null)) +
       stat("big flow", this._t("flow_rate"), this._fmt(now.flow, 1), "g/s") +
       stat("big", this._t("weight"), this._fmt(now.weight, 1), "g", this._targetText(target, targetSource)) +
-      stat("", this._t("dose"), this._fmt(dose, 1), dose == null ? "" : "g");
+      stat("", this._t("dose"), this._fmt(dose, 1), dose == null ? "" : "g") +
+      pressureStat;
+    this._syncPressureLayout(!!pressureStat);
     if (html !== this._lastStatsHtml) {
       e.stats.innerHTML = html;
       this._lastStatsHtml = html;
@@ -4531,14 +4697,24 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const smooth = tp ? ` (Ø ${this._fmt(tp[1], 1)})` : "";
       const pump = this._pumpAt(t);
       const pumpText = pump != null ? ` · ${this._t("pump")} ${this._fmt(pump, 0)} %` : "";
-      readout = `${this._fmt(t, 1)} s · ${this._fmt(f, 1)} g/s${smooth} · ${this._fmt(w, 1)} g${pumpText}`;
+      const hb = !this._live && !this._readyView() ? this._chartBrew() : null;
+      const hp = hb && Array.isArray(hb.pressure) ? pressureAt(hb.pressure, t, hb.pressure_lost) : null;
+      const pressureText = hp != null ? ` · ${this._fmt(hp, 1)} bar` : "";
+      readout = `${this._fmt(t, 1)} s · ${this._fmt(f, 1)} g/s${smooth} · ${this._fmt(w, 1)} g${pumpText}${pressureText}`;
     }
+    const cb = this._chartBrew();
+    const pressureKey = cb && Array.isArray(cb.pressure)
+      ? `<span class="key pressure"><span class="swatch"></span><span class="key-text">${this._t("pressure_unit")}</span></span>`
+      : "";
     const trendKey = trend.length
       ? `<span class="key trend"><span class="swatch"></span><span class="key-text">${this._t("trend")}</span></span>`
       : "";
     // A picked point replaces the keys, so the row never wraps on a phone
     // (the chart height counts the legend and would jump).
     this._legendPumpKey = this._pumpKey();
+    // With a pressure line there are five keys: they wrap on a narrow card, and
+    // the row keeps its height while a picked point replaces them.
+    e.legend.classList.toggle("wrap", !!pressureKey);
     e.legend.innerHTML = readout
       ? `<span class="readout">${readout}</span>`
       : `
@@ -4546,7 +4722,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       ${trendKey}
       <span class="key weight"><span class="swatch"></span><span class="key-text">${this._t("weight")} (g)</span></span>
       ${this._legendPumpKey}
+      ${pressureKey}
       <span class="readout"></span>`;
+    if (pressureKey) {
+      if (!readout) this._legendKeysH = e.legend.offsetHeight || 0;
+      e.legend.style.minHeight = readout && this._legendKeysH ? `${this._legendKeysH}px` : "";
+    } else if (e.legend.style) {
+      e.legend.style.minHeight = "";
+    }
   }
 
   // Legend key of the pump band: "Pump (%)", with the profile's name; its
@@ -4586,7 +4769,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _currentBrew() {
     if (this._live) {
       const l = this._live;
-      return { profile: l.points, duration: l.phase === "tail" ? l.stop : null, live: true };
+      return {
+        profile: l.points,
+        duration: l.phase === "tail" ? l.stop : null,
+        live: true,
+        ...(l.pressureOn ? { pressure: l.pressurePts, pressure_lost: l.pressureLost, max_pressure: l.maxPressure } : {}),
+      };
     }
     const summary = this._brews && this._brews[this._index];
     return summary ? this._cache.get(summary.id) : null;
@@ -4595,7 +4783,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // What the chart draws: displayed points (live: up to the drawn end);
   // the ready view is an empty live chart.
   _chartBrew() {
-    if (this._readyView()) return { profile: [], duration: null, live: true };
+    if (this._readyView()) {
+      return {
+        profile: [],
+        duration: null,
+        live: true,
+        ...(this._pressureMax != null ? { pressure: [], max_pressure: this._pressureMax } : {}),
+      };
+    }
     const brew = this._currentBrew();
     if (!brew) return null;
     const pts = this._display(brew.profile || []);
@@ -4608,10 +4803,26 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return { ...brew, profile: pts, trend };
   }
 
+  // The fixed pressure axis of a brew, or null without pressure data
+  // (``pressure`` is absent for old brews and without a sensor).
+  _pressureAxisOf(brew) {
+    if (!brew || !Array.isArray(brew.pressure)) return null;
+    let max = brew.max_pressure != null ? Number(brew.max_pressure) : this._pressureMax;
+    if (!(max > 0)) {
+      // The server's maximum is unknown (an old reply): the observed peak, rounded up.
+      let peak = 0;
+      for (const p of brew.pressure) if (p[1] > peak) peak = p[1];
+      max = axis(peak, 1, 3).max;
+    }
+    return pressureAxis(max);
+  }
+
   _geometry(brew) {
     const pts = brew.profile || [];
     const width = this._width || this._chartBox.clientWidth || 300;
-    const plotW = Math.max(10, width - PAD.left - PAD.right);
+    const pAxis = this._pressureAxisOf(brew);
+    const padRight = pAxis ? PRESSURE_PAD_RIGHT : PAD.right;
+    const plotW = Math.max(10, width - PAD.left - padRight);
     const tCount = Math.max(2, Math.floor(plotW / 70));
     let tAxis;
     let fAxis;
@@ -4643,7 +4854,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // ended early still shows where it should have ended).
       const view = this._chartThrottle();
       const tTarget = view && view.targetT != null ? view.targetT + 1 : 0;
-      tAxis = axis(Math.max(pts.length ? pts[pts.length - 1][0] : 0, tTarget), 5, tCount);
+      const pLast = pAxis && brew.pressure.length ? brew.pressure[brew.pressure.length - 1][0] : 0;
+      tAxis = axis(Math.max(pts.length ? pts[pts.length - 1][0] : 0, tTarget, pLast), 5, tCount);
       fAxis = axis(fPeak, 1, 4);
       wAxis = axis(wPeak, 10, 4);
       tMax = tAxis.max;
@@ -4657,6 +4869,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       band,
       pts,
       width,
+      pAxis,
+      yP: pAxis ? (v) => PAD.top + plotH - (Math.max(0, v) / pAxis.top) * plotH : null,
       tAxis,
       fAxis,
       wAxis,
@@ -4711,7 +4925,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       height: this._chartH,
       viewBox: `0 0 ${g.width} ${this._chartH}`,
       role: "img",
-      "aria-label": `${this._t("flow")} / ${this._t("weight")}`,
+      "aria-label": `${this._t("flow")} / ${this._t("weight")}${g.pAxis ? ` / ${this._t("pressure")}` : ""}`,
     });
     const text = (x, y, anchor, label) => {
       const el = svgEl("text", {
@@ -4744,6 +4958,33 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     for (const w of g.wAxis.ticks) {
       text(PAD.left + g.plotW + 6, g.yW(w) + 4, "start", this._fmt(w, 0));
     }
+    // Pressure axis (1.2.0a1, only with pressure data): fixed 0 to the
+    // machine maximum, labels in the pressure colour right of the weight ones.
+    if (g.pAxis) {
+      const px = PAD.left + g.plotW + 36;
+      for (const v of g.pAxis.ticks) {
+        const el = svgEl("text", {
+          x: px,
+          y: g.yP(v) + 4,
+          "text-anchor": "start",
+          "font-size": 11,
+          fill: PRESSURE_COLOR,
+          "data-role": "pressure-tick",
+        });
+        el.textContent = this._fmt(v, g.pAxis.step < 1 ? 1 : 0);
+        svg.appendChild(el);
+      }
+      const cap = svgEl("text", {
+        x: px,
+        y: PAD.top - 1,
+        "text-anchor": "start",
+        "font-size": 9,
+        fill: PRESSURE_COLOR,
+        "data-role": "pressure-unit",
+      });
+      cap.textContent = "bar";
+      svg.appendChild(cap);
+    }
     // Time axis
     for (const t of g.tAxis.ticks) {
       text(g.x(t), this._chartH - 6, "middle", `${this._fmt(t, 0)}s`);
@@ -4766,7 +5007,45 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
 
     const base = PAD.top + g.plotH;
+    // The pressure line: cut at the plot (the axis ends 10 % above the
+    // maximum), ends at a sensor loss; the live one gets a "now" dot.
+    const drawPressure = () => {
+      if (!g.pAxis) return;
+      const lost = brew.pressure_lost != null ? Number(brew.pressure_lost) : null;
+      const pp = brew.pressure.filter((p) => lost == null || p[0] <= lost + 1e-6);
+      if (!pp.length) return;
+      const clip = svgEl("clipPath", { id: "ca-pressure-clip" });
+      clip.appendChild(svgEl("rect", { x: PAD.left, y: PAD.top, width: g.plotW, height: g.plotH }));
+      svg.appendChild(clip);
+      const pl = svgEl("path", {
+        d: monotonePath(pp.map((p) => [g.x(p[0]), g.yP(p[1])])),
+        fill: "none",
+        stroke: PRESSURE_COLOR,
+        "stroke-width": 2,
+        "stroke-linejoin": "round",
+        "stroke-linecap": "round",
+        "clip-path": "url(#ca-pressure-clip)",
+        "data-role": "pressure-line",
+      });
+      svg.appendChild(pl);
+      if (brew.live && lost == null) {
+        const q = pp[pp.length - 1];
+        if (q[1] <= g.pAxis.top && q[0] >= 0) {
+          svg.appendChild(
+            svgEl("circle", {
+              cx: g.x(q[0]),
+              cy: g.yP(q[1]),
+              r: 3.5,
+              fill: PRESSURE_COLOR,
+              stroke: "var(--card-background-color, var(--ha-card-background))",
+              "stroke-width": 2,
+            })
+          );
+        }
+      }
+    };
     if (!g.pts.length) {
+      drawPressure();
       this._renderThrottle(svg, g, brew, null);
       box.appendChild(svg);
       return;
@@ -4805,6 +5084,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         "stroke-linecap": "round",
       })
     );
+    drawPressure();
     if (brew.trend && brew.trend.length) {
       svg.appendChild(
         svgEl("path", {
@@ -4869,6 +5149,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       if (tp) {
         svg.appendChild(
           svgEl("circle", { cx: xh, cy: g.yF(tp[1]), r: 3, fill: "var(--primary-color)" })
+        );
+      }
+      const hp = g.pAxis ? pressureAt(brew.pressure, t, brew.pressure_lost) : null;
+      if (hp != null && hp <= g.pAxis.top) {
+        svg.appendChild(
+          svgEl("circle", { cx: xh, cy: g.yP(hp), r: 3, fill: PRESSURE_COLOR, "data-role": "pressure-hover" })
         );
       }
       const pump = this._pumpAt(t);
@@ -11857,7 +12143,7 @@ class CoffeeAssistantPouroverEditor extends HTMLElement {
 }
 
 // Pure helpers, for tests (tests/card_flow_test.mjs).
-CoffeeAssistantBrewCard.math = { StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems };
+CoffeeAssistantBrewCard.math = { StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems, pressureAxis, pressureAt };
 
 if (!customElements.get("coffee-assistant-brew-card")) {
   customElements.define("coffee-assistant-brew-card", CoffeeAssistantBrewCard);

@@ -1,0 +1,325 @@
+// Node-only test of the brew card's pressure view (1.2.0a1, optional pressure
+// sensor): fixed axis, line, tile, detail, hover, live card, clipping, sensor
+// loss, and "no pressure data = the 1.1.3 card".
+// Run: node tests/card_pressure_test.mjs   (also run by test_card.py)
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import fs from "node:fs";
+
+const plain = (html) => html.replace(/<[^>]*>/g, "");
+
+class FakeHTMLElement {
+  attachShadow() {
+    this.shadowRoot = {};
+    return this.shadowRoot;
+  }
+}
+const registry = new Map();
+globalThis.HTMLElement = FakeHTMLElement;
+globalThis.customElements = { get: (n) => registry.get(n), define: (n, c) => registry.set(n, c) };
+globalThis.window = globalThis;
+globalThis.navigator ??= { language: "en" };
+globalThis.requestAnimationFrame = () => 1;
+globalThis.cancelAnimationFrame = () => {};
+globalThis.setInterval = () => 0;
+globalThis.clearInterval = () => {};
+console.info = () => {};
+
+const node = (tag) => ({
+  tag, attrs: {}, children: [], textContent: "",
+  setAttribute(k, v) { this.attrs[k] = v; },
+  appendChild(c) { this.children.push(c); return c; },
+});
+globalThis.document = { createElementNS: (_ns, tag) => node(tag) };
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const CARD = path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
+await import(CARD);
+const Card = customElements.get("coffee-assistant-brew-card");
+const { pressureAxis, pressureAt } = Card.math;
+let scenarios = 0;
+
+const PROFILE = [];
+for (let i = 0; i <= 120; i++) {
+  const t = i * 0.25;
+  PROFILE.push([t, t < 7 ? 0 : +((t - 7) * 1.6).toFixed(1), t < 7 ? 0 : 3.2]);
+}
+// [t, bar]: a ramp to 9 bar, a spike to 10.5 bar (above the 9 bar maximum, inside the 10 % buffer ends at 9.9)
+const PRESSURE = [];
+for (let i = 0; i <= 250; i++) {
+  const t = i * 0.1;
+  PRESSURE.push([+t.toFixed(1), +(t < 5 ? t * 1.8 : t < 20 ? 9 : 6).toFixed(2)]);
+}
+const SUMMARY = {
+  id: "b1", start: "2026-12-04T14:15:00+01:00", dose: 16, yield: 47.9, ratio: 2.99, duration: 25,
+  relay_offset: 0.6, shot_time: 25.6, first_drop_shot: 8.1,
+  metrics: { first_drop: 7.5, peak_flow: 3.4, mean_flow: 3.2, flow_cv: 0.16, peak_pressure: 9.0, mean_pressure: 8.4 },
+  pressure_points: PRESSURE.length,
+};
+const FULL = { ...SUMMARY, profile: PROFILE, pressure: PRESSURE };
+
+function walk(el, out = []) {
+  out.push(el);
+  for (const c of el.children || []) walk(c, out);
+  return out;
+}
+function renderCard(setup, width = 400) {
+  const card = new Card();
+  card._load = () => {};
+  card._render = () => {};
+  card.setConfig({});
+  delete card._render;
+  card._built = true;
+  const cls = () => {
+    const set = new Set();
+    return { toggle(k, on) { (on === undefined ? !set.has(k) : on) ? set.add(k) : set.delete(k); }, add: (k) => set.add(k), remove: (k) => set.delete(k), contains: (k) => set.has(k) };
+  };
+  const el = () => ({ classList: cls(), setAttribute() {}, style: {}, textContent: "", innerHTML: "", title: "" });
+  card._els = Object.fromEntries(
+    ["title", "badge", "badgeText", "note", "when", "detail", "nav", "prev", "replay", "replayIcon", "next", "pos",
+     "message", "stats", "legend", "del", "confirm", "confirmText", "confirmError", "confirmCancel", "confirmOk"].map((k) => [k, el()])
+  );
+  const box = node("div");
+  box.clientWidth = width;
+  box.classList = cls();
+  card._chartBox = box;
+  card._width = width;
+  card._chartH = 220;
+  setup(card);
+  card._render();
+  const svg = box.children[0];
+  return { card, svg, all: svg ? walk(svg) : [] };
+}
+const role = (all, r) => all.filter((e) => e.attrs["data-role"] === r);
+const stored = (summary, full, max = 9) => (c) => {
+  c._pressureMax = max;
+  c._brews = [summary];
+  c._index = 0;
+  c._cache.set(summary.id, full);
+};
+
+// 1. Helpers: the axis is fixed (0 to the machine maximum, sensible steps, a 10 % buffer).
+{
+  const a = pressureAxis(9);
+  assert.deepEqual(a.ticks, [0, 3, 6, 9]);
+  assert.ok(Math.abs(a.top - 9.9) < 1e-9);
+  assert.deepEqual(pressureAxis(16).ticks, [0, 4, 8, 12, 16]);
+  assert.deepEqual(pressureAxis(6).ticks, [0, 2, 4, 6]);
+  assert.deepEqual(pressureAxis(12).ticks, [0, 3, 6, 9, 12]);
+  assert.deepEqual(pressureAxis(2).ticks, [0, 0.5, 1, 1.5, 2]);
+  // Value at a time: interpolated, none before / after / past a loss / across a gap.
+  const pts = [[1, 2], [2, 4], [5, 4]];
+  assert.equal(pressureAt(pts, 1.5, null), 3);
+  assert.equal(pressureAt(pts, 0, null), null);
+  assert.equal(pressureAt(pts, 5.2, null), 4);
+  assert.equal(pressureAt(pts, 6, null), null);
+  assert.equal(pressureAt(pts, 4, 2.5), null);
+  assert.equal(pressureAt([], 1, null), null);
+  scenarios++;
+}
+
+// 2. History with pressure: line, fixed axis labels, tile, detail, legend key.
+{
+  const { card, all } = renderCard(stored(SUMMARY, FULL));
+  const line = role(all, "pressure-line");
+  assert.equal(line.length, 1, "pressure line drawn");
+  assert.equal(line[0].attrs.stroke, "var(--coffee-assistant-pressure-color, var(--info-color))");
+  assert.equal(line[0].attrs["clip-path"], "url(#ca-pressure-clip)");
+  const ticks = role(all, "pressure-tick").map((e) => e.textContent);
+  assert.deepEqual(ticks, ["0", "3", "6", "9"], "labels of the fixed axis");
+  assert.equal(role(all, "pressure-unit")[0].textContent, "bar");
+  const g = card._geometry(card._chartBrew());
+  assert.ok(g.pAxis && Math.abs(g.pAxis.top - 9.9) < 1e-9);
+  assert.equal(g.plotW, 400 - 36 - 72, "room for the second right axis");
+  // 9 bar sits at 9/9.9 of the plot height; 0 bar at the bottom.
+  const base = 10 + g.plotH;
+  assert.ok(Math.abs(g.yP(0) - base) < 1e-9);
+  assert.ok(Math.abs(g.yP(9) - (base - (9 / 9.9) * g.plotH)) < 1e-9);
+  const stats = card._els.stats.innerHTML;
+  assert.match(stats, /class="stat pressure"/);
+  assert.match(plain(stats), /Pressure\s*9\.0bar\s*max · Ø 8\.4 bar main phase/);
+  assert.ok(card._els.stats.classList.contains("p5"));
+  assert.match(plain(card._els.detail.innerHTML), /Ø 3\.2 g\/s ±16 %\s*·\s*peak pressure 9\.0 bar/);
+  assert.match(card._els.legend.innerHTML, /key pressure/);
+  assert.match(card._els.legend.innerHTML, /Pressure \(bar\)/);
+  assert.ok(card._els.legend.classList.contains("wrap"));
+  assert.match(role(all, "pressure-tick")[0].attrs.fill, /^var\(--coffee-assistant-pressure-color/);
+  // Only theme colours.
+  for (const e of all) for (const k of ["stroke", "fill"]) {
+    const v = e.attrs[k];
+    if (v === undefined || v === "none") continue;
+    assert.match(v, /^var\(--/, `${k}=${v}`);
+  }
+  scenarios++;
+}
+
+// 3. Hover: the pressure at the time in the readout and a marker on the line.
+{
+  const { card, all } = renderCard((c) => {
+    stored(SUMMARY, FULL)(c);
+    c._hover = PROFILE[Math.round(10 / 0.25)];
+  });
+  assert.equal(role(all, "pressure-hover").length, 1, "marker on the pressure line");
+  assert.match(card._els.legend.innerHTML, /^<span class="readout">10\.0 s · 3\.2 g\/s.* g · 9\.0 bar<\/span>$/);
+  scenarios++;
+}
+
+// 4. Buffer and clipping: a value above the maximum plus buffer is cut by the
+//    plot (the y lies above the plot top), values below the maximum are not;
+//    the axis does not move with the data.
+{
+  const high = PRESSURE.map(([t, p]) => [t, t > 8 && t < 12 ? 14 : p]);
+  const full = { ...FULL, pressure: high };
+  const { card, all } = renderCard(stored(SUMMARY, full));
+  const g = card._geometry(card._chartBrew());
+  assert.ok(g.yP(14) < 10, "14 bar lies above the plot top");
+  assert.ok(g.yP(9.9) >= 10 - 1e-9, "the buffer's end is the plot top");
+  assert.deepEqual(role(all, "pressure-tick").map((e) => e.textContent), ["0", "3", "6", "9"], "axis stays");
+  assert.equal(role(all, "pressure-line")[0].attrs["clip-path"], "url(#ca-pressure-clip)");
+  const clip = all.find((e) => e.tag === "clipPath");
+  const rect = clip.children[0];
+  assert.equal(Number(rect.attrs.y), 10);
+  assert.equal(Number(rect.attrs.height), g.plotH);
+  // A machine with a 12 bar valve: its own fixed axis.
+  const r = renderCard(stored(SUMMARY, FULL, 12));
+  assert.deepEqual(role(r.all, "pressure-tick").map((e) => e.textContent), ["0", "3", "6", "9", "12"]);
+  scenarios++;
+}
+
+// 5. Sensor loss: the line ends at the last good value, the note under the time says where.
+{
+  const lostAt = 12.3;
+  const sum = { ...SUMMARY, pressure_lost: lostAt };
+  const full = { ...FULL, pressure_lost: lostAt, pressure: PRESSURE.filter((p) => p[0] <= 14) };
+  const { card, all } = renderCard(stored(sum, full));
+  const d = role(all, "pressure-line")[0].attrs.d;
+  const g = card._geometry(card._chartBrew());
+  const xs = [...d.matchAll(/[MC]?([\d.]+),([\d.]+)/g)].map((m) => Number(m[1]));
+  assert.ok(Math.max(...xs) <= g.x(lostAt) + 1e-6, "line ends at the loss");
+  assert.match(plain(card._els.stats.innerHTML), /pressure sensor lost at 12\.3 s/);
+  // German.
+  const de = renderCard((c) => { c._hass = { language: "de" }; stored(sum, full)(c); });
+  assert.match(plain(de.card._els.stats.innerHTML), /Drucksensor ausgefallen bei 12,3 s/);
+  assert.match(plain(de.card._els.stats.innerHTML), /Druck/);
+  scenarios++;
+}
+
+// 6. Brews without the field (old brew, or no sensor): the 1.1.3 card, nothing of pressure.
+{
+  const old = { ...SUMMARY, pressure_points: undefined, metrics: { first_drop: 7.5, peak_flow: 3.4, mean_flow: 3.2, flow_cv: 0.16 } };
+  delete old.pressure_points;
+  const full = { ...old, profile: PROFILE };
+  // The sensor is set up now (axis known), but this brew has no pressure.
+  for (const max of [9, null]) {
+    const { card, all } = renderCard(stored(old, full, max));
+    assert.equal(role(all, "pressure-line").length, 0);
+    assert.equal(role(all, "pressure-tick").length, 0);
+    assert.equal(role(all, "pressure-unit").length, 0);
+    assert.equal(all.filter((e) => e.tag === "clipPath").length, 0);
+    assert.ok(!/pressure|Pressure/.test(card._els.stats.innerHTML + card._els.detail.innerHTML + card._els.legend.innerHTML));
+    assert.ok(!card._els.stats.classList.contains("p5"));
+    assert.ok(!card._els.detail.classList.contains("p3"));
+    assert.ok(!card._els.legend.classList.contains("wrap"));
+    const g = card._geometry(card._chartBrew());
+    assert.equal(g.pAxis, null);
+    assert.equal(g.plotW, 400 - 36 - 40, "the 1.1.3 plot width");
+    assert.equal(g.tAxis.max, 30);
+  }
+  scenarios++;
+}
+
+// 7. A sensor with no value yet in a stored brew ([]): axis and tile stay, the tile shows a dash.
+{
+  const sum = { ...SUMMARY, pressure_points: 0, metrics: { ...SUMMARY.metrics, peak_pressure: null, mean_pressure: null } };
+  const { card, all } = renderCard(stored(sum, { ...sum, profile: PROFILE, pressure: [] }));
+  assert.equal(role(all, "pressure-line").length, 0);
+  assert.equal(role(all, "pressure-tick").length, 4);
+  assert.match(plain(card._els.stats.innerHTML), /Pressure\s*–/);
+  assert.ok(!/peak pressure/.test(card._els.detail.innerHTML));
+  scenarios++;
+}
+
+// 8. Live card: the keys of the stream, current value and maximum so far, the line grows.
+{
+  const msgStart = {
+    type: "live_start", start_ts: 0, dose: 16, points: PROFILE.slice(0, 60), weight: 10, flow: 3.2,
+    elapsed: 15, phase: "tail", stop: 15, target: 48,
+    pressure_points: PRESSURE.slice(0, 150), max_pressure: 9, pressure: 6.5, pressure_lost: null,
+  };
+  const { card, all } = renderCard((c) => { c._onLive(msgStart); });
+  assert.equal(role(all, "pressure-line").length, 1);
+  assert.deepEqual(role(all, "pressure-tick").map((e) => e.textContent), ["0", "3", "6", "9"]);
+  const stats = plain(card._els.stats.innerHTML);
+  assert.match(stats, /Pressure\s*6\.5bar\s*max 9\.0 bar so far/);
+  assert.ok(card._els.stats.classList.contains("p5"));
+  // New points are appended, a later value updates the tile.
+  card._onLive({ type: "live_points", points: [], pressure_points: [[15.1, 9.2], [15.2, 9.4]], weight: 10, flow: 3.2, elapsed: 15, phase: "tail", stop: 15, pressure: 9.4, pressure_lost: null });
+  assert.equal(card._live.pressurePts.length, 152);
+  card._renderLiveStats();
+  assert.match(plain(card._els.stats.innerHTML), /Pressure\s*9\.4bar\s*max 9\.4 bar so far/);
+  // The time axis follows a pressure line that runs ahead of the flow points.
+  assert.ok(card._liveAxes.t.target >= 20);
+  // Sensor loss in the live stream: the note and the line stop, the tile keeps its space (dash).
+  card._onLive({ type: "live_points", points: [], weight: 10, flow: 3.2, elapsed: 16, phase: "tail", stop: 16, pressure: null, pressure_lost: 15.2 });
+  card._renderLiveStats();
+  assert.match(plain(card._els.stats.innerHTML), /pressure sensor lost at 15\.2 s/);
+  assert.match(plain(card._els.stats.innerHTML), /Pressure\s*–/);
+  card._renderChart();
+  scenarios++;
+}
+
+// 9. Live card without the keys (no sensor): the 1.1.3 card.
+{
+  const { card, all } = renderCard((c) => {
+    c._onLive({ type: "live_start", start_ts: 0, dose: 16, points: PROFILE.slice(0, 60), weight: 10, flow: 3.2, elapsed: 15, phase: "tail", stop: 15, target: 48 });
+  });
+  assert.equal(role(all, "pressure-line").length, 0);
+  assert.equal(role(all, "pressure-tick").length, 0);
+  assert.ok(!/ressure/.test(card._els.stats.innerHTML));
+  assert.ok(!card._els.stats.classList.contains("p5"));
+  const g = card._geometry(card._chartBrew());
+  assert.equal(g.plotW, 400 - 36 - 40);
+  scenarios++;
+}
+
+// 10. Ready view: with a configured sensor the tile and the axis are already there (space kept).
+{
+  const ready = renderCard((c) => { c._pressureMax = 9; c._ready = true; c._liveKnown = true; });
+  assert.match(plain(ready.card._els.stats.innerHTML), /Pressure\s*–/);
+  assert.equal(role(ready.all, "pressure-tick").length, 4);
+  const none = renderCard((c) => { c._ready = true; c._liveKnown = true; });
+  assert.ok(!/ressure/.test(none.card._els.stats.innerHTML));
+  assert.equal(role(none.all, "pressure-tick").length, 0);
+  scenarios++;
+}
+
+// 11. Provisional brew after live_end keeps the live pressure until the stored one is loaded.
+{
+  const card = new Card();
+  card._load = () => {};
+  card._render = () => {};
+  card.setConfig({});
+  card._onLive({ type: "live_start", start_ts: 0, dose: 16, points: PROFILE.slice(0, 20), weight: 1, flow: 1, elapsed: 5, phase: "brewing", pressure_points: PRESSURE.slice(0, 40), max_pressure: 9, pressure: 3, pressure_lost: null });
+  card._onLive({ type: "live_end", brew_id: "n1", brew: { ...SUMMARY, id: "n1" } });
+  assert.deepEqual(card._cache.get("n1").pressure, PRESSURE.slice(0, 40));
+  scenarios++;
+}
+
+// 12. Server-less fallback: no known maximum falls back to the observed peak, rounded up.
+{
+  const { all } = renderCard(stored(SUMMARY, { ...FULL, pressure: PRESSURE.map(([t, p]) => [t, p * 0.5]) }, null));
+  assert.deepEqual(role(all, "pressure-tick").map((e) => e.textContent), ["0", "2", "4", "6"]);
+  scenarios++;
+}
+
+// 13. No hard colours in the source.
+{
+  const src = fs.readFileSync(CARD, "utf8");
+  assert.ok(!/(stroke|fill|color)\s*[:=]\s*["']?#[0-9a-fA-F]{3,8}/.test(src), "no hex colours");
+  assert.ok(!/rgba?\(/.test(src), "no rgb() colours");
+  assert.match(src, /--coffee-assistant-pressure-color, var\(--info-color\)/);
+  scenarios++;
+}
+
+console.log(`card_pressure_test: ${scenarios} scenarios OK`);
