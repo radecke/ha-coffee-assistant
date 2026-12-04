@@ -277,3 +277,16 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
 - **Stored brews.** A brew with flow phases now also stores `flow_phases` (start power, source, lower limit, reason for not using the scale flow). Older brews have no `flow_phases`. They load as before.
 
 Tested on an installation.
+
+## From 1.1.3 to 1.1.4b1
+
+1.1.4b1 changes one rule of the flow controller in flow phases. You do not need to do anything. The stored data, the entities, the services and the options do not change.
+
+- **Flow phase after a pause: the controller waits for a flat flow.**
+  - Before, the controller did not turn the power up while the flow of the scale rose by 0.5 g/s² or more. A flow that stood still for a moment (uneven scale frames), or a run-up that ran out slowly, released the raise too early. The power then went too high, and the flow overshot the target.
+  - Now the controller turns the power up only when the flow is flat: the last 3 s of frames cover at least 2.5 s, the flow changes by at most 0.6 g/s over them, and its slope is 0.3 g/s² or less over the 3 s and over each half of them. It still waits at most 9 s after the start of the phase.
+  - The controller turns the power down as before. A flow phase without a pause before it works as before. The start power of the phase and the start pair of a recipe work as before.
+  - A scale that sends fewer than 3 frames per second never gives a flat flow. The raise then comes 9 s after the start of the phase.
+  - Side effects: a press of the timer key of the scale (a jump of 3 g or more) can move the power by some points, because the controller waits for the jump to leave the 3 s window. If the pump is much weaker than the recipe pair says, the first raise comes later, at the latest 9 s after the start of the phase.
+
+Not tested on an installation yet.

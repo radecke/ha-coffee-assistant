@@ -346,7 +346,7 @@ Both issues close automatically when the cause no longer exists (other profile, 
 
 - It corrects at most one time every 3.5 s.
 - It corrects only when the flow window of 2 s of the scale has no data from before the last change plus 1.5 s of pump and puck lag. The throttle uses the same principle.
-- After a pause, it does not raise the power while the flow still runs up (0.5 g/s² or more). It raises at the latest 9 s after the start of the phase. It lowers the power as usual.
+- After a pause, it does not raise the power until the flow of the scale is flat. The flow is flat when the last 3 s of frames cover at least 2.5 s, the flow changes by at most 0.6 g/s over them, and its slope is 0.3 g/s² or less over the 3 s and over each half of them. A flow that stands still for a moment after a run-up, or that slowly runs out, is not flat. The controller raises at the latest 9 s after the start of the phase, also if the flow is not flat. It lowers the power as usual. A flow phase without a pause before it is not held.
 - It corrects by 85 % of the relative error through the pump model, at most 15 points per step in profile %.
 - The power stays within 0–100 % (= [pump minimum, 100 %] physical).
 - It ignores errors up to 0.1 g/s (scale noise).

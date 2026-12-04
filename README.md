@@ -694,7 +694,7 @@ The profile previews then draw flow phases at the correct height, and the transi
 **Flow phases:** A flow phase starts at the power that the pump model predicts for its target flow. The prediction uses the flow that the scale shows, but only if this flow is reliable (frames of this shot, no power change or weight jump in the last 3.5 s, and the flow does not still rise).
 
 - After a pause, the phase uses *Flow at 100 %* (at least half of 100 % in profile %). Without that setting, it starts at 100 %.
-- After a pause, the controller does not turn the power up while the flow is still rising. It waits for this at most 9 s.
+- After a pause, the controller does not turn the power up until the flow is flat. It waits for this at most 9 s.
 - A recipe also remembers the power and the steady flow at the end of each flow phase. The next shot with this recipe starts from that pair.
 - The controller reacts a little stronger to a flow that is off target.
 - A flow phase does not change the learned pump model.
