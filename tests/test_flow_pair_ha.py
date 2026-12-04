@@ -151,3 +151,61 @@ async def test_a_throttled_target_time_shot_keeps_a_pair(
     assert pair is not None, record
     assert 40.0 <= pair[0] <= 100.0 and pair[1] > 0.2
     assert info["powers"]
+
+
+async def test_a_failing_recipe_lookup_starts_the_run_without_a_pair(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """S3: an error in the recipe lookup at the relay start must not stop the
+    shot: it starts as without a recipe (no pair, the old fallbacks)."""
+    from unittest.mock import patch
+
+    from custom_components.coffee_assistant.recipes import RecipeManager, chosen_recipe_pair
+
+    station, throttle, pump, scale = await _prepare(hass, entry, tclock)
+    recipes = station.autostop.recipes
+    recipe, _ = recipes.save("Espresso A")
+    recipes.select(recipe["id"])
+    recipes.set_pair(recipe["id"], 60.0, 3.0)
+
+    def boom(self, *_a):  # noqa: ANN001
+        raise RuntimeError("lookup failed")
+
+    with patch.object(RecipeManager, "pair_for", boom):
+        assert chosen_recipe_pair(station.autostop) == (None, None)
+        await _brew(hass, scale, tclock, pump)
+    record = station.brews.last["throttle"]
+    assert record["flow_phases"][0]["source"] != "recipe_pair"
+    assert pump.calls  # the shot ran and the pump was set
+    # The property failing too (the whole lookup).
+    with patch.object(RecipeManager, "active_espresso", property(lambda self: boom(self))):
+        assert chosen_recipe_pair(station.autostop) == (None, None)
+        await _brew(hass, scale, tclock, pump)
+    assert station.brews.last["throttle"]["flow_phases"]
+
+
+async def test_a_failing_recipe_lookup_does_not_stop_a_target_time_shot(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    from unittest.mock import patch
+
+    from custom_components.coffee_assistant.recipes import RecipeManager
+
+    await _setup_throttle(hass, entry)
+    mock_plug(hass)
+    station = entry.runtime_data
+    pump = Pump(hass)
+    scale = Scale(station, tclock)
+
+    import sys
+
+    def boom(self):  # noqa: ANN001
+        # Only the start lookup fails (other readers of the property work).
+        if sys._getframe(1).f_code.co_name == "chosen_recipe_pair":  # noqa: SLF001
+            raise RuntimeError("lookup failed")
+        return None
+
+    with patch.object(RecipeManager, "active_espresso", property(boom)):
+        await _shot(hass, scale, tclock, pump=pump, qa=1.6, first_drop=3.5, seconds=60.0)
+    record = station.brews.last["throttle"]
+    assert record["triggered"] is True, record

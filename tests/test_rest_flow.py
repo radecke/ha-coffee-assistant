@@ -282,6 +282,27 @@ def test_shot_throttle_at_the_floor_counts_as_limited_with_a_rest_flow() -> None
     assert shot.command == 40.0 and shot.floor_hit and shot.unreachable
 
 
+def test_the_stored_sample_keeps_the_pump_minimum_not_the_model_minimum() -> None:
+    """K1: ``sample.pump_min`` is the *Pump minimum* F (a stored field keeps its
+    meaning); the model minimum is calculated from the settings when fitting."""
+    from throttle_sim import Shot, run
+
+    found = None
+    for seed in range(1, 40):
+        res = run(
+            Shot(
+                seed=seed, floor=40.0, pump_min=40.0, model_min=0.0, rest_flow=True,
+                dead_zone=0.0, gamma_true=1.0, first_drop=3.0, puck_p=1.8, q_max=8.0,
+                target=36.0, target_time=22.0, learn=True,
+            )
+        )
+        if res.sample is not None:
+            found = res.sample
+            break
+    assert found is not None, "no learning sample in 39 shots"
+    assert found["pump_min"] == 40.0
+
+
 # ----------------------------------------------- store, refit and the number
 
 

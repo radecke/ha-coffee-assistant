@@ -48,6 +48,7 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .const import BREW_TICK_INTERVAL
 from .issues import async_update_profile_issues
+from .recipes import chosen_recipe_pair
 from .profiles import (
     PROFILE_STANDARD,
     TARGET_FLOW,
@@ -255,12 +256,10 @@ class ProfileControl:
 
     def _recipe_pair(self, run: _Run) -> tuple[float, float] | None:
         """The chosen espresso recipe's last steady pair (remembers the
-        recipe id for the run's own pair at its end)."""
-        recipes = getattr(self.throttle.autostop, "recipes", None)
-        recipe = getattr(recipes, "active_espresso", None) if recipes is not None else None
-        rid = recipe.get("id") if isinstance(recipe, dict) else None
-        run.recipe_id = rid if isinstance(rid, str) else None
-        return recipes.pair_for(run.recipe_id) if run.recipe_id else None
+        recipe id for the run's own pair at its end); a failing lookup gives
+        no pair, the run starts."""
+        run.recipe_id, pair = chosen_recipe_pair(self.throttle.autostop)
+        return pair
 
     def effective(self, profile: Profile) -> Profile:
         """The profile as it runs: with its parameters' settings (0.9.0;

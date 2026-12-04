@@ -455,15 +455,29 @@ def ls_slope(points: list[tuple[float, float]]) -> float | None:
 # once the flow has settled. The flow phases and the throttle of Target time
 # keep the last one per recipe; a flow phase starts from it. Settled means:
 # the caller says the power was unchanged for PAIR_STILL and the frames are
-# clean (``ok``), and the flow estimate's slope over PAIR_WINDOW s is at most
-# PAIR_SLOPE_MAX g/s^2 in either direction (a falling or rising flow is no
-# pair).
+# clean (``ok``), and the flow estimate is flat over the last PAIR_LONG s:
+# its least-squares slope is at most PAIR_SLOPE_MAX g/s^2 (either direction)
+# over the whole span AND over each half of it, and the span's range is at
+# most PAIR_LONG_RANGE_MAX. The halves exclude a valley or
+# a crest (a flow that falls after a pause and then runs up has a slope of
+# about 0 over a short window, but not in its halves; found in the review
+# of 1.1.3b7 with a simulation and with recorded data).
 # Unchanged power for this long: the flow window plus the pump's and puck's
 # lag, the flow controller's FLOW_WAIT.
 PAIR_STILL = FLOW_WINDOW + 1.5  # s
 PAIR_SLOPE_MAX = 0.3
-PAIR_WINDOW = 2.0  # s
+PAIR_WINDOW = 2.0  # s: the flow of the pair is the mean of this
 PAIR_MIN_POINTS = 4
+PAIR_LONG = 4.0  # s: the span the slope must hold over (and its halves)
+PAIR_LONG_MIN_SPAN = 3.5  # s
+# A flow that creeps up or down slower than the slope limit still changes by
+# this much over the span (lag x2: 1.3 -> 2.3 g/s in 4 s at a slope of 0.25):
+# the span's range must stay within it (noise of the flow estimate is ~0.3).
+PAIR_LONG_RANGE_MAX = 0.8  # g/s
+# A pair is no base for a start power where the model has hardly any flow:
+# a ratio taken from a power this close to the model minimum multiplies
+# every error (see ``usable_pair``). Share of the model's axis in %.
+PAIR_MODEL_MIN_SHARE = 10.0
 
 
 class SteadyPair:
@@ -477,17 +491,45 @@ class SteadyPair:
         """One fresh flow estimate; ``ok``: the caller found the power
         unchanged for PAIR_STILL, enough clean frames and no disturbance."""
         self._flows.append((t, flow))
-        while self._flows and self._flows[0][0] < t - PAIR_WINDOW:
+        while self._flows and self._flows[0][0] < t - PAIR_LONG:
             self._flows.popleft()
         if not ok or power is None or power <= 0 or flow <= FLOW_MIN:
             return
-        window = list(self._flows)
+        long = list(self._flows)
+        if len(long) < 2 * PAIR_MIN_POINTS or long[-1][0] - long[0][0] < PAIR_LONG_MIN_SPAN:
+            return
+        if max(f for _, f in long) - min(f for _, f in long) > PAIR_LONG_RANGE_MAX:
+            return
+        half = len(long) // 2
+        for part in (long, long[: half + 1], long[half:]):
+            slope = ls_slope(part)
+            if slope is None or abs(slope) > PAIR_SLOPE_MAX:
+                return
+        window = [f for f in long if f[0] >= t - PAIR_WINDOW]
         if len(window) < PAIR_MIN_POINTS or window[-1][0] - window[0][0] < PAIR_WINDOW * 0.5:
             return
         slope = ls_slope(window)
         if slope is None or abs(slope) > PAIR_SLOPE_MAX:
             return
         self.value = (power, sum(f for _, f in window) / len(window))
+
+
+def usable_pair(
+    pair: tuple[float, float] | None, model_min: float
+) -> tuple[float, float] | None:
+    """A stored pair as a base for a start power, or None: its power must lie
+    in (0, 100] with a flow above FLOW_MIN, and in the pump model (minimum
+    ``model_min``) at least PAIR_MODEL_MIN_SHARE % above the model's zero flow.
+    Closer to it a ratio is taken from a flow the model hardly knows (a pair
+    at the pump minimum gave a start 30 points too low)."""
+    if pair is None:
+        return None
+    power, flow = pair
+    if not (0 < power <= POWER_MAX) or not flow > FLOW_MIN:
+        return None
+    if profile_percent(power, model_min) < PAIR_MODEL_MIN_SHARE:
+        return None
+    return power, flow
 
 
 def theil_sen(points: list[tuple[float, float]]) -> float | None:
@@ -745,22 +787,25 @@ class ShotThrottle:
         learn: bool = True,
         pump_min: float | None = None,
         rest_flow: bool = False,
+        model_min: float | None = None,
     ) -> None:
         """One shot. ``grid``: the pump entity's range (default 0-100 in
         ``step``); ``floor`` in %; ``exponent`` the power-law exponent.
         ``pump_min`` (1.0.0b2): the pump minimum F the pump model's
         profile % refer to (default: ``floor``; the integration passes F as
         both; the simulation of a pump without a dead zone passes 0).
-        1.1.3b7: ``pump_min`` is the pump model's minimum F_m
-        (``model_minimum``); ``rest_flow``: it lies below ``floor`` because
-        the pump still delivers at the floor (the measured flow at the pump
-        minimum), so a command held at the floor counts as limited also
-        when F_m is 0."""
+        1.1.3b7: ``model_min`` is the pump model's minimum F_m
+        (``model_minimum``, default ``pump_min``); ``rest_flow``: it lies
+        below ``floor`` because the pump still delivers at the floor (the
+        measured flow at the pump minimum), so a command held at the floor
+        counts as limited also when F_m is 0. ``pump_min`` stays the pump
+        minimum F (it is stored with a learning sample)."""
         self.target_time = target_time
         self.grid = grid if grid is not None else PowerGrid(0.0, 100.0, step)
         self.floor_setting = floor
         self.floor = self.grid.percent(self.grid.floor_value(floor))
         self.pump_min = floor if pump_min is None else pump_min
+        self.model_min = self.pump_min if model_min is None else model_min
         self.rest_flow = rest_flow
         # 1.1.3b7: the last steady pair (power, flow) after the trigger.
         self.pair = SteadyPair()
@@ -1132,13 +1177,13 @@ class ShotThrottle:
         base = self._power_now
         have = flow if current is not None else self._flow_now(t, flow)
         # The pump model in profile % (1.0.0b2), mapped back with F.
-        raw = model_power(self.model, base, wanted / have, self.pump_min, LEARN_STEP_MIN)
+        raw = model_power(self.model, base, wanted / have, self.model_min, LEARN_STEP_MIN)
         limited = False
         # What the model asks for, before any limit (observe reports it).
         # In profile % the model never goes below F (0 %): pinned at the
         # floor while still asking for less flow counts as needing it.
         lower = wanted < have
-        pinned = lower and self.pump_min > 0 and raw <= pump_power(0.0, self.pump_min) + 1e-9
+        pinned = lower and self.model_min > 0 and raw <= pump_power(0.0, self.model_min) + 1e-9
         wanted_floor = raw < self.floor - 1e-9 or pinned
         # The per-step limits act on PHYSICAL % (as before 1.0.0b2): in
         # profile % they shrink the steps near F (fast shots ended seconds
@@ -1155,7 +1200,7 @@ class ShotThrottle:
         new = _clamp(self.grid.quantize(raw, self.floor_setting), self.floor, self.power_max)
         need_floor = (
             raw < self.floor - 1e-9 or pinned
-            or (lower and (self.pump_min > 0 or self.rest_flow) and new <= self.floor + 1e-9)
+            or (lower and (self.model_min > 0 or self.rest_flow) and new <= self.floor + 1e-9)
         )
         if not self.apply:
             # Observe: only the trigger step, recorded.
@@ -1196,8 +1241,8 @@ class ShotThrottle:
                 self._step = {
                     "t": t, "from": old, "to": new, "fit": fit, "fit_ratio": fit_ratio,
                     "expected": self.model.flow_ratio(
-                        profile_percent(old, self.pump_min),
-                        profile_percent(new, self.pump_min),
+                        profile_percent(old, self.model_min),
+                        profile_percent(new, self.model_min),
                     ) - 1.0,
                     "onset": None, "run": 0, "run_t": None,
                 }
@@ -1308,7 +1353,7 @@ class ShotThrottle:
         # Checked in profile % with this shot's pump minimum (the model
         # learns there, 1.0.0b2); stored in physical % with that F for
         # information (refitted with the current F, ``throttle_update``).
-        steps = sample_profile(step["from"], step["to"], self.pump_min)
+        steps = sample_profile(step["from"], step["to"], self.model_min)
         if steps is None:
             self.sample_reason = SAMPLE_BELOW_PUMP_MIN
             return

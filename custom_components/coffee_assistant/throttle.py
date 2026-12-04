@@ -95,6 +95,7 @@ from .profiles import (
     PROFILE_STANDARD,
     PROFILE_TARGET_TIME,
 )
+from .recipes import chosen_recipe_pair
 from .stop_model import SWITCH_LATENCY_TIMEOUT, LearningJournal
 from .throttle_model import (
     EVENT_CORRECTED,
@@ -798,10 +799,7 @@ class ThrottleControl:
         assert shot_time is not None
         if brew.shot is None:
             brew.shot = self._new_shot(brew)
-            recipes = getattr(self.autostop, "recipes", None)
-            recipe = getattr(recipes, "active_espresso", None) if recipes is not None else None
-            rid = recipe.get("id") if isinstance(recipe, dict) else None
-            brew.recipe_id = rid if isinstance(rid, str) else None
+            brew.recipe_id = chosen_recipe_pair(self.autostop)[0]
         shot = brew.shot
         power = self._power_in_effect(brew, shot)
         was_triggered = shot.triggered
@@ -875,7 +873,7 @@ class ThrottleControl:
         return ShotThrottle(
             target_time=brew.target_time or self.target_time,
             floor=self.pump_min,
-            pump_min=self.model_min,
+            model_min=self.model_min,
             rest_flow=self.model_min < self.pump_min,
             model=self.model,
             stop_model=self.autostop.model,

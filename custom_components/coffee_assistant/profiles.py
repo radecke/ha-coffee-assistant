@@ -161,6 +161,7 @@ from .throttle_model import (  # noqa: F401 - pump_power/profile_percent re-expo
     model_power,
     profile_percent,
     pump_power,
+    usable_pair,
 )
 
 # ------------------------------------------------------------------ format
@@ -559,31 +560,27 @@ class Profile:
     def first_drop_deadline(self) -> float | None:
         """Shot time (s) after which "no coffee" is plausible (module doc).
 
-        An own profile: the sum of all phase durations (a transition runs
-        inside its phase) plus DEADLINE_BUFFER. A built-in, as follows:
+        With a weight exit (``gte`` on volume or ratio) in a phase that is
+        not the last, built-in and own profile alike: the first such phase's
+        maximum end, plus the next phase's transition, plus any 0 % phases
+        right after it (pause phases, drops may come during a pause) and the
+        transition out of them, plus DEADLINE_BUFFER (scale lag, the
+        first-drop rule's 1 s hold and the two scale frames a weight exit
+        needs). None if up to it everything runs at 100 % and no pause
+        follows: then the profile does not delay the first drops compared to
+        a shot without profile (consumers keep their default).
 
-        The first phase with a weight exit (``gte``): its maximum end, plus
-        the next phase's transition, plus any 0 % phases right after it
-        (pause phases, drops may come during a pause) and the transition
-        out of them,
-        plus DEADLINE_BUFFER (scale lag, the first-drop rule's 1 s hold and the
-        two scale frames a weight exit needs; unchanged 3 s). None if no phase
-        has a weight exit, or if up to it everything runs at 100 % and no
-        pause follows: then the profile does not delay the first drops
-        compared to a shot without profile (consumers keep their default).
+        Without such an exit: None for a built-in; for an own profile
+        (1.1.3b7, decision 0068) the sum of all phase durations (a transition
+        runs inside its phase, ``ProfileRun``: ``phase_start`` + ``duration``)
+        plus DEADLINE_BUFFER, also at 100 % all the way.
+
         ``x_first_drop_deadline`` overrides it. The last phase's stop exits
         (1.0.0b3, ``stop_exits``) end the shot, not the wait for the first
         drops: they never count here."""
         if self.deadline_override is not None:
             return self.deadline_override
         phases = self.phases
-        if not self.builtin:
-            # An own profile (1.1.3b7, decision 0068): the whole run. A phase
-            # ends at its duration at the latest and its transition runs
-            # inside it (``ProfileRun``: ``phase_start`` + ``duration``), so
-            # the sum of the durations is the run's maximum length, with or
-            # without a weight exit and also at 100 % all the way.
-            return round(sum(p.duration for p in phases) + DEADLINE_BUFFER, 1)
         i = next(
             (
                 k
@@ -596,7 +593,9 @@ class Profile:
             None,
         )
         if i is None:
-            return None
+            if self.builtin:
+                return None
+            return round(sum(p.duration for p in phases) + DEADLINE_BUFFER, 1)
         start = sum(p.duration for p in phases[:i])
         end = start + phases[i].duration
         j = i + 1
@@ -2054,11 +2053,8 @@ class ProfileRun:
         self.off = self.grid.percent(self.grid.value(0.0))
         self.model = model
         self.full_flow = full_flow if full_flow is not None and full_flow > 0 else None
-        self.recipe_pair = (
-            (recipe_pair[0], recipe_pair[1])
-            if recipe_pair is not None and 0 < recipe_pair[0] <= POWER_MAX and recipe_pair[1] > FLOW_MIN
-            else None
-        )
+        # Unusable pairs (no flow, or at the model's zero flow) are dropped here.
+        self.recipe_pair = usable_pair(recipe_pair, self.model_min)
         # This run's last steady pair (physical power, flow) of a flow phase.
         self.steady_pair = SteadyPair()
         # Reglerfluss of the last 3 s of fresh frames (the run-up check).

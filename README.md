@@ -685,7 +685,7 @@ The profile previews then draw flow phases at the correct height, and the transi
 
 **Flow phases** (1.1.3b7): After a pause, the controller does not turn the power up while the flow is still rising (for up to 9 s). A recipe also remembers the power and the steady flow at the end of each flow phase, and the next shot with this recipe starts from that pair. The controller reacts a little stronger to a flow that is off target.
 
-**No coffee → abort:** For your own profiles, `first_drop_deadline` is now the total length of all phases plus 3 s. This is also true if the profile has no weight exit or runs at 100 % all the way. A pause or a slow flow phase can no longer cause an early abort. The built-in profiles keep their values.
+**No coffee → abort:** For your own profiles without a weight exit, `first_drop_deadline` is now the total length of all phases plus 3 s. This is also true if the profile runs at 100 % all the way. A pause or a slow flow phase can no longer cause an early abort. A profile with a weight exit (also a copy of a built-in) and the built-in profiles keep their values.
 
 For profiles with a pause, turn off the **Auto timer stop** of the scale. If not, the scale can end the brew during the pause. A repair issue tells you when this function is on, or when the pump entity cannot go to 0.
 

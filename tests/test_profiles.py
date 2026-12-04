@@ -374,21 +374,23 @@ def test_first_drop_deadline() -> None:
     assert pf.builtin("lever").first_drop_deadline is None
     assert pf.builtin("soft_preinfusion").first_drop_deadline == 15 + 4 + buf  # 22
     assert pf.builtin("blooming").first_drop_deadline == 12 + 30 + 5 + buf  # 50
-    # An own profile (1.1.3b7): the sum of the durations, not the weight exit.
+    # An own profile with a weight exit (1.1.3b7: as a built-in): reduced
+    # power before the weight phase, the time before it counts.
     p = pf.parse_profile(_profile(
         _phase(pump=60, duration=5),
         _phase(pump=80, duration=10, targets=[{"type": "volumetric", "value": 2}]),
         _phase(pump=100, duration=30, transition={"type": "ease-in", "duration": 3}),
     ))
-    assert p.first_drop_deadline == 5 + 10 + 30 + buf
+    assert p.first_drop_deadline == 5 + 10 + 3 + buf
     p = pf.parse_profile(_profile(
         _phase(pump=100, duration=8, targets=[{"type": "volumetric", "value": 1.5}]),
         _phase(pump=0, duration=10),
         _phase(pump=0, duration=5, transition={"type": "linear", "duration": 1}),
         _phase(pump=90, duration=30),
     ))
-    assert p.first_drop_deadline == 8 + 10 + 5 + 30 + buf
-    # lte weight targets: the same rule.
+    assert p.first_drop_deadline == 8 + 10 + 1 + 5 + buf
+    # lte weight targets are no first-drop exits: an own profile without a
+    # weight exit, the sum of its durations.
     p = pf.parse_profile(_profile(
         _phase(
             pump=50, duration=8,
@@ -404,9 +406,11 @@ def test_first_drop_deadline() -> None:
     assert pf.builtin("blooming").has_bloom and not pf.builtin("standard").has_bloom
 
 
-def test_first_drop_deadline_own_profile_is_total_duration() -> None:
-    """1.1.3b7: an own profile's deadline is the sum of all phase durations
-    + DEADLINE_BUFFER; a transition runs inside its phase (no extra time)."""
+def test_first_drop_deadline_own_profile_without_weight_exit_is_total_duration() -> None:
+    """1.1.3b7: an own profile WITHOUT a weight exit (in a phase that is not
+    the last): the sum of all phase durations + DEADLINE_BUFFER; a transition
+    runs inside its phase (no extra time). With one it is calculated as for
+    a built-in (``test_first_drop_deadline_own_profile_with_weight_exit``)."""
     buf = pf.DEADLINE_BUFFER
     pause = {"target": "pause"}
     # Soup 2: 8 s, 2 s pause, 20 s, 20 s (a pause, then 100 %, no weight exit).
@@ -437,6 +441,41 @@ def test_first_drop_deadline_own_profile_is_total_duration() -> None:
     # The override wins.
     over = pf.parse_profile(_profile(_phase(pump=100, duration=25), x_first_drop_deadline=12))
     assert over.first_drop_deadline == 12.0
+
+
+def test_first_drop_deadline_own_profile_with_weight_exit() -> None:
+    """1.1.3b7 (decision of 2026-12-04): an own profile with a weight exit
+    (``gte`` volume/ratio, not in the last phase) is calculated as a built-in:
+    to its first exit, plus transition and the pauses after it, plus the
+    buffer. Copies of the built-ins keep the built-ins' values; only an own
+    profile without such an exit gets the sum of its durations."""
+    buf = pf.DEADLINE_BUFFER
+    with_exit = pf.parse_profile(_profile(
+        _phase(pump=100, duration=8, targets=[{"type": "volumetric", "operator": "gte", "value": 1.5}]),
+        _phase(pump={"target": "pause"}, duration=2),
+        _phase(pump=100, duration=20),
+        _phase(pump=100, duration=20),
+    ))
+    assert with_exit.first_drop_deadline == 8 + 2 + buf == 13.0
+    # Copies of built-ins (own profiles with the same phases).
+    for label, expected in (("blooming", 12 + 30 + 5 + buf), ("soft_preinfusion", 15 + 4 + buf)):
+        copy_ = pf.parse_profile(pf.builtin(label).to_json())
+        assert not copy_.builtin
+        assert copy_.first_drop_deadline == expected == pf.builtin(label).first_drop_deadline
+    # A copy of Standard has no weight exit: the sum of its durations.
+    std = pf.parse_profile(pf.builtin("standard").to_json())
+    assert std.first_drop_deadline == sum(p.duration for p in std.phases) + buf
+    # 100 % all the way up to the weight exit and no pause: none (as before).
+    full = pf.parse_profile(_profile(
+        _phase(pump=100, duration=8, targets=[{"type": "volumetric", "operator": "gte", "value": 1.5}]),
+        _phase(pump=100, duration=30),
+    ))
+    assert full.first_drop_deadline is None
+    # The override wins.
+    assert pf.parse_profile(_profile(
+        _phase(pump=100, duration=8, targets=[{"type": "volumetric", "operator": "gte", "value": 1.5}]),
+        _phase(pump=0, duration=2), _phase(pump=90, duration=9), x_first_drop_deadline=40,
+    )).first_drop_deadline == 40.0
 
 
 def test_first_drop_deadline_builtins_unchanged() -> None:

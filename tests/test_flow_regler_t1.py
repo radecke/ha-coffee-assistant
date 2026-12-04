@@ -442,3 +442,96 @@ def test_steady_pair_slope_helper() -> None:
     assert tm.ls_slope([(0.0, 1.0), (1.0, 3.0), (2.0, 5.0)]) == pytest.approx(2.0)
     assert tm.ls_slope([(0.0, 1.0)]) is None
     assert tm.ls_slope([(1.0, 1.0), (1.0, 2.0)]) is None
+
+
+# ------------------------------------------------- fix round 1 (review)
+
+
+def _v_flow(t: float) -> float:
+    """3 g/s, a fall to 1 g/s (the rest of the water after a pause), then the
+    run-up back to 3 g/s: a valley, one slope up and one down."""
+    if t <= 2.0:
+        return 3.0
+    if t <= 4.0:
+        return 3.0 - (t - 2.0)
+    return min(3.0, 1.0 + (t - 4.0))
+
+
+def test_a_valley_is_no_steady_pair() -> None:
+    """K7: the least-squares slope over any 2 s window around the bottom of a
+    valley is ~0, but it is no steady flow. At 5 s the window [3, 5] is the
+    symmetric V (mean ~1.5 g/s): 60 % delivers about 3 g/s here."""
+    pair = tm.SteadyPair()
+    t = 0.0
+    while t < 12.0:
+        t = round(t + 0.25, 6)
+        pair.observe(t, _v_flow(t), 60.0, True)
+        if 2.5 < t < 7.0:
+            assert pair.value is None or pair.value[1] > 2.4, (t, pair.value)
+    # The flow is steady again at 3 g/s from 6 s: after the span is flat, a pair forms.
+    assert pair.value is not None and pair.value[1] == pytest.approx(3.0, abs=0.05)
+
+
+def test_a_valley_is_no_steady_pair_in_a_run() -> None:
+    prof = _profile(_power(100, 6), _flow(3.0, 100.0))
+    r = pf.ProfileRun(prof, grid=tm.PowerGrid(0.0, 100.0, 1.0), model=tm.ThrottleModel(), full_flow=5.4)
+    feed = Feed(r, lambda t: 4.0 if t <= 3.0 else _v_flow(t - 6.0))
+    t = 0.0
+    while t < 12.6:
+        t = round(t + 0.25, 6)
+        feed.until(t)
+        feed.power = 60.0
+        r.command, r.last_change_t = 60.0, 0.0
+    # Valley from 8 to 10 s of the shot: nothing before the flow is flat again.
+    assert r.steady_pair.value is None
+
+
+@pytest.mark.parametrize("slope", [0.25, -0.25])
+def test_a_creeping_flow_is_no_steady_pair(slope) -> None:
+    """A flow that creeps slower than 0.3 g/s^2 (lag x2: 1.3 -> 2.3 g/s in
+    4 s) changes by more than 0.8 g/s over the span: no pair."""
+    pair = tm.SteadyPair()
+    t = 0.0
+    while t < 8.0:
+        t = round(t + 0.25, 6)
+        pair.observe(t, 2.0 + slope * 4.0 * (t / 4.0) - slope * 4.0 + 1.0, 74.0, True)
+    assert pair.value is None
+    # The same level but flat: a pair.
+    for k in range(40):
+        pair.observe(8.0 + k * 0.25, 2.0, 74.0, True)
+    assert pair.value == (74.0, pytest.approx(2.0))
+
+
+@pytest.mark.parametrize(
+    ("pair", "pump_min", "model_min", "used"),
+    [
+        ((12.0, 1.0), 10.0, None, False),  # 2 % of the model's range
+        ((10.0, 1.0), 10.0, None, False),  # at the model's zero flow
+        ((24.0, 1.0), 10.0, None, True),  # 15.6 %
+        ((12.0, 1.0), 10.0, 0.0, True),  # with Flow at pump minimum the model has flow there
+        ((10.0, 1.0), 10.0, 0.0, True),
+        ((35.0, 3.0), 40.0, None, False),  # below the pump minimum: no flow in the model
+    ],
+)
+def test_a_pair_at_the_model_minimum_is_not_a_base(pair, pump_min, model_min, used) -> None:
+    """S1: without Flow at pump minimum the model has ~0 flow at the pump
+    minimum; a pair (12 %, 1.0 g/s) gave a start of 16 % for 3 g/s (need
+    ~50 %). Such a pair is dropped: the next fallback."""
+    r = _start(pair, pump_min=pump_min, model_min=model_min, target=3.0)
+    entry = r.flow_phases[0]
+    if used:
+        assert entry["source"] == "recipe_pair" and r.recipe_pair == pair
+    else:
+        assert r.recipe_pair is None and entry["source"] == "full_flow"
+        assert entry["start_power"] >= pump_min + 0.5 * (100.0 - pump_min) - 1.0
+    assert tm.usable_pair(pair, model_min if model_min is not None else pump_min) == (
+        pair if used else None
+    )
+
+
+def test_usable_pair_limits() -> None:
+    assert tm.usable_pair(None, 0.0) is None
+    assert tm.usable_pair((50.0, 0.1), 0.0) is None  # no flow
+    assert tm.usable_pair((0.0, 3.0), 0.0) is None
+    assert tm.usable_pair((150.0, 3.0), 0.0) is None
+    assert tm.usable_pair((50.0, 3.0), 0.0) == (50.0, 3.0)

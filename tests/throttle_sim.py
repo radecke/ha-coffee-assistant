@@ -129,7 +129,7 @@ def run(shot: Shot, stop_model=None, model=None) -> Result:
     throttle = tm.ShotThrottle(
         target_time=shot.target_time,
         floor=shot.floor,
-        pump_min=shot.pump_min if shot.model_min is None else shot.model_min,
+        pump_min=shot.pump_min,
         model=model,
         stop_model=stop,
         grid=grid,
@@ -137,6 +137,7 @@ def run(shot: Shot, stop_model=None, model=None) -> Result:
         exponent=shot.exponent if shot.exponent is not None else tm.PREDICT_EXPONENT,
         learn=shot.learn,
         **({"rest_flow": True} if shot.rest_flow else {}),
+        **({"model_min": shot.model_min} if shot.model_min is not None else {}),
     )
     filt = sm.SampleFilter()
     est = sm.FlowEstimator()

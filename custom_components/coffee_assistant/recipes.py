@@ -537,6 +537,23 @@ def _own_of(recipe: Mapping[str, Any]) -> dict[str, float]:
 # ------------------------------------------------------------------ manager
 
 
+def chosen_recipe_pair(autostop: Any) -> tuple[str | None, tuple[float, float] | None]:
+    """The chosen espresso recipe's id and its last steady pair (1.1.3b7), for
+    the start of a shot: (None, None) without a chosen espresso recipe. Any
+    error gives (None, None): the shot starts without a pair, never fails on
+    the recipe lookup."""
+    try:
+        recipes = getattr(autostop, "recipes", None)
+        recipe = getattr(recipes, "active_espresso", None) if recipes is not None else None
+        rid = recipe.get(RECIPE_ID) if isinstance(recipe, dict) else None
+        if not isinstance(rid, str) or not rid:
+            return None, None
+        return rid, recipes.pair_for(rid)
+    except Exception:
+        _LOGGER.exception("chosen recipe lookup for the steady pair failed: no pair")
+        return None, None
+
+
 class RecipeManager:
     """The recipes of one scale, the chosen one, and applying it."""
 
