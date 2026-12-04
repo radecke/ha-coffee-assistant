@@ -567,6 +567,11 @@ class RecipeManager:
         # The current dose (1.0.0b8; None: not set): the dose a brew gets
         # when none was weighed.
         self.dose: float | None = None
+        # The last steady pair (physical pump power %, scale flow g/s) per
+        # recipe id (1.1.3b7, decision 0068): where a flow phase of a brew with
+        # this recipe starts. Measured by the flow phases and the Target
+        # time throttle, not part of the recipe (not exported).
+        self.pairs: dict[str, dict[str, float]] = {}
         self._store: Store[dict[str, Any]] = Store(
             hass, RECIPES_STORAGE_VERSION, RECIPES_STORAGE_KEY.format(entry_id)
         )
@@ -589,6 +594,16 @@ class RecipeManager:
         self.grind = round_grind(grind) if grind is not None else None
         dose = _number(data.get(RECIPE_DOSE)) if isinstance(data, Mapping) else None
         self.dose = round_dose(dose) if dose is not None and dose > 0 else None
+        self.pairs = {}
+        stored = data.get("pairs") if isinstance(data, Mapping) else None
+        if isinstance(stored, Mapping):
+            known = {r.get(RECIPE_ID) for r in self.recipes}
+            for rid, pair in stored.items():
+                if not isinstance(rid, str) or rid not in known or not isinstance(pair, Mapping):
+                    continue
+                power, flow = _number(pair.get("power")), _number(pair.get("flow"))
+                if power is not None and flow is not None and 0 < power <= 100 and 0 < flow <= 20:
+                    self.pairs[rid] = {"power": power, "flow": flow}
         stored = data.get("overrides") if isinstance(data, Mapping) else None
         if self.active_id is not None and isinstance(stored, Mapping):
             for key, value in stored.items():
@@ -715,11 +730,30 @@ class RecipeManager:
             "recipes": self.recipes,
             "active": self.active_id,
             "overrides": dict(self.overrides),
+            "pairs": {k: dict(v) for k, v in self.pairs.items()},
             "pour_overrides": dict(self.pour_overrides),
             "pour_profile": self.pour_profile_id,
             RECIPE_GRIND: self.grind,
             RECIPE_DOSE: self.dose,
         }
+
+    def pair_for(self, recipe_id: str | None) -> tuple[float, float] | None:
+        """The last steady pair (physical power %, flow g/s) of a recipe."""
+        pair = self.pairs.get(recipe_id) if recipe_id else None
+        return (pair["power"], pair["flow"]) if pair else None
+
+    @callback
+    def set_pair(self, recipe_id: str, power: float, flow: float) -> None:
+        """Keep a steady pair for a recipe (written with the next save; the
+        recipe select and the throttle need no notice)."""
+        if self.find(recipe_id) is None or not 0 < power <= 100 or not 0 < flow <= 20:
+            return
+        pair = {"power": round(power, 2), "flow": round(flow, 3)}
+        if self.pairs.get(recipe_id) == pair:
+            return
+        self.pairs[recipe_id] = pair
+        self._dirty = True
+        self._store.async_delay_save(self._data_to_save, 1)
 
     @callback
     def _changed(self) -> None:
@@ -1376,6 +1410,7 @@ class RecipeManager:
         if recipe is None:
             raise RecipeError(ERR_UNKNOWN, recipe=ref)
         self.recipes = [r for r in self.recipes if r[RECIPE_ID] != recipe[RECIPE_ID]]
+        self.pairs.pop(recipe[RECIPE_ID], None)
         if self.active_id == recipe[RECIPE_ID]:
             self.active_id = None
             self.overrides = {}

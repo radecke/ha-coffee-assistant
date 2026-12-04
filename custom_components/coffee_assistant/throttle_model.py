@@ -438,6 +438,58 @@ def parse_throttle_journal(data: Any, pump_min: float = 0.0) -> LearningJournal 
     )
 
 
+def ls_slope(points: list[tuple[float, float]]) -> float | None:
+    """Least-squares slope; None with fewer than two distinct times."""
+    n = len(points)
+    if n < 2:
+        return None
+    mt = sum(p[0] for p in points) / n
+    mw = sum(p[1] for p in points) / n
+    den = sum((p[0] - mt) ** 2 for p in points)
+    if den <= 1e-12:
+        return None
+    return sum((p[0] - mt) * (p[1] - mw) for p in points) / den
+
+
+# A steady pair (1.1.3b7, decision 0068): the pump power and the flow it gives
+# once the flow has settled. The flow phases and the throttle of Target time
+# keep the last one per recipe; a flow phase starts from it. Settled means:
+# the caller says the power was unchanged for PAIR_STILL and the frames are
+# clean (``ok``), and the flow estimate's slope over PAIR_WINDOW s is at most
+# PAIR_SLOPE_MAX g/s^2 in either direction (a falling or rising flow is no
+# pair).
+# Unchanged power for this long: the flow window plus the pump's and puck's
+# lag, the flow controller's FLOW_WAIT.
+PAIR_STILL = FLOW_WINDOW + 1.5  # s
+PAIR_SLOPE_MAX = 0.3
+PAIR_WINDOW = 2.0  # s
+PAIR_MIN_POINTS = 4
+
+
+class SteadyPair:
+    """The last steady pair (physical power, flow) of a shot."""
+
+    def __init__(self) -> None:
+        self._flows: deque[tuple[float, float]] = deque()
+        self.value: tuple[float, float] | None = None
+
+    def observe(self, t: float, flow: float, power: float | None, ok: bool) -> None:
+        """One fresh flow estimate; ``ok``: the caller found the power
+        unchanged for PAIR_STILL, enough clean frames and no disturbance."""
+        self._flows.append((t, flow))
+        while self._flows and self._flows[0][0] < t - PAIR_WINDOW:
+            self._flows.popleft()
+        if not ok or power is None or power <= 0 or flow <= FLOW_MIN:
+            return
+        window = list(self._flows)
+        if len(window) < PAIR_MIN_POINTS or window[-1][0] - window[0][0] < PAIR_WINDOW * 0.5:
+            return
+        slope = ls_slope(window)
+        if slope is None or abs(slope) > PAIR_SLOPE_MAX:
+            return
+        self.value = (power, sum(f for _, f in window) / len(window))
+
+
 def theil_sen(points: list[tuple[float, float]]) -> float | None:
     """Median of the pairwise slopes; None with fewer than two times."""
     slopes = [
@@ -710,6 +762,8 @@ class ShotThrottle:
         self.floor = self.grid.percent(self.grid.floor_value(floor))
         self.pump_min = floor if pump_min is None else pump_min
         self.rest_flow = rest_flow
+        # 1.1.3b7: the last steady pair (power, flow) after the trigger.
+        self.pair = SteadyPair()
         self.power_max = POWER_MAX
         self.model = model
         self.stop_model = stop_model
@@ -858,6 +912,15 @@ class ShotThrottle:
         while self._flows and self._flows[0][0] < t - keep:
             self._flows.popleft()
         self._power_now = power
+        if self.triggered and self.apply:
+            # The power unchanged for PAIR_STILL, enough frames, no dropped
+            # frame or level change in that time: a steady pair may form.
+            self.pair.observe(
+                t, flow, power,
+                flow_count >= FLOW_MIN_FRAMES
+                and (self._last_change_t is None or t - self._last_change_t >= PAIR_STILL)
+                and (disturbed_t is None or t - disturbed_t >= PAIR_STILL),
+            )
         if self.command is None:
             self.command = power  # the shot starts at the power in effect
         if not self.power_trace:

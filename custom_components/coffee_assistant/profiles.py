@@ -112,9 +112,11 @@ the result mapped with ``pump_power``; the model's start value is flow
 proportional to power, so no learned step is needed; 1.1.3b5, decision
 0067), not limited: from the flow the scale shows at the phase change and
 the power in effect (``measured_flow``) if that flow is reliable (frames of
-this shot, no power change within FLOW_WAIT, no weight jump; ``flow_unreliable``
+this shot, no power change within FLOW_WAIT, no weight jump, not still running up
+(FLOW_RISE_SLOPE, 1.1.3b7); ``flow_unreliable``
 in the record); after a pause (no flow to go
-by) from *Flow at 100 %* (``full_flow``), at least half of the power
+by) from the last steady pair of the brew's recipe (``recipe_pair``, 1.1.3b7,
+decision 0068), else from *Flow at 100 %* (``full_flow``), at least half of the power
 before (100 %) in profile %, because a puck delivers less than the flow
 measured without one (``start_floored`` in the record); else the power
 commanded before (``previous``). The
@@ -153,7 +155,9 @@ from .stop_model import FLOW_MAX, FLOW_MIN_FRAMES, FLOW_WINDOW, JUMP_DT_MAX
 from .throttle_model import (  # noqa: F401 - pump_power/profile_percent re-exported
     POWER_MAX,
     PowerGrid,
+    SteadyPair,
     ThrottleModel,
+    ls_slope,
     model_power,
     profile_percent,
     pump_power,
@@ -344,7 +348,7 @@ def phase_display_name(profile: Profile, name: str, language: str | None) -> str
 FLOW_LAG = 1.5  # s
 FLOW_WAIT = FLOW_WINDOW + FLOW_LAG
 # Share of the relative error corrected per step (1 = all at once).
-FLOW_GAIN = 0.7
+FLOW_GAIN = 0.85
 # Largest change per correction (% points).
 FLOW_STEP_MAX = 15.0
 # The scale flow's noise (2 s Theil-Sen on 0.1 g steps): smaller errors are
@@ -356,6 +360,20 @@ FLOW_MIN = 0.2  # g/s
 FLOW_START_MEASURED = "measured_flow"
 FLOW_START_FULL = "full_flow"
 FLOW_START_PREVIOUS = "previous"
+# 1.1.3b7 (decision 0068): the last steady pair of the brew's recipe.
+FLOW_START_RECIPE = "recipe_pair"
+# A flow that is still running up (after a pause the pump and the puck
+# need seconds to reach their flow): the slope of the flow estimate, least
+# squares over FLOW_RISE_WINDOW s of fresh frames (at least
+# FLOW_RISE_MIN_FRAMES). At the phase start such a flow is not a base for
+# the start power (``flow_unreliable`` FLOW_UNRELIABLE_RISING); after a pause
+# the controller does not raise the power while it runs up, at most
+# FLOW_RISE_MAX s from the phase start (a backstop: after it the controller
+# acts again whatever the flow does).
+FLOW_RISE_SLOPE = 0.5  # g/s^2
+FLOW_RISE_WINDOW = 1.2  # s
+FLOW_RISE_MIN_FRAMES = 3
+FLOW_RISE_MAX = 9.0  # s
 # After a pause the start from the flow at 100 % is at least this share of
 # the power before (in profile %; a puck delivers less than without one).
 FLOW_START_FLOOR_SHARE = 0.5
@@ -372,6 +390,7 @@ FLOW_JUMP_GRAMS = 3.0
 FLOW_UNRELIABLE_CHANGED = "power_changed"
 FLOW_UNRELIABLE_FRAMES = "few_frames"
 FLOW_UNRELIABLE_JUMP = "disturbed"
+FLOW_UNRELIABLE_RISING = "running_up"
 # First drops (the brew metrics' rule): the cup weight at least DROP_GRAMS
 # for DROP_HOLD s. Before, the flow controller holds and flow exits wait.
 DROP_GRAMS = FIRST_DROP_GRAMS  # 1.5 g
@@ -1985,7 +2004,9 @@ class ProfileRun:
     (g/s, > 0 when measured), the start of a flow phase after a pause.
     ``model_min`` (1.1.3b7): the pump model's minimum F_m (physical %, at
     most F; default F): the pump model rests on it, the profile mapping
-    stays on F."""
+    stays on F. ``recipe_pair`` (1.1.3b7): (physical power, flow) the last
+    steady pair of the brew's recipe, the start of a flow phase without a
+    reliable flow; ``steady_pair`` collects this run's own."""
 
     TRACE_MAX = 400
 
@@ -2001,6 +2022,7 @@ class ProfileRun:
         stop_exits_end_shot: bool = False,
         full_flow: float | None = None,
         model_min: float | None = None,
+        recipe_pair: tuple[float, float] | None = None,
     ) -> None:
         self.profile = profile
         # 1.0.0b3 (module doc): the last phase's stop exits are the
@@ -2022,6 +2044,17 @@ class ProfileRun:
         self.off = self.grid.percent(self.grid.value(0.0))
         self.model = model
         self.full_flow = full_flow if full_flow is not None and full_flow > 0 else None
+        self.recipe_pair = (
+            (recipe_pair[0], recipe_pair[1])
+            if recipe_pair is not None and 0 < recipe_pair[0] <= POWER_MAX and recipe_pair[1] > FLOW_MIN
+            else None
+        )
+        # This run's last steady pair (physical power, flow) of a flow phase.
+        self.steady_pair = SteadyPair()
+        # Reglerfluss of the last 3 s of fresh frames (the run-up check).
+        self._rise: deque[tuple[float, float]] = deque()
+        self._flow_after_pause = False
+        self._flow_phase_t = 0.0
         self.dose = dose
         self.start_power = start_power
         self.index = -1
@@ -2167,8 +2200,14 @@ class ProfileRun:
         model = self.model if self.model is not None else ThrottleModel()
         self.start_floored = False
         self.flow_unreliable = None
+        after_pause = self.from_power <= self.off + 1e-9
+        self._flow_after_pause = after_pause
+        self._flow_phase_t = t
         if flow is not None and flow > FLOW_MIN and base > 0:
             self.flow_unreliable = self._flow_unreliable(t)
+            if self.flow_unreliable is None and self._rising(t):
+                # The flow still runs up: it is not the flow of this power.
+                self.flow_unreliable = FLOW_UNRELIABLE_RISING
         if flow is not None and flow > FLOW_MIN and base > 0 and self.flow_unreliable is None:
             return (
                 self._clamp(
@@ -2176,8 +2215,17 @@ class ProfileRun:
                 ),
                 FLOW_START_MEASURED,
             )
-        after_pause = self.from_power <= self.off + 1e-9
-        if self.full_flow is not None and after_pause:
+        if self.recipe_pair is not None:
+            pair_power, pair_flow = self.recipe_pair
+            return (
+                self._clamp(
+                    model_power(
+                        model, pair_power, target / pair_flow, self.model_min, FLOW_STEP_MAX
+                    )
+                ),
+                FLOW_START_RECIPE,
+            )
+        if self.full_flow is not None and (after_pause or self.flow_unreliable == FLOW_UNRELIABLE_RISING):
             wanted = model_power(
                 model, POWER_MAX, target / self.full_flow, self.model_min, FLOW_STEP_MAX
             )
@@ -2186,6 +2234,29 @@ class ProfileRun:
             return self._clamp(max(wanted, floor)), FLOW_START_FULL
         previous = self.from_power if not after_pause else POWER_MAX
         return previous, FLOW_START_PREVIOUS
+
+    def _observe_pair(self, t: float, flow: float, power: float | None) -> None:
+        """Feed this run's steady pair: in a flow phase after its start power
+        and the first drops, with the flow reliable (frames of this shot, the
+        power unchanged for FLOW_WAIT, no weight jump) and settled
+        (``SteadyPair``)."""
+        phase = self.phase
+        if phase is None or phase.flow is None or not self._flow_reached or self.drop_t is None:
+            return
+        if power is None or flow <= FLOW_MIN:
+            return
+        self.steady_pair.observe(t, flow, power, self._flow_unreliable(t) is None)
+
+    def _rise_slope(self, t: float) -> float:
+        """Slope (g/s^2) of the flow estimate over the last FLOW_RISE_WINDOW s
+        of fresh frames; 0 with fewer than FLOW_RISE_MIN_FRAMES."""
+        points = [f for f in self._rise if f[0] >= t - FLOW_RISE_WINDOW]
+        if len(points) < FLOW_RISE_MIN_FRAMES:
+            return 0.0
+        return ls_slope(points) or 0.0
+
+    def _rising(self, t: float) -> bool:
+        return self._rise_slope(t) >= FLOW_RISE_SLOPE
 
     def _flow_unreliable(self, t: float) -> str | None:
         """Why the scale flow cannot be paired with the power now, or None.
@@ -2237,6 +2308,16 @@ class ProfileRun:
         assert phase.flow is not None
         error = phase.flow - flow
         if abs(error) <= FLOW_TOLERANCE:
+            return current
+        if (
+            error > 0
+            and self._flow_after_pause
+            and t - self._flow_phase_t < FLOW_RISE_MAX
+            and self._rising(t)
+        ):
+            # After a pause the flow still runs up to what this power gives:
+            # not "too little power" (a raise would overshoot). Down is
+            # corrected as usual.
             return current
         base = power if power is not None else current
         # In profile % (1.0.0b2): the pump model, the step bound and the
@@ -2302,6 +2383,10 @@ class ProfileRun:
         """Advance to shot time ``t``; the new power or None (unchanged).
         ``fresh``: ``weight`` is a new scale frame (not the last one repeated
         on a clock tick); only those count for the flow's reliability."""
+        if fresh and flow is not None:
+            self._rise.append((t, flow))
+            while self._rise and self._rise[0][0] < t - 3.0:
+                self._rise.popleft()
         if fresh and weight is not None:
             self._frames.append((t, weight))
             while self._frames and self._frames[0][0] < t - FLOW_WAIT - FLOW_WINDOW:
@@ -2327,6 +2412,8 @@ class ProfileRun:
             # the next phase. After a duration or flow exit it still counts.
             if reason in (TARGET_VOLUMETRIC, TARGET_RATIO):
                 self._fresh = False
+        if fresh and flow is not None:
+            self._observe_pair(t, flow, power)
         new = self.quantize(self._want(t, weight, flow, power))
         if self.command is not None and abs(new - self.command) < 1e-6:
             return None

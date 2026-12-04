@@ -303,6 +303,9 @@ class _Brew:
         self.grid: PowerGrid | None = None
         self.command_value: float | None = None  # last entity value set
         self.command_mono: float | None = None
+        # The chosen espresso recipe when the shot started (1.1.3b7): the
+        # throttle's steady pair belongs to it.
+        self.recipe_id: str | None = None
 
 
 class ThrottleControl:
@@ -795,6 +798,10 @@ class ThrottleControl:
         assert shot_time is not None
         if brew.shot is None:
             brew.shot = self._new_shot(brew)
+            recipes = getattr(self.autostop, "recipes", None)
+            recipe = getattr(recipes, "active_espresso", None) if recipes is not None else None
+            rid = recipe.get("id") if isinstance(recipe, dict) else None
+            brew.recipe_id = rid if isinstance(rid, str) else None
         shot = brew.shot
         power = self._power_in_effect(brew, shot)
         was_triggered = shot.triggered
@@ -1282,6 +1289,21 @@ class ThrottleControl:
     # --------------------------------------------------------------- end
 
     @callback
+    def _keep_pair(self, brew: _Brew, shot: ShotThrottle) -> None:
+        """A throttled shot's last steady pair goes to the recipe chosen at
+        its start (1.1.3b7, decision 0068)."""
+        recipes = getattr(self.autostop, "recipes", None)
+        pair = shot.pair.value
+        if not shot.apply or pair is None or brew.recipe_id is None or recipes is None:
+            return
+        try:
+            recipes.set_pair(brew.recipe_id, pair[0], pair[1])
+        except Exception:
+            _LOGGER.exception(
+                "%s: keeping the steady pair of recipe %s failed",
+                self.station.address, brew.recipe_id,
+            )
+
     def _end(
         self, brew: _Brew, reason: str, shot_time: float | None
     ) -> asyncio.Task | None:
@@ -1295,6 +1317,7 @@ class ThrottleControl:
         shot = brew.shot
         if shot is not None:
             shot.finish(shot_time)
+            self._keep_pair(brew, shot)
         touched = brew.touched
         asked, task = self._restore(brew)
         if asked:

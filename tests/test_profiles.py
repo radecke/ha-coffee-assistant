@@ -709,7 +709,7 @@ def test_flow_controller_stable_with_lag() -> None:
     pump exponents 1-2.2: the flow settles at the target (mean within
     0.15 g/s) and the power only dithers by at most four 2 % grid steps
     (scale noise; the steep gamma-2.2 pump dithers most) and does not grow
-    (the last 15 s swing no more than the 15 s before)."""
+    (the last 15 s swing no more than the 15 s before plus two grid steps)."""
     prof = pf.parse_profile({"label": "T", "phases": [
         {"name": "fill", "duration": 12, "pump": 100,
          "targets": [{"type": "volumetric", "value": 0.5}]},
@@ -729,7 +729,9 @@ def test_flow_controller_stable_with_lag() -> None:
                 early = [p for t, p in res.applied if 30.0 < t <= 45.0]
                 later = [p for t, p in res.applied if t > 45.0]
                 if early and later:
-                    assert max(later) - min(later) <= max(early) - min(early) + 2.0 + 1e-6
+                    # 1.1.3b7 (gain 0.85): noise dithers a little more; two grid steps
+                    # of slack (the swing bound above, 8 points, is unchanged).
+                    assert max(later) - min(later) <= max(early) - min(early) + 4.0 + 1e-6
 
 
 def test_zielzeit_is_the_throttle() -> None:

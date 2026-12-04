@@ -330,9 +330,11 @@ Both issues close automatically when the cause no longer exists (other profile, 
   - The flow window of 2 s holds at least 4 frames of this shot (the number that the flow estimate needs). The scale flow is an estimate over that window, and idle frames from before the pump started flatten it.
   - The power did not change in the last 3.5 s. The flow does not show a newer power yet, and the model would pair the old flow with the new power.
   - No weight jump occurred in the last 3.5 s (the timer key of the scale, a touched cup). A jump is a step of more than 3 g plus 8 g/s times the time between two frames. The estimate can read such a jump as flow.
+  - The flow does not still run up. After a pause or a short phase, the flow of the scale rises for some seconds to the flow of the power. A flow that rises by 0.5 g/s² or more (least squares over 1.2 s, at least 3 frames) is not the flow of the power now.
 
-  A flow phase that follows a short phase (for example 1 s at 100 %) has no reliable flow yet. It then starts as described under "Otherwise". The record of the phase tells the reason (`flow_unreliable`).
-- **After a pause** (no flow to go by): the start power comes from *Flow at 100 %*. It is the prediction for the target flow from the flow at 100 % power. With a measured *Flow at pump minimum*, the prediction uses the pump model with a lower minimum (see [Flow at pump minimum](#how-to-measure-the-flow-at-pump-minimum)). It is at least half of 100 % in profile %, because a puck delivers less water than the flow measured without a puck. Without *Flow at 100 %* (0 = not measured), the start power is 100 %.
+  A flow phase that follows a short phase (for example 1 s at 100 %) has no reliable flow yet. It then starts as described below. The record of the phase tells the reason (`flow_unreliable`).
+- **The last steady flow of the recipe.** If the flow is not reliable, the start power comes from the **steady pair** of the chosen recipe: the pump power and the flow that this power gave when the flow had settled. The integration keeps the last pair for each recipe. It rates the flow as settled when the power did not change for 3.5 s, the frames are of this shot, no weight jump occurred, and the flow changes by 0.3 g/s² or less. A flow that falls or rises faster gives no pair. The flow phases and the throttle of Target time give pairs when the pump power is controlled. The pair belongs to the recipe that was chosen at the start of the shot, also if another profile ran. The start power is the prediction for the target flow from this pair, without a lower limit. Without a recipe or without a pair, the next rule applies. Deleting a recipe deletes its pair.
+- **After a pause** (no flow to go by, no pair): the start power comes from *Flow at 100 %*. It is the prediction for the target flow from the flow at 100 % power. With a measured *Flow at pump minimum*, the prediction uses the pump model with a lower minimum (see [Flow at pump minimum](#how-to-measure-the-flow-at-pump-minimum)). It is at least half of 100 % in profile %, because a puck delivers less water than the flow measured without a puck. Without *Flow at 100 %* (0 = not measured), the start power is 100 %.
 - **Otherwise** (no reliable flow and no pause, or no *Flow at 100 %*): the start power is the power before.
 - A transition goes to the start power.
 - At 0 % (the pump minimum), the model has no answer. A necessary increase is then a step of 15 points.
@@ -342,7 +344,8 @@ Both issues close automatically when the cause no longer exists (other profile, 
 
 - It corrects at most one time every 3.5 s.
 - It corrects only when the flow window of 2 s of the scale has no data from before the last change plus 1.5 s of pump and puck lag. The throttle uses the same principle.
-- It corrects by 70 % of the relative error through the pump model, at most 15 points per step in profile %.
+- After a pause, it does not raise the power while the flow still runs up (0.5 g/s² or more). It raises at the latest 9 s after the start of the phase. It lowers the power as usual.
+- It corrects by 85 % of the relative error through the pump model, at most 15 points per step in profile %.
 - The power stays within 0–100 % (= [pump minimum, 100 %] physical).
 - It ignores errors up to 0.1 g/s (scale noise).
 - Below 0.2 g/s, no relative correction is possible. The controller then increases the power by one step.
@@ -563,9 +566,9 @@ If the mode is not `off`, a brew also stores `throttle`:
   - `flow_phases`: one record for each flow phase that started:
     - `phase`: the index of the phase, and `target_flow`.
     - `start_power`: the start power in physical %.
-    - `source`: where the start power came from. `measured_flow` (from the flow of the scale), `full_flow` (from *Flow at 100 %* after a pause) or `previous` (the power before).
+    - `source`: where the start power came from. `measured_flow` (from the flow of the scale), `recipe_pair` (from the last steady pair of the recipe), `full_flow` (from *Flow at 100 %* after a pause or a flow that runs up) or `previous` (the power before).
     - `start_floored`: the lower limit of half of 100 % (profile %) raised the start power from *Flow at 100 %*.
-    - `flow_unreliable`: why the flow of the scale was not used for the start power: `power_changed` (power changed in the last 3.5 s), `few_frames` (too few frames of this shot) or `disturbed` (a weight jump). Null if there was no reason.
+    - `flow_unreliable`: why the flow of the scale was not used for the start power: `power_changed` (power changed in the last 3.5 s), `few_frames` (too few frames of this shot) `disturbed` (a weight jump) or `running_up` (the flow still rose). Null if there was no reason.
   - Without *Prepare brew*: `profile_reason` `not_prepared` and no trace.
 
 The websocket API and the [brew-completed event](brews.md#event-coffee_assistant_brew_completed) have the same fields. `subscribe_live` has them as the current value `throttle`, with `profile`, the current `phase` and the power trace. The card does these things (see [card](card.md#pump-power-band)):
