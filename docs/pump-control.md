@@ -121,7 +121,7 @@ If you save bean profiles, a target ratio or detection settings during a shot, t
 The **auto-stop** still ends the shot. A profile only defines its phases and their exits.
 
 - One exception: a *weight ≥* or *ratio ≥* exit in the **last phase** is the end of the shot. It is the target of the auto-stop instead of the Brew Ratio ([Last phase: the shot's target](#last-phase-the-shots-target)).
-- Without a pressure sensor, the only control variable is the pump power (%).
+- Without a [pressure sensor](pressure.md), the only control variable is the pump power (%). With a sensor, a phase can also steer by pressure.
 - The only feedback is the scale: the cup weight and the scale flow. The scale flow is approximately 1–1.5 s behind the pump, plus its flow window of 2 s.
 - The scale sees nothing until the first drops fall.
 - You [stop an **own** profile without such an exit manually](auto-stop.md#own-profiles-without-a-target-stop-by-hand). It has no auto-stop target. Built-in profiles stop at the Brew Ratio.
@@ -138,11 +138,11 @@ Read-only. The values are start values, not tuned. They come from published prof
 - Adjust them after you measure the pump minimum.
 - Last phases run 120 s. The auto-stop ends the shot.
 
-**Ids and names.** The built-in profiles have ids: `standard`, `soft_preinfusion`, `blooming`, `allonge`, `lever`, `target_time`.
+**Ids and names.** The built-in profiles have ids: `standard`, `soft_preinfusion`, `blooming`, `allonge`, `lever`, `target_time` (and, with a pressure sensor, `classic_9_bar`, `lever_9_6_bar`).
 
 - These parts use the ids: the options of the select, the stored active profile, the `profile` of new brew records and `export_profile`.
 - Home Assistant shows the profiles and the phase names of the built-in profiles in its language (English or German).
-- The ids and the names of the built-in profiles are reserved. The import does not accept a profile with such a label (in uppercase or lowercase).
+- The two built-in profiles `classic_9_bar` and `lever_9_6_bar` work with a pressure sensor ([Built-in profiles with pressure](pressure.md#built-in-profiles-with-pressure)). They are in the list only with a working sensor. The ids and the names of the built-in profiles are reserved. The import does not accept a profile with such a label (in uppercase or lowercase).
 - `select.select_option` and state comparisons on the *Brew profile* select use the id.
 - Imported profiles keep their label and phase names.
 
@@ -224,7 +224,8 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - Without scale data (no brew detected, cup not tared, no data from the scale), the integration skips weight and flow targets. Only durations end phases. The integration logs this one time per shot.
   - After the last phase, the pump returns to 100 %.
   - A `gte` weight or ratio exit of the **last** phase does not end the phase. It is the target of the shot ([below](#last-phase-the-shots-target)).
-- **Not accepted**, with a clear error, because they must have a pressure sensor: `pump` `{"target": "pressure"}`, the target types `pressure` and `pumped`, and transitions over `volumetric` or `pumped`.
+- **Pressure** (1.2.0a1): with a [pressure sensor](pressure.md), a phase can use `{"target": "pressure", "pressure": bar, "flow": g/s}` as `pump`, and a pressure cap on a power or flow phase, and the target type `pressure` (`gte` or `lte`, value in bar). See [Profile format](pressure.md#profile-format).
+- **Not accepted**, with a clear error: the target type `pumped`, and transitions over `volumetric` or `pumped`. Without a pressure sensor, the integration also refuses `pump` `{"target": "pressure"}`, a pressure cap and the target type `pressure` (*needs a pressure sensor*).
 - **`x_params`** (own profiles): the values that a [recipe](../README.md#recipes-with-your-own-profiles) can store. It is a list of `{"key", "phase", "field"}`.
   - `phase` is the index of the phase (from 0).
   - `field` is `power` (the pump % of a power phase, 0–100, not a pause), `flow` (the target of a flow phase), `duration` or `targets[N].value` (the value of an exit).

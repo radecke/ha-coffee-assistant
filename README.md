@@ -21,6 +21,7 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
   - Pump profiles: phases, pump power or flow, transitions and exit conditions.
   - Pour-over profiles: pours with their start and share of the final water, ratio, temperature and target time.
 - **Brew card:** The integration includes a dashboard card. The card draws the flow curve live. It shows the target, bean, profile and metrics of each brew (espresso and pour-over). You can browse the last 20 brews (also with a swipe), replay them and delete them. The card can expand to full screen while a brew is prepared or runs. A hold on a − or + button repeats its step.
+- **Pressure sensor (optional, pre-release):** With a pressure sensor on the brew line, the card shows the pressure of each brew. Pump profiles can steer by pressure, limit the pressure of a phase and end a phase at a pressure value. See [Pressure sensor](docs/pressure.md).
 - **Provider or basic mode:** With a scale integration, the station gets every frame, the timer of the scale and its commands (precise). Without a scale integration, the station reads the scale from entities (basic mode, less precise).
 - **Import from DiFluid:** The station takes brews, learning data, beans, recipes and options from DiFluid Microbalance 0.7.0 / 1.0.0b. You must update DiFluid Microbalance to the new version first. The setup offers the import only after that update (see the [upgrade guide](docs/upgrading.md)).
 - **Diagnostics** download and repair issues.
@@ -29,7 +30,7 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 
 **Do you use DiFluid Microbalance 0.7.0 or 1.0.0b?** See [Upgrading from DiFluid](docs/upgrading.md) (names that changed, how to import, how to return to the old version).
 
-**Reference documentation:** [Brew detection, brew switch and websocket API](docs/brews.md) · [Brew card](docs/card.md) · [Auto-stop](docs/auto-stop.md) · [Pump control](docs/pump-control.md) · [Services](docs/services.md) · [Upgrading from DiFluid](docs/upgrading.md) · [Scale interface for scale integrations](docs/scale_provider.md) (for developers of scale integrations)
+**Reference documentation:** [Brew detection, brew switch and websocket API](docs/brews.md) · [Brew card](docs/card.md) · [Auto-stop](docs/auto-stop.md) · [Pump control](docs/pump-control.md) · [Pressure sensor](docs/pressure.md) · [Services](docs/services.md) · [Upgrading from DiFluid](docs/upgrading.md) · [Scale interface for scale integrations](docs/scale_provider.md) (for developers of scale integrations)
 
 ## Contents
 
@@ -45,6 +46,7 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 - [Recipes](#recipes)
 - [Pour-over](#pour-over)
 - [Pump profiles and pump throttle (experimental)](#pump-profiles-and-pump-throttle-experimental)
+- [Pressure sensor](#pressure-sensor)
 - [Services](#services)
 - [Events](#events)
 - [Limitations](#limitations)
@@ -104,6 +106,7 @@ To change the options later, go to **Settings → Devices & services → Coffee 
 - **Scale source:** Change between scale integration and entities, or choose other entities.
 - **Brew detection and machine switch:** The brew detection thresholds, the **machine switch** and the **pump power** entity. The default thresholds are correct for espresso. The form explains each threshold.
 - **Grind setting range:** The minimum, maximum and step of the number *Grind setting*. The default is 0–100 in steps of 1. Another example is 0–40 in steps of 0.5. See [Recipes](#recipes).
+- **Pressure sensor:** The optional pressure sensor and the *Maximum machine pressure* (bar). See [Pressure sensor](#pressure-sensor).
 - **Add / Edit / Delete bean profile:** See [Bean profiles](#bean-profiles).
 
 Several stations can operate at the same time, for example one station for each machine. You can use basic mode stations and scale-integration stations together.
@@ -654,7 +657,7 @@ The powers in the table are profile % (0 % = the pump minimum, see below).
 
 The integration stores, selects and exports built-in profiles by their ID. It shows them in the language of Home Assistant. Imported profiles keep their label.
 
-The auto-stop still ends the shot. A profile only shapes the pump power during the shot. An exit *weight ≥* or *ratio ≥* in the **last** phase of a profile is the target of the auto-stop instead of the target ratio. No built-in profile has such an exit. You **stop** an **own** profile without such an exit **manually**: there is no auto-stop target and no target ratio, and the recipe tile shows *Manual*. See [Auto-stop](docs/auto-stop.md#own-profiles-without-a-target-stop-by-hand). Built-in profiles stop at the target ratio. Create your own profiles in the [profile editor](#profile-editor). You can also import them with the [profile services](#services) in a subset of the [GaggiMate profile format](https://docs.gaggimate.eu/docs/profiles/). This subset has no pressure targets, because there is no pressure sensor.
+The auto-stop still ends the shot. A profile only shapes the pump power during the shot. An exit *weight ≥* or *ratio ≥* in the **last** phase of a profile is the target of the auto-stop instead of the target ratio. No built-in profile has such an exit. You **stop** an **own** profile without such an exit **manually**: there is no auto-stop target and no target ratio, and the recipe tile shows *Manual*. See [Auto-stop](docs/auto-stop.md#own-profiles-without-a-target-stop-by-hand). Built-in profiles stop at the target ratio. Create your own profiles in the [profile editor](#profile-editor). You can also import them with the [profile services](#services) in a subset of the [GaggiMate profile format](https://docs.gaggimate.eu/docs/profiles/). Pressure targets, pressure caps and pressure exits work only with a [pressure sensor](#pressure-sensor).
 
 **Prepare brew gate.** A profile runs only if the **Prepare brew** switch is **on when the pump relay turns on**. If not, the shot runs at full power. Thus flushes, rinses and cleaning programs run at full power. Turn on the switch before the shot, manually or from an automation (for example the automation that tares the cup). The card shows a skipped profile, and the brew stores it (`not_prepared`). Target time does not use the switch.
 
@@ -704,6 +707,27 @@ The profile previews then draw flow phases at the correct height, and the transi
 For profiles with a pause, turn off the **Auto timer stop** of the scale. If not, the scale can end the brew during the pause. A repair issue tells you when this function is on, or when the pump entity cannot go to 0.
 
 Requirements, safety rules, the profile format, the first-drop deadline for "no coffee" automations, the maths of the throttle and the simulation results, all entities and stored fields: [Pump control](docs/pump-control.md).
+
+## Pressure sensor
+
+**Status: pre-release (1.2.0a1), not tuned.** An optional pressure sensor on the brew line adds pressure to the brew card and to the pump profiles. Without the sensor, nothing changes.
+
+**Set up:** Go to **Settings → Devices & services → Coffee Assistant → Configure → Pressure sensor**.
+
+- **Pressure sensor:** A sensor with the device class `pressure`. The integration converts its unit to bar. If it cannot convert the unit, it switches the pressure features off and shows a repair issue. Leave the option empty to switch the features off.
+- **Maximum machine pressure:** The setting of the overpressure valve, in bar (1–16, default 9). It is the top of the pressure axis on the card and the reference for the preview. It does not limit the pump.
+
+**What you get:**
+
+- **Brew card:** A blue pressure line with its own fixed scale at the right edge, the tile **Pressure**, the peak pressure in the detail line and the pressure at your pointer. The line grows live. Brews without pressure data look as before.
+- **Pressure phase:** A pump kind next to Power, Flow and Pause. The integration steers the pump power to a pressure target in bar. An optional **Max. flow** limits the scale flow from the first drop.
+- **Pressure cap:** A power or flow phase can have a maximum pressure (**Max. pressure**). The integration reduces the power when the pressure reaches it.
+- **Pressure exit:** A phase can end when the pressure is at or above (or at or below) a value for 0.3 s. It ends only the phase, not the brew.
+- **Built-in profiles:** *Classic 9 bar* and *Lever 9→6 bar*. They are in the list only with a working sensor.
+
+If the sensor fails during a brew, the line ends, a pressure phase keeps its last power, and caps and pressure exits stop. Weight, ratio and time exits work as before. Without a sensor, a profile with a pressure phase or a pressure exit cannot start and the select lists it as unavailable.
+
+Details: [Pressure sensor](docs/pressure.md).
 
 ## Services
 
@@ -757,7 +781,7 @@ Your own frontends can use the [websocket API](docs/brews.md#websocket-api).
 - **Pour-over:** There is no auto-stop and no control of the water temperature. A weight entity that writes only when the value changes (basic mode) gives no weighed dose, as for espresso. Set the dose of the recipe or the number *Dose*.
 - With bean profiles, there is no "no bean" choice. To brew without a bean, delete all profiles.
 - The pump throttle acts only after the first drop + 3 s, and the main phase that remains is short. Thus very fast shots stay too fast (marked `unreachable`). Its prediction and controller come from simulation. Nobody measured the effect of a throttled shot on taste.
-- Pump profiles are not tuned and not tested on a machine. They control only the pump power (no pressure, no temperature, no valve). They run only if *Prepare brew* is on at the relay start.
+- Pump profiles are not tuned and not tested on a machine. They control the pump power and, with a pressure sensor, the pressure (no temperature, no valve). They run only if *Prepare brew* is on at the relay start.
 - A scale value without a usable weight (for example a unit that the station cannot convert to grams) gives no auto-stop, no throttle and no pump profile. A throttle or profile that runs ends with `no_weight`, the pump returns to full power, and the log shows a warning.
 - After a stall of Home Assistant or of the connection, the station corrects the time of the delayed readings (scale integrations only). The difference to the time when the scale took them is then approximately 1 second or less.
 - In the recipe tile, the pump profile dropdown has no mark when it is different from the chosen recipe. The **modified** badge and `modified_fields` still show the difference. The pump minimum and the Allongé flow target have no control in the tile. Change them on their entities.

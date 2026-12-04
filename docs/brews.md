@@ -131,6 +131,7 @@ Each saved brew gets `metrics`. The station calculates them from the stored prof
 | `peak_flow` | Highest flow in g/s |
 | `mean_flow` | Mean flow in g/s in the main phase: weight increase ÷ time between 20 % and 90 % of the final weight. The calculation ignores the ramp of the first drops and the end of the shot. |
 | `flow_cv` | Variation of the flow in the main phase: standard deviation ÷ mean (0.15 = ±15 %) |
+| `peak_pressure`, `mean_pressure` | Only with a working [pressure sensor](pressure.md). The highest pressure of the brew in bar (1 decimal), and the mean pressure in the same main phase as `mean_flow` (2 decimals). Null if there are no points or no main phase. |
 
 The flow is the flow that the brew card shows by default (`flow_smoothing: 3`). The calculation makes the weight monotone (it ignores a decrease), then it uses the slope over the last 3 s. If the station cannot calculate a value (no drop, too little in the cup), the value is null.
 
@@ -146,6 +147,7 @@ Each stored brew has `id`, `start`, `dose`, `yield`, `ratio`, `duration`, the fl
 | `grind` | The *Grind setting* at the start of the brew. The field is present only if the setting had a value. If you choose a recipe without a grind setting, the value is cleared. `grind_step`: the step of the range at that time (the number of decimals that the card shows) |
 | `target`, `target_source` | The [auto-stop](auto-stop.md) target in g, and `ratio` or `profile` (the exit of the last phase of the pump profile, see [Target from the pump profile](auto-stop.md#target-from-the-pump-profile)). With the auto-stop off, the two are null. If a machine switch is set but the brew had [no target](auto-stop.md#no-target), `target` is null and `target_source` is `none`. If the auto-stop cut, it is the target of the cut. If not, it is the target that the live view showed at the end of the brew (the exit of the profile, or ratio × the dose of the brew). The field records the planned target. It does not change if you correct the dose later or turn off the auto-stop after the brew. Brews saved before 0.5.0 have no target. |
 | `metrics` | See [Brew metrics](#brew-metrics) |
+| `pressure`, `pressure_lost` | Only with a working [pressure sensor](pressure.md). `pressure` is a list of `[seconds since the brew start, bar]`: the mean of each 0.1 s, at most 1500 points. The time is negative before the start. The list is empty if the sensor gave no value. `pressure_lost` is the brew time of the last good value, only if the sensor failed in this brew. Brews without a sensor and older brews have neither field. The list of brews (`coffee_assistant/brews`) has `pressure_points` (the number of points) instead of `pressure`. |
 | `switch_latency` | Seconds from the `turn_off` call of the auto-stop until the machine switch reported `off` (null without a cut). If the station could not measure the latency of a cut, the brew has `switch_latency_unknown: true`. Brews saved before 0.5.1 have neither key. |
 | `relay_offset`, `first_drop_shot`, `shot_time`, `since_last_relay_off` | Relay timing. The station stores it for each brew with a pump relay start, in each throttle mode: see [Pump control → relay timing](pump-control.md#relay-timing-stored-with-every-brew) |
 | `throttle` | Record of the pump throttle and pump profile (throttle mode not `off`): see [Pump control → stored fields](pump-control.md#stored-with-every-brew) |
@@ -255,7 +257,7 @@ The websocket API is for your own frontends. All commands accept an optional `en
 
 | Command | Result |
 |---|---|
-| `coffee_assistant/brews` | Brew summaries (no profiles), newest first. Each summary has `bean`, `target`, `target_source`, `metrics` and `learned` (true: its sample is in the auto-stop learning journal). |
+| `coffee_assistant/brews` | Brew summaries (no profiles), newest first. Each summary has `bean`, `target`, `target_source`, `metrics` and `learned` (true: its sample is in the auto-stop learning journal). With a working [pressure sensor](pressure.md), the answer has `pressure: {"max_pressure": bar}` (the axis of the card) and each summary has `pressure_points`. |
 | `coffee_assistant/brew` | One brew with its profile, `bean`, `metrics` and `learned` (`brew_id`, default newest) |
 | `coffee_assistant/subscribe_brews` | Event with the newest brew summary each time the station saves a brew or you correct the dose of a brew |
 | `coffee_assistant/subscribe_live` | Live data of the running brew (below) |
@@ -287,6 +289,7 @@ The websocket API is for your own frontends. All commands accept an optional `en
 - `live_points`: only the new `points` since the last event, a maximum of one event every 0.25 s, plus the current values.
   - `replace_from`: usually `null`. After the station put [held-back data](#brew-detection) back in place, it is a number (seconds since start). Then remove your points with `t >= replace_from` and add `points` at the end.
   - Clients that ignore the field continue to operate. Apart from this, points that the station sent never change.
+- With a working [pressure sensor](pressure.md), `live_start` and `live_points` also have `pressure_points` (`[seconds, bar]`, each 0.1 s, ascending, without duplicates; `live_start` has all points so far, `live_points` only the new ones). `live_start` has `max_pressure`. Each event with current values has `pressure` (bar now, null while there is no value) and `pressure_lost` (the brew time of the last good value after a failure, else null). Without a sensor, none of these keys is present.
 - `live_end`: `brew_id` and `brew` (summary) if the station saved the brew. If not, `reason` (`too_short`, `low_yield`, `no_samples`, `unloaded`) and `detail`. `reason` is `ended` without `detail` when the live brew ended without its own result (for example a parked brew that a different run continued).
 - `live_idle`: sent one time on subscribe when no brew runs.
 - `live_ready`: `ready` (true/false, the state of the Prepare brew switch), `dose` (the dose that the next brew would get, or null) and `target` / `target_source` (its auto-stop target, or null with the auto-stop off). `dose` and `target` are null while `ready` is false.

@@ -277,3 +277,29 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
 - **Stored brews.** A brew with flow phases now also stores `flow_phases` (start power, source, lower limit, reason for not using the scale flow). Older brews have no `flow_phases`. They load as before.
 
 Tested on an installation.
+
+## From 1.1.3 to 1.2.0a1
+
+1.2.0a1 is a **pre-release** for the first test of the optional [pressure sensor](pressure.md) on a machine. You do not need to do anything. Without a pressure sensor, the integration works as in 1.1.3. The stored data keep their format, and the new fields are additive.
+
+- **New option step *Pressure sensor*** (**Configure → Pressure sensor**): the pressure sensor and the *Maximum machine pressure* (1–16 bar, default 9). The option is empty by default. See [Set up the sensor](pressure.md#set-up-the-sensor).
+- **With a sensor:**
+  - The brew record gets the fields `pressure`, `pressure_lost` and the metrics `peak_pressure` and `mean_pressure`. Brews that you recorded before have none of them.
+  - The brew card shows the pressure line, the tile *Pressure* and more. See [Pressure on the brew card](pressure.md#pressure-on-the-brew-card).
+  - Pump profiles can have pressure phases, pressure caps and pressure exits. Two new built-in profiles, *Classic 9 bar* and *Lever 9→6 bar*, are in the list.
+  - The *Brew profile* select has the attributes `pressure_sensor` and `max_pressure`.
+- **Without a sensor:** a profile with a pressure phase or a pressure exit is unavailable (select attribute `unavailable_profiles`). The import and the editor refuse such a profile. The two new built-in profiles are not in the list.
+- **Colours in the profile preview and the profile editor.** The colours are now the same everywhere: pump power yellow, flow green, pressure blue. Before, the preview drew flow phases in the yellow of the pump. You do not need to change anything. The theme variable `coffee-assistant-pressure-color` (fallback `info-color`) sets the blue.
+- **Websocket keys.** The new keys for your own frontends are in [Websocket API](brews.md#websocket-api).
+- **Version.** The card version and the integration version are both 1.2.0a1. For a dashboard in YAML mode, change `?v=` in the resource URL.
+
+### Going back from 1.2.0a1
+
+Make a backup before you return to 1.1.3.
+
+- Delete the pump profiles with pressure phases, pressure caps or pressure exits first. 1.1.3 does not know them. Nobody tested what 1.1.3 does with such a profile.
+- A recipe that uses such a profile also needs a change. Choose another profile for it.
+- The new brew fields (`pressure`, `pressure_lost`, `peak_pressure`, `mean_pressure`) are additional keys in the brew store. Nobody tested how 1.1.3 handles them.
+- The option *Pressure sensor* stays in the options of the entry. Nobody tested what 1.1.3 does with it.
+
+Not tested on an installation.
