@@ -36,6 +36,15 @@ Messages (sent as events of ``coffee_assistant/subscribe_live``):
   sends no ``live_start`` / ``live_points`` / ``live_end``: the card builds
   its view from ``live_pour`` alone.
 
+Pressure (1.2.0a1, only with a pressure sensor set in the options and a unit that converts to bar; the keys
+are absent otherwise): ``live_start`` and ``live_points`` carry
+``pressure_points`` (``[t, bar]``, t = seconds since the brew start, negative
+before it; ``live_start`` all sent so far, ``live_points`` the new ones, whole
+0.1 s buckets), ``live_start`` also ``max_pressure`` (the option, bar). Every
+message with current values carries ``pressure`` (bar now, null while the
+sensor shows no number) and ``pressure_lost`` (s since the brew start of the
+last good value once the sensor was lost for this brew, else null).
+
 Current values: ``weight``, ``flow``, ``timer`` (scale), ``elapsed`` (s since
 start; frozen at the stop once the timer stopped), ``phase`` (``brewing`` /
 ``tail`` / ``parked``), ``stop`` (s since start of the timer stop, or null).
@@ -48,6 +57,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .brew import PROFILE_RESOLUTION, BrewTracker
+from .pressure import PressureMonitor
 
 LIVE_START = "live_start"
 LIVE_POINTS = "live_points"
@@ -69,6 +79,7 @@ class LiveBrew:
         throttle_fn: Callable[[float], dict[str, Any] | None] | None = None,
         dose_fn: Callable[[float | None, float | None], float | None]
         | None = None,
+        pressure: PressureMonitor | None = None,
     ) -> None:
         """Start following the tracker's active brew.
 
@@ -93,6 +104,23 @@ class LiveBrew:
         self._keys: list[int] = []  # bucket key of each point
         self._key = -1
         self._last_current: dict[str, Any] | None = None
+        # Pressure sensor (1.2.0a1): None or not configured = no pressure keys.
+        self._pressure = pressure if pressure is not None and pressure.active else None
+        self._pressure_t: float | None = None  # t of the last point sent
+
+    def _pressure_keys(self) -> dict[str, Any]:
+        if self._pressure is None:
+            return {}
+        return self._pressure.live(self.start) or {}
+
+    def _collect_pressure(self) -> list[list[float]]:
+        """New pressure points (and remember how far they were sent)."""
+        if self._pressure is None:
+            return []
+        new = self._pressure.live_points(self.start, self._pressure_t)
+        if new:
+            self._pressure_t = new[-1][0]
+        return new
 
     def _current(self, tracker: BrewTracker, now: float) -> dict[str, Any]:
         sample = tracker.last_sample
@@ -119,6 +147,7 @@ class LiveBrew:
             "target": target["target"] if target else None,
             "target_source": target["target_source"] if target else None,
             "throttle": self._throttle_fn(self.start) if self._throttle_fn else None,
+            **self._pressure_keys(),
         }
 
     def _collect(
@@ -150,6 +179,7 @@ class LiveBrew:
     def start_message(self, tracker: BrewTracker, now: float) -> dict[str, Any]:
         """``live_start`` with everything recorded so far (collects first)."""
         self._collect(tracker)
+        pressure = self._collect_pressure()
         current = self._current(tracker, now)
         self._last_current = current
         return {
@@ -158,7 +188,16 @@ class LiveBrew:
             "start_ts": self.start,
             "dose": self.dose,
             "points": list(self.points),
+            **self._pressure_start(pressure),
             **current,
+        }
+
+    def _pressure_start(self, points: list[list[float]]) -> dict[str, Any]:
+        if self._pressure is None:
+            return {}
+        return {
+            "pressure_points": points,
+            "max_pressure": self._pressure.max_pressure,
         }
 
     def snapshot(self, tracker: BrewTracker, now: float) -> dict[str, Any]:
@@ -169,22 +208,41 @@ class LiveBrew:
             "start_ts": self.start,
             "dose": self.dose,
             "points": list(self.points),
+            **self._pressure_start(self._pressure_sent()),
             **(self._last_current or self._current(tracker, now)),
         }
+
+    def _pressure_sent(self) -> list[list[float]]:
+        """The pressure points the stream has sent so far (a late subscriber
+        gets exactly those, the stream goes on after them)."""
+        if self._pressure is None or self._pressure_t is None:
+            return []
+        return [
+            p
+            for p in self._pressure.live_points(self.start, None)
+            if p[0] <= self._pressure_t + 1e-9
+        ]
 
     def update_message(
         self, tracker: BrewTracker, now: float
     ) -> dict[str, Any] | None:
         """``live_points`` with new points, or None if nothing changed."""
         points, replace_from = self._collect(tracker)
+        pressure = self._collect_pressure()
         current = self._current(tracker, now)
-        if not points and replace_from is None and current == self._last_current:
+        if (
+            not points
+            and replace_from is None
+            and not pressure
+            and current == self._last_current
+        ):
             return None
         self._last_current = current
         return {
             "type": LIVE_POINTS,
             "points": points,
             "replace_from": replace_from,
+            **({"pressure_points": pressure} if self._pressure is not None else {}),
             **current,
         }
 

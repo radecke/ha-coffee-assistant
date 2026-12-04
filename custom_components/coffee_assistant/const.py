@@ -22,6 +22,18 @@ CONF_STOP_SWITCH: Final = "stop_switch"
 # Pump throttle (0.6.0): number entity (0-100 %) that sets the pump power
 # (e.g. an ESPHome PSM dimmer); none = the throttle can only observe.
 CONF_PUMP_POWER: Final = "pump_power"
+# Pressure sensor (1.2.0a1): a ``sensor`` entity with device class
+# ``pressure`` (empty = no pressure feature) and the machine's maximum
+# pressure in bar (the overpressure valve's setting: the top of the pressure
+# axis and the reference of the pressure phases in the preview).
+CONF_PRESSURE_SENSOR: Final = "pressure_sensor"
+CONF_MAX_PRESSURE: Final = "max_pressure"
+DEFAULT_MAX_PRESSURE: Final = 9.0
+MAX_PRESSURE_MIN: Final = 1.0
+MAX_PRESSURE_MAX: Final = 16.0
+MAX_PRESSURE_STEP: Final = 0.5
+# Repair issue: the pressure sensor's unit cannot be converted to bar.
+ISSUE_PRESSURE_UNIT: Final = "pressure_unit_unsupported"
 # Removed in 0.7.0b2 (the pump profiles' tare rule, replaced by "Prepare
 # brew"): dropped from stored options by the entry migration 1.1 -> 1.2.
 LEGACY_CONF_TARE_WINDOW: Final = "tare_window"

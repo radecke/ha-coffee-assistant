@@ -47,6 +47,7 @@ from .const import (
     SIGNAL_LIVE,
 )
 from .live import LIVE_IDLE, LiveBrew, end_message, pour_message, ready_message
+from .pressure import PressureMonitor
 from .pourover import (
     END_FINISH,
     END_SWITCH,
@@ -106,6 +107,11 @@ class Station:
         # change of it needs a reload, other options apply live.
         self._source_options = _source_options(entry.options)
         self.brew_tracker = BrewTracker(brew_config_from_options(dict(entry.options)))
+        # Optional pressure sensor (1.2.0a1); inactive without the option.
+        self.pressure = PressureMonitor(
+            hass, entry.entry_id, lambda: self.config_entry.options, self._now,
+            lambda: self.config_entry.title,
+        )
         self.brews = BrewHistory(hass, entry.entry_id, self._device_id)
         self._cancel_brew_tick: CALLBACK_TYPE | None = None
         self._live: LiveBrew | None = None
@@ -467,6 +473,8 @@ class Station:
             return
         if self.brew_tracker.restore_active(active):
             _LOGGER.debug("%s: brew in progress restored", self.address)
+            if active.get("pressure") is not None:
+                self.pressure.restore(active["pressure"], self.brew_tracker.start)
             self._handle_brew_result(None)
 
     async def async_shutdown(self) -> None:
@@ -484,7 +492,11 @@ class Station:
         self._stop_next_dose_expiry()
         self.autostop.async_stop_watching()
         await self.autostop.throttle.async_shutdown()
-        self.brews.set_active(self.brew_tracker.export_active(self._now()))
+        active = self.brew_tracker.export_active(self._now())
+        if active is not None and (pressure := self.pressure.export()) is not None:
+            active["pressure"] = pressure  # additive: only with a sensor
+        self.brews.set_active(active)
+        self.pressure.async_stop()
         self._stop_pour_tick()
         exported = self.pour.export(self._now())
         self.brews.set_pour_active(
@@ -570,6 +582,10 @@ class Station:
             # A recipe's ratio chosen during the brew applies from here on.
             self.autostop.apply_deferred_ratio()
             self._track_manual_brew()
+            self._guarded(
+                "pressure", self.pressure.brew_state,
+                self.brew_tracker.active, self.brew_tracker.start,
+            )
             self._notify_brew_switch()
             # A brew that started or ended took or released its dose.
             self._guarded("next dose", self._refresh_next_dose)
@@ -600,6 +616,7 @@ class Station:
                 ),
                 relay=throttle.relay_for(result.start),
                 throttle=throttle.brew_record(result.start),
+                pressure=self.pressure.record(result.start),
             )
             self.autostop.async_brew_stored(brew)
             summary = brew_summary(brew)
@@ -626,6 +643,7 @@ class Station:
                 self.autostop.cut_offset,
                 self.autostop.throttle.live_info,
                 self.autostop.resolve_dose,
+                self.pressure,
             )
             # A running brew suspends the backstop; only its end turns the
             # "Prepare brew" switch off.
@@ -797,6 +815,7 @@ class Station:
         if self._unloading:
             return
         now = self._now()
+        self._guarded("pressure", self.pressure.check)
         self._handle_brew_result(self.brew_tracker.tick(now))
         if self._live is not None:
             if (message := self._live.update_message(self.brew_tracker, now)):

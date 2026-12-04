@@ -89,6 +89,8 @@ async def async_get_config_entry_diagnostics(
             },
         },
         "throttle": _throttle(station),
+        # Pressure sensor (1.2.0a1): the two options and the sensor's state.
+        "pressure": station.pressure.diagnostics(),
         "beans": autostop.beans,
         # Their runtime state as stored by the integration (0.8.0b2); the
         # definitions are in the same bean store (``beans`` above), not in

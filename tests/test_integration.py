@@ -607,7 +607,7 @@ async def test_options_flow(hass: HomeAssistant, entry, clock) -> None:
     await _setup(hass, entry)
     result = await hass.config_entries.options.async_init(entry.entry_id)
     # No bean profiles yet: nothing to edit or delete.
-    assert result["menu_options"] == ["scale", "detection", "grind", "add_bean"]
+    assert result["menu_options"] == ["scale", "detection", "grind", "pressure", "add_bean"]
     result = await _options_step(hass, entry, "detection")
     assert result["type"] == "form"
     result = await hass.config_entries.options.async_configure(

@@ -44,6 +44,7 @@ from .issues import (
     async_clear_target_yield_issue,
 )
 from .pourover_profile_editor import async_register_pourover_editor
+from .pressure import async_clear_pressure_unit_issue
 from .profile_editor import async_register_editor
 from .services import async_register_services
 from .source import entity_exists
@@ -118,6 +119,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> bo
     # Start listening only after entities exist so the first events are seen.
     entry.async_on_unload(source.async_stop)
     source.async_start()
+    # Pressure sensor (1.2.0a1): follows the option; nothing without it.
+    entry.async_on_unload(station.pressure.async_stop)
+    station.pressure.async_start()
 
     # Machine switch check (repair issue: only a switch that does not exist)
     # once all integrations are up.
@@ -138,6 +142,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> bo
             async_clear_stop_switch_issue(hass, entry.entry_id)
             async_clear_cut_failed_issue(hass, entry.entry_id)
             async_clear_profile_issues(hass, entry.entry_id)
+            station.pressure.async_remove_issue()
 
     entry.async_on_unload(_clear_issue_if_disabled)
     return True
@@ -177,6 +182,7 @@ async def _async_options_updated(hass: HomeAssistant, entry: CoffeeConfigEntry) 
         return
     station.brew_tracker.set_config(brew_config_from_options(dict(entry.options)))
     station.autostop.async_options_updated()
+    station.pressure.options_updated()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> bool:
@@ -194,6 +200,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> N
     async_clear_cut_failed_issue(hass, entry.entry_id)
     async_clear_profile_issues(hass, entry.entry_id)
     async_clear_target_yield_issue(hass, entry.entry_id)
+    async_clear_pressure_unit_issue(hass, entry.entry_id)
     await BrewHistory(hass, entry.entry_id, lambda: None).async_remove()
     await Store(
         hass, STOP_STORAGE_VERSION, STOP_STORAGE_KEY.format(entry.entry_id)

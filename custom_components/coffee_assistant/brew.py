@@ -1920,6 +1920,33 @@ class FirstDropDetector:
             self.time = round(max(0.0, self._candidate), 1)
 
 
+def _main_span(weights: list[float]) -> tuple[int, int] | None:
+    """Indexes of the main phase (MAIN_PHASE_LOW..MAIN_PHASE_HIGH of the
+    weight gain) in the monotone ``weights``; None for no real gain."""
+    base = weights[0]
+    gain = weights[-1] - base
+    if gain <= FLOW_START_DELTA:
+        return None
+    low = base + MAIN_PHASE_LOW * gain
+    high = base + MAIN_PHASE_HIGH * gain
+    i_lo = next(i for i, w in enumerate(weights) if w >= low)
+    i_hi = next(i for i, w in enumerate(weights) if w >= high)
+    return i_lo, i_hi
+
+
+def main_phase(points: list) -> tuple[float, float] | None:
+    """Start and end time (s) of the main phase the mean flow is taken over
+    (the same one the mean pressure uses), None when it cannot be computed."""
+    if not points:
+        return None
+    times = [float(p[0]) for p in points]
+    weights = monotone_weights([float(p[1]) for p in points])
+    span = _main_span(weights)
+    if span is None or times[span[1]] - times[span[0]] <= 1e-6:
+        return None
+    return times[span[0]], times[span[1]]
+
+
 def brew_metrics(points: list) -> dict[str, float | None] | None:
     """Time to first drop, peak flow, main-phase mean flow and its CV.
 
@@ -1937,14 +1964,10 @@ def brew_metrics(points: list) -> dict[str, float | None] | None:
         "mean_flow": None,
         "flow_cv": None,
     }
-    base = weights[0]
-    gain = weights[-1] - base
-    if gain <= FLOW_START_DELTA:
+    span = _main_span(weights)
+    if span is None:
         return metrics
-    low = base + MAIN_PHASE_LOW * gain
-    high = base + MAIN_PHASE_HIGH * gain
-    i_lo = next(i for i, w in enumerate(weights) if w >= low)
-    i_hi = next(i for i, w in enumerate(weights) if w >= high)
+    i_lo, i_hi = span
     if times[i_hi] - times[i_lo] > 1e-6:
         metrics["mean_flow"] = round(
             (weights[i_hi] - weights[i_lo]) / (times[i_hi] - times[i_lo]), 2

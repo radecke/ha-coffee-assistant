@@ -1,0 +1,47 @@
+{
+ "_note": "Derived, not live (decisions.md D1, 2026-12-04): no pressure sensor exists on the host yet. The attribute form comes from the real ESPHome states of the same board (the entries 'real_*', copied from live-esphome-states-2026-12-04.json: number as a string with one decimal, state_class measurement, unit_of_measurement, device_class, friendly_name); device_class pressure and unit bar are what an ESPHome ADC sensor with these settings reports. Replace with the real state after the sensor is installed.",
+ "pressure_sensor": {
+  "entity_id": "sensor.kuche_kaffeemaschine_pumpe_druck",
+  "start_sequence": [
+   "unknown",
+   "0.0",
+   "0.1",
+   "3.2",
+   "9.0"
+  ],
+  "attributes": {
+   "state_class": "measurement",
+   "unit_of_measurement": "bar",
+   "device_class": "pressure",
+   "friendly_name": "Kaffeemaschine Pumpe Druck"
+  }
+ },
+ "real_wlan_signal": {
+  "state": "-55.0",
+  "attributes": {
+   "state_class": "measurement",
+   "unit_of_measurement": "dBm",
+   "device_class": "signal_strength",
+   "friendly_name": "Kaffeemaschine Pumpe WLAN-Signal"
+  }
+ },
+ "real_anteil": {
+  "state": "100.0",
+  "attributes": {
+   "state_class": "measurement",
+   "unit_of_measurement": "%",
+   "icon": "mdi:percent",
+   "friendly_name": "Kaffeemaschine Pumpe Tatsächlicher Anteil"
+  }
+ },
+ "real_atmospheric_negative_case": {
+  "state": "971.7",
+  "attributes": {
+   "state_class": "measurement",
+   "unit_of_measurement": "hPa",
+   "device_class": "atmospheric_pressure",
+   "friendly_name": "Küche Sensor Temp/Humidity Atmospheric pressure"
+  },
+  "_note": "NOT ESPHome-pressure; device_class atmospheric_pressure (≠ pressure) — useful as a negative/selector test case"
+ }
+}

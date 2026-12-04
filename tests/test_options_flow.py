@@ -93,7 +93,7 @@ async def test_menu(hass: HomeAssistant) -> None:
     entry = await _loaded_basic(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["scale", "detection", "grind", "add_bean"]
+    assert result["menu_options"] == ["scale", "detection", "grind", "pressure", "add_bean"]
 
     # The beans are in the bean store (D400), not in the options.
     entry.runtime_data.autostop.set_beans([make_bean("b1", "Ethiopia")])
@@ -103,6 +103,7 @@ async def test_menu(hass: HomeAssistant) -> None:
         "scale",
         "detection",
         "grind",
+        "pressure",
         "add_bean",
         "edit_bean",
         "delete_bean",

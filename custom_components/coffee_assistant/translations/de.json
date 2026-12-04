@@ -321,7 +321,8 @@
           "grind": "Bereich des Mahlgrads",
           "add_bean": "Bohnenprofil anlegen",
           "edit_bean": "Bohnenprofil bearbeiten",
-          "delete_bean": "Bohnenprofil löschen"
+          "delete_bean": "Bohnenprofil löschen",
+          "pressure": "Drucksensor"
         }
       },
       "detection": {
@@ -436,6 +437,18 @@
           "flow_entity": "Optional. Ein Sensor mit dem Fluss des Bezugs.",
           "tare_entity": "Optional. Eine Taste, die die Waage tariert.",
           "timer_entity": "Optional. Ein Binärsensor, der an ist, solange der Timer der Waage läuft; er startet auch einen Bezug. Ohne ihn startet nur der Schalter „Bezug“ einen Bezug."
+        }
+      },
+      "pressure": {
+        "title": "Drucksensor",
+        "description": "Optional. Ein Drucksensor an der Brühleitung zeigt den Druck jedes Bezugs auf der Karte und lässt Pumpenprofile nach Druck regeln. Ohne Sensor sind die Druckfunktionen aus.",
+        "data": {
+          "pressure_sensor": "Drucksensor",
+          "max_pressure": "Maximaler Maschinendruck"
+        },
+        "data_description": {
+          "pressure_sensor": "Ein Sensor mit der Geräteklasse Druck. Seine Einheit wird nach bar umgerechnet. Eine Einheit, die sich nicht umrechnen lässt, schaltet die Druckfunktionen aus und erzeugt eine Reparatur.",
+          "max_pressure": "Die Einstellung des Überdruckventils der Maschine, in bar. Sie ist das obere Ende der Druckachse und der Bezug für die Druckphasen in der Profilvorschau."
         }
       }
     },
@@ -1070,6 +1083,10 @@
     "target_yield_removed": {
       "title": "Zielgewicht von {name} wurde entfernt",
       "description": "Das feste Zielgewicht von {name} ({grams} g) gibt es nicht mehr: Es wurde mit dem Update entfernt, weil ein Ziel in Gramm jetzt aus dem Brühprofil kommt. Der Auto-Stopp schaltet jetzt bei Zielverhältnis × Dosis ab. Ein Bezug ohne Dosis (nichts gewogen, keine eingestellte Dosis bei eingeschaltetem „Bezug vorbereiten“) hat kein Ziel und wird nicht abgeschaltet. Um wieder bei {grams} g abzuschalten, gib der letzten Phase deines Brühprofils im Profil-Editor einen Ausstieg „Gewicht ≥ {grams} g“. Du kannst diese Meldung ignorieren, sobald du sie gelesen hast."
+    },
+    "pressure_unit_unsupported": {
+      "title": "Drucksensor von {name} hat eine unbrauchbare Einheit",
+      "description": "Der Drucksensor {entity_id} von {name} meldet in der Einheit „{unit}“. Diese Einheit lässt sich nicht nach bar umrechnen, deshalb sind die Druckfunktionen aus: kein Druck auf der Karte, und Profile mit Druckphasen lassen sich nicht starten. Wähle einen Sensor, der in bar, psi, kPa oder einer anderen Druckeinheit meldet, oder ändere die Einheit des Sensors. Die Reparatur verschwindet von selbst, sobald die Einheit passt."
     }
   },
   "services": {

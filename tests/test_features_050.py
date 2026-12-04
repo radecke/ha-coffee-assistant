@@ -610,7 +610,7 @@ async def test_bean_profiles_options_flow_select_and_write_back(
     await hass.async_block_till_done()
     assert entry.runtime_data.autostop.bean_definitions == beans and entry.options["tail_seconds"] == 4
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["menu_options"] == ["scale", "detection", "grind", "add_bean", "edit_bean", "delete_bean"]
+    assert result["menu_options"] == ["scale", "detection", "grind", "pressure", "add_bean", "edit_bean", "delete_bean"]
     hass.config_entries.options.async_abort(result["flow_id"])
 
     # Select: options follow the profiles (no "none"); a second bean does

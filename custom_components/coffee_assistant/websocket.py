@@ -142,13 +142,17 @@ def ws_brews(
     if (history := _resolve(hass, msg)) is None:
         _not_found(connection, msg["id"])
         return
-    connection.send_result(
-        msg["id"],
-        {
-            "entry_id": history.entry_id,
-            "brews": [_flag_learned(hass, history, b) for b in history.summaries()],
-        },
-    )
+    result: dict[str, Any] = {
+        "entry_id": history.entry_id,
+        "brews": [_flag_learned(hass, history, b) for b in history.summaries()],
+    }
+    entry = hass.config_entries.async_get_entry(history.entry_id)
+    station = getattr(entry, "runtime_data", None) if entry else None
+    if station is not None and station.pressure.active:
+        # 1.2.0a1, additive and only with a working pressure sensor: the
+        # pressure axis of the brew card (0 to ``max_pressure`` bar, fixed).
+        result["pressure"] = {"max_pressure": station.pressure.max_pressure}
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(

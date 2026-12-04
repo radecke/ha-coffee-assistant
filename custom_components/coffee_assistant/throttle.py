@@ -661,6 +661,7 @@ class ThrottleControl:
                 "relay_off" if new is not None and new.state == STATE_OFF
                 else "relay_lost"
             )
+            self._pressure_relay(False)
         if new is None or new.state not in (STATE_ON, STATE_OFF):
             brew = self._brew  # the throttle (Zielzeit) too
             if brew is not None and not brew.ended and brew.shot is not None:
@@ -695,6 +696,7 @@ class ThrottleControl:
             # or a profile run, never both.
             self._relay_profile = self.profiles.active.label
             self._relay_throttle = self.profiles.throttle_profile
+            self._pressure_relay(True)
             self.profiles.relay_on(self._relay_on_mono)
         elif new.state == STATE_OFF and old.state == STATE_ON:
             self._relay_off_mono = time.monotonic()
@@ -708,6 +710,20 @@ class ThrottleControl:
             # The pump is off now (from on or from unavailable): a restore
             # held back since the cut can go out.
             self.release_restore("relay_off")
+
+    def _pressure_relay(self, on: bool) -> None:
+        """Tell the pressure capture about the relay (None: no monitor, a
+        station without the sensor feature)."""
+        monitor = getattr(self.station, "pressure", None)
+        if monitor is None:
+            return
+        try:
+            if on:
+                monitor.relay_on()
+            else:
+                monitor.relay_off()
+        except Exception:  # noqa: BLE001 - the capture never stops the pump logic
+            _LOGGER.exception("%s: pressure capture failed", self.station.address)
 
     # ------------------------------------------------------------ frames
 

@@ -281,7 +281,7 @@ async def test_the_bean_steps_are_not_offered_and_abort_at_their_start_when_not_
     all the same) aborts when it begins, not after the form was filled."""
     hass.config_entries.async_update_entry(entry, options=dict(OPTIONS))
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["menu_options"] == ["scale", "detection", "grind"]
+    assert result["menu_options"] == ["scale", "detection", "grind", "pressure"]
     flow = hass.config_entries.options._progress[result["flow_id"]]  # noqa: SLF001
     for step in (flow.async_step_add_bean, flow.async_step_edit_bean,
                  flow.async_step_edit_bean_details, flow.async_step_delete_bean):
@@ -295,7 +295,7 @@ async def test_the_bean_menu_is_offered_when_loaded(
     await _start(hass, entry, OPTIONS_1_0_1)
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["menu_options"] == [
-        "scale", "detection", "grind", "add_bean", "edit_bean", "delete_bean",
+        "scale", "detection", "grind", "pressure", "add_bean", "edit_bean", "delete_bean",
     ]
 
 

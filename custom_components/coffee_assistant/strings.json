@@ -321,7 +321,8 @@
           "grind": "Grind setting range",
           "add_bean": "Add bean profile",
           "edit_bean": "Edit bean profile",
-          "delete_bean": "Delete bean profile"
+          "delete_bean": "Delete bean profile",
+          "pressure": "Pressure sensor"
         }
       },
       "detection": {
@@ -436,6 +437,18 @@
           "flow_entity": "Optional. A sensor with the flow of the shot.",
           "tare_entity": "Optional. A button that tares the scale.",
           "timer_entity": "Optional. A binary sensor that is on while the scale's timer runs; it starts a brew too. Without it, only the Brew switch starts a brew."
+        }
+      },
+      "pressure": {
+        "title": "Pressure sensor",
+        "description": "Optional. A pressure sensor on the brew line shows the pressure of every brew on the card and lets pump profiles steer by pressure. Leave the sensor empty to switch the pressure features off.",
+        "data": {
+          "pressure_sensor": "Pressure sensor",
+          "max_pressure": "Maximum machine pressure"
+        },
+        "data_description": {
+          "pressure_sensor": "A sensor with the device class pressure. Its unit is converted to bar. A unit that cannot be converted switches the pressure features off and raises a repair.",
+          "max_pressure": "The setting of the machine's overpressure valve, in bar. It is the top of the pressure axis and the reference for the pressure phases in the profile preview."
         }
       }
     },
@@ -1070,6 +1083,10 @@
     "target_yield_removed": {
       "title": "Target yield of {name} was removed",
       "description": "The fixed target yield of {name} ({grams} g) no longer exists: it was removed with the update, because a target in grams now comes from the pump profile. The auto-stop now stops at the target ratio × the dose. A brew without a dose (nothing weighed, no set dose with Prepare brew on) has no target and is not stopped. To stop at {grams} g again, give the last phase of your pump profile an exit \"weight ≥ {grams} g\" in the profile editor. You can ignore this message once you have read it."
+    },
+    "pressure_unit_unsupported": {
+      "title": "Pressure sensor of {name} has a unit that cannot be used",
+      "description": "The pressure sensor {entity_id} of {name} reports in the unit '{unit}'. This unit cannot be converted to bar, so the pressure features are off: no pressure on the card, and profiles with pressure phases cannot start. Choose a sensor that reports in bar, psi, kPa or another pressure unit, or change the unit of the sensor. The repair goes away on its own once the unit works."
     }
   },
   "services": {

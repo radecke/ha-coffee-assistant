@@ -12,7 +12,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util.ulid import ulid_now
 
-from .brew import BrewConfig, BrewResult, brew_metrics, compute_ratio, correct_dose
+from .brew import BrewConfig, BrewResult, brew_metrics, compute_ratio, correct_dose, main_phase
+from .pressure import pressure_metrics
 from .const import (
     CONF_DOSE_LOOKBACK,
     CONF_DOSE_MAX,
@@ -118,10 +119,35 @@ def apply_relay(brew: dict[str, Any], relay: dict[str, Any] | None) -> None:
     brew["since_last_relay_off"] = relay.get("since_last_relay_off")
 
 
+def apply_pressure(brew: dict[str, Any], pressure: dict[str, Any] | None) -> None:
+    """The pressure fields of a brew (``pressure``: [[t, bar]], maybe
+    ``pressure_lost``) in place, and ``peak_pressure`` / ``mean_pressure`` in
+    its metrics (1.2.0a1). Nothing without a pressure field: a brew of a
+    station without the sensor stays as it was. A brew with the field but no
+    points has both metrics None."""
+    if pressure is not None:
+        brew["pressure"] = pressure["pressure"]
+        if "pressure_lost" in pressure:
+            brew["pressure_lost"] = pressure["pressure_lost"]
+    if "pressure" not in brew:
+        return
+    metrics = dict(brew.get("metrics") or {})
+    metrics.update(
+        pressure_metrics(
+            brew.get("profile") or [], brew["pressure"], main_phase(brew.get("profile") or [])
+        )
+    )
+    brew["metrics"] = metrics
+
+
 def brew_summary(brew: dict[str, Any]) -> dict[str, Any]:
-    """A stored brew without its profile."""
-    summary = {k: v for k, v in brew.items() if k not in ("profile", "counted_dose")}
+    """A stored brew without its profile (and pressure points)."""
+    summary = {
+        k: v for k, v in brew.items() if k not in ("profile", "counted_dose", "pressure")
+    }
     summary["points"] = len(brew.get("profile", ()))
+    if "pressure" in brew:
+        summary["pressure_points"] = len(brew["pressure"])
     return summary
 
 
@@ -309,8 +335,13 @@ class BrewHistory:
         grind_step: float | None = None,
         fallback_dose: float | None = None,
         fallback_counted: bool = False,
+        pressure: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Store a finished brew, update totals, fire the bus event.
+
+        ``pressure`` (1.2.0a1): the pressure sensor's record of the brew
+        (``PressureMonitor.record``: ``pressure`` points, ``pressure_lost``);
+        None without a sensor: nothing is stored then.
 
         ``fallback_counted`` (1.0.0b9): the set dose was counted already by
         the brew this one carries on (the same shot, split by a gap in the
@@ -354,7 +385,7 @@ class BrewHistory:
         if result.updated and (old := self.find_start(start)) is not None:
             brew = self._async_replace(
                 old, result, target, cut_at, switch_latency, relay, throttle,
-                fallback_dose,
+                fallback_dose, pressure,
             )
             if switch_latency_unknown and brew.get("switch_latency") is None:
                 brew["switch_latency_unknown"] = True
@@ -392,6 +423,7 @@ class BrewHistory:
                 brew["grind_step"] = grind_step
         if metrics := brew_metrics(brew["profile"]):
             brew["metrics"] = metrics
+        apply_pressure(brew, pressure)
         apply_relay(brew, relay)
         brew["throttle"] = throttle
         self.brews.append(brew)
@@ -517,6 +549,7 @@ class BrewHistory:
         relay: dict[str, Any] | None = None,
         throttle: dict[str, Any] | None = None,
         fallback_dose: float | None = None,
+        pressure: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         brew["duration"] = _duration(result, cut_at)
         if switch_latency is not None:
@@ -530,6 +563,7 @@ class BrewHistory:
             brew["metrics"] = metrics
         else:
             brew.pop("metrics", None)
+        apply_pressure(brew, pressure)
         if relay is not None:
             apply_relay(brew, relay)
         elif brew.get("relay_offset") is not None:

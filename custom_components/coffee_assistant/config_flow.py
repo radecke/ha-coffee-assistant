@@ -34,6 +34,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     UnitOfMass,
+    UnitOfPressure,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -75,8 +76,10 @@ from .const import (
     CONF_GRIND_MAX,
     CONF_GRIND_MIN,
     CONF_GRIND_STEP,
+    CONF_MAX_PRESSURE,
     CONF_MIN_DURATION,
     CONF_MIN_YIELD,
+    CONF_PRESSURE_SENSOR,
     CONF_PROVIDER_DEVICE,
     CONF_PUMP_POWER,
     CONF_SCALE_MODE,
@@ -87,8 +90,12 @@ from .const import (
     CONF_TARE_ENTITY,
     CONF_TIMER_ENTITY,
     CONF_WEIGHT_ENTITY,
+    DEFAULT_MAX_PRESSURE,
     DEFAULT_OPTIONS,
     DOMAIN,
+    MAX_PRESSURE_MAX,
+    MAX_PRESSURE_MIN,
+    MAX_PRESSURE_STEP,
     SCALE_MODE_BASIC,
     SCALE_MODE_PROVIDER,
     SCALE_SOURCE_KEYS,
@@ -312,6 +319,20 @@ GRIND_SCHEMA = vol.Schema(
 # Keys the detection form owns; everything else in the options (bean
 # profiles) is kept when it is saved.
 DETECTION_KEYS = {str(key) for key in OPTIONS_SCHEMA.schema}
+
+# Pressure sensor (1.2.0a1): a pressure sensor entity (empty = no pressure
+# feature) and the machine's maximum pressure.
+PRESSURE_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_PRESSURE_SENSOR): EntitySelector(
+            EntitySelectorConfig(domain="sensor", device_class="pressure")
+        ),
+        vol.Required(CONF_MAX_PRESSURE, default=DEFAULT_MAX_PRESSURE): _number(
+            MAX_PRESSURE_MIN, MAX_PRESSURE_MAX, MAX_PRESSURE_STEP, UnitOfPressure.BAR
+        ),
+    }
+)
+PRESSURE_KEYS = {str(key) for key in PRESSURE_SCHEMA.schema}
 
 BEAN_SCHEMA = vol.Schema(
     {
@@ -685,7 +706,7 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """What to change."""
-        menu = ["scale", "detection", "grind"]
+        menu = ["scale", "detection", "grind", "pressure"]
         if self._loaded:
             # The beans live in the bean store of the running entry (D400):
             # not loaded, there is nothing to change them in.
@@ -805,6 +826,28 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
             step_id="detection",
             data_schema=self.add_suggested_values_to_schema(OPTIONS_SCHEMA, values),
             errors=errors,
+        )
+
+    async def async_step_pressure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The pressure sensor and the machine's maximum pressure (1.2.0a1).
+        Applies live (the station follows the new sensor at once)."""
+        if user_input is not None:
+            kept = {
+                k: v for k, v in self.config_entry.options.items() if k not in PRESSURE_KEYS
+            }
+            data = {**kept, CONF_MAX_PRESSURE: float(user_input[CONF_MAX_PRESSURE])}
+            if user_input.get(CONF_PRESSURE_SENSOR):
+                data[CONF_PRESSURE_SENSOR] = user_input[CONF_PRESSURE_SENSOR]
+            return self.async_create_entry(data=data)
+        values = {
+            CONF_MAX_PRESSURE: DEFAULT_MAX_PRESSURE,
+            **{k: v for k, v in self.config_entry.options.items() if k in PRESSURE_KEYS},
+        }
+        return self.async_show_form(
+            step_id="pressure",
+            data_schema=self.add_suggested_values_to_schema(PRESSURE_SCHEMA, values),
         )
 
     async def async_step_grind(
