@@ -190,6 +190,19 @@ async def test_import_export_delete_services(
     assert err.value.translation_key == "profile_unknown"
 
 
+async def test_import_with_removed_deadline_key_and_export(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """1.1.4b2: an import with ``x_first_drop_deadline`` works and drops the
+    key; the export does not contain it."""
+    await _setup_profiles(hass, entry, mode="observe")
+    res = await _call(hass, "import_profile", {"profile": {**MINE, "x_first_drop_deadline": 40}})
+    assert res["label"] == "Mein Profil" and res["phases"] == 2
+    res = await _call(hass, "export_profile", {"label": "Mein Profil"})
+    assert "x_first_drop_deadline" not in res["profile"]
+    assert res["profile"]["x_mine"] == {"keep": True} and len(res["profile"]["phases"]) == 2
+
+
 async def test_a_bean_has_no_pump_profile(
     hass: HomeAssistant, entry, tclock
 ) -> None:
@@ -445,6 +458,50 @@ async def test_live_carries_profile(
     assert live is not None and live["profile"] == "soft_preinfusion"
     assert live["phase"] == "preinfusion" and live["power"][0][1] == 40.0
     assert live["target_time"] is None and live["applied"] is True
+
+
+_DEADLINE_KEYS = ("first_drop_deadline", "running_first_drop_deadline", "running_first_drop_deadline_at")
+
+
+async def test_no_first_drop_deadline_in_select_live_and_record(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """1.1.4b2: the "no coffee" deadline is gone. The profile select has no
+    deadline attribute (idle or running), and a new brew record and the live
+    message have no ``first_drop_deadline`` field."""
+    await _setup_profiles(hass, entry, profile="soft_preinfusion")
+    mock_plug(hass)
+    pump = Pump(hass, step=2.0)
+    station = entry.runtime_data
+    idle = hass.states.get(SELECT).attributes
+    assert idle["running"] is None and idle["profile_revision"]
+    assert not [k for k in _DEADLINE_KEYS if k in idle]
+    scale = Scale(station, tclock)
+    _tare(scale)
+    await _shot(hass, scale, tclock, pump=pump, seconds=5.0)
+    running = hass.states.get(SELECT).attributes
+    assert running["running"] == "soft_preinfusion" and running["running_phase"] == "preinfusion"
+    assert not [k for k in _DEADLINE_KEYS if k in running]
+    live = station.live_snapshot().get("throttle")
+    assert live is not None and live["profile"] == "soft_preinfusion"
+    assert live["phase"] == "preinfusion" and "first_drop_deadline" not in live
+
+
+async def test_brew_record_has_no_first_drop_deadline(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """1.1.4b2: a new brew record keeps the other profile fields."""
+    await _setup_profiles(hass, entry, profile="soft_preinfusion")
+    mock_plug(hass)
+    pump = Pump(hass, step=2.0)
+    station = entry.runtime_data
+    scale = Scale(station, tclock)
+    _tare(scale)
+    await _shot(hass, scale, tclock, pump=pump)
+    record = station.brews.last["throttle"]
+    assert record["profile"] == "soft_preinfusion" and record["applied"] is True
+    assert "first_drop_deadline" not in record
+    assert "bloom_not_possible" in record and "scale_auto_stop_timing" in record
 
 
 # ------------------------------------------------- review fixes (0.7.0b1)
@@ -845,18 +902,17 @@ async def test_bloom_not_possible_with_pump_min(
     assert sel["bloom_not_possible"] is True
 
 
-async def test_skipped_profile_visible_and_deadline(
+async def test_skipped_profile_visible(
     hass: HomeAssistant, entry, tclock
 ) -> None:
     """D-G / D-F: not prepared -> the brew record and the select show the skip;
-    the select carries the active profile's first drop deadline and the
-    running shot's (relative and absolute)."""
+    the select carries the running shot's profile and phase."""
     await _setup_profiles(hass, entry, profile="soft_preinfusion")
     mock_plug(hass)
     pump = _esphome_pump(hass)
     station = entry.runtime_data
     attrs = hass.states.get(SELECT).attributes
-    assert attrs["first_drop_deadline"] == 22.0 and attrs["running"] is None
+    assert attrs["running"] is None
     await _shot(hass, Scale(station, tclock), tclock, pump=pump)  # not prepared
     assert pump.calls == []
     record = station.brews.last["throttle"]
@@ -864,7 +920,7 @@ async def test_skipped_profile_visible_and_deadline(
     attrs = hass.states.get(SELECT).attributes
     assert attrs["last_outcome"] == "not_prepared"
     assert attrs["last_outcome_profile"] == "soft_preinfusion"
-    # A prepared shot: running deadline while it runs.
+    # A prepared shot: its profile and phase while it runs.
     scale = Scale(station, tclock)
     scale.frozen = None
     scale.timer_start = None
@@ -874,13 +930,10 @@ async def test_skipped_profile_visible_and_deadline(
     await hass.async_block_till_done(wait_background_tasks=True)
     attrs = hass.states.get(SELECT).attributes
     assert attrs["running"] == "soft_preinfusion" and attrs["running_phase"] == "preinfusion"
-    assert attrs["running_first_drop_deadline"] == 22.0
-    assert attrs["running_first_drop_deadline_at"] is not None
     assert attrs["last_outcome"] == "applied"
     await hass.services.async_call(
         "select", "select_option", {"entity_id": SELECT, "option": "standard"}, blocking=True
     )
-    assert hass.states.get(SELECT).attributes["first_drop_deadline"] is None
 
 
 async def test_error_in_run_ends_it_and_restores(

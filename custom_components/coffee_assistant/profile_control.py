@@ -38,7 +38,6 @@ the throttle does, decision 0052).
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -542,13 +541,9 @@ class ProfileControl:
     # ----------------------------------------------------------- results
 
     def attributes(self) -> dict[str, Any]:
-        """Attributes of the profile select: the active profile's first
-        drop deadline, the running shot's (shot time and ISO time) and the
-        last relay start's outcome."""
+        """Attributes of the profile select: the active profile's
+        revision, the running shot and the last relay start's outcome."""
         attrs: dict[str, Any] = {
-            # As it would run (1.0.0: a chosen recipe's values of an own
-            # profile, e.g. a longer first phase).
-            "first_drop_deadline": self.effective(self.active).first_drop_deadline,
             # 0.7.0b3: the active profile's definition revision (the profile
             # preview tile feature refetches when it changes).
             # 0.9.0: with its parameters' values (Allongé's flow target).
@@ -574,8 +569,6 @@ class ProfileControl:
             "auto_stop_target": self.throttle.autostop.enabled,
             "running": None,
             "running_phase": None,
-            "running_first_drop_deadline": None,
-            "running_first_drop_deadline_at": None,
             "last_outcome": None,
             "last_outcome_profile": None,
             "bloom_not_possible": None,
@@ -583,15 +576,10 @@ class ProfileControl:
         run = self.current
         if run is not None and not run.ended and run.run is not None:
             phase = run.run.phase
-            deadline = run.profile.first_drop_deadline
             attrs.update(
                 {
                     "running": run.profile.label,
                     "running_phase": phase.name if phase is not None else None,
-                    "running_first_drop_deadline": deadline,
-                    "running_first_drop_deadline_at": None
-                    if deadline is None or run.started_wall is None
-                    else _iso(run.started_wall + deadline),
                     "bloom_not_possible": run.bloom_not_possible,
                 }
             )
@@ -711,7 +699,6 @@ class ProfileControl:
                 ],
                 "profile_end_reason": run.end_reason,
                 "profile_ignored_targets": [list(i) for i in prun.ignored],
-                "first_drop_deadline": run.profile.first_drop_deadline,
                 "bloom_not_possible": run.bloom_not_possible,
                 "scale_auto_stop_timing": run.scale_auto_stop_timing,
             }
@@ -734,7 +721,6 @@ class ProfileControl:
             data.pop("phases", None)
             data.pop("profile_ignored_targets", None)
             data.pop("profile_end_reason", None)
-            data["first_drop_deadline"] = run.profile.first_drop_deadline
         return data
 
     # ------------------------------------------------------- persistence
@@ -749,10 +735,6 @@ class ProfileControl:
 
     def to_store(self) -> dict[str, Any]:
         return self.library.to_store()
-
-
-def _iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, UTC).isoformat()
 
 
 def _number(value: Any) -> float | None:

@@ -142,7 +142,7 @@ function makeHass({ recipe = recipeState("Morgen-Espresso"), withRecipeA = true,
       ...(withRecipeA ? { [RECIPE_A]: { entity_id: RECIPE_A, platform: "coffee_assistant", translation_key: "recipe", device_id: "devA" } } : {}),
     },
     states: {
-      [PROFILE_A]: { entity_id: PROFILE_A, state: "target_time", attributes: { options: ["standard", "target_time"], first_drop_deadline: null } },
+      [PROFILE_A]: { entity_id: PROFILE_A, state: "target_time", attributes: { options: ["standard", "target_time"], profile_revision: "a1b2c3d4e5f6" } },
       [BEAN_A]: { entity_id: BEAN_A, state: "Pacandé Caicedonia", attributes: { options: ["Pacandé Caicedonia", "Kenya"] } },
       [PROFILE_B]: { entity_id: PROFILE_B, state: "standard", attributes: { options: ["standard"] } },
       [RECIPE_B]: { entity_id: RECIPE_B, state: "none", attributes: { options: ["none"] } },

@@ -699,11 +699,9 @@ The profile previews then draw flow phases at the correct height, and the transi
 - The controller reacts a little stronger to a flow that is off target.
 - A flow phase does not change the learned pump model.
 
-**No coffee → abort:** For your own profiles without a weight exit before the last phase, `first_drop_deadline` is the total length of all phases plus 3 s. This is also true if the profile runs at 100 % all the way. A pause or a slow flow phase can no longer cause an early abort. A profile with a weight exit before the last phase (also a copy of a built-in) and the built-in profiles keep their values.
-
 For profiles with a pause, turn off the **Auto timer stop** of the scale. If not, the scale can end the brew during the pause. A repair issue tells you when this function is on, or when the pump entity cannot go to 0.
 
-Requirements, safety rules, the profile format, the first-drop deadline for "no coffee" automations, the maths of the throttle and the simulation results, all entities and stored fields: [Pump control](docs/pump-control.md).
+Requirements, safety rules, the profile format, the maths of the throttle and the simulation results, all entities and stored fields: [Pump control](docs/pump-control.md).
 
 ## Services
 

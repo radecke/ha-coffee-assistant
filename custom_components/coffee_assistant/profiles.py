@@ -131,8 +131,8 @@ are UNTUNED starting values, chosen in the simulation only
 (``tests/throttle_sim.py``), never on a machine. Before the first drops
 (DROP_GRAMS held DROP_HOLD, the first-drop rule) the start power is held.
 
-``Profile.first_drop_deadline``: shot time (s) after which "no coffee" is
-plausible, for "no coffee -> abort" automations (see the property).
+The key ``x_first_drop_deadline`` (a former "no coffee" deadline, removed in
+1.1.4b2) is still accepted and dropped: it is not kept in ``Profile.raw``.
 """
 
 from __future__ import annotations
@@ -412,10 +412,8 @@ TARGET_HOLD = 1.0  # s
 # A weight or ratio target (1.1.3b6) counts when this many fresh scale frames
 # in a row meet it (no time hold: at 3-4 g/s a 1 s hold overshoots by 4-5 g).
 TARGET_FRAMES = 2
+# Removed in 1.1.4b2: accepted when loading or importing, ignored and dropped.
 X_FIRST_DROP_DEADLINE = "x_first_drop_deadline"
-# Added to the first drop deadline: scale delay (~0.5 s), the 1 s hold of
-# the first-drop rule and BLE frame gaps.
-DEADLINE_BUFFER = 3.0  # s
 
 EXIT_DURATION = "duration"
 EXIT_END = "end"
@@ -546,7 +544,6 @@ class Profile:
     throttle: str | None = None
     builtin: bool = False
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
-    deadline_override: float | None = None
     # Stable identity (0.9.0): a built-in's id; an imported profile's id is
     # given by the library (``ProfileLibrary.add``) and kept when a profile
     # of the same label is imported over it. References (bean memory,
@@ -564,61 +561,6 @@ class Profile:
     def has_bloom(self) -> bool:
         """A pause phase (pump off, 1.0.0b2: ``{"target": "pause"}``)."""
         return any(p.pause for p in self.phases)
-
-    @property
-    def first_drop_deadline(self) -> float | None:
-        """Shot time (s) after which "no coffee" is plausible (module doc).
-
-        With a weight exit (``gte`` on volume or ratio) in a phase that is
-        not the last, built-in and own profile alike: the first such phase's
-        maximum end, plus the next phase's transition, plus any 0 % phases
-        right after it (pause phases, drops may come during a pause) and the
-        transition out of them, plus DEADLINE_BUFFER (scale lag, the
-        first-drop rule's 1 s hold and the two scale frames a weight exit
-        needs). None if up to it everything runs at 100 % and no pause
-        follows: then the profile does not delay the first drops compared to
-        a shot without profile (consumers keep their default).
-
-        Without such an exit: None for a built-in; for an own profile
-        (1.1.3b7, decision 0068) the sum of all phase durations (a transition
-        runs inside its phase, ``ProfileRun``: ``phase_start`` + ``duration``)
-        plus DEADLINE_BUFFER, also at 100 % all the way.
-
-        ``x_first_drop_deadline`` overrides it. The last phase's stop exits
-        (1.0.0b3, ``stop_exits``) end the shot, not the wait for the first
-        drops: they never count here."""
-        if self.deadline_override is not None:
-            return self.deadline_override
-        phases = self.phases
-        i = next(
-            (
-                k
-                for k, p in enumerate(phases[:-1])
-                if any(
-                    t.type in (TARGET_VOLUMETRIC, TARGET_RATIO) and t.operator == OPERATOR_GTE
-                    for t in p.targets
-                )
-            ),
-            None,
-        )
-        if i is None:
-            if self.builtin:
-                return None
-            return round(sum(p.duration for p in phases) + DEADLINE_BUFFER, 1)
-        start = sum(p.duration for p in phases[:i])
-        end = start + phases[i].duration
-        j = i + 1
-        paused = False
-        while j < len(phases) and phases[j].pause:
-            end += _transition_time(phases[j]) + phases[j].duration
-            paused = True
-            j += 1
-        if j < len(phases):
-            end += _transition_time(phases[j])
-        full = all(p.power is not None and p.power >= POWER_MAX for p in phases[: i + 1])
-        if full and not paused:
-            return None
-        return round(end + DEADLINE_BUFFER, 1)
 
     @property
     def key(self) -> str:
@@ -1175,7 +1117,8 @@ def _parse(
         chk.fail("", "a profile must be a JSON object", CODE_TYPE)
         return None
     # The library's stored id (0.9.0) is not part of a definition.
-    data = {k: v for k, v in data.items() if k != X_ID}
+    # The removed ``x_first_drop_deadline`` is ignored and not kept (1.1.4b2).
+    data = {k: v for k, v in data.items() if k not in (X_ID, X_FIRST_DROP_DEADLINE)}
     ok = True
     fmt = data.get(X_FORMAT, FORMAT_LEGACY)
     if isinstance(fmt, bool) or fmt not in (FORMAT_LEGACY, FORMAT_CURRENT):
@@ -1250,18 +1193,6 @@ def _parse(
         elif throttle != THROTTLE_TARGET_TIME:
             chk.fail(X_THROTTLE, f"{X_THROTTLE} must be '{THROTTLE_TARGET_TIME}'", CODE_CHOICE)
             ok = False
-    deadline = data.get(X_FIRST_DROP_DEADLINE)
-    if deadline is not None:
-        deadline = chk.number(deadline, X_FIRST_DROP_DEADLINE, X_FIRST_DROP_DEADLINE)
-        if deadline is None:
-            ok = False
-        elif not 0.0 < deadline <= DURATION_MAX:
-            chk.fail(
-                X_FIRST_DROP_DEADLINE,
-                f"{X_FIRST_DROP_DEADLINE} must be > 0 and <= {DURATION_MAX:g} s",
-                CODE_RANGE, min=0.0, max=DURATION_MAX, min_open=True,
-            )
-            ok = False
     phases = data.get("phases")
     parsed: tuple[Phase | None, ...] = ()
     if not isinstance(phases, list) or not phases:
@@ -1286,7 +1217,6 @@ def _parse(
         throttle=throttle,
         builtin=builtin,
         raw=copy.deepcopy(data),
-        deadline_override=deadline,
         x_params=tuple(p.key for p in own),
         own_params=own,
     )

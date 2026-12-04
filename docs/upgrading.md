@@ -250,7 +250,7 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
 
 ## From 1.1.2 to 1.1.3
 
-1.1.3 changes the pump profiles (flow phases, weight exits, first drop deadline) and the pour-over chart. It adds the replay of stored pour-over brews and one setting. You do not need to do anything. The stored data keep their format. Without the new setting, everything works as before, except the changes below.
+1.1.3 changes the pump profiles (flow phases, weight exits) and the pour-over chart. It adds the replay of stored pour-over brews and one setting. You do not need to do anything. The stored data keep their format. Without the new setting, everything works as before, except the changes below.
 
 - **Replay of a stored pour-over brew.** The card plays a stored pour-over brew in the pour-over view, in real time. The badge says *Replay*. There is no countdown. See [Pour-over](card.md).
 - **Smoother pour-over chart.** The *now* line and the end of the curves move with the clock. The axes grow smoothly when the brew needs more room. With the system setting "reduce motion", the chart changes at once.
@@ -273,7 +273,6 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
   1. Remove the portafilter. Put the cup on the scale.
   2. Set the pump to the *Pump minimum* and run it for 10 s.
   3. Enter the steady flow that the scale shows.
-- **First drop deadline of own profiles without a weight exit.** `first_drop_deadline` (and `running_first_drop_deadline`) of an own profile **without** a weight exit (no weight or ratio exit in a phase that is not the last one) is now the sum of all phase durations plus 3 s. A transition is part of its phase and adds nothing. This is also true for a profile at 100 % all the way. Before, such a profile had no deadline (`null`), or a profile with a pause had a too short one. An automation that stops "no coffee" at this time now waits for the whole profile. In the case of a real failure, the shot runs longer. An own profile **with** a weight exit (also a copy of a built-in) and the built-in profiles keep their values. Set `x_first_drop_deadline` in the profile to choose another time.
 - **Stored brews.** A brew with flow phases now also stores `flow_phases` (start power, source, lower limit, reason for not using the scale flow). Older brews have no `flow_phases`. They load as before.
 
 Tested on an installation.
@@ -288,5 +287,15 @@ Tested on an installation.
   - The controller turns the power down as before. A flow phase without a pause before it works as before. The start power of the phase and the start pair of a recipe work as before.
   - A scale that sends fewer than about 8 values in 3 s (about 2.3 values per second) never gives a flat flow. After a pause, the controller then raises the power only 9 s after the start of the phase. The controller still lowers the power as usual.
   - Side effects: a press of the timer key of the scale (a jump of 3 g or more) can move the power by some points, because the controller waits for the jump to leave the 3 s window. If the pump is much weaker than the recipe pair says, the first raise comes later, at the latest 9 s after the start of the phase.
+
+Not tested on an installation yet.
+
+## From 1.1.4b1 to 1.1.4b2
+
+1.1.4b2 removes the "no coffee → abort" deadline. The integration no longer calculates or publishes it. The detection of the first drops does not change. The flow controller, the brew metrics and the stored data do not change.
+
+- **Three attributes of the *Brew profile* select are removed:** `first_drop_deadline`, `running_first_drop_deadline` and `running_first_drop_deadline_at`. An automation or template that reads them must change. Remove the "no coffee → abort" step, or use your own time.
+- **New brews have no `first_drop_deadline` field** in the brew record and in the live data. Stored brews keep the field. They load and show as before.
+- **`x_first_drop_deadline` in a profile is ignored.** A stored profile with this key still loads. An import accepts the key and drops it. The integration does not write it on save or export.
 
 Not tested on an installation yet.

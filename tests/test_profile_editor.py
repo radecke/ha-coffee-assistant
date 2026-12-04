@@ -586,13 +586,12 @@ async def test_malformed_params_and_long_names(
     await _call(hass, "import_profile", {"profile": {**OWN, "label": "Lang", "phases": [{"name": "y" * 50, "duration": 5, "pump": 50}], "x_params": []}})
 
 
-async def test_overrides_in_get_import_and_deadline(
+async def test_overrides_in_get_and_import(
     hass: HomeAssistant, hass_storage: dict[str, Any], entry, clock, hass_ws_client
 ) -> None:
     """U3: ``get`` names the chosen recipe's values that run instead of the
     stored ones; N1: importing over the profile drops an override like an
-    editor save; N2: the idle first-drop deadline is the one the profile
-    runs with."""
+    editor save."""
     own = copy.deepcopy(OWN)
     own["x_params"].append({"key": "p_fullen_duration", "phase": 0, "field": "duration"})
     recipes = {"recipes": [{
@@ -604,7 +603,6 @@ async def test_overrides_in_get_import_and_deadline(
     select = _eid(hass, "select", "pump_profile")
     await _select(hass, select, "Low Contact")
     assert (await ws("get", profile=OWN_ID))["result"]["recipe_overrides"] is None
-    deadline_stored = _attrs(hass, select)["first_drop_deadline"]
     await _select(hass, _eid(hass, "select", "recipe"), "Morgen")
     got = (await ws("get", profile=OWN_ID))["result"]
     assert got["recipe_overrides"] == {"recipe": "Morgen", "values": [
@@ -612,13 +610,6 @@ async def test_overrides_in_get_import_and_deadline(
         {"key": "p_fullen_duration", "phase": 0, "field": "duration", "value": 12.0},
     ]}  # the flow equals the stored value: no hint
     assert got["draft"]["phases"][0]["pump"] == 100  # the stored value stays
-    # The deadline as it runs: the first phase may last 12 s now.
-    assert _attrs(hass, select)["first_drop_deadline"] != deadline_stored
-    assert _attrs(hass, select)["first_drop_deadline"] == (
-        entry.runtime_data.autostop.throttle.profiles.effective(
-            entry.runtime_data.autostop.throttle.profiles.active
-        ).first_drop_deadline
-    )
     # Import over it with another power: that override goes, the other stays.
     newer = copy.deepcopy(own)
     newer["phases"][0]["pump"] = 90

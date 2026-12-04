@@ -795,4 +795,28 @@ function renderCard(setup) {
   scenarios++;
 }
 
+// 18. Brews stored before 1.1.4b2 carry the removed "first_drop_deadline"
+//     field (a number, or null). They render as before; the card ignores it.
+{
+  for (const deadline of [22.0, null]) {
+    const rec = {
+      mode: "throttle", applied: true, controlled: true, active: false, reason: "profile",
+      target_time: null, profile: "soft_preinfusion", first_drop_deadline: deadline,
+      power: [[-0.6, 40], [6.4, 40], [9.4, 100]],
+      phases: [[-0.6, 0, "preinfusion", "volumetric"], [6.4, 1, "brew", "end"]],
+      profile_ignored_targets: [], bloom_not_possible: false,
+    };
+    const brew = { ...BREW, duration: 30, throttle: rec };
+    const { card, all } = renderCard((c) => {
+      c._brews = [brew];
+      c._index = 0;
+      c._cache.set("b1", { ...brew, profile: PROFILE });
+    });
+    assert.ok(all.find((e) => e.attrs["data-role"] === "pump-power"), "power drawn");
+    assert.match(card._els.legend.innerHTML, /Soft preinfusion/);
+    assert.equal(throttleView(rec, 0.6).profile, "soft_preinfusion");
+  }
+  scenarios++;
+}
+
 console.log(`card throttle: ${scenarios} scenarios OK`);

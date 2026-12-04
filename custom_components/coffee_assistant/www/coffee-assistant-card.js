@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.1.4b1";
+const CARD_VERSION = "1.1.4b2";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -5480,7 +5480,7 @@ function isProfileSelect(hass, context) {
   // Without the translation key: the select's own attribute (a key, not a
   // display name).
   const st = hass.states && hass.states[id];
-  return !!(st && st.attributes && "first_drop_deadline" in st.attributes);
+  return !!(st && st.attributes && "profile_revision" in st.attributes);
 }
 
 // Candidates for the bean select of the scale a card context belongs to,
