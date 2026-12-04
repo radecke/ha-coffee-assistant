@@ -162,14 +162,18 @@ A weight exit of a phase (for example "until 2 g in the cup") ends the phase at 
 
 ### First drop deadline
 
-This value is for "no coffee → abort" automations. The attribute `first_drop_deadline` of the *Brew profile* select is a shot time (s after relay on). After this time, "no coffee" is plausible for the active profile. It is the sum of these values:
+This value is for "no coffee → abort" automations. The attribute `first_drop_deadline` of the *Brew profile* select is a shot time (s after relay on). After this time, "no coffee" is plausible for the active profile.
+
+**Your own profiles:** the value is the sum of the durations of all phases, plus a **buffer of 3 s**. The transitions are part of the duration of their phase, so nothing is added for them. This is also true for a profile without a weight exit and for a profile with 100 % in all phases. A shot can run the whole profile without coffee only after this time.
+
+**Built-in profiles:** the value is calculated as follows (the table below is still valid). The last phases of these profiles last 120 s and the auto-stop ends them. A total of all phases would be 120 s or more. Blooming and Soft preinfusion would then need much more than their 50 s and 22 s. The value is the sum of these values:
 
 - the maximum end of the first phase of the profile with a weight exit (`gte` on `volumetric` or `ratio`). The last phase does not count, because such exits of the last phase [end the shot](#last-phase-the-shots-target),
 - the transition of the next phase,
 - all pause phases directly after it (drops can correctly come during a pause), and the ramp out of them,
 - a **buffer of 3 s** (scale delay, the 1 s hold, frame gaps).
 
-The value is `null` if the profile does not delay the first drops in comparison to a shot without a profile. This is the case if there is no weight exit, or 100 % up to the exit with no pause after it. Then keep the default of your automation. A profile can set the value with `x_first_drop_deadline` (s).
+The value is `null` if the profile does not delay the first drops in comparison to a shot without a profile. This is the case if there is no weight exit, or 100 % up to the exit with no pause after it. Then keep the default of your automation. A profile can set the value with `x_first_drop_deadline` (s). It replaces the calculated value for every profile.
 
 | Built-in | `first_drop_deadline` |
 |---|---|
@@ -274,7 +278,7 @@ Thus each value from 0 to 100 % is in the range where the pump supplies water. W
 
 - 0 % is always the pump minimum, never off. Only a [pause](#pauses-blooms) turns off the pump.
 - This applies to phase powers, the *Standard pump power*, the built-in profiles and transitions. Transitions interpolate in profile % and then convert the result.
-- The **pump model** also operates in profile %: flow ∝ p^γ with p in profile %. That is, approximately no flow at 0 % = F.
+- The **pump model** also operates in profile %: flow ∝ p^γ with p in profile %. That is, approximately no flow at 0 % = F. If your pump still supplies water at the pump minimum, measure [Flow at pump minimum](#how-to-measure-the-flow-at-pump-minimum). The model then starts at a lower power than F.
 - Flow phases (start power and corrections) and the throttle of Target time calculate in profile % and convert the result. The throttle goes down to F (0 %), never below.
 - The integration stores learning samples in physical %, with the pump minimum of the shot for information. It fits the model from them in profile % with the **current** pump minimum.
 - When you enter or measure the pump minimum again, the integration fits the learned model again immediately. This also occurs after a restart and after you delete a brew. The model does not have to learn again.
@@ -328,7 +332,7 @@ Both issues close automatically when the cause no longer exists (other profile, 
   - No weight jump occurred in the last 3.5 s (the timer key of the scale, a touched cup). A jump is a step of more than 3 g plus 8 g/s times the time between two frames. The estimate can read such a jump as flow.
 
   A flow phase that follows a short phase (for example 1 s at 100 %) has no reliable flow yet. It then starts as described under "Otherwise". The record of the phase tells the reason (`flow_unreliable`).
-- **After a pause** (no flow to go by): the start power comes from *Flow at 100 %*. It is the prediction for the target flow from the flow at 100 % power. It is at least half of 100 % in profile %, because a puck delivers less water than the flow measured without a puck. Without *Flow at 100 %* (0 = not measured), the start power is 100 %.
+- **After a pause** (no flow to go by): the start power comes from *Flow at 100 %*. It is the prediction for the target flow from the flow at 100 % power. With a measured *Flow at pump minimum*, the prediction uses the pump model with a lower minimum (see [Flow at pump minimum](#how-to-measure-the-flow-at-pump-minimum)). It is at least half of 100 % in profile %, because a puck delivers less water than the flow measured without a puck. Without *Flow at 100 %* (0 = not measured), the start power is 100 %.
 - **Otherwise** (no reliable flow and no pause, or no *Flow at 100 %*): the start power is the power before.
 - A transition goes to the start power.
 - At 0 % (the pump minimum), the model has no answer. A necessary increase is then a step of 15 points.
@@ -474,6 +478,27 @@ For this, measure the setting **Flow at 100 %**:
 
 Without the setting (0 = not measured), the previews draw flow phases over the full height. They do not draw the transitions into and out of flow phases, as before. A flow phase after a pause then starts at 100 %.
 
+### How to measure the flow at pump minimum
+
+Many pumps still supply some water at the pump minimum. If the pump model assumes no flow there, the start power of a flow phase and the Target time throttle are too high. The setting **Flow at pump minimum** (g/s) corrects the model. It is the flow of your pump at the pump minimum, as the scale measures it.
+
+- The setting works only with *Pump minimum* and *Flow at 100 %*. Measure both first. Without *Flow at 100 %*, the setting has no effect.
+- The pump model then has no flow at a lower power than the pump minimum. The integration calculates this power from the three settings. It is not below 0 % and not above the pump minimum.
+- The model gets the same flow at the pump minimum as you measured. The profile mapping (0–100 % onto the range from the pump minimum to 100 %) does not change.
+- The brew card draws a flow phase with the same model.
+- The integration keeps the learning samples in physical %. When you set or change the setting, it fits the learned model again immediately. It also does this after a restart.
+- At *Pump minimum* 0, nothing changes.
+- 0 = not measured: the pump model is the same as before.
+
+To measure it:
+
+1. Put an **empty portafilter** in the machine (normal basket, no coffee), or remove the portafilter.
+2. Put the cup on the scale.
+3. Tare the scale.
+4. Set the pump to the value of *Pump minimum*. Use a profile with the phase at 0 % for approximately 10 seconds, or the pump throttle mode `off` with the *Pump power* entity set to that value.
+5. Read the flow when it is stable. The flow line of the brew card or the flow entity of the scale shows it.
+6. Enter the value in **Flow at pump minimum**.
+
 ## Entities
 
 | Entity | Description |
@@ -484,6 +509,7 @@ Without the setting (0 = not measured), the previews draw flow phases over the f
 | Pump minimum | Number, 0–90 % of the maximum of the pump entity (`value / max`), step 1, default 0 = **not measured**. The lowest power at which the pump still supplies water ([how to measure it](#pump-minimum-and-scaled-powers)). The integration scales profile powers to [pump minimum, 100 %]. The throttle goes down to the pump minimum, rounded up to the next step of the entity. The `min` of the entity also applies. At 0, profiles apply their values 1:1, and Target time only observes. The integration keeps the value through restarts. No recipe stores it. |
 | Standard pump power | Number, 0–100 % (profile %, scaled like each profile power: 0 % = the pump minimum), step 1, default 100. The power of the profile **Standard** in `throttle` mode. 100 % = full power, as before. In `observe`, the integration only records it. Without a pump power entity, it has no effect. Global, not per bean. The integration reads it at the relay start. Thus a change applies from the next shot. The integration keeps the value through restarts. It is a setting, not a part of the profile definition: `export_profile` of Standard exports the definition at 100 %. |
 | Flow at 100 % | Number, 0–15 g/s, step 0.1, default 0 (= not measured, set 0 again to return to "not measured"). The flow of your pump at full power, as the scale measures it. The profile previews use it (see [How to measure the flow at 100 %](#how-to-measure-the-flow-at-100-)). A flow phase after a pause also uses it for its start power (see [Flow phases](#flow-phases)). The integration keeps the value through restarts. |
+| Flow at pump minimum | Number, 0–15 g/s, step 0.01, default 0 (= not measured, set 0 again to return to "not measured"). The flow of your pump at the pump minimum, as the scale measures it, without a portafilter. With *Pump minimum* and *Flow at 100 %*, it gives the pump model its minimum: flow phases and the throttle of Target time then use a lower power than the pump minimum for "no flow" ([how to measure it](#how-to-measure-the-flow-at-pump-minimum)). The integration keeps the value through restarts, not in the options. |
 | Allongé flow target | Number, 0.5–10 g/s, step 0.1, default 4.5: the flow target of the profile **Allongé**. Global. The integration reads it at the relay start and keeps it through restarts. It is a setting like the Standard pump power: `export_profile` of Allongé exports the definition at 4.5 g/s. The profile preview draws the set value. |
 | Pump throttle learning | Switch (default off). |
 | Predicted shot time | Seconds, the prediction of the running brew (written at most one time per second). Attributes: `mode`, `pump_configured`, `stop_switch_configured`, `target_shot_time`, `last_reason`, `prediction_exponent`, `prediction_exponent_samples`, `prediction_exponent_throttled_samples`. `last_reason` tells why the throttle did not throttle the last brew: `no_target`, `no_relay_start`, `no_first_drop` (cup not tared), `timer_after_first_drop` (the scale timer started after the first drops), `no_pump`, `pump_unavailable`, `profile` (a pump profile other than Target time was active). |

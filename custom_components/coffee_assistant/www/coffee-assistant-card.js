@@ -5101,8 +5101,22 @@ function previewPower(value) {
 // flow's share of the flow at 100 %, flow / fullFlow x 100, 0-100 %. The
 // pump model works in profile % too (the flow is ~0 at 0 % = the pump
 // minimum), so no pump minimum term.
-function previewFlowLevel(flow, fullFlow) {
-  return Math.min(100, Math.max(0, (Number(flow) / fullFlow) * 100));
+// 1.1.3b7: with a measured flow at the pump minimum the model's flow is 0
+// at ``modelMin`` (physical %, below the pump minimum ``pumpMin``; both from
+// the server, which derives ``modelMin``): the flow's share lies at the
+// physical power modelMin + share x (100 - modelMin), and the axis is
+// profile % relative to the pump minimum, so a flow at or below the
+// pump minimum's own flow is 0 %. Without ``modelMin`` (or when it is not
+// below ``pumpMin``) the formula above applies unchanged.
+function previewFlowLevel(flow, fullFlow, pumpMin = 0, modelMin = null) {
+  const share = Number(flow) / fullFlow;
+  const f = Number(pumpMin);
+  const m = Number(modelMin);
+  if (modelMin == null || !Number.isFinite(m) || !Number.isFinite(f) || !(m < f) || f >= 100) {
+    return Math.min(100, Math.max(0, share * 100));
+  }
+  const physical = m + share * (100 - m);
+  return Math.min(100, Math.max(0, ((physical - f) / (100 - f)) * 100));
 }
 
 // What ends a phase, for its chip (tile and editor alike): the exit
@@ -5198,8 +5212,9 @@ function previewCriteria(ph, num) {
 // physical %); a pause (``pause``: pump off) is a {type: "pause", t0, t1}
 // segment, drawn apart from a 0 % line; a transition into a pause runs to
 // 0 % first, one out of it starts at 0 %.
-// The drawing is in profile % and needs no pump minimum.
-function profilePreview(profile, fullFlow = null) {
+// The drawing is in profile % and needs no pump minimum (1.1.3b7: only a flow phase's
+// place uses it with ``modelMin``, see previewFlowLevel).
+function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) {
   if (!profile || !Array.isArray(profile.phases) || !profile.phases.length) return null;
   if (profile.throttle === "target_time") return { kind: "target" };
   const cal = Number.isFinite(Number(fullFlow)) && Number(fullFlow) > 0 ? Number(fullFlow) : null;
@@ -5232,7 +5247,7 @@ function profilePreview(profile, fullFlow = null) {
     if (isFlow && cal != null) {
       // Calibrated: the flow's place on the power axis, reached by the
       // phase's transition like a power.
-      const level = previewFlowLevel(ph.flow, cal);
+      const level = previewFlowLevel(ph.flow, cal, pumpMin, modelMin);
       const td = ph.transition === "instant" || !ph.transition ? 0 : Number(ph.transition_duration) || 0;
       const tdEff = span == null ? td : Math.min(td, span);
       let start = t;
@@ -6422,7 +6437,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   _view() {
     const def = this._def;
     if (!def || !def.profile) return null;
-    const preview = profilePreview(def.profile, def.full_flow);
+    const preview = profilePreview(def.profile, def.full_flow, def.pump_min, def.model_min);
     if (!preview) return null;
     const ratio = this._numberState(def.ratio_entity);
     let view;
@@ -9794,6 +9809,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     // The measured flow at 100 % may have changed (the preview draws with it).
     this._fullFlow = res.full_flow ?? null;
     this._pumpMin = Number(res.pump_min) || 0;
+    this._modelMin = res.model_min ?? null;
     if (res.revision !== this._loaded.revision) {
       // Changed elsewhere: its hints would belong to another definition.
       this._message = { kind: "conflict", text: this._t("changed_elsewhere") };
@@ -9934,6 +9950,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     this._selected = res.id;
     this._fullFlow = res.full_flow ?? null;
     this._pumpMin = Number(res.pump_min) || 0;
+    this._modelMin = res.model_min ?? null;
     this._draft = draftFromDefinition(res.draft);
     // Ids of the stored phases and exits by position (recipe hints).
     this._storedUids = draftUidsAt(this._draft);
@@ -9998,6 +10015,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       this._previewUids = uids;
       this._fullFlow = preview.full_flow ?? null;
       this._pumpMin = Number(preview.pump_min) || 0;
+      this._modelMin = preview.model_min ?? null;
     }
     this._errors = (errors && errors.errors) || [];
     this._render();
@@ -10378,6 +10396,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       preview: null,
       pump_min: this._pumpMin,
       full_flow: this._fullFlow,
+      model_min: this._modelMin,
       auto_stop_target: false,
       stop_switch: this._stopSwitch,
       limits: this._loaded.limits,
@@ -10855,7 +10874,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   // tap on a section expands that phase.
   _graphHtml() {
     const pv = this._preview;
-    const preview = pv && pv.profile ? profilePreview(pv.profile, this._fullFlow) : null;
+    const preview = pv && pv.profile ? profilePreview(pv.profile, this._fullFlow, this._pumpMin, this._modelMin) : null;
     if (!preview) return `<div class="graph empty" data-role="preview" data-patch="graph"></div>`;
     if (preview.kind === "target") {
       return `<div class="graph note" data-role="preview" data-patch="graph">${escapeHtml(this._lang() === "de" ? "Zielzeit: die Leistung regelt die Drossel live." : "Target time: the throttle sets the power live.")}</div>`;

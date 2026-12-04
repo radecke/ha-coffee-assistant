@@ -112,6 +112,7 @@ from .throttle_model import (
     ShotThrottle,
     ThrottleModel,
     fit_exponent,
+    model_minimum,
     parse_throttle_journal,
     throttle_journal,
     throttle_update,
@@ -202,6 +203,13 @@ SETTING_ALLONGE_FLOW = "allonge_flow"
 # number shows 0): not measured (flow phases are drawn over the full height).
 SETTING_FULL_FLOW = "full_flow"
 FULL_FLOW_MIN, FULL_FLOW_MAX = 0.0, 15.0
+# Flow at the pump minimum (1.1.3b7, decision 0068): the scale flow the
+# pump gives at the pump minimum with nothing limiting it, measured by the
+# user. With the flow at 100 % it sets the pump model's minimum
+# (``model_minimum``). None (the number shows 0): not measured, the model
+# has no flow at the pump minimum, as before.
+SETTING_REST_FLOW = "rest_flow"
+REST_FLOW_MIN, REST_FLOW_MAX = 0.0, 15.0
 
 type ThrottleEventListener = Callable[[str, dict[str, Any]], None]
 
@@ -323,6 +331,7 @@ class ThrottleControl:
         self.standard_power = STANDARD_POWER_DEFAULT
         self.allonge_flow = ALLONGE_FLOW_DEFAULT
         self.full_flow: float | None = None
+        self.rest_flow: float | None = None
         self.model = ThrottleModel()
         self.journal = throttle_journal()
         # The installation's power-law exponent (prediction).
@@ -467,10 +476,17 @@ class ThrottleControl:
             self.autostop.learned_changed()
         self._changed()
 
+    @property
+    def model_min(self) -> float:
+        """The pump model's minimum F_m (physical %, 1.1.3b7): the pump
+        minimum, or - with a measured flow at the pump minimum and a flow at
+        100 % - the power where the model's flow is 0 (``model_minimum``)."""
+        return model_minimum(self.pump_min, self.full_flow, self.rest_flow)
+
     def physical_model(self) -> ThrottleModel:
         """The journal replayed in physical % (pump minimum 0): stored as
         ``model`` for a downgrade (versions before 1.0.0b2 read it as is)."""
-        if self.pump_min <= 0:
+        if self.model_min <= 0:
             return self.model
         journal = self.journal
         update = journal.update
@@ -486,7 +502,7 @@ class ThrottleControl:
         minimum (1.0.0b2: samples are physical %, the model profile %).
         The journal's base (samples folded in beyond its cap, or a model
         learned before the journal existed) stays as it is."""
-        self.journal.update = partial(throttle_update, pump_min=self.pump_min)
+        self.journal.update = partial(throttle_update, pump_min=self.model_min)
         self.model = self.journal.replay()
 
     @property
@@ -516,8 +532,28 @@ class ThrottleControl:
         """The pump's flow at 100 % (g/s, 1.0.0; drawing only); 0: not
         measured."""
         value = _finite(value)
+        before = self.model_min
         self.full_flow = None if value <= 0 else round(min(FULL_FLOW_MAX, value), 2)
+        self._model_minimum_changed(before)
         self._changed()
+
+    @callback
+    def set_rest_flow(self, value: float) -> None:
+        """The pump's flow at the pump minimum (g/s, 1.1.3b7; the pump
+        model's minimum rests on it with the flow at 100 %); 0: not
+        measured, the model has no flow at the pump minimum."""
+        value = _finite(value)
+        before = self.model_min
+        self.rest_flow = None if value <= 0 else round(min(REST_FLOW_MAX, value), 2)
+        self._model_minimum_changed(before)
+        self._changed()
+
+    def _model_minimum_changed(self, before: float) -> None:
+        """The learned pump model is fitted with the model minimum: refit
+        at once when it moved (the samples are physical %)."""
+        if self.model_min != before:
+            self.refit()
+            self.autostop.learned_changed()
 
     def param_values(self) -> dict[str, float]:
         """The profile parameters' values now (the global settings, 0.9.0)."""
@@ -832,6 +868,8 @@ class ThrottleControl:
         return ShotThrottle(
             target_time=brew.target_time or self.target_time,
             floor=self.pump_min,
+            pump_min=self.model_min,
+            rest_flow=self.model_min < self.pump_min,
             model=self.model,
             stop_model=self.autostop.model,
             grid=grid,
@@ -904,7 +942,7 @@ class ThrottleControl:
         brew.sample = dict(shot.sample)
         if not (self.learning and shot.apply and brew.touched):
             return
-        if throttle_update(self.model, shot.sample, self.pump_min):
+        if throttle_update(self.model, shot.sample, self.model_min):
             self.journal.add(
                 LearningJournal.make(
                     dict(shot.sample), None, _iso(brew.start), dt_util.utcnow().isoformat()
@@ -1679,7 +1717,7 @@ class ThrottleControl:
         exponent (back to its start value)."""
         had = len(self.journal) > 0
         self.model = ThrottleModel()
-        self.journal = throttle_journal(pump_min=self.pump_min)
+        self.journal = throttle_journal(pump_min=self.model_min)
         self.exponent = ExponentModel()
         self.exponent_throttled = ExponentModel()
         self.exponent_recent = []
@@ -1731,11 +1769,17 @@ class ThrottleControl:
                 None if value is None or value <= 0
                 else round(min(FULL_FLOW_MAX, value), 2)
             )
+            # Absent before 1.1.3b7: not measured.
+            value = _number(settings.get(SETTING_REST_FLOW))
+            self.rest_flow = (
+                None if value is None or value <= 0
+                else round(min(REST_FLOW_MAX, value), 2)
+            )
         model = ThrottleModel.parse(data.get("model"))
-        journal = parse_throttle_journal(data.get("journal"), self.pump_min)
+        journal = parse_throttle_journal(data.get("journal"), self.model_min)
         if journal is None:
             self.model = model if model is not None else ThrottleModel()
-            self.journal = throttle_journal(self.model, pump_min=self.pump_min)
+            self.journal = throttle_journal(self.model, pump_min=self.model_min)
         else:
             # 1.0.0b2: always refitted from the (physical) samples with the
             # current pump minimum.
@@ -1779,6 +1823,7 @@ class ThrottleControl:
                 SETTING_STANDARD_POWER: self.standard_power,
                 SETTING_ALLONGE_FLOW: self.allonge_flow,
                 SETTING_FULL_FLOW: self.full_flow,
+                SETTING_REST_FLOW: self.rest_flow,
             },
             # The model replayed in PHYSICAL % (F = 0), what older versions
             # read; this version refits from the journal on load.

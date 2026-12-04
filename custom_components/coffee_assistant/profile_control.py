@@ -226,6 +226,7 @@ class ProfileControl:
             grid=run.grid,
             model=self.throttle.model,
             full_flow=self.throttle.full_flow,
+            model_min=self.throttle.model_min,
             dose=self._dose(),
             # 1.0.0b3: with a machine switch the last phase's weight/ratio
             # exits are the auto-stop's target, not a phase end.
@@ -527,7 +528,14 @@ class ProfileControl:
             # previews draw flow phases with it).
             "profile_revision": params_revision(
                 self.active, self.param_values(self.active)
-            ) + (f"-f{self.throttle.full_flow:g}" if self.throttle.full_flow else ""),
+            ) + (f"-f{self.throttle.full_flow:g}" if self.throttle.full_flow else "")
+            # 1.1.3b7: the previews place a flow phase with the pump model's
+            # minimum too (only with a measured flow at the pump minimum).
+            + (
+                f"-m{self.throttle.model_min:g}"
+                if self.throttle.model_min < self.throttle.pump_min
+                else ""
+            ),
             # 0.7.0b4: the pump power is really controlled (mode throttle,
             # usable pump entity); the profile preview greys the Standard
             # power out otherwise.

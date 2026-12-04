@@ -1006,6 +1006,9 @@
       "full_flow": {
         "name": "Fluss bei 100 %"
       },
+      "rest_flow": {
+        "name": "Fluss bei Fördergrenze"
+      },
       "grind_setting": {
         "name": "Mahlgrad",
         "state_attributes": {

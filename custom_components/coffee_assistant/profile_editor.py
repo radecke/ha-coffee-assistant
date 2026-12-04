@@ -344,6 +344,7 @@ def _get_result(autostop: AutoStop, profile: Profile, language: str) -> dict[str
         "preview": profile_definition(profile, language),
         "pump_min": throttle.pump_min,
         "full_flow": throttle.full_flow,
+        "model_min": throttle.model_min,
         # For this profile (1.0.0b3: its own stop exits count), not the
         # active one.
         "auto_stop_target": autostop.enabled_for(profile),
@@ -441,6 +442,7 @@ def ws_preview(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
             "profile": profile_definition(profile, _language(hass, msg)) if profile else None,
             "pump_min": autostop.throttle.pump_min,
             "full_flow": autostop.throttle.full_flow,
+            "model_min": autostop.throttle.model_min,
             "auto_stop_target": autostop.enabled_for(profile),
             "stop_switch": autostop.switch_entity is not None,
         },

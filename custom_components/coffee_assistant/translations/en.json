@@ -1006,6 +1006,9 @@
       "full_flow": {
         "name": "Flow at 100 %"
       },
+      "rest_flow": {
+        "name": "Flow at pump minimum"
+      },
       "grind_setting": {
         "name": "Grind setting",
         "state_attributes": {

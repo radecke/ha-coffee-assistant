@@ -76,6 +76,10 @@ class Shot:
     # this pump without a dead zone (``dead_zone``); the integration passes
     # F as floor and pump minimum.
     pump_min: float = 0.0
+    # 1.1.3b7: the pump model's minimum F_m (None: ``pump_min``) and whether
+    # it lies below the floor because the pump still delivers there.
+    model_min: float | None = None
+    rest_flow: bool = False
     step: float = 2.0  # pump entity 0-100 in this step
     grid: tuple[float, float, float] | None = None  # (min, max, step) instead
     apply: bool = True
@@ -125,13 +129,14 @@ def run(shot: Shot, stop_model=None, model=None) -> Result:
     throttle = tm.ShotThrottle(
         target_time=shot.target_time,
         floor=shot.floor,
-        pump_min=shot.pump_min,
+        pump_min=shot.pump_min if shot.model_min is None else shot.model_min,
         model=model,
         stop_model=stop,
         grid=grid,
         apply=shot.apply,
         exponent=shot.exponent if shot.exponent is not None else tm.PREDICT_EXPONENT,
         learn=shot.learn,
+        **({"rest_flow": True} if shot.rest_flow else {}),
     )
     filt = sm.SampleFilter()
     est = sm.FlowEstimator()
@@ -291,6 +296,8 @@ def run_profile(
 
     if full_flow is not None and "full_flow" in inspect.signature(pf.ProfileRun).parameters:
         kwargs["full_flow"] = full_flow
+    if shot.model_min is not None:
+        kwargs["model_min"] = shot.model_min
     prun = pf.ProfileRun(profile, pump_min=shot.floor, grid=grid, model=model, dose=dose, **kwargs)
     # Frames and clock ticks differ for the flow's reliability (1.1.3b5);
     # code before that has no such argument.

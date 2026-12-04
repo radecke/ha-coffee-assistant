@@ -448,6 +448,10 @@ def ws_profile(
             "pump_min": throttle.pump_min,
             # 1.0.0: the measured flow at 100 % (g/s, None: not measured).
             "full_flow": throttle.full_flow,
+            # 1.1.3b7: the pump model's minimum (physical %): below
+            # ``pump_min`` with a measured flow at the pump minimum, else
+            # equal to it. The preview places a flow phase with it.
+            "model_min": throttle.model_min,
             "pump_min_entity": pump_min_entity,
             "target_time_entity": target_entity,
             "standard_power_entity": standard_entity,

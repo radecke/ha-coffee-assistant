@@ -255,6 +255,23 @@ def profile_percent(power: float, pump_min: float) -> float:
     return min(POWER_MAX, max(0.0, (power - f) / (POWER_MAX - f) * POWER_MAX))
 
 
+def model_minimum(pump_min: float, full_flow: float | None, rest_flow: float | None) -> float:
+    """The pump model's minimum F_m (physical %, 1.1.3b7, decision 0068): the
+    power at which the model's flow is 0. Without a measured flow at the
+    pump minimum (``rest_flow``, g/s) or without the flow at 100 %
+    (``full_flow``), it is the pump minimum F itself (the model of 1.0.0b2).
+    With both, the model flow at F is the measured share
+    r = rest_flow / full_flow, so F_m = (F - 100 r) / (1 - r), limited to
+    0 ... F. F = 0: always 0."""
+    f = min(POWER_MAX, max(0.0, pump_min))
+    if f <= 0 or not rest_flow or not full_flow or rest_flow <= 0 or full_flow <= 0:
+        return f
+    share = rest_flow / full_flow
+    if not 0.0 < share < 1.0:
+        return f
+    return min(f, max(0.0, (f - POWER_MAX * share) / (1.0 - share)))
+
+
 def model_power(
     model: ThrottleModel, power: float, ratio: float, pump_min: float, raise_step: float
 ) -> float:
@@ -263,7 +280,10 @@ def model_power(
     0056: flow ~ 0 at 0 % = the pump minimum): ``power`` -> profile %,
     ``model.power_for``, back with ``pump_power``. At 0 % the model has no
     answer (any ratio of 0 is 0): a wanted rise is ``raise_step`` profile %
-    points, anything else stays at 0 %. F = 0: as without the pump minimum."""
+    points, anything else stays at 0 %. F = 0: as without the pump minimum.
+    1.1.3b7: ``pump_min`` here is the model's minimum F_m (``model_minimum``),
+    equal to the pump minimum without a measured flow at the pump minimum;
+    the percent is then relative to F_m, not to the pump minimum."""
     base = profile_percent(power, pump_min)
     if base <= 1e-6:
         return pump_power(raise_step if ratio > 1.0 else 0.0, pump_min)
@@ -672,17 +692,24 @@ class ShotThrottle:
         exponent: float = PREDICT_EXPONENT,
         learn: bool = True,
         pump_min: float | None = None,
+        rest_flow: bool = False,
     ) -> None:
         """One shot. ``grid``: the pump entity's range (default 0-100 in
         ``step``); ``floor`` in %; ``exponent`` the power-law exponent.
         ``pump_min`` (1.0.0b2): the pump minimum F the pump model's
         profile % refer to (default: ``floor``; the integration passes F as
-        both; the simulation of a pump without a dead zone passes 0)."""
+        both; the simulation of a pump without a dead zone passes 0).
+        1.1.3b7: ``pump_min`` is the pump model's minimum F_m
+        (``model_minimum``); ``rest_flow``: it lies below ``floor`` because
+        the pump still delivers at the floor (the measured flow at the pump
+        minimum), so a command held at the floor counts as limited also
+        when F_m is 0."""
         self.target_time = target_time
         self.grid = grid if grid is not None else PowerGrid(0.0, 100.0, step)
         self.floor_setting = floor
         self.floor = self.grid.percent(self.grid.floor_value(floor))
         self.pump_min = floor if pump_min is None else pump_min
+        self.rest_flow = rest_flow
         self.power_max = POWER_MAX
         self.model = model
         self.stop_model = stop_model
@@ -1065,7 +1092,7 @@ class ShotThrottle:
         new = _clamp(self.grid.quantize(raw, self.floor_setting), self.floor, self.power_max)
         need_floor = (
             raw < self.floor - 1e-9 or pinned
-            or (lower and self.pump_min > 0 and new <= self.floor + 1e-9)
+            or (lower and (self.pump_min > 0 or self.rest_flow) and new <= self.floor + 1e-9)
         )
         if not self.apply:
             # Observe: only the trigger step, recorded.

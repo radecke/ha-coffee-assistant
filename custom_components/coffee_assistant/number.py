@@ -30,6 +30,8 @@ from .throttle import (
     TARGET_TIME_MAX,
     PUMP_MIN_MAX,
     PUMP_MIN_MIN,
+    REST_FLOW_MAX,
+    REST_FLOW_MIN,
     TARGET_TIME_MIN,
 )
 from .profiles import ALLONGE_FLOW_MAX, ALLONGE_FLOW_MIN
@@ -122,6 +124,19 @@ FULL_FLOW = NumberEntityDescription(
     entity_category=EntityCategory.CONFIG,
 )
 
+# Flow at the pump minimum (1.1.3b7, decision 0068): measured by the user
+# without a portafilter; with the flow at 100 % it gives the pump model its
+# minimum. 0 = not measured.
+REST_FLOW = NumberEntityDescription(
+    key="rest_flow",
+    translation_key="rest_flow",
+    native_unit_of_measurement="g/s",
+    native_min_value=REST_FLOW_MIN,
+    native_max_value=REST_FLOW_MAX,
+    native_step=0.01,
+    mode=NumberMode.BOX,
+    entity_category=EntityCategory.CONFIG,
+)
 
 # Grind setting (1.0.0b5): the grinder's current setting, unitless; range
 # and step from the options (``grind_config``).
@@ -159,6 +174,7 @@ async def async_setup_entry(
             StationStandardPowerNumber(station, STANDARD_PUMP_POWER),
             StationAllongeFlowNumber(station, ALLONGE_FLOW),
             StationFullFlowNumber(station, FULL_FLOW),
+            StationRestFlowNumber(station, REST_FLOW),
             StationGrindNumber(station, GRIND_SETTING),
             StationFallbackDoseNumber(station, FALLBACK_DOSE),
         ]
@@ -296,6 +312,21 @@ class StationFullFlowNumber(StationThrottleEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Set the measured flow."""
         self.station.autostop.throttle.set_full_flow(value)
+
+
+class StationRestFlowNumber(StationThrottleEntity, NumberEntity):
+    """The pump's flow at the pump minimum (g/s on the scale, 1.1.3b7), as
+    measured by the user without a portafilter; 0 = not measured. With the
+    flow at 100 % it gives the pump model its minimum."""
+
+    @property
+    def native_value(self) -> float:
+        """The measured flow, 0 if not measured."""
+        return self.station.autostop.throttle.rest_flow or 0.0
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Set the measured flow."""
+        self.station.autostop.throttle.set_rest_flow(value)
 
 
 class StationGrindNumber(StationThrottleEntity, NumberEntity):

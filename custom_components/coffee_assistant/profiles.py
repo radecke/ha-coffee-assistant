@@ -105,7 +105,9 @@ runs to 0 % (F) and turns the pump off at its end, one out of a pause
 starts at 0 % (F).
 
 Flow phases: the start power is the pump model's prediction for the
-target flow (``model_power``: the model in PROFILE %, flow ~ 0 at 0 % = F,
+target flow (``model_power``: the model in PROFILE %, flow ~ 0 at 0 % = F
+(1.1.3b7: at the model minimum F_m <= F, ``model_minimum``, with a measured
+flow at the pump minimum; the profile mapping stays on F, decision 0068),
 the result mapped with ``pump_power``; the model's start value is flow
 proportional to power, so no learned step is needed; 1.1.3b5, decision
 0067), not limited: from the flow the scale shows at the phase change and
@@ -1980,7 +1982,10 @@ class ProfileRun:
     start from it. ``pump_min``: the pump minimum F (physical %, 0 = not
     measured): phase powers are profile % mapped by ``pump_power``; every
     command is physical %. ``full_flow`` (1.1.3b5): the flow at 100 %
-    (g/s, > 0 when measured), the start of a flow phase after a pause."""
+    (g/s, > 0 when measured), the start of a flow phase after a pause.
+    ``model_min`` (1.1.3b7): the pump model's minimum F_m (physical %, at
+    most F; default F): the pump model rests on it, the profile mapping
+    stays on F."""
 
     TRACE_MAX = 400
 
@@ -1995,6 +2000,7 @@ class ProfileRun:
         start_power: float = POWER_MAX,
         stop_exits_end_shot: bool = False,
         full_flow: float | None = None,
+        model_min: float | None = None,
     ) -> None:
         self.profile = profile
         # 1.0.0b3 (module doc): the last phase's stop exits are the
@@ -2002,6 +2008,12 @@ class ProfileRun:
         self._stop_exits = stop_exits(profile) if stop_exits_end_shot else ()
         self.grid = grid if grid is not None else PowerGrid(0.0, 100.0, 1.0)
         self.pump_min = min(POWER_MAX, max(0.0, pump_min))
+        # The pump model's minimum F_m (1.1.3b7, decision 0068): where the
+        # model's flow is 0. The pump minimum itself without a measured flow
+        # at the pump minimum; the profile mapping always uses F.
+        self.model_min = (
+            self.pump_min if model_min is None else min(self.pump_min, max(0.0, model_min))
+        )
         # The lowest physical command: F on the pump's grid (rounded up).
         self.floor = self.grid.percent(self.grid.floor_value(self.pump_min))
         # What "off" is on this pump (its entity minimum, 0 or above): a
@@ -2160,14 +2172,14 @@ class ProfileRun:
         if flow is not None and flow > FLOW_MIN and base > 0 and self.flow_unreliable is None:
             return (
                 self._clamp(
-                    model_power(model, base, target / flow, self.pump_min, FLOW_STEP_MAX)
+                    model_power(model, base, target / flow, self.model_min, FLOW_STEP_MAX)
                 ),
                 FLOW_START_MEASURED,
             )
         after_pause = self.from_power <= self.off + 1e-9
         if self.full_flow is not None and after_pause:
             wanted = model_power(
-                model, POWER_MAX, target / self.full_flow, self.pump_min, FLOW_STEP_MAX
+                model, POWER_MAX, target / self.full_flow, self.model_min, FLOW_STEP_MAX
             )
             floor = pump_power(FLOW_START_FLOOR_SHARE * POWER_MAX, self.pump_min)
             self.start_floored = wanted < floor - 1e-9
@@ -2237,7 +2249,9 @@ class ProfileRun:
         else:
             ratio = 1.0 + FLOW_GAIN * (phase.flow / flow - 1.0)
             model = self.model or ThrottleModel()
-            wanted_p = profile_percent(model_power(model, base, ratio, f, FLOW_STEP_MAX), f)
+            wanted_p = profile_percent(
+                model_power(model, base, ratio, self.model_min, FLOW_STEP_MAX), f
+            )
         wanted_p = min(current_p + FLOW_STEP_MAX, max(current_p - FLOW_STEP_MAX, wanted_p))
         return self._clamp(pump_power(wanted_p, f))
 

@@ -1489,4 +1489,36 @@ async function mount(hass) {
   scenarios++;
 }
 
+// 1.1.3b7: the flow's place with a measured flow at the pump minimum. The
+// server sends the model minimum (physical %); without it, or when it is not
+// below the pump minimum, the level is the old flow / Q100.
+{
+  // F 10, Q100 5.4, q_F 0.81 -> F_m 0 (the server derives it): 3 g/s is
+  // 55.56 % physical = (55.56 - 10) / 90 = 50.6 % in profile %.
+  assert.ok(close(previewFlowLevel(3, 5.4, 10, 0), ((3 / 5.4 * 100 - 10) / 90) * 100));
+  // The flow at the pump minimum is 0 %, below it 0 %, at Q100 100 %.
+  assert.ok(close(previewFlowLevel(2, 5, 40, 0), 0, 1e-9)); // F 40, Q100 5, q_F 2: F_m 0
+  assert.ok(close(previewFlowLevel(0.81, 5.4, 10, 0), ((15 - 10) / 90) * 100)); // F_m clamped at 0: a little above 0 %
+  assert.equal(previewFlowLevel(0.3, 5.4, 10, 0), 0);
+  assert.equal(previewFlowLevel(5.4, 5.4, 10, 0), 100);
+  assert.equal(previewFlowLevel(9, 5.4, 10, 0), 100);
+  // F_m between: F 40, F_m 33.33 (q_F / Q100 = 0.1): 0.5 g/s of 5 is 0 %.
+  assert.ok(close(previewFlowLevel(0.5, 5, 40, 30 / 0.9), 0, 1e-6));
+  // Without a measurement the old formula, bit for bit.
+  for (const args of [[2, 4], [2, 4, 10], [2, 4, 10, null], [2, 4, 10, undefined], [2, 4, 10, 10], [2, 4, 10, 12], [3, 5.4, 0, 0]]) {
+    assert.equal(previewFlowLevel(...args), Math.min(100, Math.max(0, (args[0] / args[1]) * 100)));
+  }
+  // The drawing uses it: with and without the minimum.
+  const def = { label: "x", phases: [
+    { name: "Fill", duration: 10, power: 100, transition: "instant" },
+    { name: "Flow", duration: 20, flow: 3, transition: "instant" }] };
+  const withRest = profilePreview(def, 5.4, 10, 0);
+  const without = profilePreview(def, 5.4, 10, null);
+  const lvl = (pv) => pv.segments.find((x) => x.type === "open" && !x.fade).level;
+  assert.ok(close(lvl(withRest), ((3 / 5.4 * 100 - 10) / 90) * 100));
+  assert.ok(close(lvl(without), 3 / 5.4 * 100));
+  assert.equal(lvl(profilePreview(def, 5.4)), lvl(without));
+  scenarios++;
+}
+
 console.log(`card profile preview: ${scenarios} scenarios OK`);
