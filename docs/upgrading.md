@@ -289,9 +289,9 @@ Tested on an installation.
   - Pump profiles can have pressure phases, pressure caps and pressure exits. Two new built-in profiles, *Classic 9 bar* and *Lever 9→6 bar*, are in the list.
   - The *Brew profile* select has the attributes `pressure_sensor` and `max_pressure`.
 - **Without a sensor:** a profile with a pressure phase or a pressure exit is unavailable (select attribute `unavailable_profiles`). The import and the editor refuse such a profile. The two new built-in profiles are not in the list.
-- **Colours in the profile preview and the profile editor.** The colours are now the same everywhere: pump power yellow, flow green, pressure blue. Before, the preview drew flow phases in the yellow of the pump. You do not need to change anything. The theme variable `coffee-assistant-pressure-color` (fallback `info-color`) sets the blue.
+- **Colours in the profile preview and the profile editor.** The colours are now the same everywhere: pump power yellow, flow green, pressure raspberry. Before, the preview drew flow phases in the yellow of the pump. You do not need to change anything. The theme variable `coffee-assistant-pressure-color` (fallback `color-36`) sets the raspberry.
 - **Websocket keys.** The new keys for your own frontends are in [Websocket API](brews.md#websocket-api).
-- **Version.** The card version and the integration version are both 1.2.0a1. For a dashboard in YAML mode, change `?v=` in the resource URL.
+- **Version.** The card version and the integration version are both 1.2.0a2. For a dashboard in YAML mode, change `?v=` in the resource URL.
 
 ### Going back from 1.2.0a1
 

@@ -287,7 +287,7 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
 {
   const { el, html } = await makeEditor();
   const h = html();
-  assert.match(h, /<pattern id="coffee-assistant-hatch-pressure"[^>]*>\s*<line [^>]*stroke="var\(--coffee-assistant-pressure-color, var\(--info-color\)\)"/);
+  assert.match(h, /<pattern id="coffee-assistant-hatch-pressure"[^>]*>\s*<line [^>]*stroke="var\(--coffee-assistant-pressure-color, var\(--color-36\)\)"/);
   assert.match(h, /<pattern id="coffee-assistant-hatch-flow"[^>]*>\s*<line [^>]*stroke="var\(--primary-color\)"/);
   assert.match(h, /fill="url\(#coffee-assistant-hatch-pressure\)"/);
   assert.match(h, /fill="url\(#coffee-assistant-hatch-flow\)"/);

@@ -124,7 +124,7 @@ const stored = (summary, full, max = 9) => (c) => {
   const { card, all } = renderCard(stored(SUMMARY, FULL));
   const line = role(all, "pressure-line");
   assert.equal(line.length, 1, "pressure line drawn");
-  assert.equal(line[0].attrs.stroke, "var(--coffee-assistant-pressure-color, var(--info-color))");
+  assert.equal(line[0].attrs.stroke, "var(--coffee-assistant-pressure-color, var(--color-36))");
   assert.equal(line[0].attrs["clip-path"], "url(#ca-pressure-clip)");
   const ticks = role(all, "pressure-tick").map((e) => e.textContent);
   assert.deepEqual(ticks, ["0", "3", "6", "9"], "labels of the fixed axis");
@@ -144,12 +144,12 @@ const stored = (summary, full, max = 9) => (c) => {
   assert.match(card._els.legend.innerHTML, /key pressure/);
   assert.match(card._els.legend.innerHTML, /Pressure \(bar\)/);
   assert.ok(card._els.legend.classList.contains("wrap"));
-  assert.match(role(all, "pressure-tick")[0].attrs.fill, /^var\(--coffee-assistant-pressure-color/);
+  assert.match(role(all, "pressure-tick")[0].attrs.fill, /^color-mix\(in srgb, var\(--coffee-assistant-pressure-color/);
   // Only theme colours.
   for (const e of all) for (const k of ["stroke", "fill"]) {
     const v = e.attrs[k];
     if (v === undefined || v === "none") continue;
-    assert.match(v, /^var\(--/, `${k}=${v}`);
+    assert.match(v, /^(var|color-mix)\(/, `${k}=${v}`);
   }
   scenarios++;
 }
@@ -318,7 +318,7 @@ const stored = (summary, full, max = 9) => (c) => {
   const src = fs.readFileSync(CARD, "utf8");
   assert.ok(!/(stroke|fill|color)\s*[:=]\s*["']?#[0-9a-fA-F]{3,8}/.test(src), "no hex colours");
   assert.ok(!/rgba?\(/.test(src), "no rgb() colours");
-  assert.match(src, /--coffee-assistant-pressure-color, var\(--info-color\)/);
+  assert.match(src, /--coffee-assistant-pressure-color, var\(--color-36\)/);
   scenarios++;
 }
 
@@ -332,6 +332,27 @@ const stored = (summary, full, max = 9) => (c) => {
   assert.match(block[2], /white-space: normal/);
   assert.match(src, /\.stats\.p5 \{ grid-template-columns: repeat\(5, minmax\(0, 1fr\)\); \}/);
   assert.match(src, /\.stats \{ display: grid; grid-template-columns: repeat\(4, minmax\(0, 1fr\)\); gap: 8px; \}/);
+  scenarios++;
+}
+
+// 15. Pressure colour 4c (1.2.0a2): raspberry (--color-36) after the card token;
+//     text in that colour (value, scale, unit) is darkened, line and swatch are not.
+{
+  const src = fs.readFileSync(CARD, "utf8");
+  const PURE = "var(--coffee-assistant-pressure-color, var(--color-36))";
+  const TEXT = `color-mix(in srgb, ${PURE} 80%, var(--primary-text-color))`;
+  assert.ok(src.includes(`const PRESSURE_COLOR = "${PURE}";`), "token first, --color-36 as fallback");
+  assert.ok(!/pressure-color[^"]*info-color/.test(src), "no info-color for pressure");
+  assert.ok(src.includes("const PRESSURE_TEXT_COLOR = `color-mix(in srgb, ${PRESSURE_COLOR} 80%, var(--primary-text-color))`;"));
+  assert.match(src, /\.stat\.pressure \.value \{ color: \$\{PRESSURE_TEXT_COLOR\}; \}/, "value on top");
+  assert.match(src, /\.legend \.pressure \.swatch \{ border-color: \$\{PRESSURE_COLOR\}; \}/, "swatch: pure colour");
+  const { all } = renderCard(stored(SUMMARY, FULL));
+  for (const r of ["pressure-tick", "pressure-unit"]) {
+    const els = role(all, r);
+    assert.ok(els.length > 0, r);
+    for (const e of els) assert.equal(e.attrs.fill, TEXT, `${r} uses the text colour`);
+  }
+  assert.equal(role(all, "pressure-line")[0].attrs.stroke, PURE, "curve: pure colour");
   scenarios++;
 }
 

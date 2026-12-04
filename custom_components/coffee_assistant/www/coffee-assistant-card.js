@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.2.0a1";
+const CARD_VERSION = "1.2.0a2";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -577,9 +577,13 @@ const BAND_H = 26; // pump power band under the plot (gap + band)
 // by default.
 const PUMP_COLOR = "var(--coffee-assistant-pump-color, var(--yellow-color, #fdd835))";
 const BAND_GAP = 6;
-// Pressure line, its axis labels, hover marker and legend key: a theme token,
-// blue (--info-color) by default. 1.2.0a1, only with a pressure sensor.
-const PRESSURE_COLOR = "var(--coffee-assistant-pressure-color, var(--info-color))";
+// Pressure line, hover marker, hatching and legend key: a theme token,
+// raspberry (--color-36, the chart palette of HA) by default. 1.2.0a1, only
+// with a pressure sensor.
+const PRESSURE_COLOR = "var(--coffee-assistant-pressure-color, var(--color-36))";
+// Text in the pressure colour (value, scale numbers, unit): darkened towards
+// the text colour so it stays readable in the light and the dark mode.
+const PRESSURE_TEXT_COLOR = `color-mix(in srgb, ${PRESSURE_COLOR} 80%, var(--primary-text-color))`;
 // Flow in the profile preview and the editor: the colour of the flow curve.
 const FLOW_COLOR = "var(--primary-color)";
 const PRESSURE_PAD_RIGHT = 72; // px: the weight labels plus the pressure axis
@@ -4078,7 +4082,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .legend .pump .swatch { border-color: ${PUMP_COLOR}; }
         .legend .pressure .swatch { border-color: ${PRESSURE_COLOR}; }
         .stats.p5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-        .stat.pressure .value { color: ${PRESSURE_COLOR}; }
+        .stat.pressure .value { color: ${PRESSURE_TEXT_COLOR}; }
         /* Narrow card: five tiles do not fit in one row ("PRESSURE" and the sub-lines were cut); they wrap in three columns, as in the mockup. */
         @container (max-width: 440px) {
           ha-card .stats.p5 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; justify-content: stretch; }
@@ -4979,7 +4983,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           y: g.yP(v) + 4,
           "text-anchor": "start",
           "font-size": 11,
-          fill: PRESSURE_COLOR,
+          fill: PRESSURE_TEXT_COLOR,
           "data-role": "pressure-tick",
         });
         el.textContent = this._fmt(v, g.pAxis.step < 1 ? 1 : 0);
@@ -4990,7 +4994,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         y: PAD.top - 1,
         "text-anchor": "start",
         "font-size": 9,
-        fill: PRESSURE_COLOR,
+        fill: PRESSURE_TEXT_COLOR,
         "data-role": "pressure-unit",
       });
       cap.textContent = "bar";
@@ -5713,7 +5717,7 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null, 
 function previewArt(preview, opts) {
   const { x, y, top, bottom, H, num } = opts;
   const color = opts.color || PUMP_COLOR;
-  // 1.2.0a1: flow green, pressure blue, pump power yellow (``color``), everywhere.
+  // 1.2.0a1: flow green, pressure raspberry, pump power yellow (``color``), everywhere.
   const flowColor = opts.flowColor || FLOW_COLOR;
   const pressureColor = opts.pressureColor || PRESSURE_COLOR;
   const last = preview.segments[preview.segments.length - 1];
@@ -5745,7 +5749,7 @@ function previewArt(preview, opts) {
     if (seg.type === "open") {
       const x0 = x(seg.t0);
       const w = Math.max(0, x(seg.t1) - x0);
-      // Pressure phases are blue, flow phases green; other open ranges (an unknown power) keep the pump colour.
+      // Pressure phases are raspberry, flow phases green; other open ranges (an unknown power) keep the pump colour.
       const isP = seg.kind === "pressure";
       const segColor = isP ? pressureColor : seg.flow != null ? flowColor : color;
       const hatch = isP ? "coffee-assistant-hatch-pressure" : seg.flow != null ? "coffee-assistant-hatch-flow" : "coffee-assistant-hatch";
@@ -11484,7 +11488,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   _seg(action, options, current, extra, disabled) {
     return `<div class="seg" role="group">${options.map(([value, label]) => {
       const on = value === current;
-      // The colour of what the button stands for (power yellow, flow green, pressure blue) when on.
+      // The colour of what the button stands for (power yellow, flow green, pressure raspberry) when on.
       const kind = action === "pump-mode" || action === "target-type" ? ({ power: "pwr", flow: "flw", pressure: "prs" })[value] || "" : "";
       return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} aria-pressed="${on}" class="${kind}${on ? " on" : ""}"${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>`;
     }).join("")}</div>`;
@@ -12262,7 +12266,7 @@ CoffeeAssistantProfileEditor.styles = `
   .seg { display: flex; border-radius: 12px; overflow: hidden; background: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, transparent)); min-width: 0; }
   .seg button { flex: 1 1 auto; height: 44px; min-width: 44px; padding: 0 12px; border: none; background: transparent; color: var(--secondary-text-color); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
   .seg button.on { color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-color) 24%, transparent); box-shadow: inset 0 0 0 1px var(--primary-color); border-radius: 12px; }
-  /* One colour system (1.2.0a1): power yellow (the pump token), flow green, pressure blue. */
+  /* One colour system (1.2.0a1): power yellow (the pump token), flow green, pressure raspberry. */
   .seg button.pwr.on { background: color-mix(in srgb, ${EDITOR_PUMP} 22%, transparent); box-shadow: inset 0 0 0 1px ${EDITOR_PUMP}; }
   .seg button.flw.on { background: color-mix(in srgb, ${FLOW_COLOR} 24%, transparent); box-shadow: inset 0 0 0 1px ${FLOW_COLOR}; }
   .seg button.prs.on { background: color-mix(in srgb, ${PRESSURE_COLOR} 20%, transparent); box-shadow: inset 0 0 0 1px ${PRESSURE_COLOR}; }
