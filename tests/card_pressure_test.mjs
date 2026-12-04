@@ -322,4 +322,17 @@ const stored = (summary, full, max = 9) => (c) => {
   scenarios++;
 }
 
+// 14. Narrow card (390 px): the five tiles wrap in three columns, the sub-lines wrap (no truncation);
+//     the wide layout (five columns) and the 1.1.3 four-column grid stay as they were.
+{
+  const src = fs.readFileSync(CARD, "utf8");
+  const block = src.match(/@container \(max-width: 440px\) \{\s*ha-card \.stats\.p5 \{([^}]*)\}\s*ha-card \.stats\.p5 \.stat-note \{([^}]*)\}/);
+  assert.ok(block, "a container rule for the five tiles on a narrow card");
+  assert.match(block[1], /grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(block[2], /white-space: normal/);
+  assert.match(src, /\.stats\.p5 \{ grid-template-columns: repeat\(5, minmax\(0, 1fr\)\); \}/);
+  assert.match(src, /\.stats \{ display: grid; grid-template-columns: repeat\(4, minmax\(0, 1fr\)\); gap: 8px; \}/);
+  scenarios++;
+}
+
 console.log(`card_pressure_test: ${scenarios} scenarios OK`);

@@ -225,7 +225,7 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - After the last phase, the pump returns to 100 %.
   - A `gte` weight or ratio exit of the **last** phase does not end the phase. It is the target of the shot ([below](#last-phase-the-shots-target)).
 - **Pressure** (1.2.0a1): with a [pressure sensor](pressure.md), a phase can use `{"target": "pressure", "pressure": bar, "flow": g/s}` as `pump`, and a pressure cap on a power or flow phase, and the target type `pressure` (`gte` or `lte`, value in bar). See [Profile format](pressure.md#profile-format).
-- **Not accepted**, with a clear error: the target type `pumped`, and transitions over `volumetric` or `pumped`. Without a pressure sensor, the integration also refuses `pump` `{"target": "pressure"}`, a pressure cap and the target type `pressure` (*needs a pressure sensor*).
+- **Not accepted**, with a clear error: the target type `pumped`, and transitions over `volumetric` or `pumped`. Without a pressure sensor, the integration also refuses `pump` `{"target": "pressure"}` and the target type `pressure` (*needs a pressure sensor*). A pressure cap is accepted without a sensor, but it has no effect. A cap value of `0` means no cap, and the flow value `0` in a pressure phase means no flow limit.
 - **`x_params`** (own profiles): the values that a [recipe](../README.md#recipes-with-your-own-profiles) can store. It is a list of `{"key", "phase", "field"}`.
   - `phase` is the index of the phase (from 0).
   - `field` is `power` (the pump % of a power phase, 0–100, not a pause), `flow` (the target of a flow phase), `duration` or `targets[N].value` (the value of an exit).

@@ -716,12 +716,13 @@ Requirements, safety rules, the profile format, the first-drop deadline for "no 
 
 - **Pressure sensor:** A sensor with the device class `pressure`. The integration converts its unit to bar. If it cannot convert the unit, it switches the pressure features off and shows a repair issue. Leave the option empty to switch the features off.
 - **Maximum machine pressure:** The setting of the overpressure valve, in bar (1–16, default 9). It is the top of the pressure axis on the card and the reference for the preview. It does not limit the pump.
+- **Report rate:** The sensor must report a value at least every 2 s, and every 0.1 s to 0.2 s for a good control. For an ESPHome sensor, set `update_interval` to 100–200 ms and use no `delta` or `throttle` filter. See [Report rate of the sensor](docs/pressure.md#report-rate-of-the-sensor).
 
 **What you get:**
 
 - **Brew card:** A blue pressure line with its own fixed scale at the right edge, the tile **Pressure**, the peak pressure in the detail line and the pressure at your pointer. The line grows live. Brews without pressure data look as before.
 - **Pressure phase:** A pump kind next to Power, Flow and Pause. The integration steers the pump power to a pressure target in bar. An optional **Max. flow** limits the scale flow from the first drop.
-- **Pressure cap:** A power or flow phase can have a maximum pressure (**Max. pressure**). The integration reduces the power when the pressure reaches it.
+- **Pressure cap:** A power or flow phase can have a maximum pressure (**Max. pressure**). The integration reduces the power when the pressure reaches it. The value `0` means no cap.
 - **Pressure exit:** A phase can end when the pressure is at or above (or at or below) a value for 0.3 s. It ends only the phase, not the brew.
 - **Built-in profiles:** *Classic 9 bar* and *Lever 9→6 bar*. They are in the list only with a working sensor.
 

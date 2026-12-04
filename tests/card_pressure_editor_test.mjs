@@ -330,7 +330,7 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   const noMax = B.profilePreview(def, 5, 0, null, null);
   const open2 = noMax.segments.find((s) => s.type === "open");
   assert.equal(open2.kind, "pressure");
-  assert.equal(open2.level, undefined, "no machine maximum: the full height");
+  assert.equal(Math.round(open2.level), 67, "no machine maximum: the default of 9 bar (6 bar = two thirds)");
   // A level above the maximum is cut at 100 %.
   assert.equal(B.profilePreview({ phases: [{ ...def.phases[0], pressure: 20 }] }, 5, 0, null, 12).segments.find((s) => s.type === "open").level, 100);
   // Without pressure keys: the flow phase as before (no kind, no new keys on the labels).
@@ -359,6 +359,34 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.doesNotMatch(open, /data-role="pressure-cap"|cap-toggle|flimit-toggle/);
   assert.equal(el._pressureOffered(), false);
   assert.equal(el._maxPressure, null);
+  scenarios++;
+}
+
+// 9b. No sensor, draft with pressure: a hint at the pressure target, the cap and the pressure exit (on open
+//     as well); the preview stands on the option's default of 9 bar (3 bar and 9 bar differ in height).
+{
+  const { el, html } = await makeEditor({ sensor: false, unavailable: "needs_pressure_sensor" });
+  const phase = (i) => { el._open = el._draft.phases[i].uid; el._render(); return html().match(/<div class="phase open"[\s\S]*?(?=<div class="phase"|<button class="btn wide")/)[0]; };
+  const open1 = phase(0); // pressure target + pressure exit
+  assert.match(open1, /data-role="pressure-hint"[\s\S]*data-role="needs-sensor">needs pressure sensor</);
+  const exits = open1.slice(open1.indexOf('data-role="exit"'));
+  assert.match(exits, /data-value="pressure"[^>]*class="prs on"[\s\S]*data-role="needs-sensor"/);
+  const open3 = phase(2); // flow phase with a cap
+  assert.match(open3, /data-role="pressure-cap"[\s\S]*data-role="needs-sensor"/);
+  assert.doesNotMatch(phase(4), /needs-sensor/, "a plain phase: no hint");
+  // German text.
+  const de = await makeEditor({ sensor: false, language: "de" });
+  de.el._open = de.el._draft.phases[0].uid; de.el._render();
+  assert.match(de.html(), /data-role="needs-sensor">braucht Drucksensor</);
+  // With a sensor no hint anywhere.
+  const withS = await makeEditor();
+  assert.doesNotMatch(withS.html(), /needs-sensor/);
+  // Preview without the machine maximum: the default 9 bar (3 bar = a third of the height).
+  const def = { phases: [{ name: "P", duration: 10, power: null, flow: null, pressure: 3, transition: "instant", transition_duration: 0, targets: [] },
+    { name: "Q", duration: 10, power: null, flow: null, pressure: 9, transition: "instant", transition_duration: 0, targets: [] }] };
+  const pv = B.profilePreview(def, 5, 0, null, null);
+  const lv = pv.segments.filter((s) => s.level != null).map((s) => Math.round(s.level));
+  assert.ok(lv.includes(33) && lv.includes(100), `levels ${lv}`);
   scenarios++;
 }
 

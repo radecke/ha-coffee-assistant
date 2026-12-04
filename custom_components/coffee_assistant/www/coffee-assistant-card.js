@@ -4079,6 +4079,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .legend .pressure .swatch { border-color: ${PRESSURE_COLOR}; }
         .stats.p5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
         .stat.pressure .value { color: ${PRESSURE_COLOR}; }
+        /* Narrow card: five tiles do not fit in one row ("PRESSURE" and the sub-lines were cut); they wrap in three columns, as in the mockup. */
+        @container (max-width: 440px) {
+          ha-card .stats.p5 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; justify-content: stretch; }
+          ha-card .stats.p5 .stat-note { white-space: normal; overflow: visible; text-overflow: clip; min-height: 0; }
+        }
         .stat-note .lost { display: inline-block; white-space: normal; vertical-align: top; }
         .legend.wrap { flex-wrap: wrap; gap: 2px 14px; white-space: normal; }
         .legend.wrap .key { flex: none; }
@@ -5510,12 +5515,14 @@ function previewCriteria(ph, num) {
 // 0 % first, one out of it starts at 0 %.
 // The drawing is in profile % and needs no pump minimum (1.1.3b7: only a flow phase's
 // place uses it with ``modelMin``, see previewFlowLevel).
+const PRESSURE_DEFAULT_MAX = 9; // the pressure option's default (bar)
 function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null, maxPressure = null) {
   if (!profile || !Array.isArray(profile.phases) || !profile.phases.length) return null;
   if (profile.throttle === "target_time") return { kind: "target" };
   const cal = Number.isFinite(Number(fullFlow)) && Number(fullFlow) > 0 ? Number(fullFlow) : null;
   // 1.2.0a1: a pressure phase stands at its target's share of the machine maximum.
-  const mp = maxPressure != null && Number(maxPressure) > 0 ? Number(maxPressure) : null;
+  // Without the maximum (no sensor, so the server sends none) the option's default of 9 bar stands in, so 3 bar and 9 bar differ in height.
+  const mp = maxPressure != null && Number(maxPressure) > 0 ? Number(maxPressure) : PRESSURE_DEFAULT_MAX;
   const segments = [];
   let t = 0;
   let prev = 100; // the engine's start power; null: unknown (after a flow phase)
@@ -11414,6 +11421,14 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     return this._pressureSensor === true;
   }
 
+  // The note at a pressure field the draft already has while no sensor is set
+  // up (nothing new is offered then; the server also reports "stage2" on
+  // saving). Empty with a sensor.
+  _noSensorHint() {
+    if (this._pressureOffered()) return "";
+    return `<span class="hint pmin warn" data-role="needs-sensor">${escapeHtml(this._t("needs_pressure_sensor"))}</span>`;
+  }
+
   _pumpText(raw) {
     const mode = editorPumpMode(raw);
     if (mode === "pause") return this._t("pause");
@@ -11538,7 +11553,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     else if (mode === "flow") pumpValue = this._stepper(ph, "flow", raw.pump && raw.pump.flow, "g/s", { digits: 1, invalid: !!pumpErr, label: this._t("flow") }) + this._switch(ph, "flow");
     else if (mode === "pressure") {
       pumpValue = this._stepper(ph, "pressure", raw.pump.pressure, "bar", { digits: 1, invalid: !!pumpErr, label: this._t("pressure") }) + this._switch(ph, "pressure")
-        + `<span class="hint pmin" data-role="pressure-hint">${escapeHtml(this._t("pressure_hint"))}</span>`;
+        + `<span class="hint pmin" data-role="pressure-hint">${escapeHtml(this._t("pressure_hint"))}</span>`
+        + this._noSensorHint();
     }
     // The limit of the phase (1.2.0a1): a flow limit in a pressure phase, a pressure cap in a power or flow phase.
     let limitRow = "";
@@ -11549,7 +11565,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     } else if ((mode === "power" || mode === "flow") && (this._pressureOffered() && !ro || editorCap(raw) != null)) {
       const cap = editorCap(raw);
       limitRow = `<span class="lbl" data-role="limit-label">${escapeHtml(this._t("max_pressure"))}</span>
-          <div class="ctl" data-role="pressure-cap">${this._limitSwitch("cap-toggle", ph, cap != null)}${cap != null ? this._stepper(ph, "cap", cap, "bar", { digits: 1, invalid: !!this._errorAt(`${b}.pump.pressure`), label: this._t("max_pressure") }) : ""}</div>`;
+          <div class="ctl" data-role="pressure-cap">${this._limitSwitch("cap-toggle", ph, cap != null)}${cap != null ? this._stepper(ph, "cap", cap, "bar", { digits: 1, invalid: !!this._errorAt(`${b}.pump.pressure`), label: this._t("max_pressure") }) : ""}${this._noSensorHint()}</div>`;
     }
     const tr = raw.transition && typeof raw.transition === "object" ? raw.transition : { type: "instant", duration: 0 };
     const trType = tr.type || "instant";
@@ -11579,6 +11595,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           ${this._stepper(ph, "target", t.raw.value, unit, { tuid: t.tuid, digits: 1, invalid: !!tErr, label: this._t("add_exit") })}
           ${this._switch(ph, "target", t.tuid, true)}${remove}
           ${this._hintHtml(ph.uid, "target", t.tuid, unit)}
+          ${t.raw.type === "pressure" ? this._noSensorHint() : ""}
           ${lastPhase && this._stopSwitch && (t.raw.type === "volumetric" || t.raw.type === "ratio") && (t.raw.operator || "gte") === "gte"
             ? `<span class="hint ov" data-role="ends-shot">${escapeHtml(this._t("ends_shot"))}</span>` : ""}
           ${this._errHtml(tErr, unit, `${ph.uid}-t-${t.tuid}`)}
@@ -12198,6 +12215,7 @@ CoffeeAssistantProfileEditor.styles = `
   .loose { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
   .hint.ov { flex-basis: 100%; font-size: 12px; color: var(--secondary-text-color); }
   .hint.pmin { flex-basis: 100%; font-size: 12px; color: var(--secondary-text-color); }
+  .hint.warn { color: var(--warning-color, var(--secondary-text-color)); }
   .graph.empty { height: ${EDITOR_GRAPH_H + 34}px; }
   .graph.note { padding: 8px 0; color: var(--secondary-text-color); font-size: 13px; }
   .graph svg { display: block; width: 100%; }

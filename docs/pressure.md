@@ -13,6 +13,7 @@ The sensor is optional. Without it, the integration works as in 1.1.3.
 ## Contents
 
 - [Set up the sensor](#set-up-the-sensor)
+- [Report rate of the sensor](#report-rate-of-the-sensor)
 - [What the integration records](#what-the-integration-records)
 - [Pressure on the brew card](#pressure-on-the-brew-card)
 - [Pressure phases](#pressure-phases)
@@ -42,7 +43,21 @@ The maximum machine pressure does **not** limit the pump. It sets two things:
 
 A value of `unavailable` or `unknown` is no value. The integration records no point for it and no zero.
 
-## What the integration records
+## Report rate of the sensor
+
+The sensor must report a value often. The integration needs a new value at least every 2 s. For a good control, it needs one every 0.1 s to 0.2 s.
+
+- **Too slow: the sensor counts as failed.** If the sensor reports no value for 2 s in a brew, the integration treats it as failed for the rest of the brew. A pressure phase then freezes. See [If the sensor fails during a brew](#if-the-sensor-fails-during-a-brew).
+- **Slow, but not failed: the control gets worse.** With one value each second, a low pressure target does not settle, and the pressure swings around it by about 1 bar. A pressure exit can fire on one old value, because the integration cannot see a change between two reports.
+- **A repeated value counts.** A value that is the same as the last value still counts as a new report. A sensor that sends its value each 0.1 s is good, also if the value does not change.
+
+For an ESPHome sensor:
+
+- Set `update_interval` to 100 ms to 200 ms.
+- Do not use a filter that holds back reports: `delta` or `throttle`. A `delta` filter sends no value while the pressure stays in the band, and the sensor then looks failed.
+- If you must filter, add `heartbeat: 200ms` as the last filter. It sends the last value again at that interval.
+- The default `update_interval` of an ESPHome sensor is 60 s. That is too slow.
+
 
 The integration records the pressure from the moment the pump relay turns on (or from the brew start, if the station has no machine switch) to the end of the brew, including the capture tail.
 
@@ -75,7 +90,7 @@ A pressure phase holds a pressure target in bar. The integration controls the pu
 - **Range:** 0.1–16 bar, in steps of 0.1 bar.
 - **Transition.** A transition into a pressure phase moves the target from the target before to the target of the phase, with the curve of the transition. A pressure phase after a pressure phase continues from the last target.
 - **Start.** After another kind of phase, the target starts at the measured pressure. The integration chooses the start power from the power before, or from a share of the target if no pressure shows.
-- **Max. flow** (optional). A flow limit in g/s that works on the **scale flow**, from the first drop. If the scale flow is higher than the limit, the control reduces the power, slowly, as the flow phase does. The value is greater than 0 and at most 10 g/s.
+- **Max. flow** (optional). A flow limit in g/s that works on the **scale flow**, from the first drop. If the scale flow is higher than the limit, the control reduces the power, slowly, as the flow phase does. The value is greater than 0 and at most 10 g/s. The value `0`, or no value, means no flow limit.
 - **Recipe.** The pressure target can be adjustable in a [recipe](../README.md#recipes-with-your-own-profiles). The flow limit and the caps cannot.
 - **Deadline for "no coffee".** A pressure phase counts as a power phase for the [first drop deadline](pump-control.md#first-drop-deadline).
 
@@ -87,7 +102,7 @@ A **power** phase and a **flow** phase can have a pressure cap in bar (**Max. pr
 
 - If the pressure reaches the cap, the integration reduces the power until the pressure is below the cap. Then the value of the phase applies again (the power, or the flow control).
 - There is no global cap. The *Maximum machine pressure* option is not a cap.
-- Range: 0.1–16 bar.
+- Range: 0.1–16 bar. The value `0` means no cap (as in GaggiMate). A profile with `0` runs as without a cap.
 - A cap is not adjustable in a recipe.
 
 ## Pressure exits
@@ -119,7 +134,7 @@ The import and the export accept these forms with a sensor. The transitions over
 
 ## If the sensor fails during a brew
 
-The sensor counts as failed in a brew when it reports no new value for 2 s. Then it stays failed for the rest of this brew, also if the values come back.
+The sensor counts as failed in a brew when it reports no new value for 2 s (see [Report rate of the sensor](#report-rate-of-the-sensor)). Then it stays failed for the rest of this brew, also if the values come back.
 
 - The line on the card ends at the last good value. The note under the time says *pressure sensor lost at x s*.
 - A pressure phase keeps the last power that it set.
@@ -150,8 +165,8 @@ The built-in profile *Lever approximation* (pump power) does not change.
 
 ## Limits
 
-- The pressure control and the caps are tested with a simulation and with fake sensors only. Run each pressure profile in `observe` mode first. See [Pump control](pump-control.md#modes).
-- In `observe` mode, the integration calculates the pressure control, but the pump does not react. The recorded power then rises to 100 % and is not a result.
+- The pressure control and the caps are tested with a simulation and with fake sensors only.
+- In `observe` mode, you can check the sensor and the recording before you run a pressure profile on the pump. The card shows the pressure line and the peak pressure of the normal pump run. See [Pump control](pump-control.md#modes). The integration calculates the pressure control, but the pump does not react. The recorded power then rises to 100 % and is not a result.
 - The sensor measures the pressure in the brew line. The integration cannot know the pressure in the puck.
 - There is no flow value from the pump strokes and the pressure. The scale gives the flow.
 - There is no control on the ESP32 and no temperature control per phase.
