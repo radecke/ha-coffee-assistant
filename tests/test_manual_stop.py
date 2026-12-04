@@ -79,7 +79,7 @@ def test_with_stop_exit_gives_a_builtin_copy_the_brew_ratio(pid: str) -> None:
     data = with_stop_exit(source.to_json(), 2.8)
     data.pop("x_throttle", None)
     data["label"] = "Copy"
-    copy_ = parse_profile(data)
+    copy_ = parse_profile(data, pressure=True)  # a pressure built-in copies too
     assert not manual_stop(copy_)
     assert [(t.type, t.value) for t in stop_exits(copy_)] == [("ratio", 2.8)]
     assert stop_target(copy_, 18.0) == pytest.approx((50.4, "ratio"))

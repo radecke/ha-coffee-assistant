@@ -48,10 +48,12 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .const import BREW_TICK_INTERVAL
 from .issues import async_update_profile_issues
+from .pressure import PRESSURE_LOST_AFTER
 from .recipes import chosen_recipe_pair
 from .profiles import (
     PROFILE_STANDARD,
     TARGET_FLOW,
+    TARGET_PRESSURE,
     TARGET_RATIO,
     TARGET_VOLUMETRIC,
     Profile,
@@ -76,6 +78,11 @@ REASON_NO_SCALE = "no_scale_data"
 # cleaning program), no profile run. Brews stored by 0.7.0b1 may carry the
 # older reason "no_tare" (its tare rule, removed in 0.7.0b2).
 REASON_NOT_PREPARED = "not_prepared"
+# The profile needs the pressure sensor (a pressure phase or exit) and no
+# working one is set up (1.2.0a1): not run, the pump stays at full power.
+REASON_NO_PRESSURE = "pressure_unavailable"
+# Why a profile cannot be chosen or run (the select's attribute).
+UNAVAILABLE_NEEDS_PRESSURE = "needs_pressure_sensor"
 
 
 class _Run:
@@ -114,6 +121,10 @@ class _Run:
         # The chosen espresso recipe at the relay start (1.1.3b7): the steady
         # pair of the run belongs to it, whichever profile ran.
         self.recipe_id: str | None = None
+        # Pressure sensor (1.2.0a1): the brew clock at the start (the loss
+        # is counted from it) and when the sensor was lost for this run.
+        self.pressure_ref: float | None = None
+        self.pressure_lost_t: float | None = None
 
 
 class ProfileControl:
@@ -138,6 +149,36 @@ class ProfileControl:
         # The first skip for "not prepared" in throttle mode is logged at
         # info level (once per setup), later ones at debug.
         self._not_prepared_logged = False
+        # Pressure sensor (1.2.0a1): the library lists the built-ins that
+        # need it, and refuses a profile that needs it, only with a working one.
+        self.library.pressure_fn = self.pressure_active
+
+    @property
+    def _monitor(self) -> Any:
+        """The station's pressure monitor (None for a station without one)."""
+        return getattr(self.throttle.station, "pressure", None)
+
+    def pressure_active(self) -> bool:
+        """A pressure sensor with a unit that converts to bar is set up."""
+        monitor = self._monitor
+        return bool(monitor is not None and monitor.active)
+
+    @callback
+    def pressure_sample(self) -> None:
+        """A new pressure value: the running shot acts on it at once when it
+        needs the pressure now (a pressure phase, a cap or a pressure exit
+        in the current phase)."""
+        run = self.current
+        if run is None or run.ended or run.run is None or not run.run.pressure_enabled:
+            return
+        phase = run.run.phase
+        if phase is None or not (
+            phase.pressure is not None
+            or phase.pressure_cap is not None
+            or any(t.type == TARGET_PRESSURE for t in phase.targets)
+        ):
+            return
+        self.tick()
 
     # ------------------------------------------------------------ library
 
@@ -188,6 +229,22 @@ class ProfileControl:
                 )
             self.throttle.notify()
             return
+        if profile.needs_pressure and not self.pressure_active():
+            # A pressure phase or exit without a working pressure sensor:
+            # not run (no loop could close), the pump stays at full power.
+            self.last_skip = (relay_mono, REASON_NO_PRESSURE)
+            self.last_outcome = {
+                "profile": profile.label, "outcome": REASON_NO_PRESSURE,
+                "at": self.throttle.wall(),
+            }
+            _LOGGER.warning(
+                "%s: pump profile %s needs a pressure sensor, but none works "
+                "(none set in the options, or its unit cannot be converted): "
+                "not run, the pump stays at full power",
+                self.throttle.station.address, profile.label,
+            )
+            self.throttle.notify()
+            return
         run = _Run(relay_mono, profile, mode)
         run.started_wall = self.throttle.wall()
         pump = self.throttle.pump_entity
@@ -224,6 +281,8 @@ class ProfileControl:
                 )
             else:
                 run.grid = self.throttle.grid_of(state)
+        if self.pressure_active():
+            run.pressure_ref = self._monitor.now()
         run.run = ProfileRun(
             profile,
             pump_min=self.throttle.pump_min,
@@ -232,6 +291,8 @@ class ProfileControl:
             full_flow=self.throttle.full_flow,
             model_min=self.throttle.model_min,
             recipe_pair=self._recipe_pair(run),
+            pressure_enabled=self.pressure_active(),
+            max_pressure=self._monitor.max_pressure if self._monitor is not None else 9.0,
             dose=self._dose(),
             # 1.0.0b3: with a machine switch the last phase's weight/ratio
             # exits are the auto-stop's target, not a phase end.
@@ -417,7 +478,8 @@ class ProfileControl:
             )
         power = self._power_in_effect(run)
         phases = len(prun.phases)
-        new = prun.update(t, weight, flow, power, fresh)
+        pressure, lost = self._pressure_reading(run, t)
+        new = prun.update(t, weight, flow, power, fresh, pressure=pressure, pressure_lost=lost)
         if new is None and len(prun.phases) != phases:
             self.throttle.notify()  # a phase change (select attributes)
         for item in prun.ignored:
@@ -434,6 +496,27 @@ class ProfileControl:
             self._set(run, new)
         self.throttle.last_power = new
         self.throttle.notify()
+
+    def _pressure_reading(self, run: _Run, t: float) -> tuple[float | None, bool]:
+        """(the pressure in bar or None, the sensor is lost for this run).
+        Lost: no value for PRESSURE_LOST_AFTER s since the run's start or the
+        last value - final for the run (the loop freezes its power, caps and
+        pressure exits stop). Nothing without a working sensor."""
+        monitor = self._monitor
+        if monitor is None or run.run is None or not run.run.pressure_enabled:
+            return None, False
+        if run.pressure_lost_t is None and run.pressure_ref is not None:
+            if monitor.silent_for(run.pressure_ref) > PRESSURE_LOST_AFTER:
+                run.pressure_lost_t = round(t, 2)
+                _LOGGER.warning(
+                    "%s: pressure sensor lost in pump profile %s (no value for "
+                    "%.0f s): the pressure phase holds its power, caps and "
+                    "pressure exits are off for this shot",
+                    self.throttle.station.address, run.profile.label,
+                    PRESSURE_LOST_AFTER,
+                )
+        lost = run.pressure_lost_t is not None
+        return (None if lost else monitor.reading()), lost
 
     def _power_in_effect(self, run: _Run) -> float:
         """Apply: the last command (it counts until the entity shows
@@ -595,6 +678,15 @@ class ProfileControl:
                     "bloom_not_possible": run.bloom_not_possible,
                 }
             )
+        unavailable = self.unavailable_profiles()
+        if unavailable:
+            # 1.2.0a1: profiles that need the pressure sensor while none
+            # works: listed in the select, but not selectable and not run.
+            attrs["unavailable_profiles"] = unavailable
+        monitor = self._monitor
+        if monitor is not None and monitor.active:
+            attrs["pressure_sensor"] = True
+            attrs["max_pressure"] = monitor.max_pressure
         if self.last_outcome is not None:
             attrs["last_outcome"] = self.last_outcome["outcome"]
             attrs["last_outcome_profile"] = self.last_outcome["profile"]
@@ -604,6 +696,18 @@ class ProfileControl:
             attrs["last_brew_outcome"] = self.last_brew_outcome["outcome"]
             attrs["last_brew_profile"] = self.last_brew_outcome["profile"]
         return attrs
+
+    def unavailable_profiles(self) -> dict[str, str]:
+        """Profiles that need the pressure sensor while none works: id ->
+        reason (``needs_pressure_sensor``). Built-ins that need it are not
+        listed at all without a sensor."""
+        if self.pressure_active():
+            return {}
+        return {
+            p.id: UNAVAILABLE_NEEDS_PRESSURE
+            for p in self.library.profiles
+            if p.needs_pressure
+        }
 
     @callback
     def brew_matched(self, brew: _Brew) -> None:
@@ -722,6 +826,15 @@ class ProfileControl:
             # 1.1.3b5: per flow phase the start power, its source, whether
             # the lower limit acted and why the scale flow was not used.
             data["flow_phases"] = [dict(e) for e in prun.flow_phases]
+        if prun.pressure_phases:
+            # 1.2.0a1: per pressure phase the target, its start power and
+            # where that came from (continued / previous / seed).
+            data["pressure_phases"] = [dict(e) for e in prun.pressure_phases]
+        if run.pressure_lost_t is not None:
+            # 1.2.0a1: shot time (s since the relay) the profile run saw the
+            # pressure sensor lost (the brew's own ``pressure_lost`` is in
+            # brew time, from the last good value).
+            data["pressure_lost_shot_time"] = run.pressure_lost_t
         return data
 
     def live_part(self, brew: _Brew) -> dict[str, Any]:

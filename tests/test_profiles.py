@@ -51,6 +51,8 @@ def test_builtins() -> None:
     assert labels == [
         "standard", "soft_preinfusion", "blooming", "allonge",
         "lever", "target_time",
+        # 1.2.0a1: only listed with a pressure sensor.
+        "classic_9_bar", "lever_9_6_bar",
     ]
     assert all(p.builtin for p in pf.BUILTINS)
     std = pf.builtin("standard")
@@ -484,6 +486,9 @@ def test_first_drop_deadline_builtins_unchanged() -> None:
     expected = {
         "standard": None, "target_time": None, "allonge": None, "lever": None,
         "soft_preinfusion": 15 + 4 + buf, "blooming": 12 + 30 + 5 + buf,
+        # 1.2.0a1: pressure phases count like power phases below 100 %:
+        # the weight exit's phase (12 s) plus the next transition (2 s / 0 s).
+        "classic_9_bar": 12 + 2 + buf, "lever_9_6_bar": 12 + 0 + buf,
     }
     assert {b.label: b.first_drop_deadline for b in pf.BUILTINS} == expected
     assert pf.builtin("blooming").first_drop_deadline == 50.0
@@ -688,6 +693,8 @@ def test_builtins_in_simulation() -> None:
         grid = tm.PowerGrid(*(kw.get("grid") or (0.0, 100.0, 2.0)))
         floor_q = grid.percent(grid.floor_value(floor))
         for prof in pf.BUILTINS:
+            if prof.needs_pressure:
+                continue  # 1.2.0a1: these run in tests/test_pressure_profiles.py
             target = 90.0 if prof.label == "allonge" else 40.0
             for seed in SEEDS:
                 res = run_profile(Shot(seed=seed, target=target, **kw), prof)

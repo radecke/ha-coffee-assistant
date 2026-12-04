@@ -126,6 +126,7 @@ from .profiles import (
     OWN_PARAM_RE,
     PARAM_TARGET_TIME,
     PARAMS,
+    LibraryError,
     Profile,
     label_key,
     own_param_setting_range,
@@ -1319,7 +1320,16 @@ class RecipeManager:
         else:
             # Set by the recipe, not chosen by hand: the bean memory is not
             # written (the recipe lies on top of it).
-            throttle.select_profile(profile.id, chosen=False)
+            try:
+                throttle.select_profile(profile.id, chosen=False)
+            except LibraryError:
+                # 1.2.0a1: it needs the pressure sensor and none works: the
+                # active profile stays (the run would not start it either).
+                _LOGGER.warning(
+                    "%s: recipe %s: its pump profile needs a pressure sensor; "
+                    "the active profile stays", autostop.station.address,
+                    recipe[RECIPE_NAME],
+                )
         # No ratio for a profile that ends the shot by itself (1.0.0b3; one
         # stored before is ignored).
         # An unknown profile (e.g. deleted) still sets the stored ratio, as

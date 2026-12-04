@@ -38,7 +38,10 @@ def test_card_fixture_matches_the_builtins() -> None:
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     assert data["pump_min"] == 0.0
     assert data["language"] == "de"
-    assert data["builtins"] == [profile_definition(p, "de") for p in BUILTINS]
+    # The pressure built-ins (1.2.0a1) are not in the card fixture of 1.1.3.
+    assert data["builtins"] == [
+        profile_definition(p, "de") for p in BUILTINS if not p.needs_pressure
+    ]
     imported = data["imported"]
     raw = {
         "label": imported["label"],

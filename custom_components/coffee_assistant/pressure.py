@@ -268,6 +268,8 @@ class PressureMonitor:
         self._issue_unit: str | None = None
         # Told about every new value (the profile run follows it).
         self.on_value: Callable[[], None] | None = None
+        # Told when the feature is switched on or off (sensor or unit changed).
+        self.on_change: Callable[[], None] | None = None
 
     # -------------------------------------------------------------- setup
 
@@ -294,6 +296,7 @@ class PressureMonitor:
         self._set_issue(None)  # a changed sensor starts clean
         if self.sensor is None:
             self.session = None
+            self._changed_feature()
             return
         self._unsubs = [
             async_track_state_change_event(self.hass, [self.sensor], self._changed),
@@ -302,6 +305,7 @@ class PressureMonitor:
         state = self.hass.states.get(self.sensor)
         if state is not None:
             self._read(state, ingest=False)
+        self._changed_feature()
 
     @callback
     def async_stop(self) -> None:
@@ -342,6 +346,7 @@ class PressureMonitor:
         if status != self.unit_state:
             self.unit_state = status
             self._set_issue(unit if status != UNIT_OK else None, status)
+            self._changed_feature()
         if status != UNIT_OK:
             self.current_ok = False
             return
@@ -362,7 +367,17 @@ class PressureMonitor:
             session.add(now, bar)
         callback_ = self.on_value
         if callback_ is not None:
-            callback_()
+            try:
+                callback_()
+            except Exception:  # noqa: BLE001 - the reading never depends on its consumer
+                _LOGGER.exception("%s: following the pressure value failed", self.entry_id)
+
+    def _changed_feature(self) -> None:
+        if self.on_change is not None:
+            try:
+                self.on_change()
+            except Exception:  # noqa: BLE001 - a listener never breaks the monitor
+                _LOGGER.exception("%s: pressure change listener failed", self.entry_id)
 
     @callback
     def _set_issue(self, unit: Any, status: str = UNIT_OK) -> None:
@@ -424,6 +439,10 @@ class PressureMonitor:
                 "lost": self.lost(),
             },
         }
+
+    def now(self) -> float:
+        """The brew clock (what ``silent_for`` counts in)."""
+        return self._now()
 
     def silent_for(self, since: float) -> float:
         """Seconds without a value, counted from the newer of the last value

@@ -423,7 +423,12 @@ def async_register_services(hass: HomeAssistant) -> None:
         entry = _bean_entry(hass, call)
         throttle = entry.runtime_data.autostop.throttle
         try:
-            profile = parse_profile(call.data[ATTR_PROFILE], strict_top=True, strict_min=True)
+            profile = parse_profile(
+                call.data[ATTR_PROFILE], strict_top=True, strict_min=True,
+                # 1.2.0a1: pressure phases and exits only with a working
+                # pressure sensor, else "needs a pressure sensor".
+                pressure=throttle.profiles.pressure_active(),
+            )
         except ProfileError as err:
             raise _bean_error("profile_invalid", error=str(err)) from err
         library = throttle.profiles.library

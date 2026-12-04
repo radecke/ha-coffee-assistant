@@ -308,6 +308,9 @@
     },
     "pour_profile_revision_conflict": {
       "message": "Das Profil wurde seit dem Laden anderswo geändert."
+    },
+    "profile_needs_pressure": {
+      "message": "„{label}“ braucht einen Drucksensor. Richte einen in den Optionen der Kaffeestation ein (Drucksensor) und wähle das Profil dann erneut."
     }
   },
   "options": {
@@ -921,7 +924,9 @@
           "blooming": "Blooming",
           "allonge": "Allongé",
           "lever": "Hebel-Annäherung",
-          "target_time": "Zielzeit"
+          "target_time": "Zielzeit",
+          "classic_9_bar": "Klassisch 9 bar",
+          "lever_9_6_bar": "Hebel 9→6 bar"
         },
         "state_attributes": {
           "running": {
@@ -931,7 +936,9 @@
               "blooming": "Blooming",
               "allonge": "Allongé",
               "lever": "Hebel-Annäherung",
-              "target_time": "Zielzeit"
+              "target_time": "Zielzeit",
+              "classic_9_bar": "Klassisch 9 bar",
+              "lever_9_6_bar": "Hebel 9→6 bar"
             }
           },
           "last_outcome_profile": {
@@ -941,7 +948,9 @@
               "blooming": "Blooming",
               "allonge": "Allongé",
               "lever": "Hebel-Annäherung",
-              "target_time": "Zielzeit"
+              "target_time": "Zielzeit",
+              "classic_9_bar": "Klassisch 9 bar",
+              "lever_9_6_bar": "Hebel 9→6 bar"
             }
           },
           "last_brew_profile": {
@@ -951,7 +960,9 @@
               "blooming": "Blooming",
               "allonge": "Allongé",
               "lever": "Hebel-Annäherung",
-              "target_time": "Zielzeit"
+              "target_time": "Zielzeit",
+              "classic_9_bar": "Klassisch 9 bar",
+              "lever_9_6_bar": "Hebel 9→6 bar"
             }
           },
           "running_phase": {

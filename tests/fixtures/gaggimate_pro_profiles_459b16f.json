@@ -1,0 +1,156 @@
+{
+ "_source": {
+  "repo": "jniebuhr/gaggimate",
+  "path": "web/src/mocks/profiles.json",
+  "commit": "459b16fcb5ec35d0652d3036f5bf4049be7865c2",
+  "retrieved": "2026-12-04",
+  "note": "Real GaggiMate Pro profiles as shipped in the project's web mock data (entries 'LM Leva' and 'LM Leva 2'); copied unchanged."
+ },
+ "profiles": [
+  {
+   "id": "a81d74c6-58a8-4140-9c4d-07c9b377913c",
+   "label": "LM Leva",
+   "type": "pro",
+   "temperature": 93,
+   "selected": true,
+   "favorite": true,
+   "description": "Ramps up pressure and flow to achieve similar results to a lever operated machine.",
+   "phases": [
+    {
+     "name": "Preinfusion Low",
+     "phase": "preinfusion",
+     "valve": 1,
+     "pump": {
+      "target": "pressure",
+      "pressure": 4,
+      "flow": 2
+     },
+     "duration": 3,
+     "targets": [
+      {
+       "type": "pressure",
+       "value": 4.5
+      }
+     ]
+    },
+    {
+     "name": "Preinfusion Bloom",
+     "phase": "preinfusion",
+     "valve": 1,
+     "pump": {
+      "target": "pressure",
+      "pressure": 1,
+      "flow": 1
+     },
+     "duration": 5
+    },
+    {
+     "name": "Ramp Up",
+     "phase": "brew",
+     "valve": 1,
+     "pump": {
+      "target": "pressure",
+      "pressure": 8,
+      "flow": 2
+     },
+     "duration": 3,
+     "targets": [
+      {
+       "type": "pressure",
+       "value": 8
+      }
+     ]
+    },
+    {
+     "name": "Hold",
+     "phase": "brew",
+     "valve": 1,
+     "pump": {
+      "target": "pressure",
+      "pressure": 8,
+      "flow": 1.5
+     },
+     "duration": 20,
+     "targets": [
+      {
+       "type": "volumetric",
+       "value": 36
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "d7295f5e-3e53-4949-bc7f-26885c6fd164",
+   "label": "LM Leva 2",
+   "type": "pro",
+   "temperature": 93,
+   "favorite": true,
+   "description": "Ramps up pressure and flow to achieve similar results to a lever operated machine.",
+   "phases": [
+    {
+     "name": "Preinfusion Low",
+     "phase": "preinfusion",
+     "valve": 1,
+     "pump": {
+      "target": "pressure",
+      "pressure": 4,
+      "flow": 2
+     },
+     "duration": 3,
+     "targets": [
+      {
+       "type": "pressure",
+       "value": 4.5
+      }
+     ]
+    },
+    {
+     "name": "Preinfusion Bloom",
+     "phase": "preinfusion",
+     "valve": 1,
+     "pump": {
+      "target": "pressure",
+      "pressure": 1,
+      "flow": 1
+     },
+     "duration": 5
+    },
+    {
+     "name": "Ramp Up",
+     "phase": "brew",
+     "valve": 1,
+     "pump": {
+      "target": "pressure",
+      "pressure": 8,
+      "flow": 2
+     },
+     "duration": 3,
+     "targets": [
+      {
+       "type": "pressure",
+       "value": 8
+      }
+     ]
+    },
+    {
+     "name": "Hold",
+     "phase": "brew",
+     "valve": 1,
+     "pump": {
+      "target": "flow",
+      "pressure": 8,
+      "flow": 1.5
+     },
+     "duration": 20,
+     "targets": [
+      {
+       "type": "volumetric",
+       "value": 36
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

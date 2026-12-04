@@ -26,7 +26,8 @@ from custom_components.coffee_assistant import profiles as pf  # noqa: E402
 from custom_components.coffee_assistant.const import STOP_STORAGE_KEY  # noqa: E402
 
 COMPONENT = Path(__file__).parents[1] / "custom_components" / "coffee_assistant"
-IDS = ["standard", "soft_preinfusion", "blooming", "allonge", "lever", "target_time"]
+IDS = ["standard", "soft_preinfusion", "blooming", "allonge", "lever", "target_time",
+       "classic_9_bar", "lever_9_6_bar"]  # the last two: 1.2.0a1, with a pressure sensor
 
 
 def test_ids_names_and_legacy_labels() -> None:
@@ -140,7 +141,7 @@ async def test_services_accept_ids_and_old_labels(
     assert _state(hass, SELECT) == "lever"
     # 1.1.0b2: the pour-over profiles follow the pump profiles.
     assert hass.states.get(SELECT).attributes["options"] == [
-        *IDS, "One and Done", "Two and Done"]
+        *IDS[:6], "One and Done", "Two and Done"]
 
 
 

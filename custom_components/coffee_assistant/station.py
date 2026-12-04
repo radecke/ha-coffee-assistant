@@ -133,6 +133,10 @@ class Station:
         self._brew_shown: tuple[bool, str | None] = (False, None)
         # Adaptive stop at the target (ratio x dose, or the profile's exit).
         self.autostop = AutoStop(hass, self, entry.entry_id)
+        # The pressure value reaches the pump profile run at once; a sensor or
+        # unit change updates the profile list (built-ins, the select).
+        self.pressure.on_value = self.autostop.throttle.profiles.pressure_sample
+        self.pressure.on_change = self.autostop.throttle.notify
         # The ready view shows the target: follow target and option changes.
         self.autostop.async_add_listener(self._refresh_ready_dose)
         # 1.0.0b8: and the dose set in the number "Dose" (recipe store).

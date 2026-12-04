@@ -335,6 +335,31 @@ def param_details(
     return out
 
 
+def _phase_definition(profile: Profile, p: Any, language: str | None) -> dict[str, Any]:
+    """One phase as the preview draws it. 1.2.0a1 (pressure sensor): a
+    pressure phase has ``pressure`` (its target, bar; ``power`` and ``flow``
+    are null) and maybe ``flow_limit`` (g/s); a power or flow phase may have
+    ``pressure_cap`` (bar). These keys are absent for every other phase."""
+    out = {
+        "name": phase_display_name(profile, p.name, language),
+        "key": p.name,
+        "duration": p.duration,
+        # Profile % (1.0.0b2); a pause has power 0 and ``pause``.
+        "power": p.power,
+        "pause": p.pause,
+        "flow": p.flow,
+        "transition": p.transition,
+        "transition_duration": p.transition_duration,
+        "targets": [
+            {"type": t.type, "operator": t.operator, "value": t.value} for t in p.targets
+        ],
+    }
+    for key in ("pressure", "flow_limit", "pressure_cap"):
+        if getattr(p, key) is not None:
+            out[key] = getattr(p, key)
+    return out
+
+
 def profile_definition(profile: Profile, language: str | None = None) -> dict[str, Any]:
     """A validated profile as the profile preview feature draws it: the
     parsed phases (defaults filled in, imported and built-in alike).
@@ -350,24 +375,7 @@ def profile_definition(profile: Profile, language: str | None = None) -> dict[st
         "standard": profile.builtin and profile.key == label_key(PROFILE_STANDARD),
         # "target_time": the adaptive throttle (Zielzeit), no fixed course.
         "throttle": profile.throttle,
-        "phases": [
-            {
-                "name": phase_display_name(profile, p.name, language),
-                "key": p.name,
-                "duration": p.duration,
-                # Profile % (1.0.0b2); a pause has power 0 and ``pause``.
-                "power": p.power,
-                "pause": p.pause,
-                "flow": p.flow,
-                "transition": p.transition,
-                "transition_duration": p.transition_duration,
-                "targets": [
-                    {"type": t.type, "operator": t.operator, "value": t.value}
-                    for t in p.targets
-                ],
-            }
-            for p in profile.phases
-        ],
+        "phases": [_phase_definition(profile, p, language) for p in profile.phases],
         # 1.0.0b3: the last phase's exits that end the shot (the auto-stop's
         # target instead of the Brew Ratio): [{"type", "value"}], [] = none.
         "stop_exits": [{"type": t.type, "value": t.value} for t in stop_exits(profile)],
@@ -477,6 +485,20 @@ def ws_profile(
             "pump_controllable": throttle.pump_controllable,
             # For the requested profile (1.0.0b3: its own stop exits).
             "auto_stop_target": station.autostop.enabled_for(profile),
+            # 1.2.0a1, only with a working pressure sensor (else absent):
+            # ``pressure_sensor`` and ``max_pressure`` (bar, the preview's
+            # reference for a pressure phase's height).
+            **(
+                {"pressure_sensor": True, "max_pressure": station.pressure.max_pressure}
+                if station.pressure.active
+                else {}
+            ),
+            # For a profile that needs the pressure sensor while none works.
+            **(
+                {"unavailable": reason}
+                if (reason := profiles.unavailable_profiles().get(profile.id))
+                else {}
+            ),
         },
     )
 

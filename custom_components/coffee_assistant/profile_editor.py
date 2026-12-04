@@ -51,6 +51,9 @@ from .profiles import (
     PHASE_NAMES,
     PHASES_MAX,
     POWER_MAX,
+    PRESSURE_STEP,
+    PRESSURE_TARGET_MAX,
+    PRESSURE_TARGET_MIN,
     RATIO_TARGET_MAX,
     TARGETS_MAX,
     WEIGHT_TARGET_MAX,
@@ -93,6 +96,12 @@ LIMITS = {
     "weight_min": WEIGHT_TARGET_MIN,
     "weight_max": WEIGHT_TARGET_MAX,
     "ratio_max": RATIO_TARGET_MAX,
+    # 1.2.0a1 (pressure sensor): a pressure target, cap or exit in bar, and
+    # the editor's step for them; the flow limit of a pressure phase uses
+    # ``flow_max`` and is greater than 0.
+    "pressure_min": PRESSURE_TARGET_MIN,
+    "pressure_max": PRESSURE_TARGET_MAX,
+    "pressure_step": PRESSURE_STEP,
 }
 
 
@@ -165,7 +174,9 @@ def check(
     ``{"target": "pause"}``): the marker is stamped here."""
     if isinstance(draft, dict):
         draft = assign_param_keys(_current(draft))
-    profile, errors = validate_profile(draft)
+    profile, errors = validate_profile(
+        draft, pressure=autostop.throttle.profiles.pressure_active()
+    )
     if (err := _label_error(autostop, draft, own_id)) is not None:
         errors = [err, *[e for e in errors if e.path != "label"]]
         profile = None
@@ -244,7 +255,7 @@ def duplicate(autostop: AutoStop, ref: str, language: str | None) -> Profile:
         data.pop(X_PARAMS, None)
         data = with_stop_exit(data, autostop.original_ratio(source.label))
     data["label"] = copy_label(autostop, data["label"], language)
-    profile = parse_profile(data)
+    profile = parse_profile(data, pressure=True)  # a copy of what exists
     library.add(profile)
     autostop.throttle.profiles_changed()
     return library.get(profile.label)
@@ -308,14 +319,19 @@ def _language(hass: HomeAssistant, msg: dict[str, Any]) -> str:
     return msg.get("language") or hass.config.language
 
 
-def _summary(profile: Profile, language: str) -> dict[str, Any]:
-    return {
+def _summary(profile: Profile, language: str, unavailable: str | None = None) -> dict[str, Any]:
+    out = {
         "id": profile.id,
         "label": profile.label,
         "name": display_name(profile.label, language),
         "builtin": profile.builtin,
         "revision": profile.revision,
     }
+    if unavailable is not None:
+        # 1.2.0a1, only for such a profile: why it cannot be chosen or run
+        # (``needs_pressure_sensor``: no pressure sensor works).
+        out["unavailable"] = unavailable
+    return out
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/profile/list", **_TARGET})
@@ -326,10 +342,11 @@ def ws_list(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
         return
     library = autostop.throttle.profiles.library
     language = _language(hass, msg)
+    unavailable = autostop.throttle.profiles.unavailable_profiles()
     connection.send_result(
         msg["id"],
         {
-            "profiles": [_summary(p, language) for p in library.profiles],
+            "profiles": [_summary(p, language, unavailable.get(p.id)) for p in library.profiles],
             "active": library.active.id,
         },
     )
@@ -337,8 +354,10 @@ def ws_list(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
 
 def _get_result(autostop: AutoStop, profile: Profile, language: str) -> dict[str, Any]:
     throttle = autostop.throttle
+    pressure = _pressure_info(autostop)
     return {
-        **_summary(profile, language),
+        **_summary(profile, language, throttle.profiles.unavailable_profiles().get(profile.id)),
+        **pressure,
         "draft": editable(profile, language),
         "recipes": [] if profile.builtin else autostop.recipes.using_profile(profile.id),
         "preview": profile_definition(profile, language),
@@ -356,6 +375,17 @@ def _get_result(autostop: AutoStop, profile: Profile, language: str) -> dict[str
         "copyable": not profile.throttle,
         "recipe_overrides": recipe_overrides(autostop, profile),
     }
+
+
+def _pressure_info(autostop: AutoStop) -> dict[str, Any]:
+    """With a working pressure sensor only (1.2.0a1; else no key at all, the
+    editor hides everything about pressure): ``pressure_sensor`` true and
+    ``max_pressure`` (the option, bar: the preview's reference for a pressure
+    phase's height)."""
+    monitor = getattr(autostop.throttle.station, "pressure", None)
+    if monitor is None or not monitor.active:
+        return {}
+    return {"pressure_sensor": True, "max_pressure": monitor.max_pressure}
 
 
 def recipe_overrides(autostop: AutoStop, profile: Profile) -> dict[str, Any] | None:
@@ -428,7 +458,9 @@ def ws_preview(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
         draft = _current(draft)
     draft["label"] = "preview"
     draft.pop(X_PARAMS, None)
-    profile, errors = validate_profile(draft)
+    profile, errors = validate_profile(
+        draft, pressure=autostop.throttle.profiles.pressure_active()
+    )
     # 1.0.0b4: a built-in's draft (``profile_id`` names the built-in) keeps
     # a built-in's stop (Brew Ratio), not an own profile's (by hand).
     source = autostop.throttle.profiles.library.get(msg.get("profile_id"))
@@ -445,6 +477,7 @@ def ws_preview(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
             "model_min": autostop.throttle.model_min,
             "auto_stop_target": autostop.enabled_for(profile),
             "stop_switch": autostop.switch_entity is not None,
+            **_pressure_info(autostop),
         },
     )
 

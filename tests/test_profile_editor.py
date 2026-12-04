@@ -564,7 +564,7 @@ async def test_malformed_params_and_long_names(
     """D2: an x_params entry with a non-integer phase is a field error, not
     a crash; N10: the editor's phase names are at most 40 characters."""
     ws = await _editor(hass, hass_storage, entry, hass_ws_client)
-    bad = {**OWN, "x_params": [{"phase": "a", "field": "power"}, {"phase": True, "field": "power"}, {"phase": 0, "field": "pressure"}]}
+    bad = {**OWN, "x_params": [{"phase": "a", "field": "power"}, {"phase": True, "field": "power"}, {"phase": 0, "field": "temperature"}]}
     for kind in ("validate", "save"):
         kw = {"profile_id": OWN_ID} if kind == "validate" else {"profile_id": OWN_ID, "revision": parse_profile(OWN).revision}
         res = await ws(kind, profile=bad, **kw)

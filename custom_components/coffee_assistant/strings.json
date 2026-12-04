@@ -308,6 +308,9 @@
     },
     "pour_profile_revision_conflict": {
       "message": "The profile was changed elsewhere since it was loaded."
+    },
+    "profile_needs_pressure": {
+      "message": "“{label}” needs a pressure sensor. Set one up in the options of the coffee station (Pressure sensor), then choose it again."
     }
   },
   "options": {
@@ -921,7 +924,9 @@
           "blooming": "Blooming",
           "allonge": "Allongé",
           "lever": "Lever approximation",
-          "target_time": "Target time"
+          "target_time": "Target time",
+          "classic_9_bar": "Classic 9 bar",
+          "lever_9_6_bar": "Lever 9→6 bar"
         },
         "state_attributes": {
           "running": {
@@ -931,7 +936,9 @@
               "blooming": "Blooming",
               "allonge": "Allongé",
               "lever": "Lever approximation",
-              "target_time": "Target time"
+              "target_time": "Target time",
+              "classic_9_bar": "Classic 9 bar",
+              "lever_9_6_bar": "Lever 9→6 bar"
             }
           },
           "last_outcome_profile": {
@@ -941,7 +948,9 @@
               "blooming": "Blooming",
               "allonge": "Allongé",
               "lever": "Lever approximation",
-              "target_time": "Target time"
+              "target_time": "Target time",
+              "classic_9_bar": "Classic 9 bar",
+              "lever_9_6_bar": "Lever 9→6 bar"
             }
           },
           "last_brew_profile": {
@@ -951,7 +960,9 @@
               "blooming": "Blooming",
               "allonge": "Allongé",
               "lever": "Lever approximation",
-              "target_time": "Target time"
+              "target_time": "Target time",
+              "classic_9_bar": "Classic 9 bar",
+              "lever_9_6_bar": "Lever 9→6 bar"
             }
           },
           "running_phase": {

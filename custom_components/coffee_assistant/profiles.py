@@ -24,10 +24,27 @@ usable range, see Power below). As an object ``{"target": "flow", "flow":
 g/s}`` = closed loop on the SCALE flow (slow controller, below);
 ``{"target": "pause"}`` (1.0.0b2) = a pause: pump off, the valve stays
 closed (the pressure stays in the puck; a GO's valve follows the brew
-switch, not the pump). ``{"target": "pressure"}``, target types ``pressure`` and
-``pumped`` and transitions on ``volumetric``/``pumped`` are rejected with a
-clear error (they need a pressure sensor or a pumped-volume measurement;
-reserved for stage 2). Target types: ``volumetric`` (cup weight, g, net as
+switch, not the pump).
+
+Pressure (1.2.0a1, needs the optional pressure sensor, ``pressure_model``):
+``{"target": "pressure", "pressure": bar, "flow": g/s (optional)}`` = a closed
+loop on the pump pressure (the GaggiMate Pro form); ``flow`` is a limit on the
+SCALE flow (effective from the first drops) that takes the power back, slowly
+like the flow controller. A power or flow phase may carry a pressure cap
+(``{"target": "flow", "flow": g/s, "pressure": bar}`` as GaggiMate writes
+it; a power phase with a cap is ``{"target": "power", "power": %, "pressure":
+bar}``): the power is taken back while the pressure is at the cap. The exit
+type ``pressure`` (``gte``/``lte``) counts when met for PRESSURE_HOLD s. A
+transition interpolates the pressure target. The pressure phases, caps and
+exits are refused with "needs a pressure sensor" unless ``parse_profile`` is
+told a sensor is set up (``pressure=True``; built-ins and stored profiles
+always load); a profile that needs it (``Profile.needs_pressure``) is not run
+and not selectable without a working sensor, a cap alone just does not act.
+Without a pressure reading (sensor lost for the shot, or not known yet) a
+pressure phase holds its last power, caps do not act and pressure exits are
+skipped. ``pumped`` target types and transitions on ``volumetric``/``pumped`` are
+rejected with a clear error (they need a pumped-volume measurement; not
+built). Target types: ``volumetric`` (cup weight, g, net as
 the scale shows it), ``flow`` (scale flow, g/s), ``ratio`` (x the brew's
 dose, converted to a weight when the dose is known, else that target is
 ignored and reported; GaggiMate's parser has it too: ``TARGET_TYPE_RATIO``).
@@ -151,6 +168,13 @@ from typing import Any
 import unicodedata
 
 from .brew import FIRST_DROP_GRAMS, FIRST_DROP_SUSTAIN
+from .pressure_model import (
+    PRESSURE_P_MIN,
+    PRESSURE_SEED_MIN_PRESSURE,
+    PRESSURE_SEED_SHARE,
+    CapLoop,
+    PressureLoop,
+)
 from .stop_model import FLOW_MAX, FLOW_MIN_FRAMES, FLOW_WINDOW, JUMP_DT_MAX
 from .throttle_model import (  # noqa: F401 - pump_power/profile_percent re-exported
     POWER_MAX,
@@ -186,13 +210,19 @@ _LOGGER = logging.getLogger(__name__)
 TARGET_VOLUMETRIC = "volumetric"
 TARGET_FLOW = "flow"
 TARGET_RATIO = "ratio"
+TARGET_PRESSURE = "pressure"  # 1.2.0a1: needs the pressure sensor
 TARGET_TYPES = (TARGET_VOLUMETRIC, TARGET_FLOW, TARGET_RATIO)
-# Need a pressure sensor / a pumped-volume measurement: stage 2.
-TARGET_TYPES_STAGE2 = ("pressure", "pumped")
+# Needs a pumped-volume measurement: not built.
+TARGET_TYPES_STAGE2 = ("pumped",)
 OPERATOR_GTE = "gte"
 OPERATOR_LTE = "lte"
 OPERATORS = (OPERATOR_GTE, OPERATOR_LTE)
 PUMP_TARGET_FLOW = "flow"
+# 1.2.0a1 (needs the pressure sensor): a closed loop on the pump pressure.
+PUMP_TARGET_PRESSURE = "pressure"
+# A power phase that has a pressure cap is written as an object (the number
+# form has no room for it): {"target": "power", "power": %, "pressure": bar}.
+PUMP_TARGET_POWER = "power"
 # A pause (1.0.0b2): pump off, the valve stays closed.
 PUMP_TARGET_PAUSE = "pause"
 # Format marker (1.0.0b2, module doc): 2 = numeric 0 is 0 % of the usable
@@ -217,6 +247,13 @@ WEIGHT_TARGET_MAX = 500.0  # g
 # by 0.1-1.0 g. A stored smaller value is read as this (``_parse_target``).
 WEIGHT_TARGET_MIN = 1.0  # g
 RATIO_TARGET_MAX = 20.0
+# Pressure (1.2.0a1): a pressure target, a pressure cap or a pressure exit is
+# at most the highest pressure the "Maximum machine pressure" option allows;
+# the editor steps in PRESSURE_STEP (the card reads these limits from the
+# server, ``profile_editor.limits``).
+PRESSURE_TARGET_MIN = 0.1  # bar
+PRESSURE_TARGET_MAX = 16.0  # bar
+PRESSURE_STEP = 0.1  # bar
 # Not allowed as a label: states a select or a template yields otherwise.
 # x_params of own profiles (1.0.0): the adjustable values a recipe stores.
 X_PARAMS = "x_params"
@@ -225,11 +262,13 @@ OWN_PARAM_RE = re.compile(r"^p_[a-z0-9_]{1,48}$")
 PARAM_FIELD_POWER = "power"
 PARAM_FIELD_FLOW = "flow"
 PARAM_FIELD_DURATION = "duration"
+PARAM_FIELD_PRESSURE = "pressure"  # a pressure phase's target bar (1.2.0a1)
 _TARGET_FIELD_RE = re.compile(r"^targets\[(\d)\]\.value$")
 TARGET_MAX: dict[str, float] = {
     TARGET_VOLUMETRIC: WEIGHT_TARGET_MAX,
     TARGET_FLOW: FLOW_TARGET_MAX,
     TARGET_RATIO: RATIO_TARGET_MAX,
+    TARGET_PRESSURE: PRESSURE_TARGET_MAX,
 }
 
 # Error codes of the field checks (``ProfileError.code``): the editor
@@ -258,6 +297,10 @@ PROFILE_BLOOMING = "blooming"
 PROFILE_ALLONGE = "allonge"
 PROFILE_LEVER = "lever"
 PROFILE_TARGET_TIME = "target_time"
+# 1.2.0a1: only with a pressure sensor (``PRESSURE_BUILTINS``).
+PROFILE_CLASSIC_9 = "classic_9_bar"
+PROFILE_LEVER_9_6 = "lever_9_6_bar"
+PRESSURE_BUILTINS = (PROFILE_CLASSIC_9, PROFILE_LEVER_9_6)
 
 # Their German labels up to 0.7.0b4: still accepted wherever a profile is
 # named (services, stored data, bean profiles), reserved for imports.
@@ -280,6 +323,8 @@ BUILTIN_NAMES: dict[str, dict[str, str]] = {
     PROFILE_ALLONGE: {"en": "Allongé", "de": "Allongé"},
     PROFILE_LEVER: {"en": "Lever approximation", "de": "Hebel-Annäherung"},
     PROFILE_TARGET_TIME: {"en": "Target time", "de": "Zielzeit"},
+    PROFILE_CLASSIC_9: {"en": "Classic 9 bar", "de": "Klassisch 9 bar"},
+    PROFILE_LEVER_9_6: {"en": "Lever 9→6 bar", "de": "Hebel 9→6 bar"},
 }
 
 # Phase names of the built-in profiles: stable keys in the definition (the
@@ -403,6 +448,10 @@ TARGET_HOLD = 1.0  # s
 # A weight or ratio target (1.1.3b6) counts when this many fresh scale frames
 # in a row meet it (no time hold: at 3-4 g/s a 1 s hold overshoots by 4-5 g).
 TARGET_FRAMES = 2
+# A pressure exit counts when met on every update for this long (1.2.0a1):
+# the pressure sensor has no scale delay, only noise and pump vibration, so a
+# single outlier must not end a phase but 1 s would be far too long.
+PRESSURE_HOLD = 0.3  # s
 X_FIRST_DROP_DEADLINE = "x_first_drop_deadline"
 # Added to the first drop deadline: scale delay (~0.5 s), the 1 s hold of
 # the first-drop rule and BLE frame gaps.
@@ -467,6 +516,14 @@ class Phase:
     # 0.0 then, but only this flag means "off" (a power of 0 % is the pump
     # minimum).
     pause: bool = False
+    # 1.2.0a1 (pressure sensor): ``pressure`` is the TARGET of a pressure
+    # phase (``{"target": "pressure"}``, then ``power`` and ``flow`` are
+    # None); ``flow_limit`` its optional limit on the scale flow (g/s);
+    # ``pressure_cap`` the optional upper limit (bar) of a power or flow
+    # phase (``pump.pressure`` of such a phase).
+    pressure: float | None = None
+    flow_limit: float | None = None
+    pressure_cap: float | None = None
 
 
 def legacy_format(data: Any) -> bool:
@@ -555,6 +612,15 @@ class Profile:
     def has_bloom(self) -> bool:
         """A pause phase (pump off, 1.0.0b2: ``{"target": "pause"}``)."""
         return any(p.pause for p in self.phases)
+
+    @property
+    def needs_pressure(self) -> bool:
+        """A pressure phase or a pressure exit: the profile cannot run
+        without the pressure sensor (a cap alone just does not act)."""
+        return any(
+            p.pressure is not None or any(t.type == TARGET_PRESSURE for t in p.targets)
+            for p in self.phases
+        )
 
     @property
     def first_drop_deadline(self) -> float | None:
@@ -843,8 +909,13 @@ class _Check:
     editor). The checks run in the same order either way, so the first
     collected error is the one ``parse_profile`` raises."""
 
-    def __init__(self, collect: bool, strict_min: bool = False) -> None:
+    def __init__(
+        self, collect: bool, strict_min: bool = False, pressure: bool = False
+    ) -> None:
         self.collect = collect
+        # Pressure phases and pressure exits are accepted (a pressure sensor
+        # is set up, or the profile is a built-in or a stored one).
+        self.pressure = pressure
         # A weight target below WEIGHT_TARGET_MIN is an error (the editor,
         # the import); else it is read as the minimum (stored profiles).
         self.strict_min = strict_min
@@ -871,19 +942,19 @@ def _parse_target(raw: Any, where: str, path: str, chk: _Check) -> Target | None
         return None
     ok = True
     kind = raw.get("type")
-    if kind in TARGET_TYPES_STAGE2:
+    if kind in TARGET_TYPES_STAGE2 or (kind == TARGET_PRESSURE and not chk.pressure):
         chk.fail(
             f"{path}.type",
-            f"{where}: target type '{kind}' needs a pressure sensor "
-            "(reserved for stage 2)",
+            f"{where}: target type '{kind}' needs a pressure sensor",
             CODE_STAGE2,
         )
         ok = False
-    elif kind not in TARGET_TYPES:
+    elif kind not in TARGET_TYPES and kind != TARGET_PRESSURE:
         chk.fail(
             f"{path}.type",
             f"{where}: unknown target type {kind!r} "
-            f"(supported: {', '.join(TARGET_TYPES)})",
+            f"(supported: {', '.join(TARGET_TYPES)}"
+            f"{', ' + TARGET_PRESSURE if chk.pressure else ''})",
             CODE_CHOICE,
         )
         ok = False
@@ -913,6 +984,22 @@ def _parse_target(raw: Any, where: str, path: str, chk: _Check) -> Target | None
         )
         return None
     return Target(kind, operator, value)
+
+
+def _pressure_value(chk: _Check, value: Any, what: str, path: str) -> float | None:
+    """A pressure in bar (a target or a cap): a number in
+    PRESSURE_TARGET_MIN-PRESSURE_TARGET_MAX, else an error (None)."""
+    number = chk.number(value, what, path)
+    if number is None:
+        return None
+    if not PRESSURE_TARGET_MIN - 1e-9 <= number <= PRESSURE_TARGET_MAX:
+        chk.fail(
+            path,
+            f"{what} must be {PRESSURE_TARGET_MIN:g}-{PRESSURE_TARGET_MAX:g} bar",
+            CODE_RANGE, min=PRESSURE_TARGET_MIN, max=PRESSURE_TARGET_MAX,
+        )
+        return None
+    return number
 
 
 def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
@@ -955,24 +1042,63 @@ def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
     power: float | None = None
     flow: float | None = None
     pause = False
+    pressure: float | None = None
+    flow_limit: float | None = None
+    pressure_cap: float | None = None
     if isinstance(pump, dict):
-        target = pump.get("target", PUMP_TARGET_FLOW if "flow" in pump else None)
+        target = pump.get(
+            "target",
+            PUMP_TARGET_FLOW if "flow" in pump
+            else PUMP_TARGET_POWER if "power" in pump
+            else None,
+        )
         if target == PUMP_TARGET_PAUSE:
             pause = True
             power = 0.0
-        elif target == "pressure":
+        elif target == PUMP_TARGET_PRESSURE and not chk.pressure:
             chk.fail(
                 f"{base}.pump",
-                f"{where}: pump target 'pressure' needs a pressure sensor "
-                "(reserved for stage 2)",
+                f"{where}: pump target 'pressure' needs a pressure sensor",
                 CODE_STAGE2,
             )
             ok = False
-        elif target != PUMP_TARGET_FLOW:
+        elif target == PUMP_TARGET_PRESSURE:
+            pressure = _pressure_value(
+                chk, pump.get("pressure"), f"{where}: pump pressure", f"{base}.pump.pressure"
+            )
+            if pressure is None:
+                ok = False
+            if pump.get("flow") is not None:
+                flow_limit = chk.number(
+                    pump.get("flow"), f"{where}: pump flow", f"{base}.pump.flow"
+                )
+                if flow_limit is None:
+                    ok = False
+                elif not 0.0 < flow_limit <= FLOW_TARGET_MAX:
+                    chk.fail(
+                        f"{base}.pump.flow",
+                        f"{where}: pump flow must be > 0 and <= {FLOW_TARGET_MAX:g} g/s",
+                        CODE_RANGE, min=0.0, max=FLOW_TARGET_MAX, min_open=True,
+                    )
+                    flow_limit = None
+                    ok = False
+        elif target not in (PUMP_TARGET_FLOW, PUMP_TARGET_POWER):
             chk.fail(
-                f"{base}.pump", f"{where}: pump target must be 'flow' or 'pause'", CODE_CHOICE
+                f"{base}.pump",
+                f"{where}: pump target must be 'flow', 'power', 'pressure' or 'pause'",
+                CODE_CHOICE,
             )
             ok = False
+        elif target == PUMP_TARGET_POWER:
+            power = chk.number(pump.get("power"), f"{where}: pump power", f"{base}.pump.power")
+            if power is None:
+                ok = False
+            elif not 0.0 <= power <= POWER_MAX:
+                chk.fail(
+                    f"{base}.pump.power", f"{where}: pump power must be 0-100 %",
+                    CODE_RANGE, min=0.0, max=POWER_MAX,
+                )
+                ok = False
         else:
             flow = chk.number(pump.get("flow"), f"{where}: pump flow", f"{base}.pump.flow")
             if flow is None:
@@ -984,10 +1110,17 @@ def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
                     CODE_RANGE, min=0.0, max=FLOW_TARGET_MAX, min_open=True,
                 )
                 ok = False
+        if target in (PUMP_TARGET_FLOW, PUMP_TARGET_POWER) and pump.get("pressure") is not None:
+            # The cap of a power or flow phase (GaggiMate: the pressure as a limit).
+            pressure_cap = _pressure_value(
+                chk, pump.get("pressure"), f"{where}: pressure limit", f"{base}.pump.pressure"
+            )
+            if pressure_cap is None:
+                ok = False
     elif pump is None:
         chk.fail(
             f"{base}.pump",
-            f"{where}: pump is required (power %, a flow target or a pause)",
+            f"{where}: pump is required (power %, a flow or pressure target or a pause)",
             CODE_REQUIRED,
         )
         ok = False
@@ -1078,6 +1211,9 @@ def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
         transition_duration=transition_duration,
         targets=tuple(targets),
         pause=pause,
+        pressure=pressure,
+        flow_limit=flow_limit,
+        pressure_cap=pressure_cap,
     )
 
 
@@ -1113,7 +1249,7 @@ def _parse_own_params(
             continue
         fld = item.get("field")
         if not isinstance(fld, str) or not (
-            fld in (PARAM_FIELD_POWER, PARAM_FIELD_FLOW, PARAM_FIELD_DURATION)
+            fld in (PARAM_FIELD_POWER, PARAM_FIELD_FLOW, PARAM_FIELD_DURATION, PARAM_FIELD_PRESSURE)
             or _TARGET_FIELD_RE.match(fld)
         ):
             chk.fail(
@@ -1165,6 +1301,8 @@ def _parse(
     if not isinstance(data, dict):
         chk.fail("", "a profile must be a JSON object", CODE_TYPE)
         return None
+    if builtin:
+        chk.pressure = True  # a built-in is valid whatever the station has
     # The library's stored id (0.9.0) is not part of a definition.
     data = {k: v for k, v in data.items() if k != X_ID}
     ok = True
@@ -1284,7 +1422,12 @@ def _parse(
 
 
 def parse_profile(
-    data: Any, *, builtin: bool = False, strict_top: bool = False, strict_min: bool = False
+    data: Any,
+    *,
+    builtin: bool = False,
+    strict_top: bool = False,
+    strict_min: bool = False,
+    pressure: bool = False,
 ) -> Profile:
     """Validate GaggiMate-subset JSON (an object or its JSON text).
 
@@ -1295,19 +1438,24 @@ def parse_profile(
     cannot become the last phase's exit is an error (``lift_top_ratio``).
     ``strict_min`` (the import, 1.1.3b6): a weight target below
     ``WEIGHT_TARGET_MIN`` is an error; else (a stored profile) it is read as
-    the minimum."""
-    profile = _parse(data, builtin, _Check(collect=False, strict_min=strict_min), strict_top)
+    the minimum. ``pressure`` (1.2.0a1): pressure phases and pressure exits
+    are accepted (a pressure sensor is set up; built-ins and stored profiles
+    always); else they are refused with "needs a pressure sensor"."""
+    profile = _parse(
+        data, builtin, _Check(collect=False, strict_min=strict_min, pressure=pressure),
+        strict_top,
+    )
     assert profile is not None  # strict: any problem raised
     return profile
 
 
 def validate_profile(
-    data: Any, *, builtin: bool = False
+    data: Any, *, builtin: bool = False, pressure: bool = False
 ) -> tuple[Profile | None, list[ProfileError]]:
     """Like ``parse_profile`` but every problem, each with its field path
     (e.g. ``phases[2].duration``): the profile editor shows them at their
     fields. (profile, []) when valid, (None, errors) otherwise."""
-    chk = _Check(collect=True, strict_min=True)
+    chk = _Check(collect=True, strict_min=True, pressure=pressure)
     profile = _parse(data, builtin, chk)
     return (profile, []) if not chk.errors else (None, chk.errors)
 
@@ -1320,6 +1468,8 @@ def param_field_fits(phase: Phase, fld: str) -> bool:
         return phase.power is not None and not phase.pause
     if fld == PARAM_FIELD_FLOW:
         return phase.flow is not None
+    if fld == PARAM_FIELD_PRESSURE:
+        return phase.pressure is not None
     if fld == PARAM_FIELD_DURATION:
         return True
     match = _TARGET_FIELD_RE.match(fld)
@@ -1338,6 +1488,8 @@ def own_param_value(profile: Profile, param: OwnParam) -> float | None:
         return phase.power
     if param.field == PARAM_FIELD_FLOW:
         return phase.flow
+    if param.field == PARAM_FIELD_PRESSURE:
+        return phase.pressure
     if param.field == PARAM_FIELD_DURATION:
         return phase.duration
     match = _TARGET_FIELD_RE.match(param.field)
@@ -1361,6 +1513,8 @@ def own_param_range(profile: Profile, param: OwnParam) -> tuple[float, float]:
         return (0.0, POWER_MAX)  # profile %: 0 = the pump minimum
     if param.field == PARAM_FIELD_FLOW:
         return (0.1, FLOW_TARGET_MAX)
+    if param.field == PARAM_FIELD_PRESSURE:
+        return (PRESSURE_TARGET_MIN, PRESSURE_TARGET_MAX)
     if param.field == PARAM_FIELD_DURATION:
         return (0.1, DURATION_MAX)
     match = _TARGET_FIELD_RE.match(param.field)
@@ -1388,6 +1542,8 @@ def own_param_setting_range(profile: Profile, param: OwnParam) -> tuple[float, f
 _PARAM_UNITS = {
     PARAM_FIELD_POWER: "%",
     PARAM_FIELD_FLOW: "g/s",
+    PARAM_FIELD_PRESSURE: "bar",
+    TARGET_PRESSURE: "bar",
     PARAM_FIELD_DURATION: "s",
     TARGET_VOLUMETRIC: "g",
     TARGET_FLOW: "g/s",
@@ -1396,6 +1552,8 @@ _PARAM_UNITS = {
 _PARAM_STEPS = {
     PARAM_FIELD_POWER: 5.0,
     PARAM_FIELD_FLOW: 0.1,
+    PARAM_FIELD_PRESSURE: PRESSURE_STEP,
+    TARGET_PRESSURE: PRESSURE_STEP,
     PARAM_FIELD_DURATION: 0.5,
     TARGET_VOLUMETRIC: 0.5,
     TARGET_FLOW: 0.1,
@@ -1414,7 +1572,10 @@ def own_param_spec(profile: Profile, param: OwnParam) -> dict[str, Any]:
     match = _TARGET_FIELD_RE.match(param.field)
     spec: dict[str, Any] = {"field": param.field}
     kind = param.field
-    order = {PARAM_FIELD_POWER: 0, PARAM_FIELD_FLOW: 0, PARAM_FIELD_DURATION: 1}.get(kind, 2)
+    order = {
+        PARAM_FIELD_POWER: 0, PARAM_FIELD_FLOW: 0, PARAM_FIELD_PRESSURE: 0,
+        PARAM_FIELD_DURATION: 1,
+    }.get(kind, 2)
     if match:
         n = int(match.group(1))
         kind = profile.phases[param.phase].targets[n].type
@@ -1440,6 +1601,8 @@ def _apply_own(profile: Profile, values: dict[str, float]) -> Profile:
             phase = dataclasses.replace(phase, power=value)
         elif param.field == PARAM_FIELD_FLOW:
             phase = dataclasses.replace(phase, flow=value)
+        elif param.field == PARAM_FIELD_PRESSURE:
+            phase = dataclasses.replace(phase, pressure=value)
         elif param.field == PARAM_FIELD_DURATION:
             phase = dataclasses.replace(phase, duration=value)
         else:
@@ -1501,7 +1664,7 @@ def assign_param_keys(data: dict[str, Any]) -> dict[str, Any]:
         # Only well-formed entries get a key; anything else is left as it
         # is and reported by the validation at its field.
         valid_field = isinstance(fld, str) and (
-            fld in (PARAM_FIELD_POWER, PARAM_FIELD_FLOW, PARAM_FIELD_DURATION)
+            fld in (PARAM_FIELD_POWER, PARAM_FIELD_FLOW, PARAM_FIELD_DURATION, PARAM_FIELD_PRESSURE)
             or bool(_TARGET_FIELD_RE.match(fld))
         )
         if isinstance(item, dict) and not item.get("key") and valid_index and valid_field:
@@ -1630,6 +1793,43 @@ _BUILTIN_JSON: list[dict[str, Any]] = [
              "duration": LAST_PHASE, "pump": 100},
         ],
     },
+    {
+        "label": PROFILE_CLASSIC_9,
+        "type": TYPE_PRO,
+        "description": (
+            "Needs the pressure sensor. Preinfusion at 3 bar until 1 g in the "
+            "cup or 12 s, then 9 bar, reached over 2 s (ease-in), until the "
+            "auto-stop. Untuned starting values."
+        ),
+        "phases": [
+            {"name": "preinfusion", "valve": 1,
+             "duration": 12, "pump": {"target": PUMP_TARGET_PRESSURE, "pressure": 3},
+             "targets": [{"type": TARGET_VOLUMETRIC, "operator": OPERATOR_GTE, "value": 1}]},
+            {"name": "brew", "valve": 1,
+             "duration": LAST_PHASE, "pump": {"target": PUMP_TARGET_PRESSURE, "pressure": 9},
+             "transition": {"type": TRANSITION_EASE_IN, "duration": 2}},
+        ],
+    },
+    {
+        "label": PROFILE_LEVER_9_6,
+        "type": TYPE_PRO,
+        "description": (
+            "Needs the pressure sensor. Lever style: preinfusion at 3 bar "
+            "until 1 g in the cup or 12 s, 9 bar for 8 s, then a linear "
+            "decline to 6 bar over 15 s and hold, until the auto-stop. "
+            "Untuned starting values."
+        ),
+        "phases": [
+            {"name": "preinfusion", "valve": 1,
+             "duration": 12, "pump": {"target": PUMP_TARGET_PRESSURE, "pressure": 3},
+             "targets": [{"type": TARGET_VOLUMETRIC, "operator": OPERATOR_GTE, "value": 1}]},
+            {"name": "peak", "valve": 1,
+             "duration": 8, "pump": {"target": PUMP_TARGET_PRESSURE, "pressure": 9}},
+            {"name": "decline", "valve": 1,
+             "duration": LAST_PHASE, "pump": {"target": PUMP_TARGET_PRESSURE, "pressure": 6},
+             "transition": {"type": TRANSITION_LINEAR, "duration": 15}},
+        ],
+    },
 ]
 
 # Adjustable parameters (0.9.0, decision 0055): a setting that shapes a
@@ -1658,7 +1858,7 @@ BUILTIN_PARAMS: dict[str, tuple[str, ...]] = {
 
 BUILTINS: tuple[Profile, ...] = tuple(
     dataclasses.replace(
-        parsed := parse_profile(p, builtin=True),
+        parsed := parse_profile(p, builtin=True, pressure=True),
         id=parsed.key,
         x_params=BUILTIN_PARAMS.get(parsed.key, ()),
     )
@@ -1738,6 +1938,7 @@ def profile_id_for(label: str, taken: set[str] | frozenset[str] = frozenset()) -
 ERR_BUILTIN = "profile_builtin"
 ERR_EXISTS = "profile_exists"
 ERR_UNKNOWN = "profile_unknown"
+ERR_PRESSURE = "profile_needs_pressure"  # 1.2.0a1: no pressure sensor
 
 
 class LibraryError(ValueError):
@@ -1774,11 +1975,24 @@ class ProfileLibrary:
         # 1.0.0b4: a stored profile's top-level ratio target was moved into
         # its last phase at the last ``load``: written once like that.
         self.top_ratio_lifted = False
+        # A working pressure sensor is set up (1.2.0a1, the control sets
+        # ``pressure_fn``): the built-ins that need it are listed only then,
+        # and a profile that needs it cannot be chosen without it.
+        self.pressure_fn: Callable[[], bool] = lambda: False
+
+    @property
+    def pressure(self) -> bool:
+        """A working pressure sensor is set up."""
+        return bool(self.pressure_fn())
 
     @property
     def profiles(self) -> list[Profile]:
-        """All profiles: built-ins first, then user profiles in import order."""
-        return [*BUILTINS, *self.user]
+        """All profiles: built-ins first (those that need the pressure sensor
+        only with one), then user profiles in import order."""
+        return [
+            *(p for p in BUILTINS if self.pressure or p.id not in PRESSURE_BUILTINS),
+            *self.user,
+        ]
 
     @property
     def labels(self) -> list[str]:
@@ -1812,6 +2026,8 @@ class ProfileLibrary:
         profile = self.get(label)
         if profile is None:
             raise LibraryError(ERR_UNKNOWN, label)
+        if profile.needs_pressure and not self.pressure:
+            raise LibraryError(ERR_PRESSURE, profile.label)
         self.active_label = profile.label
         return profile
 
@@ -1932,7 +2148,7 @@ class ProfileLibrary:
         for raw in data.get("user") or []:
             try:
                 try:
-                    profile = parse_profile(raw)
+                    profile = parse_profile(raw, pressure=True)
                 except ProfileError as err:
                     # Before 1.0.0 an imported ``x_params`` was ignored
                     # (kept for the round trip): one that is no valid own
@@ -1940,7 +2156,7 @@ class ProfileLibrary:
                     if not (err.path.startswith(X_PARAMS) and isinstance(raw, dict)):
                         raise
                     raw = {k: v for k, v in raw.items() if k != X_PARAMS}
-                    profile = parse_profile(raw)
+                    profile = parse_profile(raw, pressure=True)
                     self.params_dropped = True
                 if legacy_format(raw):
                     self.format_migrated = True  # stored before 1.0.0b2
@@ -2032,6 +2248,8 @@ class ProfileRun:
         full_flow: float | None = None,
         model_min: float | None = None,
         recipe_pair: tuple[float, float] | None = None,
+        pressure_enabled: bool = False,
+        max_pressure: float = 9.0,
     ) -> None:
         self.profile = profile
         # 1.0.0b3 (module doc): the last phase's stop exits are the
@@ -2091,6 +2309,33 @@ class ProfileRun:
         # Fresh frames in a row that met a weight/ratio target, per target.
         self._met_frames: dict[int, int] = {}
         self._fresh = True
+        # Pressure (1.2.0a1). ``pressure_enabled``: a working pressure sensor
+        # is set up; without it pressure caps do not act and a pressure phase
+        # holds its start power (a profile that needs it is not started).
+        # ``max_pressure``: the machine's maximum (bar), the reference of a
+        # pressure phase's start power.
+        self.pressure_enabled = pressure_enabled
+        self.max_pressure = max_pressure if max_pressure and max_pressure > 0 else 9.0
+        self._pressure: float | None = None
+        self.pressure_lost = False  # sticky for the run
+        self._ploop = PressureLoop()
+        self._pcap = CapLoop()
+        self._ptarget: float | None = None  # the target of the last pressure phase
+        self._ptarget_now: float | None = None
+        self._pfrom: float = 0.0
+        self._pseed_done = False
+        self._wish: float | None = None  # flow phase with a cap: the controller's own output
+        self._wish_t: float | None = None
+        self._flim: float | None = None  # a pressure phase's flow limit: ceiling (profile %)
+        self._flim_t: float | None = None
+        # One record per pressure phase (stored with the brew).
+        self.pressure_phases: list[dict[str, Any]] = []
+        self.pressure_skips = 0
+
+    @property
+    def pressure_usable(self) -> bool:
+        """A pressure reading to act on now."""
+        return self.pressure_enabled and not self.pressure_lost and self._pressure is not None
 
     @property
     def phase(self) -> Phase | None:
@@ -2129,6 +2374,21 @@ class ProfileRun:
             if limit is None:
                 self._met_since.pop(i, None)
                 self._met_frames.pop(i, None)
+                continue
+            if target.type == TARGET_PRESSURE:
+                # Held PRESSURE_HOLD s; skipped without a pressure reading
+                # (no sensor, lost, not yet known), like scale targets
+                # without a scale. Never ends the shot, only the phase.
+                if not self.pressure_usable:
+                    self.pressure_skips += 1
+                    self._met_since.pop(i, None)
+                    continue
+                if not target.met(self._pressure):  # type: ignore[arg-type]
+                    self._met_since.pop(i, None)
+                    continue
+                since = self._met_since.setdefault(i, t)
+                if t - since >= PRESSURE_HOLD - 1e-9:
+                    return target.type
                 continue
             value = self._target_value(target, weight, flow)
             if value is None:
@@ -2179,6 +2439,13 @@ class ProfileRun:
         self._flow_reached = False
         self._met_since = {}
         self._met_frames = {}
+        self._wish = None
+        self._wish_t = None
+        self._flim = None
+        self._flim_t = None
+        self._pcap.reset()
+        if phase.pressure is not None:
+            self._enter_pressure(phase, t, flow, power)
         if phase.flow is not None:
             self.flow_start, source = self._flow_start_power(phase.flow, flow, power, t)
             entry = {
@@ -2190,6 +2457,47 @@ class ProfileRun:
                 "flow_unreliable": self.flow_unreliable,
             }
             self.flow_phases.append(entry)
+
+    def _enter_pressure(
+        self, phase: Phase, t: float, flow: float | None, power: float | None
+    ) -> None:
+        """A pressure phase starts: where its target and its power come from.
+        After a pressure phase the loop goes on (its power and filter), the
+        target starts from the last target; else the target starts from the
+        pressure now (0 without a reading) and the power from the power
+        before when a pressure is measured (bumpless), else from a share of
+        the target's part of the maximum machine pressure (``PRESSURE_SEED_SHARE``)."""
+        assert phase.pressure is not None
+        prev_pressure = (
+            self.index > 0 and self.profile.phases[self.index - 1].pressure is not None
+        )
+        source = "continued"
+        if prev_pressure and self._ptarget is not None:
+            self._pfrom = self._ptarget
+        else:
+            measured = self._pressure if self.pressure_usable else None
+            self._pfrom = measured if measured is not None else 0.0
+            if (
+                measured is not None
+                and measured >= PRESSURE_SEED_MIN_PRESSURE
+                and self.index > 0  # the first phase has no power before it
+                and self.from_power > self.off + 1e-9
+            ):
+                seed = profile_percent(self.from_power, self.pump_min)
+                source = "previous"
+            else:
+                seed = PRESSURE_SEED_SHARE * POWER_MAX * phase.pressure / self.max_pressure
+                source = "seed"
+            self._ploop.start(seed, t)
+        self._ptarget_now = self._pfrom
+        self.pressure_phases.append(
+            {
+                "phase": self.index,
+                "target": phase.pressure,
+                "start_power": round(self._ploop.power, 1),
+                "source": source,
+            }
+        )
 
     def _flow_start_power(
         self, target: float, flow: float | None, power: float | None, t: float = 0.0
@@ -2306,10 +2614,18 @@ class ProfileRun:
     def _flow_control(
         self, phase: Phase, t: float, weight: float | None, flow: float | None, power: float | None
     ) -> float:
-        current = self.command if self.command is not None else self.from_power
+        # With a pressure cap acting on this phase (1.2.0a1) the controller
+        # works from its own last output and its own change time, not from the
+        # (capped) command: the cap must not make it wait or wind it up.
+        own = self._wish is not None
+        current = (
+            self._wish if own
+            else self.command if self.command is not None else self.from_power
+        )
         if flow is None or weight is None or self.drop_t is None:
             return current  # no scale data or no drops yet: hold
-        if self.last_change_t is not None and t - self.last_change_t < FLOW_WAIT:
+        last = self._wish_t if own else self.last_change_t
+        if last is not None and t - last < FLOW_WAIT:
             return current  # the flow does not show the last change yet
         assert phase.flow is not None
         error = phase.flow - flow
@@ -2348,17 +2664,21 @@ class ProfileRun:
         phase = self.phase
         if phase is None:
             return POWER_MAX
+        if phase.pressure is not None:
+            return self._pressure_control(phase, t, weight, flow, power)
         if phase.flow is not None:
             assert self.flow_start is not None
             value, complete = self._transition(phase, t, self.flow_start)
             if not complete:
-                return value
+                return self._capped(phase, t, self._remember(t, value))
             if not self._flow_reached:
                 # The transition's end: the start power first, then the
                 # controller (which waits FLOW_WAIT after this change).
                 self._flow_reached = True
-                return self.flow_start
-            return self._flow_control(phase, t, weight, flow, power)
+                return self._capped(phase, t, self._remember(t, self.flow_start))
+            return self._capped(
+                phase, t, self._remember(t, self._flow_control(phase, t, weight, flow, power))
+            )
         assert phase.power is not None
         if phase.pause:
             if self.from_power <= self.off + 1e-9:
@@ -2368,7 +2688,128 @@ class ProfileRun:
             # To 0 % (F) over the transition, then off.
             value, complete = self._transition(phase, t, self._scaled(0.0))
             return 0.0 if complete else value
-        return self._transition(phase, t, self._scaled(phase.power))[0]
+        return self._capped(
+            phase, t, self._transition(phase, t, self._scaled(phase.power))[0]
+        )
+
+    def _cap_acts(self, phase: Phase) -> bool:
+        """A pressure cap acts in this phase: it has one, a working sensor is
+        set up and not lost for this run."""
+        return (
+            phase.pressure_cap is not None
+            and self.pressure_enabled
+            and not self.pressure_lost
+        )
+
+    def _remember(self, t: float, value: float) -> float:
+        """A flow phase's controller output (physical %): kept as the
+        controller's own state while a cap acts (see ``_flow_control``); the
+        value itself is returned unchanged."""
+        phase = self.phase
+        if phase is not None and self._cap_acts(phase):
+            if self._wish is None or abs(value - self._wish) > 1e-6:
+                self._wish_t = t
+            self._wish = value
+        elif self._wish is not None:
+            # The cap stopped acting (sensor lost): the controller goes on
+            # from its own output, its change time stays.
+            self._wish_t = t if abs(value - self._wish) > 1e-6 else self._wish_t
+            self._wish = value
+        return value
+
+    def _capped(self, phase: Phase, t: float, value: float) -> float:
+        """``value`` (physical %, the phase's wish) limited by the phase's
+        pressure cap (1.2.0a1). Without a cap, without a working sensor or
+        after the sensor was lost the wish goes out unchanged; while the
+        sensor shows no number the last ceiling is kept."""
+        if not self._cap_acts(phase):
+            return value
+        f = self.pump_min
+        wanted = profile_percent(value, f)
+        if self._pressure is None:
+            ceiling = self._pcap.ceiling
+            return value if ceiling is None else self._clamp(pump_power(min(wanted, ceiling), f))
+        assert phase.pressure_cap is not None
+        limited = self._pcap.update(t, phase.pressure_cap, self._pressure, wanted)
+        return self._clamp(pump_power(limited, f))
+
+    def _pressure_target(self, phase: Phase, t: float) -> float:
+        """The pressure target at shot time ``t``: the phase's, interpolated
+        from the start target over the transition."""
+        assert phase.pressure is not None
+        goal = phase.pressure
+        if phase.transition == TRANSITION_INSTANT or phase.transition_duration <= 0:
+            return goal
+        x = (t - self.phase_start) / phase.transition_duration
+        if x >= 1.0:
+            return goal
+        return self._pfrom + (goal - self._pfrom) * ease(phase.transition, x)
+
+    def _pressure_control(
+        self, phase: Phase, t: float, weight: float | None, flow: float | None,
+        power: float | None,
+    ) -> float:
+        """A pressure phase's power (physical %): the loop on the pressure
+        (``PressureLoop``) towards the target, limited by the flow limit's
+        ceiling. Without a reading, without the sensor or after it was lost
+        the loop's last power is held (frozen)."""
+        assert phase.pressure is not None
+        f = self.pump_min
+        target = self._pressure_target(phase, t)
+        self._ptarget_now = target
+        self._ptarget = target
+        if not self.pressure_usable:
+            return self._clamp(pump_power(self._ploop.power, f))
+        ceiling = self._flow_ceiling(phase, t, weight, flow, power)
+        hi = POWER_MAX if ceiling is None else ceiling
+        wanted = self._ploop.update(t, target, self._pressure, hi=hi)  # type: ignore[arg-type]
+        return self._clamp(pump_power(wanted, f))
+
+    def _flow_ceiling(
+        self, phase: Phase, t: float, weight: float | None, flow: float | None,
+        power: float | None,
+    ) -> float | None:
+        """The ceiling (profile %) the flow limit of a pressure phase puts on
+        the power, None while it does not limit. Acts like the flow
+        controller: from the first drops on, at most once per FLOW_WAIT (the
+        flow does not show a change earlier), by a partial relative step
+        through the pump model, at most FLOW_STEP_MAX points - slow. While
+        the pressure loop wants more power than the ceiling allows (the limit
+        binds) the ceiling follows the scale flow, down above the limit and
+        up below it; as soon as the loop does not want more any more the
+        limit is released."""
+        limit = phase.flow_limit
+        if limit is None or flow is None or weight is None or self.drop_t is None:
+            return self._flim
+        if self._flim_t is not None and t - self._flim_t < FLOW_WAIT:
+            return self._flim  # the pressure and the flow do not show it yet
+        if self._flim is not None and not self._ploop.limited:
+            # The pressure loop is below it: not limiting. A new ceiling waits
+            # for the next FLOW_WAIT, like any change.
+            self._flim = None
+            self._flim_t = t
+            return None
+        if self._flim is None and flow - limit <= FLOW_TOLERANCE:
+            return None
+        if self._flim is not None and abs(flow - limit) <= FLOW_TOLERANCE:
+            return self._flim
+        f = self.pump_min
+        loop_power = self._ploop.power
+        base = power if power is not None else self._clamp(pump_power(loop_power, f))
+        base_p = profile_percent(base, f)
+        current_p = self._flim if self._flim is not None else loop_power
+        if flow < FLOW_MIN:
+            wanted_p = base_p + FLOW_STEP_MAX
+        else:
+            ratio = 1.0 + FLOW_GAIN * (limit / flow - 1.0)
+            model = self.model or ThrottleModel()
+            wanted_p = profile_percent(
+                model_power(model, base, ratio, self.model_min, FLOW_STEP_MAX), f
+            )
+        wanted_p = min(current_p + FLOW_STEP_MAX, max(current_p - FLOW_STEP_MAX, wanted_p))
+        self._flim_t = t
+        self._flim = min(POWER_MAX, max(PRESSURE_P_MIN, wanted_p))
+        return self._flim
 
     def quantize(self, percent: float) -> float:
         """Physical % -> the % of the entity value that is set: 0 (or the
@@ -2385,10 +2826,18 @@ class ProfileRun:
         flow: float | None = None,
         power: float | None = None,
         fresh: bool = True,
+        pressure: float | None = None,
+        pressure_lost: bool = False,
     ) -> float | None:
         """Advance to shot time ``t``; the new power or None (unchanged).
         ``fresh``: ``weight`` is a new scale frame (not the last one repeated
-        on a clock tick); only those count for the flow's reliability."""
+        on a clock tick); only those count for the flow's reliability.
+        ``pressure`` (1.2.0a1): the pressure in bar, None while the sensor
+        shows no number; ``pressure_lost``: the sensor is lost for this shot
+        (sticky: the run goes on without it)."""
+        self._pressure = pressure
+        if pressure_lost:
+            self.pressure_lost = True
         if fresh and flow is not None:
             self._rise.append((t, flow))
             while self._rise and self._rise[0][0] < t - 3.0:
