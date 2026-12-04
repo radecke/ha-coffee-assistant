@@ -549,7 +549,6 @@ If the mode is not `off`, a brew also stores `throttle`:
 The websocket API and the [brew-completed event](brews.md#event-coffee_assistant_brew_completed) have the same fields. `subscribe_live` has them as the current value `throttle`, with `profile`, the current `phase` and the power trace. The card does these things (see [card](card.md#pump-power-band)):
 
 - It draws the power in the pump band (dashed when observed).
-- It names the profile in the legend.
 - It marks the target shot time.
 - It uses the shot time for the time and the first drop.
 

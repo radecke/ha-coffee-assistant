@@ -828,6 +828,7 @@ function renderCard(setup) {
   const PUMP = "var(--coffee-assistant-pump-color, var(--color-42))";
   const AREA = `color-mix(in srgb, ${PUMP} 16%, transparent)`;
   const areaOf = (all) => all.find((e) => e.attrs["data-role"] === "pump-area");
+  let marks = 0;
   const check = (r, what) => {
     const line = r.all.find((e) => e.attrs["data-role"] === "pump-power");
     const area = areaOf(r.all);
@@ -837,6 +838,9 @@ function renderCard(setup) {
     assert.equal(area.attrs.stroke, "none");
     assert.ok(area.attrs.d.startsWith(line.attrs.d) && /Z$/.test(area.attrs.d), `${what}: area closes the step line down to the band floor`);
     assert.ok(r.all.indexOf(area) < r.all.indexOf(line), `${what}: area below the line`);
+    const mark = r.all.find((e) => e.attrs["data-role"] === "target-time");
+    if (mark) assert.ok(r.all.indexOf(area) < r.all.indexOf(mark), `${what}: area below the target-time marker`);
+    marks += mark ? 1 : 0;
   };
   const show = (throttle) => renderCard((c) => {
     const brew = { ...BREW, throttle };
@@ -857,6 +861,7 @@ function renderCard(setup) {
     });
     c._live.recvAt = performance.now();
   }), "live");
+  assert.ok(marks >= 1, "the marker order was checked at least once");
   const bare = renderCard((c) => {
     const brew = { ...BREW, throttle: null };
     c._brews = [brew];

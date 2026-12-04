@@ -3978,7 +3978,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .stat .unit { font-size: 0.85rem; color: var(--secondary-text-color); margin-left: 2px; }
         .stat-note { font-size: 0.7rem; line-height: 1.3; min-height: 1.3em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         /* One row that never wraps (the chart height counts it): on a narrow
-           card long keys (a profile name) shrink with an ellipsis instead of
+           card long keys shrink with an ellipsis instead of
            overflowing the card. */
         .legend { display: flex; gap: 16px; font-size: 0.8rem; color: var(--secondary-text-color); align-items: center; min-height: 1.2em; min-width: 0; overflow: hidden; white-space: nowrap; }
         .legend .key { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
@@ -4896,23 +4896,29 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const view = this._chartThrottle();
     if (!view) return;
     const accent = "var(--accent-color, var(--primary-text-color))";
-    if (view.targetT != null && view.targetT > 0 && view.targetT <= g.tMax) {
-      const xt = g.x(view.targetT);
-      svg.appendChild(
-        svgEl("line", {
-          x1: xt,
-          x2: xt,
-          y1: PAD.top,
-          y2: PAD.top + g.plotH + (g.band ? g.band - 2 : 0),
-          stroke: accent,
-          "stroke-width": 1,
-          "stroke-dasharray": "6 3",
-          opacity: 0.8,
-          "data-role": "target-time",
-        })
-      );
+    // Drawn after the pump area (above it) and before the pump line.
+    const drawTarget = () => {
+      if (view.targetT != null && view.targetT > 0 && view.targetT <= g.tMax) {
+        const xt = g.x(view.targetT);
+        svg.appendChild(
+          svgEl("line", {
+            x1: xt,
+            x2: xt,
+            y1: PAD.top,
+            y2: PAD.top + g.plotH + (g.band ? g.band - 2 : 0),
+            stroke: accent,
+            "stroke-width": 1,
+            "stroke-dasharray": "6 3",
+            opacity: 0.8,
+            "data-role": "target-time",
+          })
+        );
+      }
+    };
+    if (!g.band) {
+      drawTarget();
+      return;
     }
-    if (!g.band) return;
     const top = PAD.top + g.plotH + BAND_GAP;
     const h = g.band - BAND_GAP - 2;
     const yP = this._bandY(g);
@@ -4936,7 +4942,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     label.textContent = "100%";
     svg.appendChild(label);
     const pts = this._pumpSteps(view, brew, g, tLast);
-    if (!pts.length) return;
+    if (!pts.length) {
+      drawTarget();
+      return;
+    }
     const d = pts
       .map((p, i) => `${i ? "L" : "M"}${g.x(Math.max(0, p[0])).toFixed(1)},${yP(p[1]).toFixed(1)}`)
       .join("");
@@ -4951,6 +4960,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         "data-role": "pump-area",
       })
     );
+    drawTarget();
     svg.appendChild(
       svgEl("path", {
         d,
@@ -11664,9 +11674,6 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     </div>`;
   }
 }
-
-// The pump colour of the profile preview, without a fixed fallback colour
-// (theme tokens only).
 
 // Theme tokens only: fields and surfaces from the text and card colours
 // (color-mix), never the input fill tokens (unset in themes without modes).
