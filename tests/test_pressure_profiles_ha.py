@@ -100,13 +100,61 @@ async def test_builtins_are_listed_and_selectable_only_with_a_sensor(
     attrs = hass.states.get(SELECT).attributes
     assert attrs["pressure_sensor"] is True and attrs["max_pressure"] == 9.0
     assert "unavailable_profiles" not in attrs
-    # The sensor goes (option cleared): the built-ins vanish from the options.
+    # The sensor goes (option cleared): the built-in that is active stays
+    # listed (F10), the other one vanishes; after a switch it is hidden too.
     hass.config_entries.async_update_entry(
         entry, options={k: v for k, v in entry.options.items() if k != "pressure_sensor"}
     )
     await hass.async_block_till_done()
-    assert "classic_9_bar" not in _options(hass) and "lever_9_6_bar" not in _options(hass)
+    assert "classic_9_bar" in _options(hass) and "lever_9_6_bar" not in _options(hass)
+    assert hass.states.get(SELECT).state == "classic_9_bar"
     assert "pressure_sensor" not in hass.states.get(SELECT).attributes
+    assert hass.states.get(SELECT).attributes["unavailable_profiles"] == {
+        "classic_9_bar": "needs_pressure_sensor"}
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": SELECT, "option": "standard"}, blocking=True
+    )
+    assert "classic_9_bar" not in _options(hass)
+    assert "unavailable_profiles" not in hass.states.get(SELECT).attributes
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            "select", "select_option", {"entity_id": SELECT, "option": "classic_9_bar"},
+            blocking=True,
+        )
+
+
+async def test_active_pressure_builtin_stays_listed_when_the_sensor_is_removed(
+    hass: HomeAssistant, hass_ws_client, entry, tclock
+) -> None:
+    """F10 (D40): the sensor is removed while Lever 9->6 bar is active: it
+    stays in the options, the state and ``unavailable_profiles`` (by option
+    label) and in ``profile/list`` with ``unavailable``; after the user
+    switches it is hidden again."""
+    await _setup_p(hass, entry, mode="observe")
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": SELECT, "option": "lever_9_6_bar"}, blocking=True
+    )
+    hass.config_entries.async_update_entry(
+        entry, options={k: v for k, v in entry.options.items() if k != "pressure_sensor"}
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(SELECT)
+    assert state.state == "lever_9_6_bar"
+    assert "lever_9_6_bar" in _options(hass) and "classic_9_bar" not in _options(hass)
+    assert state.attributes["unavailable_profiles"] == {"lever_9_6_bar": "needs_pressure_sensor"}
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/profile/list"})
+    listing = (await client.receive_json())["result"]["profiles"]
+    by_id = {p["id"]: p for p in listing}
+    assert by_id["lever_9_6_bar"]["unavailable"] == "needs_pressure_sensor"
+    assert "classic_9_bar" not in by_id and "unavailable" not in by_id["standard"]
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": SELECT, "option": "standard"}, blocking=True
+    )
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/profile/list"})
+    listing = (await client.receive_json())["result"]["profiles"]
+    assert all(p["id"] not in ("lever_9_6_bar", "classic_9_bar") for p in listing)
+    assert "lever_9_6_bar" not in _options(hass)
 
 
 async def test_own_profile_with_pressure_stays_listed_but_is_locked_without_a_sensor(

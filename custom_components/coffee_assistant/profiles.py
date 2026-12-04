@@ -2031,9 +2031,16 @@ class ProfileLibrary:
     @property
     def profiles(self) -> list[Profile]:
         """All profiles: built-ins first (those that need the pressure sensor
-        only with one), then user profiles in import order."""
+        only with one, or while one of them is the active profile: the
+        choice stays visible until the user switches, F10), then user
+        profiles in import order."""
+        active = builtin(self.active_label)
+        keep = active.id if active is not None else None
         return [
-            *(p for p in BUILTINS if self.pressure or p.id not in PRESSURE_BUILTINS),
+            *(
+                p for p in BUILTINS
+                if self.pressure or p.id not in PRESSURE_BUILTINS or p.id == keep
+            ),
             *self.user,
         ]
 
