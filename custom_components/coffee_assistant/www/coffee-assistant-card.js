@@ -245,6 +245,8 @@ const STRINGS = {
     param_field_duration: "Duration",
     param_field_volumetric: "Exit weight",
     param_field_target_flow: "Exit flow",
+    param_field_pressure: "Pressure",
+    param_field_target_pressure: "Exit pressure",
     param_field_ratio: "Exit ratio",
     param_dec: "Decrease {name}",
     param_inc: "Increase {name}",
@@ -446,6 +448,8 @@ const STRINGS = {
     param_field_duration: "Dauer",
     param_field_volumetric: "Ausstieg Gewicht",
     param_field_target_flow: "Ausstieg Fluss",
+    param_field_pressure: "Druck",
+    param_field_target_pressure: "Ausstieg Druck",
     param_field_ratio: "Ausstieg Ratio",
     param_dec: "{name} verringern",
     param_inc: "{name} erhöhen",
@@ -576,6 +580,8 @@ const BAND_GAP = 6;
 // Pressure line, its axis labels, hover marker and legend key: a theme token,
 // blue (--info-color) by default. 1.2.0a1, only with a pressure sensor.
 const PRESSURE_COLOR = "var(--coffee-assistant-pressure-color, var(--info-color))";
+// Flow in the profile preview and the editor: the colour of the flow curve.
+const FLOW_COLOR = "var(--primary-color)";
 const PRESSURE_PAD_RIGHT = 72; // px: the weight labels plus the pressure axis
 const PRESSURE_BUFFER = 1.1; // the fixed axis reaches 10 % above the maximum
 const PRESSURE_AXIS_STEPS = [0.5, 1, 2, 3, 4, 5]; // label steps (bar), at most 4 spans
@@ -5457,7 +5463,11 @@ function previewCriteria(ph, num) {
     if (tg.type === "volumetric") out.push(`${lte ? "≤ " : ""}${num(v)} g`);
     else if (tg.type === "flow") out.push(`${lte ? "≤" : "≥"} ${num(v)} g/s`);
     else if (tg.type === "ratio") out.push(`${lte ? "≤ " : ""}1 : ${num(v)}`);
+    else if (tg.type === "pressure") out.push(`${lte ? "≤" : "≥"} ${num(v)} bar`);
   }
+  // 1.2.0a1: the limits of the phase (a pressure cap, the flow limit of a pressure phase).
+  if (ph.pressureCap != null) out.push(`≤ ${num(Number(ph.pressureCap))} bar`);
+  if (ph.flowLimit != null) out.push(`≤ ${num(Number(ph.flowLimit))} g/s`);
   if (ph.duration != null) out.push(`${num(ph.duration)} s`);
   return out;
 }
@@ -5500,10 +5510,12 @@ function previewCriteria(ph, num) {
 // 0 % first, one out of it starts at 0 %.
 // The drawing is in profile % and needs no pump minimum (1.1.3b7: only a flow phase's
 // place uses it with ``modelMin``, see previewFlowLevel).
-function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) {
+function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null, maxPressure = null) {
   if (!profile || !Array.isArray(profile.phases) || !profile.phases.length) return null;
   if (profile.throttle === "target_time") return { kind: "target" };
   const cal = Number.isFinite(Number(fullFlow)) && Number(fullFlow) > 0 ? Number(fullFlow) : null;
+  // 1.2.0a1: a pressure phase stands at its target's share of the machine maximum.
+  const mp = maxPressure != null && Number(maxPressure) > 0 ? Number(maxPressure) : null;
   const segments = [];
   let t = 0;
   let prev = 100; // the engine's start power; null: unknown (after a flow phase)
@@ -5514,7 +5526,8 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
   for (let i = 0; i < phases.length; i++) {
     const ph = phases[i];
     const last = i === phases.length - 1;
-    const isFlow = ph.flow != null;
+    const isPressure = ph.pressure != null;
+    const isFlow = !isPressure && ph.flow != null;
     const hasTargets = Array.isArray(ph.targets) && ph.targets.length > 0;
     const open = last && ph.duration > PREVIEW_OPEN_PHASE;
     const span = open ? null : Number(ph.duration);
@@ -5529,11 +5542,20 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
       duration: open ? null : Number(ph.duration),
       open, // runs until the shot ends (at the target weight)
       flow: isFlow ? Number(ph.flow) : null, // a flow phase's target (g/s)
+      ...(isPressure ? { pressure: Number(ph.pressure) } : {}), // a pressure phase's target (bar)
+      ...(ph.flow_limit != null ? { flowLimit: Number(ph.flow_limit) } : {}),
+      ...(ph.pressure_cap != null ? { pressureCap: Number(ph.pressure_cap) } : {}),
     });
-    if (isFlow && cal != null) {
-      // Calibrated: the flow's place on the power axis, reached by the
-      // phase's transition like a power.
-      const level = previewFlowLevel(ph.flow, cal, pumpMin, modelMin);
+    // What an open (targeted) phase carries into its segments: a flow phase
+    // its flow (as before), a pressure phase its target and ``kind``.
+    const tag = isPressure ? { flow: null, pressure: Number(ph.pressure), kind: "pressure" } : { flow: ph.flow };
+    // The line into a flow (pressure) phase has the phase's colour, as the area has.
+    const lineKind = isPressure ? { kind: "pressure" } : isFlow ? { kind: "flow" } : {};
+    const pressureLevel = isPressure && mp != null ? Math.min(100, Math.max(0, (Number(ph.pressure) / mp) * 100)) : null;
+    if ((isFlow && cal != null) || pressureLevel != null) {
+      // Calibrated: the flow's (pressure's) place on the power axis, reached
+      // by the phase's transition like a power.
+      const level = isPressure ? pressureLevel : previewFlowLevel(ph.flow, cal, pumpMin, modelMin);
       const td = ph.transition === "instant" || !ph.transition ? 0 : Number(ph.transition_duration) || 0;
       const tdEff = span == null ? td : Math.min(td, span);
       let start = t;
@@ -5543,17 +5565,17 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
           const x = (k / PREVIEW_SAMPLES) * tdEff;
           pts.push([t + x, prev + (level - prev) * previewEase(ph.transition, x / td)]);
         }
-        segments.push({ type: "line", pts, dashed: false, fade: false });
+        segments.push({ type: "line", pts, dashed: false, fade: false, ...lineKind });
         start = t + tdEff;
       } else if (prev != null && prev !== level) {
-        segments.push({ type: "line", pts: [[t, prev], [t, level]], dashed: false, fade: false });
+        segments.push({ type: "line", pts: [[t, prev], [t, level]], dashed: false, fade: false, ...lineKind });
       }
       if (open) {
         t = start;
-        tail = { type: "open", flow: ph.flow, level };
+        tail = { type: "open", ...tag, level };
       } else {
         if (t + span > start) {
-          segments.push({ type: "open", t0: start, t1: t + span, fade: false, dashed: hasTargets, flow: ph.flow, level });
+          segments.push({ type: "open", t0: start, t1: t + span, fade: false, dashed: hasTargets, ...tag, level });
         }
         t += span;
         if (last) tail = { type: "line", value: 100 };
@@ -5562,11 +5584,11 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
       prevPause = false;
       continue;
     }
-    if (isFlow) {
+    if (isFlow || isPressure) {
       if (open) {
-        tail = { type: "open", flow: ph.flow };
+        tail = { type: "open", ...tag };
       } else {
-        segments.push({ type: "open", t0: t, t1: t + span, fade: false, dashed: hasTargets, flow: ph.flow });
+        segments.push({ type: "open", t0: t, t1: t + span, fade: false, dashed: hasTargets, ...tag });
         t += span;
         if (last) tail = { type: "line", value: 100 };
       }
@@ -5653,7 +5675,10 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
   const defined = t;
   const len = Math.max(PREVIEW_TAIL_MIN, defined * PREVIEW_TAIL_SHARE);
   if (tail.type === "open") {
-    segments.push({ type: "open", t0: defined, t1: defined + len, fade: true, dashed: false, flow: tail.flow ?? null, level: tail.level ?? null });
+    segments.push({
+      type: "open", t0: defined, t1: defined + len, fade: true, dashed: false, flow: tail.flow ?? null, level: tail.level ?? null,
+      ...(tail.kind ? { pressure: tail.pressure, kind: tail.kind } : {}),
+    });
   } else if (tail.type === "pause") {
     segments.push({ type: "pause", t0: defined, t1: defined + len, fade: true, dashed: false });
   } else {
@@ -5681,6 +5706,9 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
 function previewArt(preview, opts) {
   const { x, y, top, bottom, H, num } = opts;
   const color = opts.color || PUMP_COLOR;
+  // 1.2.0a1: flow green, pressure blue, pump power yellow (``color``), everywhere.
+  const flowColor = opts.flowColor || FLOW_COLOR;
+  const pressureColor = opts.pressureColor || PRESSURE_COLOR;
   const last = preview.segments[preview.segments.length - 1];
   const span = last.type === "open" || last.type === "pause";
   const tailT0 = span ? last.t0 : last.pts[0][0];
@@ -5710,37 +5738,46 @@ function previewArt(preview, opts) {
     if (seg.type === "open") {
       const x0 = x(seg.t0);
       const w = Math.max(0, x(seg.t1) - x0);
+      // Pressure phases are blue, flow phases green; other open ranges (an unknown power) keep the pump colour.
+      const isP = seg.kind === "pressure";
+      const segColor = isP ? pressureColor : seg.flow != null ? flowColor : color;
+      const hatch = isP ? "coffee-assistant-hatch-pressure" : seg.flow != null ? "coffee-assistant-hatch-flow" : "coffee-assistant-hatch";
       const y0 = seg.level != null ? y(seg.level) : top;
       const h = Math.max(0, bottom - y0);
       const mask = seg.fade ? ' mask="url(#coffee-assistant-fade-mask)"' : "";
       const edge = seg.dashed
-        ? `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="none" stroke="${color}" stroke-width="1" stroke-dasharray="4 3"></rect>`
+        ? `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="none" stroke="${segColor}" stroke-width="1" stroke-dasharray="4 3"></rect>`
         : "";
       // The level as a line on top of a calibrated flow phase.
       const levelLine = seg.level != null
-        ? `<line x1="${x0.toFixed(1)}" x2="${(x0 + w).toFixed(1)}" y1="${y0.toFixed(1)}" y2="${y0.toFixed(1)}" stroke="${color}" stroke-width="2" data-role="flow-level"></line>`
+        ? `<line x1="${x0.toFixed(1)}" x2="${(x0 + w).toFixed(1)}" y1="${y0.toFixed(1)}" y2="${y0.toFixed(1)}" stroke="${segColor}" stroke-width="2" data-role="${isP ? "pressure-level" : "flow-level"}"></line>`
         : "";
-      const flowText = seg.flow != null ? `${num(seg.flow)} g/s` : "";
+      const flowText = isP ? `${num(seg.pressure)} bar` : seg.flow != null ? `${num(seg.flow)} g/s` : "";
       // In the middle of the area; above it when the area is too low.
       const ty = h >= 14 ? (y0 + bottom) / 2 + 3.5 : Math.max(top + 8, y0 - 3);
       const label = flowText && flowText.length * PREVIEW_CHAR_W + 8 <= w
-        ? `<text x="${(x0 + w / 2).toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" data-role="flow-target">${escapeHtml(flowText)}</text>`
+        ? `<text x="${(x0 + w / 2).toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" data-role="${isP ? "pressure-target" : "flow-target"}">${escapeHtml(flowText)}</text>`
         : "";
       return `<g data-role="${seg.fade ? "open-end" : "open"}"${seg.level != null ? ` data-level="${seg.level.toFixed(1)}"` : ""}${mask}>`
-        + `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${color}" fill-opacity="0.15"></rect>`
-        + `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="url(#coffee-assistant-hatch)"></rect>`
+        + `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${segColor}" fill-opacity="0.15"></rect>`
+        + `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="url(#${hatch})"></rect>`
         + `${edge}${levelLine}</g>${label}`;
     }
     const d = seg.pts
       .map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`)
       .join("");
-    const stroke = seg.fade ? "url(#coffee-assistant-fade)" : color;
+    const lineColor = seg.kind === "pressure" ? pressureColor : seg.kind === "flow" ? flowColor : color;
+    const stroke = seg.fade ? "url(#coffee-assistant-fade)" : lineColor;
     const dash = seg.dashed ? ' stroke-dasharray="4 3"' : "";
     const role = seg.fade ? "end" : seg.dashed ? "uncertain" : "fixed";
     return `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${dash} data-role="${role}"></path>`;
   }).join("");
   const x0 = x(tailT0).toFixed(1);
   const x1 = x(tailT1).toFixed(1);
+  // The flow and pressure hatches only where a phase uses them.
+  const open = preview.segments.filter((sg) => sg.type === "open");
+  const usesPressure = open.some((sg) => sg.kind === "pressure");
+  const usesFlow = open.some((sg) => sg.kind !== "pressure" && sg.flow != null);
   const defs = `<defs>
             <linearGradient id="coffee-assistant-fade" gradientUnits="userSpaceOnUse" x1="${x0}" y1="0" x2="${x1}" y2="0">
               <stop offset="0" style="stop-color: ${color}; stop-opacity: 1"></stop>
@@ -5752,6 +5789,12 @@ function previewArt(preview, opts) {
             <pattern id="coffee-assistant-hatch" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)">
               <line x1="0" y1="0" x2="0" y2="6" stroke="${color}" stroke-width="1.5" stroke-opacity="0.6"></line>
             </pattern>
+            ${usesFlow ? `<pattern id="coffee-assistant-hatch-flow" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)">
+              <line x1="0" y1="0" x2="0" y2="6" stroke="${flowColor}" stroke-width="1.5" stroke-opacity="0.6"></line>
+            </pattern>` : ""}
+            ${usesPressure ? `<pattern id="coffee-assistant-hatch-pressure" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)">
+              <line x1="0" y1="0" x2="0" y2="6" stroke="${pressureColor}" stroke-width="1.5" stroke-opacity="0.6"></line>
+            </pattern>` : ""}
           </defs>`;
   return { defs, marks };
 }
@@ -6723,7 +6766,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   _view() {
     const def = this._def;
     if (!def || !def.profile) return null;
-    const preview = profilePreview(def.profile, def.full_flow, def.pump_min, def.model_min);
+    const preview = profilePreview(def.profile, def.full_flow, def.pump_min, def.model_min, def.max_pressure);
     if (!preview) return null;
     const ratio = this._numberState(def.ratio_entity);
     let view;
@@ -6893,7 +6936,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // row does not come here (``_paramRowHtml``).
   _paramLabel(d) {
     if (d.field === "target") {
-      const name = this._t(d.target_type === "flow" ? "param_field_target_flow" : d.target_type === "ratio" ? "param_field_ratio" : "param_field_volumetric");
+      const name = this._t(d.target_type === "flow" ? "param_field_target_flow" : d.target_type === "pressure" ? "param_field_target_pressure" : d.target_type === "ratio" ? "param_field_ratio" : "param_field_volumetric");
       const phase = this._def && this._def.profile && (this._def.profile.phases || [])[d.phase];
       const tg = phase && (phase.targets || [])[d.target_index];
       return tg ? `${name} ${tg.operator === "lte" ? "≤" : "≥"}` : name;
@@ -9003,6 +9046,13 @@ const EDITOR_STRINGS = {
     power: "Power",
     flow: "Flow",
     pause: "Pause",
+    pressure: "Pressure",
+    max_pressure: "Max. pressure",
+    max_flow: "Max. flow",
+    limit: "limit",
+    flow_limit_hint: "via scale flow, from the first drop",
+    pressure_hint: "Closed loop on the pressure sensor; the pump power follows. A pressure exit counts when the pressure holds for 0.3 s.",
+    needs_pressure_sensor: "needs pressure sensor",
     target_weight: "Target weight",
     stop_target: "Target",
     or: "or",
@@ -9175,6 +9225,13 @@ const EDITOR_STRINGS = {
     power: "Leistung",
     flow: "Fluss",
     pause: "Pause",
+    pressure: "Druck",
+    max_pressure: "Max. Druck",
+    max_flow: "Max. Fluss",
+    limit: "Grenze",
+    flow_limit_hint: "über den Waagenfluss, ab dem ersten Tropfen",
+    pressure_hint: "Regelkreis auf den Drucksensor; die Pumpenleistung folgt. Ein Druck-Ausstieg gilt, wenn der Druck 0,3 s hält.",
+    needs_pressure_sensor: "braucht Drucksensor",
     target_weight: "Zielgewicht",
     stop_target: "Ziel",
     or: "oder",
@@ -9315,11 +9372,12 @@ function ownParamLabel(info, language) {
   let ratio = false;
   if (info.field === "power") [what, unit] = [s.param_field_power, "%"];
   else if (info.field === "flow") [what, unit] = [s.param_field_flow, "g/s"];
+  else if (info.field === "pressure") [what, unit] = [s.param_field_pressure, "bar"];
   else if (info.field === "duration") [what, unit] = [s.param_field_duration, "s"];
   else {
     const type = info.target_type || "volumetric";
-    what = type === "flow" ? s.param_field_target_flow : type === "ratio" ? s.param_field_ratio : s.param_field_volumetric;
-    unit = type === "volumetric" ? "g" : type === "flow" ? "g/s" : "";
+    what = type === "flow" ? s.param_field_target_flow : type === "pressure" ? s.param_field_target_pressure : type === "ratio" ? s.param_field_ratio : s.param_field_volumetric;
+    unit = type === "volumetric" ? "g" : type === "flow" ? "g/s" : type === "pressure" ? "bar" : "";
     ratio = type === "ratio";
   }
   // ``info.target``: the tile calls this stop exit "Target".
@@ -9337,8 +9395,41 @@ const editorId = (prefix) => `${prefix}${++editorUid}`;
 // minimum). Drafts are in the current format (draftFromDefinition).
 function editorPumpMode(raw) {
   const pump = raw && raw.pump;
-  if (pump && typeof pump === "object") return pump.target === "pause" ? "pause" : "flow";
+  if (pump && typeof pump === "object") {
+    if (pump.target === "pause") return "pause";
+    if (pump.target === "pressure") return "pressure";
+    // 1.2.0a1: a power phase with a pressure cap is {target: "power", power, pressure}.
+    return pump.target === "power" ? "power" : "flow";
+  }
   return "power";
+}
+
+// The power of a power phase (a number, or the object form with a pressure cap).
+function editorPower(raw) {
+  const pump = raw && raw.pump;
+  return pump && typeof pump === "object" ? pump.power : pump;
+}
+
+// The pressure cap (bar) of a power or flow phase, or null.
+function editorCap(raw) {
+  const pump = raw && raw.pump;
+  const mode = editorPumpMode(raw);
+  return pump && typeof pump === "object" && (mode === "power" || mode === "flow") && pump.pressure != null ? pump.pressure : null;
+}
+
+// A pump value with a pressure cap set (``cap`` null: removed), the shape
+// the server takes: a power without a cap stays a plain number.
+function editorWithCap(raw, cap) {
+  const pump = raw.pump;
+  const mode = editorPumpMode(raw);
+  if (mode === "power") {
+    const power = editorPower(raw);
+    return cap == null ? power : { target: "power", power, pressure: cap };
+  }
+  const next = { ...pump };
+  if (cap == null) delete next.pressure;
+  else next.pressure = cap;
+  return next;
 }
 
 // The current profile format (1.0.0b2, ``x_format``): numeric 0 = 0 % (the
@@ -9386,7 +9477,7 @@ function draftFromDefinition(def) {
     if (m) {
       const t = ph.targets[Number(m[1])];
       if (t) params.push({ key: p.key || null, uid: ph.uid, field: "target", tuid: t.tuid });
-    } else if (["power", "flow", "duration"].includes(p.field)) {
+    } else if (["power", "flow", "pressure", "duration"].includes(p.field)) {
       params.push({ key: p.key || null, uid: ph.uid, field: p.field, tuid: null });
     }
   }
@@ -9400,6 +9491,7 @@ function editorParamFits(draft, param) {
   const mode = editorPumpMode(ph.raw);
   if (param.field === "power") return mode === "power";
   if (param.field === "flow") return mode === "flow";
+  if (param.field === "pressure") return mode === "pressure";
   if (param.field === "duration") return true;
   return ph.targets.some((t) => t.tuid === param.tuid);
 }
@@ -10237,6 +10329,9 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     this._fullFlow = res.full_flow ?? null;
     this._pumpMin = Number(res.pump_min) || 0;
     this._modelMin = res.model_min ?? null;
+    // 1.2.0a1: only with a working pressure sensor the keys exist.
+    this._pressureSensor = res.pressure_sensor === true;
+    this._maxPressure = res.max_pressure != null ? Number(res.max_pressure) : null;
     this._draft = draftFromDefinition(res.draft);
     // Ids of the stored phases and exits by position (recipe hints).
     this._storedUids = draftUidsAt(this._draft);
@@ -10302,6 +10397,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       this._fullFlow = preview.full_flow ?? null;
       this._pumpMin = Number(preview.pump_min) || 0;
       this._modelMin = preview.model_min ?? null;
+      this._pressureSensor = preview.pressure_sensor === true;
+      this._maxPressure = preview.max_pressure != null ? Number(preview.max_pressure) : null;
     }
     this._errors = (errors && errors.errors) || [];
     this._render();
@@ -10440,12 +10537,44 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         if (!ph) return;
         const mode = editorPumpMode(ph.raw);
         if (mode === d.value) return;
-        if (mode === "power") ph.lastPower = ph.raw.pump;
+        if (mode === "power") ph.lastPower = editorPower(ph.raw);
         if (mode === "flow") ph.lastFlow = ph.raw.pump && ph.raw.pump.flow;
+        if (mode === "pressure") ph.lastPressure = ph.raw.pump.pressure;
+        // A pressure cap goes along between power and flow; a pressure phase keeps none.
+        const cap = editorCap(ph.raw);
+        if (mode === "power" || mode === "flow") ph.lastCap = cap;
+        else if (mode === "pressure") ph.lastFlowLimit = ph.raw.pump.flow;
+        const carried = mode === "pressure" || mode === "pause" ? ph.lastCap ?? null : cap;
         if (d.value === "pause") ph.raw.pump = { target: "pause" };
-        else if (d.value === "flow") ph.raw.pump = { target: "flow", flow: Number.isFinite(ph.lastFlow) ? ph.lastFlow : 2 };
-        else ph.raw.pump = Number.isFinite(ph.lastPower) && ph.lastPower >= 0 ? ph.lastPower : 100;
+        else if (d.value === "pressure") {
+          ph.raw.pump = { target: "pressure", pressure: Number.isFinite(ph.lastPressure) ? ph.lastPressure : this._pressureStart() };
+        } else if (d.value === "flow") {
+          ph.raw.pump = { target: "flow", flow: Number.isFinite(ph.lastFlow) ? ph.lastFlow : 2 };
+          if (carried != null) ph.raw.pump.pressure = carried;
+        } else {
+          ph.raw.pump = Number.isFinite(ph.lastPower) && ph.lastPower >= 0 ? ph.lastPower : 100;
+          if (carried != null) ph.raw.pump = { target: "power", power: ph.raw.pump, pressure: carried };
+        }
         this._dropUnfit();
+        break;
+      }
+      case "cap-toggle": {
+        // The pressure cap of a power or flow phase: on starts at the machine maximum.
+        const mode = ph && editorPumpMode(ph.raw);
+        if (mode !== "power" && mode !== "flow") return;
+        ph.raw.pump = editorWithCap(ph.raw, editorCap(ph.raw) == null ? this._capStart() : null);
+        break;
+      }
+      case "flimit-toggle": {
+        // The flow limit of a pressure phase.
+        if (!ph || editorPumpMode(ph.raw) !== "pressure") return;
+        const next = { ...ph.raw.pump };
+        if (next.flow == null) next.flow = Number.isFinite(ph.lastFlowLimit) && ph.lastFlowLimit > 0 ? ph.lastFlowLimit : 2;
+        else {
+          ph.lastFlowLimit = next.flow;
+          delete next.flow;
+        }
+        ph.raw.pump = next;
         break;
       }
       case "transition": {
@@ -10469,8 +10598,10 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         if (!t || t.raw.type === d.value) return;
         t.raw.type = d.value;
         const v = Number(t.raw.value);
-        const max = d.value === "volumetric" ? lim.weight_max : d.value === "flow" ? lim.flow_max : lim.ratio_max;
-        if (!Number.isFinite(v) || v > max || (d.value === "volumetric" && v < (lim.weight_min ?? 1))) t.raw.value = d.value === "volumetric" ? 36 : d.value === "flow" ? 1 : 2;
+        const max = d.value === "volumetric" ? lim.weight_max : d.value === "flow" ? lim.flow_max : d.value === "pressure" ? lim.pressure_max : lim.ratio_max;
+        if (!Number.isFinite(v) || v > max || (d.value === "volumetric" && v < (lim.weight_min ?? 1)) || (d.value === "pressure" && v < lim.pressure_min)) {
+          t.raw.value = d.value === "volumetric" ? 36 : d.value === "flow" ? 1 : d.value === "pressure" ? this._pressureStart() : 2;
+        }
         break;
       }
       case "add-exit":
@@ -10537,7 +10668,23 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   // Number fields: "power", "flow", "duration", "tduration", "target".
   _numberSpec(ph, d) {
     const lim = this._limits;
-    if (d.field === "power") return { get: () => ph.raw.pump, set: (v) => { ph.raw.pump = v; }, step: 5, min: 0, max: lim.power_max, digits: 0 };
+    if (d.field === "power") {
+      return {
+        get: () => editorPower(ph.raw),
+        set: (v) => { ph.raw.pump = typeof ph.raw.pump === "object" && ph.raw.pump ? { ...ph.raw.pump, power: v } : v; },
+        step: 5, min: 0, max: lim.power_max, digits: 0,
+      };
+    }
+    // 1.2.0a1: the limits of the pressure fields are the server's (``limits``).
+    if (d.field === "pressure") {
+      return { get: () => ph.raw.pump && ph.raw.pump.pressure, set: (v) => { ph.raw.pump = { ...(ph.raw.pump || {}), target: "pressure", pressure: v }; }, step: lim.pressure_step, min: lim.pressure_min, max: lim.pressure_max, digits: 1 };
+    }
+    if (d.field === "cap") {
+      return { get: () => editorCap(ph.raw), set: (v) => { ph.raw.pump = editorWithCap(ph.raw, v); }, step: lim.pressure_step, min: lim.pressure_min, max: lim.pressure_max, digits: 1 };
+    }
+    if (d.field === "flimit") {
+      return { get: () => ph.raw.pump && ph.raw.pump.flow, set: (v) => { ph.raw.pump = { ...(ph.raw.pump || {}), flow: v }; }, step: 0.1, min: 0.1, max: lim.flow_max, digits: 1 };
+    }
     if (d.field === "flow") {
       return { get: () => ph.raw.pump && ph.raw.pump.flow, set: (v) => { ph.raw.pump = { ...(ph.raw.pump || {}), target: "flow", flow: v }; }, step: 0.1, min: 0.1, max: lim.flow_max, digits: 1 };
     }
@@ -10555,6 +10702,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       if (!t) return null;
       const type = t.raw.type;
       const spec = type === "flow" ? { min: 0, step: 0.1, max: lim.flow_max, digits: 1 }
+        : type === "pressure" ? { min: lim.pressure_min, step: lim.pressure_step, max: lim.pressure_max, digits: 1 }
         : type === "ratio" ? { min: 0, step: 0.1, max: lim.ratio_max, digits: 1 }
           : { min: lim.weight_min ?? 1, step: 0.5, max: lim.weight_max, digits: 1 };
       return { get: () => t.raw.value, set: (v) => { t.raw.value = v; }, ...spec };
@@ -11049,8 +11197,11 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const pour = this._isPour;
     const profiles = this._list.profiles || [];
     const pours = this._pourList ? this._pourList.profiles || [] : null;
-    const opt = (value, name, selected) => `<option value="${escapeHtml(value)}"${selected ? " selected" : ""}>${escapeHtml(name)}</option>`;
-    const pumpOpt = (p) => opt(p.id, p.name, !pour && p.id === this._selected);
+    const opt = (value, name, selected, off = false) => `<option value="${escapeHtml(value)}"${selected ? " selected" : ""}${off ? " disabled" : ""}>${escapeHtml(name)}</option>`;
+    // 1.2.0a1: a profile that needs the pressure sensor, while none works, stays listed but cannot be chosen.
+    const pumpOpt = (p) => (p.unavailable === "needs_pressure_sensor"
+      ? opt(p.id, `${p.name} — ${this._t("needs_pressure_sensor")}`, !pour && p.id === this._selected, p.id !== this._selected)
+      : opt(p.id, p.name, !pour && p.id === this._selected));
     const pourOpt = (p) => opt(`pour:${p.id}`, p.name, pour && `pour:${p.id}` === this._selected);
     const isNew = this._isNew;
     // 1.0.0b4: a new profile shows in the chooser until it is saved.
@@ -11160,7 +11311,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   // tap on a section expands that phase.
   _graphHtml() {
     const pv = this._preview;
-    const preview = pv && pv.profile ? profilePreview(pv.profile, this._fullFlow, this._pumpMin, this._modelMin) : null;
+    const preview = pv && pv.profile ? profilePreview(pv.profile, this._fullFlow, this._pumpMin, this._modelMin, this._maxPressure) : null;
     if (!preview) return `<div class="graph empty" data-role="preview" data-patch="graph"></div>`;
     if (preview.kind === "target") {
       return `<div class="graph note" data-role="preview" data-patch="graph">${escapeHtml(this._lang() === "de" ? "Zielzeit: die Leistung regelt die Drossel live." : "Target time: the throttle sets the power live.")}</div>`;
@@ -11238,24 +11389,61 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       ${add}`;
   }
 
+  // The value a new pressure target or exit starts with: 6 bar, within the server's limits.
+  _pressureStart() {
+    const lim = this._limits;
+    return Math.min(lim.pressure_max, Math.max(lim.pressure_min, 6));
+  }
+
+  // A new pressure cap starts at the machine maximum (the option), within the limits.
+  _capStart() {
+    const lim = this._limits;
+    const max = Number.isFinite(this._maxPressure) ? this._maxPressure : this._pressureStart();
+    return Math.min(lim.pressure_max, Math.max(lim.pressure_min, max));
+  }
+
+  // Whether the draft's phase or exit already uses pressure. These show even
+  // without a sensor (the draft is not hidden); what is new is offered only
+  // with a sensor.
+  _pressureUsed() {
+    return !!this._draft && this._draft.phases.some((ph) => editorPumpMode(ph.raw) === "pressure" || editorCap(ph.raw) != null
+      || ph.targets.some((t) => t.raw.type === "pressure"));
+  }
+
+  _pressureOffered() {
+    return this._pressureSensor === true;
+  }
+
   _pumpText(raw) {
     const mode = editorPumpMode(raw);
     if (mode === "pause") return this._t("pause");
     if (mode === "flow") return `${this._num(raw.pump && raw.pump.flow, 1)} g/s`;
-    return raw.pump == null ? "–" : `${this._num(raw.pump, 0)} %`;
+    if (mode === "pressure") return `${this._num(raw.pump.pressure, 1)} bar`;
+    const power = editorPower(raw);
+    return power == null ? "–" : `${this._num(power, 0)} %`;
   }
 
   _exitText(t) {
     const type = t.raw.type;
-    const name = type === "flow" ? this._t("flow") : type === "ratio" ? this._t("ratio") : this._t("weight");
-    const unit = type === "flow" ? "g/s" : type === "ratio" ? "×" : "g";
+    const name = type === "flow" ? this._t("flow") : type === "ratio" ? this._t("ratio") : type === "pressure" ? this._t("pressure") : this._t("weight");
+    const unit = type === "flow" ? "g/s" : type === "ratio" ? "×" : type === "pressure" ? "bar" : "g";
     return `${name} ${t.raw.operator === "lte" ? "≤" : "≥"} ${this._num(t.raw.value, 1)} ${unit}`;
+  }
+
+  // The limits of a phase for its summary: the flow limit of a pressure
+  // phase, the pressure cap of a power or flow phase; "" without.
+  _limitText(raw) {
+    const mode = editorPumpMode(raw);
+    if (mode === "pressure") return raw.pump.flow != null ? `≤ ${this._num(raw.pump.flow, 1)} g/s` : "";
+    const cap = editorCap(raw);
+    return cap != null ? `≤ ${this._num(cap, 1)} bar` : "";
   }
 
   _summary(ph) {
     const exits = ph.targets.length ? ph.targets.map((t) => this._exitText(t)).join(", ") : this._t("no_exits");
     const dur = ph.raw.duration == null ? "–" : `${this._num(ph.raw.duration, 1)} s`;
-    return `${this._t("pump")} ${this._pumpText(ph.raw)} · max. ${dur} · ${exits}`;
+    const limit = this._limitText(ph.raw);
+    return `${this._t("pump")} ${this._pumpText(ph.raw)} · max. ${dur} · ${limit ? `${limit} · ` : ""}${exits}`;
   }
 
   _handleHtml(ph) {
@@ -11281,7 +11469,9 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   _seg(action, options, current, extra, disabled) {
     return `<div class="seg" role="group">${options.map(([value, label]) => {
       const on = value === current;
-      return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} aria-pressed="${on}" class="${on ? "on" : ""}"${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>`;
+      // The colour of what the button stands for (power yellow, flow green, pressure blue) when on.
+      const kind = action === "pump-mode" || action === "target-type" ? ({ power: "pwr", flow: "flw", pressure: "prs" })[value] || "" : "";
+      return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} aria-pressed="${on}" class="${kind}${on ? " on" : ""}"${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>`;
     }).join("")}</div>`;
   }
 
@@ -11306,6 +11496,12 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     return `<button class="sw${on ? " on" : ""}" data-action="param" data-uid="${ph.uid}" data-field="${field}"${tuid ? ` data-tuid="${tuid}"` : ""} role="switch" aria-checked="${on}" aria-label="${escapeHtml(this._t("recipe_switch"))}"><i><b></b></i><span>${escapeHtml(label)}</span></button>`;
   }
 
+  // The on / off switch of a phase limit (a pressure cap, a flow limit), in the look of the recipe switch.
+  _limitSwitch(action, ph, on) {
+    if (this._readOnly) return on ? "" : `<span class="hint">–</span>`;
+    return `<button class="sw lim${on ? " on" : ""}" data-action="${action}" data-uid="${ph.uid}" role="switch" aria-checked="${on}" aria-label="${escapeHtml(this._t("limit"))}"><i><b></b></i><span>${escapeHtml(this._t("limit"))}</span></button>`;
+  }
+
   _openHtml(ph, i) {
     const ro = this._readOnly;
     const lim = this._limits;
@@ -11328,16 +11524,33 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         <button class="btn icon" data-action="move-down"${uid} aria-label="${escapeHtml(this._t("move_down"))}"${i === this._draft.phases.length - 1 ? " disabled" : ""}>${this._icon(ICON_DOWN)}</button>
         <button class="btn icon" data-action="remove-phase"${uid} aria-label="${escapeHtml(this._t("remove_phase"))}"${this._draft.phases.length <= 1 ? " disabled" : ""}>${this._icon(ICON_DELETE)}</button></span>`;
     const pumpErr = this._errorAt(`${b}.pump`) || this._errorAt(`${b}.pump.flow`);
-    const pumpSeg = this._seg("pump-mode", [["power", this._t("power")], ["flow", this._t("flow")], ["pause", this._t("pause")]], mode, uid, ro);
+    // 1.2.0a1: Pressure next to Power / Flow / Pause with a sensor (or where the phase is one already).
+    const showP = !ro && this._pressureOffered() || mode === "pressure";
+    const pumpSeg = this._seg("pump-mode", [["power", this._t("power")], ["flow", this._t("flow")], ...(showP ? [["pressure", this._t("pressure")]] : []), ["pause", this._t("pause")]], mode, uid, ro);
     let pumpValue = "";
     if (mode === "power") {
-      pumpValue = this._stepper(ph, "power", raw.pump, "%", { digits: 0, invalid: !!pumpErr, label: this._t("power") }) + this._switch(ph, "power");
+      pumpValue = this._stepper(ph, "power", editorPower(raw), "%", { digits: 0, invalid: !!pumpErr, label: this._t("power") }) + this._switch(ph, "power");
       // 1.0.0b2: profile % above the measured pump minimum.
       const fmin = Number(this._pumpMin) || 0;
       const hint = fmin > 0 ? this._t("pump_min_hint", { min: this._num(fmin, 0) }) : this._t("pump_min_unmeasured");
       pumpValue += `<span class="hint pmin" data-role="pump-min-hint">${escapeHtml(hint)}</span>`;
     }
     else if (mode === "flow") pumpValue = this._stepper(ph, "flow", raw.pump && raw.pump.flow, "g/s", { digits: 1, invalid: !!pumpErr, label: this._t("flow") }) + this._switch(ph, "flow");
+    else if (mode === "pressure") {
+      pumpValue = this._stepper(ph, "pressure", raw.pump.pressure, "bar", { digits: 1, invalid: !!pumpErr, label: this._t("pressure") }) + this._switch(ph, "pressure")
+        + `<span class="hint pmin" data-role="pressure-hint">${escapeHtml(this._t("pressure_hint"))}</span>`;
+    }
+    // The limit of the phase (1.2.0a1): a flow limit in a pressure phase, a pressure cap in a power or flow phase.
+    let limitRow = "";
+    if (mode === "pressure") {
+      const on = raw.pump.flow != null;
+      limitRow = `<span class="lbl" data-role="limit-label">${escapeHtml(this._t("max_flow"))}</span>
+          <div class="ctl" data-role="flow-limit">${this._limitSwitch("flimit-toggle", ph, on)}${on ? this._stepper(ph, "flimit", raw.pump.flow, "g/s", { digits: 1, invalid: !!this._errorAt(`${b}.pump.flow`), label: this._t("max_flow") }) : ""}<span class="hint">${escapeHtml(this._t("flow_limit_hint"))}</span></div>`;
+    } else if ((mode === "power" || mode === "flow") && (this._pressureOffered() && !ro || editorCap(raw) != null)) {
+      const cap = editorCap(raw);
+      limitRow = `<span class="lbl" data-role="limit-label">${escapeHtml(this._t("max_pressure"))}</span>
+          <div class="ctl" data-role="pressure-cap">${this._limitSwitch("cap-toggle", ph, cap != null)}${cap != null ? this._stepper(ph, "cap", cap, "bar", { digits: 1, invalid: !!this._errorAt(`${b}.pump.pressure`), label: this._t("max_pressure") }) : ""}</div>`;
+    }
     const tr = raw.transition && typeof raw.transition === "object" ? raw.transition : { type: "instant", duration: 0 };
     const trType = tr.type || "instant";
     const trErr = this._errorAt(`${b}.transition`, true);
@@ -11352,8 +11565,10 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       const tb = `${b}.targets[${j}]`;
       const tErr = this._errorAt(tb, true);
       const tu = ` data-uid="${ph.uid}" data-tuid="${t.tuid}"`;
-      const unit = t.raw.type === "flow" ? "g/s" : t.raw.type === "ratio" ? "×" : "g";
-      const typeSeg = this._seg("target-type", EDITOR_TARGETS.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]), t.raw.type, tu, ro);
+      const unit = t.raw.type === "flow" ? "g/s" : t.raw.type === "ratio" ? "×" : t.raw.type === "pressure" ? "bar" : "g";
+      // 1.2.0a1: the Pressure exit with a sensor (or where the exit is one already).
+      const kinds = EDITOR_TARGETS.concat(!ro && this._pressureOffered() || t.raw.type === "pressure" ? ["pressure"] : []);
+      const typeSeg = this._seg("target-type", kinds.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]), t.raw.type, tu, ro);
       const opSeg = `<div class="seg op" role="group">${["gte", "lte"].map((op) => {
         const on = (t.raw.operator || "gte") === op;
         return `<button data-action="op" data-value="${op}"${tu} aria-pressed="${on}" aria-label="${escapeHtml(this._t(op))}" class="${on ? "on" : ""}"${dis}>${op === "gte" ? "≥" : "≤"}</button>`;
@@ -11386,7 +11601,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         ${this._narrow ? tools : ""}
         <div class="form${this._narrow ? " narrow" : ""}">
           <span class="lbl">${escapeHtml(this._t("pump"))}</span>
-          <div class="ctl">${pumpSeg}${pumpValue}${this._hintHtml(ph.uid, mode, null, mode === "flow" ? "g/s" : "%")}${this._errHtml(pumpErr, mode === "flow" ? "g/s" : "%", `${ph.uid}-pump`)}${this._errHtml(this._errorAt(`${b}.valve`), "", `${ph.uid}-valve`)}</div>
+          <div class="ctl">${pumpSeg}${pumpValue}${this._hintHtml(ph.uid, mode, null, mode === "flow" ? "g/s" : mode === "pressure" ? "bar" : "%")}${this._errHtml(pumpErr, mode === "flow" ? "g/s" : mode === "pressure" ? "bar" : "%", `${ph.uid}-pump`)}${this._errHtml(this._errorAt(`${b}.valve`), "", `${ph.uid}-valve`)}</div>
+          ${limitRow}
           <span class="lbl">${escapeHtml(this._t("transition"))}</span>
           <div class="ctl">${trChoice}${trDur}${this._errHtml(trErr, "s", `${ph.uid}-tr`)}</div>
           <span class="lbl">${escapeHtml(this._t("max_duration"))}</span>
@@ -11986,7 +12202,7 @@ CoffeeAssistantProfileEditor.styles = `
   .graph.note { padding: 8px 0; color: var(--secondary-text-color); font-size: 13px; }
   .graph svg { display: block; width: 100%; }
   .graph .axis { font-size: 10px; fill: var(--secondary-text-color); }
-  .graph svg text[data-role="flow-target"] { font-size: 10px; fill: var(--primary-text-color); paint-order: stroke; stroke: var(--card-background-color); stroke-width: 4px; stroke-linejoin: round; }
+  .graph svg text[data-role="flow-target"], .graph svg text[data-role="pressure-target"] { font-size: 10px; fill: var(--primary-text-color); paint-order: stroke; stroke: var(--card-background-color); stroke-width: 4px; stroke-linejoin: round; }
   .graph .base, .graph .tick { stroke: var(--divider-color); stroke-width: 1; }
   .graph .band { fill: color-mix(in srgb, var(--primary-color) 16%, transparent); }
   .graph svg { -webkit-tap-highlight-color: transparent; }
@@ -12028,6 +12244,11 @@ CoffeeAssistantProfileEditor.styles = `
   .seg { display: flex; border-radius: 12px; overflow: hidden; background: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, transparent)); min-width: 0; }
   .seg button { flex: 1 1 auto; height: 44px; min-width: 44px; padding: 0 12px; border: none; background: transparent; color: var(--secondary-text-color); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
   .seg button.on { color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-color) 24%, transparent); box-shadow: inset 0 0 0 1px var(--primary-color); border-radius: 12px; }
+  /* One colour system (1.2.0a1): power yellow (the pump token), flow green, pressure blue. */
+  .seg button.pwr.on { background: color-mix(in srgb, ${EDITOR_PUMP} 22%, transparent); box-shadow: inset 0 0 0 1px ${EDITOR_PUMP}; }
+  .seg button.flw.on { background: color-mix(in srgb, ${FLOW_COLOR} 24%, transparent); box-shadow: inset 0 0 0 1px ${FLOW_COLOR}; }
+  .seg button.prs.on { background: color-mix(in srgb, ${PRESSURE_COLOR} 20%, transparent); box-shadow: inset 0 0 0 1px ${PRESSURE_COLOR}; }
+  .sw.lim.on i { background: ${PRESSURE_COLOR}; }
   .step { display: flex; align-items: center; height: 44px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, transparent)); box-sizing: border-box; }
   .step.invalid { box-shadow: inset 0 0 0 1px var(--error-color); }
   .step button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; width: 44px; height: 44px; border: none; background: none; color: var(--primary-text-color); cursor: pointer; display: flex; align-items: center; justify-content: center; }
@@ -12088,7 +12309,7 @@ CoffeeAssistantProfileEditor.styles = `
   .pv .prow.narrow .fld { flex: 1 1 130px; }
 `;
 
-CoffeeAssistantProfileEditor.math = { pourNum, pourTime, pourFmtTime, pourValidate, pourErrorKey, pourPayload, pourDraftOf, pourModel, pourLimitsOf, draftFromDefinition, definitionFromDraft, editorMove, editorDropIndex, editorPhaseHits, editorPumpMode, ownParamLabel };
+CoffeeAssistantProfileEditor.math = { editorPower, editorCap, editorWithCap, pourNum, pourTime, pourFmtTime, pourValidate, pourErrorKey, pourPayload, pourDraftOf, pourModel, pourLimitsOf, draftFromDefinition, definitionFromDraft, editorMove, editorDropIndex, editorPhaseHits, editorPumpMode, ownParamLabel };
 
 // ===================================================================
 // The separate pour-over recipe editor card of 1.1.0b1

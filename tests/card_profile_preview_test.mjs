@@ -342,7 +342,10 @@ async function mount(hass) {
   assert.match(html, /data-role="fixed"/);
   assert.ok(![...html.matchAll(/<path [^>]*data-role="fixed"[^>]*>/g)].some((m) => /stroke-dasharray/.test(m[0])), "power lines solid");
   assert.match(html, /<g data-role="open-end" mask="url\(#coffee-assistant-fade-mask\)">/);
-  assert.match(html, /fill="url\(#coffee-assistant-hatch\)"/);
+  // 1.2.0a1: a flow phase is hatched green (the flow token), the power lines stay in the pump colour.
+  assert.match(html, /fill="url\(#coffee-assistant-hatch-flow\)"/);
+  assert.doesNotMatch(html, /fill="url\(#coffee-assistant-hatch\)"/);
+  assert.match(html, /<pattern id="coffee-assistant-hatch-flow"[^>]*>\s*<line [^>]*stroke="var\(--primary-color\)"/);
   assert.match(html, /stroke="var\(--coffee-assistant-pump-color, var\(--yellow-color, #fdd835\)\)"/);
   assert.doesNotMatch(html, /100 %/, "no axis labels");
   // The only text in the graph: the flow phase's target flow.

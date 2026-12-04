@@ -76,6 +76,19 @@ def test_card_pressure() -> None:
 
 
 @pytest.mark.usefixtures("_need_node")
+def test_card_pressure_editor() -> None:
+    """Pressure phases, limits and exits in the profile editor and the preview, with and without a sensor."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_pressure_editor_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "12 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
 def test_card_flow_and_ready() -> None:
     """Flow from weight (monotone weight + trailing slope) and the ready view."""
     out = subprocess.run(
