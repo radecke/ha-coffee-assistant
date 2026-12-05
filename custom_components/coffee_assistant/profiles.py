@@ -137,8 +137,10 @@ transition runs to that start power; then the controller corrects at most
 once per FLOW_WAIT (the scale's flow window must hold only frames from
 after the last power change plus the pump/puck lag, the same principle as
 the throttle, decision 0052), by a partial relative step through the
-pump model, bounded by FLOW_STEP_MAX profile % points and clamped to
-0-100 % (= [F, 100] physical). At F = 0 a flow phase may go down to 0
+pump model, bounded by FLOW_STEP_MAX profile % points (the first raise
+after a pause with a small flow, below FLOW_FIRST_RAISE_SHARE of the target,
+is smaller: FLOW_FIRST_RAISE_MAX points, but at least one step of the pump
+entity) and clamped to 0-100 % (= [F, 100] physical). At F = 0 a flow phase may go down to 0
 physical (the pump stalls briefly before the controller raises it). Gains
 are UNTUNED starting values, chosen in the simulation only
 (``tests/throttle_sim.py``), never on a machine. Before the first drops
@@ -2351,11 +2353,22 @@ class ProfileRun:
             and wanted_p > current_p
             and flow < FLOW_FIRST_RAISE_SHARE * phase.flow
         ):
-            step_up = FLOW_FIRST_RAISE_MAX  # decision 0071
+            # decision 0071: at least one grid step of the pump entity, so
+            # the capped raise is a real command change on a coarse grid.
+            step_up = max(FLOW_FIRST_RAISE_MAX, self._grid_step_profile())
         wanted_p = min(current_p + step_up, max(current_p - FLOW_STEP_MAX, wanted_p))
-        if wanted_p > current_p:
-            self._flow_first_raise_done = True  # any raise ends the cap
-        return self._clamp(pump_power(wanted_p, f))
+        result = self._clamp(pump_power(wanted_p, f))
+        if self.quantize(result) > self.quantize(current) + 1e-6:
+            self._flow_first_raise_done = True  # a raise (a real command change) ends the cap
+        return result
+
+    def _grid_step_profile(self) -> float:
+        """One step of the pump entity's grid in profile % points (0 when
+        the grid is continuous or the pump minimum leaves no range)."""
+        f = min(POWER_MAX, max(0.0, self.pump_min))
+        if not self.grid.step or f >= POWER_MAX:
+            return 0.0
+        return self.grid.step / self.grid.high * POWER_MAX / (POWER_MAX - f) * POWER_MAX
 
     def _want(
         self, t: float, weight: float | None, flow: float | None, power: float | None

@@ -33,12 +33,12 @@ def _trickle(level: float, start: float = 4.0):
     return fn
 
 
-def _raises(feed: Feed, lo: float = 4.0):
-    """(time, step in profile %) of every raise from ``lo`` on."""
+def _raises(feed: Feed, lo: float = 4.0, f: float = 0.0):
+    """(time, step in profile %) of every raise from ``lo`` on (``f``: pump minimum)."""
     out, prev = [], None
     for t, p in feed.commands:
         if prev is not None and t > lo and p > prev + 1e-9:
-            out.append((t, pf.profile_percent(p, 0.0) - pf.profile_percent(prev, 0.0)))
+            out.append((t, pf.profile_percent(p, f) - pf.profile_percent(prev, f)))
         prev = p
     return out
 
@@ -107,7 +107,7 @@ def test_the_cap_resets_on_the_next_phase_entry() -> None:
             return 0.0
         if t < 18.0:
             return 0.5  # first phase: a trickle
-        if t < 21.0 + 0.0:
+        if t < 21.0:
             return 0.0  # the second pause
         return 0.5
 
@@ -119,3 +119,64 @@ def test_the_cap_resets_on_the_next_phase_entry() -> None:
     assert first_phase[0] <= CAP + 1e-6
     assert first_phase[1] > CAP + 1e-6
     assert second_phase[0] <= CAP + 1e-6
+
+
+def _run(pump_min: float, step: float, low: float = 0.0, target: float = TARGET):
+    prof = pf.parse_profile({"label": "T", "type": "pro", "phases": [
+        {"name": "S", "duration": 1, "pump": 100},
+        {"name": "P", "duration": 3, "pump": {"target": "pause"}},
+        {"name": "F", "duration": 40, "pump": {"target": "flow", "flow": target}}]})
+    return pf.ProfileRun(prof, pump_min=pump_min, grid=tm.PowerGrid(low, 100.0, step),
+                         model=tm.ThrottleModel(), full_flow=15.0)
+
+
+@pytest.mark.parametrize("pump_min, step, low", [(0.0, 10.0, 0.0), (40.0, 5.0, 0.0), (10.0, 5.0, 0.0)])
+def test_on_a_coarse_grid_the_first_raise_is_one_step_not_nothing_and_not_uncapped(
+    pump_min: float, step: float, low: float
+) -> None:
+    feed = Feed(_run(pump_min, step, low), _trickle(0.5))
+    feed.until(18.0)
+    raises = _raises(feed, f=pump_min)
+    assert len(raises) >= 2
+    step_profile = step / (100.0 - pump_min) * 100.0
+    # exactly one grid step (each case: a step is larger than the 4-point cap);
+    # never nothing and never the uncapped 15 points
+    assert raises[0][1] == pytest.approx(step_profile, abs=1e-6)
+    assert 0 < raises[0][1] < pf.FLOW_STEP_MAX - 1e-6
+    assert raises[1][1] > raises[0][1]  # the second raise is the full one
+
+
+def test_the_cap_is_4_profile_points_with_a_pump_minimum() -> None:
+    """Step 1: the cap is 4 profile points (not 4 physical points) at F = 40 and 10."""
+    for f in (40.0, 10.0):
+        feed = Feed(_run(f, 1.0), _trickle(0.5))
+        feed.until(12.0)
+        first = _raises(feed, f=f)[0][1]
+        assert first == pytest.approx(CAP, abs=0.5 / (100.0 - f) * 100.0 + 1e-6)
+
+
+def test_an_uncapped_first_raise_also_ends_the_cap() -> None:
+    """A first raise at 0.6 x the target or more is uncapped and ends the cap:
+    a later raise with a flow below 0.6 x the target is not capped."""
+    run = _run(0.0, 1.0)
+    feed = Feed(run, _trickle(2.0))  # 0.67 x target: uncapped
+    feed.until(12.0)
+    assert _raises(feed)[0][1] > CAP + 1e-6
+    assert run._flow_first_raise_done  # noqa: SLF001
+    before = run.command
+    t = feed.t + 10.0
+    run.last_change_t = None
+    out = run._flow_control(run.phase, t, 30.0, 0.5, before)  # noqa: SLF001
+    assert pf.profile_percent(out, 0.0) - pf.profile_percent(before, 0.0) > CAP + 1e-6
+
+
+@pytest.mark.parametrize("share, capped", [(0.6 - 0.01, True), (0.6, False)])
+def test_the_boundary_at_06_of_the_target(share: float, capped: bool) -> None:
+    run = _run(0.0, 1.0)
+    feed = Feed(run, _trickle(0.5))
+    feed.until(4.0)
+    run.command, run.last_change_t = 30.0, None
+    flow = round(share * TARGET, 6)
+    out = run._flow_control(run.phase, 40.0, 30.0, flow, 30.0)  # noqa: SLF001
+    step = pf.profile_percent(out, 0.0) - 30.0
+    assert (step <= CAP + 1e-6) is capped
