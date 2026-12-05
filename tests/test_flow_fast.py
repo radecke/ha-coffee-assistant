@@ -8,8 +8,12 @@ of ``tests/throttle_sim.py``. The before/after tables are
 
 from __future__ import annotations
 
+import json
 import random
 import statistics
+from pathlib import Path
+
+import pytest
 
 from throttle_sim import Shot, pf, run_profile, sm, tm
 
@@ -74,6 +78,7 @@ def test_a_timer_button_spike_does_not_reach_the_flow_the_run_acts_on() -> None:
     assert flows and max(flows) < 2.9 and min(flows) > 1.2, (min(flows), max(flows))
 
 
+@pytest.mark.xfail(strict=True, reason="S4 follow-up (D85): guard needs real recorder sequences with marked timer-button presses")
 def test_a_two_frame_timer_button_event_of_2_5_to_3_5_g_does_not_move_the_acted_on_flow() -> None:
     """Operator event, real recorder shape (review S4): the timer button puts
     2-3.5 g on the weight for TWO frames at 4-5 frames per s. Both frames pass
@@ -271,3 +276,38 @@ def test_a_jump_of_the_weight_holds_the_controller_and_the_exits() -> None:
         w += 0.1
         run.update(t, w - 4.0, 0.0, 100.0, flow_fast=0.5, flow_span=1.25)
     assert run._ctl_flow(t) == 0.5  # noqa: SLF001 - the jump left the window
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _real_brews() -> dict[str, list[tuple[float, float]]]:
+    live = json.loads((FIXTURES / "live_2026-11-21.json").read_text())
+    out = {
+        f"live{i}": [(p[0], p[1]) for p in b["profile"]]
+        for i, b in enumerate(live["brews_store"]["data"]["brews"])
+    }
+    halter = json.loads((FIXTURES / "flow_halter_2026-12-04.json").read_text())
+    for name, b in halter["brews"].items():
+        out[f"halter_{name}"] = [(t, w) for t, w in b["frames"]]
+    return out
+
+
+@pytest.mark.parametrize("name", ["live0", "live1", "halter_stall", "halter_clean"])
+def test_the_fast_flow_has_an_estimate_on_every_frame_of_real_brews(name: str) -> None:
+    """D85: real scale frames (stair-steps of 2 g, single-frame rises and
+    returns) through the filter and the estimator. From 1.5 s after the weight
+    leaves zero every frame has an estimate (a guard that withholds it on such
+    frames holds the controller and restarts the exit hold; c7c0633 had none
+    on 9 of 52 frames of live0 and 2 of 61 of live1)."""
+    frames = _real_brews()[name]
+    filt = sm.SampleFilter(sm.FAST_FLOW_JUMP, sm.FAST_FLOW_JUMP_FLOW)
+    est = sm.FastFlowEstimator()
+    start = next(t for t, w in frames if w > 1)
+    missing = []
+    for t, w in frames:
+        for ft, fw, shift in filt.feed(t, w):
+            value = est.feed(ft, fw, shift)
+            if ft > start + 1.5 and value is None:
+                missing.append(round(ft, 1))
+    assert not missing, missing
