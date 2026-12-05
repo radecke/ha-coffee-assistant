@@ -397,6 +397,7 @@ class ThrottleControl:
         # another mode than power, until it was set back (kept in the store:
         # a reload between must not leave a pump device regulating pressure).
         self.device_restore: dict[str, str] | None = None
+        self._device_reset_task: asyncio.Task | None = None
         # Last value queued per pump (the pending flag clears only when the
         # entity shows its maximum AND that was the last value asked for).
         self._last_requested: dict[str, float] = {}
@@ -1140,14 +1141,33 @@ class ThrottleControl:
         if entities is None:
             self.device_restore = None
             return None
-        return self._spawn(self._async_device_reset(entities))
+        if self.profiles.device_shot_active():
+            # A shot drives the device with its own commands; this reset would
+            # set it to power mid-phase. The shot's end resets it.
+            return None
+        self._device_reset_task = self._spawn(self._async_device_reset(entities))
+        return self._device_reset_task
+
+    @callback
+    def device_shot_started(self) -> None:
+        """A shot with a device link starts: its commands win. A reset still
+        waiting (timer) or running is dropped; the shot's end sets the device
+        back (the pending marker stays in the store until that worked)."""
+        self._cancel_retry_timer("device")
+        self._restore_failures.pop("device", None)
+        task, self._device_reset_task = self._device_reset_task, None
+        if task is not None and not task.done():
+            task.cancel()
 
     async def _async_device_reset(self, entities: DeviceEntities) -> None:
-        ok = await async_reset_device(self.hass, entities)
+        ok = await async_reset_device(
+            self.hass, entities, failing=bool(self._restore_failures.get("device"))
+        )
         timer = self._retry_timers.pop("device", None)
         if timer is not None:
             timer()
         if ok:
+            self._restore_failures.pop("device", None)
             self.device_restore = None
             self.autostop.async_schedule_save()
             return

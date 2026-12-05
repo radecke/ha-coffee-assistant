@@ -31,6 +31,7 @@ from typing import Any
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_call_later
 
 from .const import PRESSURE_DEVICE_OBJECT_IDS, PRESSURE_DEVICE_PLATFORMS
 
@@ -43,6 +44,11 @@ MODE_CAP = "cap"
 DEVICE_CALL_TIMEOUT = 3.0
 DEVICE_RETRY_AFTER = 5.0
 DEVICE_RETRY_LONG = 30.0
+# The device answers a mode command within a few hundred ms. A refusal (no
+# valid sensor on the device) shows no event - the select publishes the mode
+# that still holds, which is no state change - so the answer is read once, this
+# long after the command: the 2 s of the pressure sensor rule (decision D74).
+MODE_CONFIRM_AFTER = 2.0
 # A target pressure is sent again only when it moved this much (bar) ...
 TARGET_STEP = 0.05
 # ... and at most this often (s), except the last value of a ramp.
@@ -150,8 +156,12 @@ class DeviceLink:
         entities: DeviceEntities,
         address: str,
         spawn: Any,
+        on_refused: Any = None,
     ) -> None:
         self.hass = hass
+        self._on_refused = on_refused  # (mode) -> None, called once per refusal
+        self._confirm: Any = None  # cancel of the pending mode check
+        self._refused: str | None = None  # the mode the device refused
         self.entities = entities
         self.address = address
         self._spawn = spawn  # (coroutine) -> asyncio.Task (a tracked task)
@@ -169,6 +179,8 @@ class DeviceLink:
         """The commands (domain, entity, value) that bring the device to
         ``setpoint``, in the order they have to go."""
         ents = self.entities
+        if self._refused is not None and setpoint.mode != self._refused:
+            self._refused = None  # another mode is wanted: the next ask is a new one
         cap = 0.0 if setpoint.cap is None else round(float(setpoint.cap), 2)
         commands: list[tuple[str, str, Any]] = []
         if setpoint.mode == MODE_POWER:
@@ -186,7 +198,7 @@ class DeviceLink:
                 if moved and (due or self.mode != MODE_PRESSURE):
                     commands.append(("number", ents.target, target))
                     self._target_t = now
-            if self.mode != MODE_PRESSURE:
+            if self.mode != MODE_PRESSURE and self._refused != MODE_PRESSURE:
                 commands.append(("select", ents.mode, MODE_PRESSURE))
             return commands
         # Cap: the cap value (for a pressure phase with a flow limit ProfileRun
@@ -199,7 +211,7 @@ class DeviceLink:
         ):
             commands.append(("number", ents.cap, cap))
             self._target_t = now
-        if self.mode != MODE_CAP:
+        if self.mode != MODE_CAP and self._refused != MODE_CAP:
             commands.append(("select", ents.mode, MODE_CAP))
         return commands
 
@@ -234,8 +246,49 @@ class DeviceLink:
                 self.sent_any = True
                 if entity == self.entities.mode:
                     self.mode = value
+                    self._watch_mode(value)
                 else:
                     self._sent[entity] = value
+
+    def _watch_mode(self, mode: str) -> None:
+        """Check once, ``MODE_CONFIRM_AFTER`` s after a pressure/cap command,
+        that the device shows the mode (it refuses without a valid sensor and
+        keeps its old one)."""
+        self.close()
+        if mode == MODE_POWER:
+            return
+
+        @callback
+        def _check(_now: Any) -> None:
+            self._confirm = None
+            try:
+                self._checked(mode)
+            except Exception:  # noqa: BLE001 - the shot must never fail on it
+                _LOGGER.exception("%s: device mode check failed", self.address)
+
+        self._confirm = async_call_later(self.hass, MODE_CONFIRM_AFTER, _check)
+
+    def _checked(self, mode: str) -> None:
+        state = self.hass.states.get(self.entities.mode)
+        if state is None or state.state in ("unavailable", "unknown", mode):
+            return  # shown, or the device is not there (a failing device is logged by its calls)
+        self._refused = mode
+        self.mode = state.state if state.state in (MODE_POWER, MODE_PRESSURE, MODE_CAP) else None
+        _LOGGER.warning(
+            "%s: the pump device refused mode %s and stays in mode %s (it needs a "
+            "valid pressure sensor on the device); Home Assistant's own control is "
+            "not switched on mid-shot - the pump power is held",
+            self.address, mode, state.state,
+        )
+        if self._on_refused is not None:
+            self._on_refused(mode)
+
+    @callback
+    def close(self) -> None:
+        """Drop a pending mode check (a newer command, the shot ended)."""
+        confirm, self._confirm = self._confirm, None
+        if confirm is not None:
+            confirm()
 
     async def _call(self, domain: str, entity: str, value: Any) -> bool:
         data: dict[str, Any] = {ATTR_ENTITY_ID: entity}
@@ -277,10 +330,15 @@ class DeviceLink:
         return ok
 
 
-async def async_reset_device(hass: HomeAssistant, entities: DeviceEntities) -> bool:
+async def async_reset_device(
+    hass: HomeAssistant, entities: DeviceEntities, failing: bool = False
+) -> bool:
     """Set a device back to mode power with no cap (the retry of a shot's
-    reset after a reload or a failure). Never raises."""
+    reset after a reload or a failure). Never raises. ``failing``: an earlier
+    attempt of this failure episode failed (and warned), so this one only logs
+    at debug level and says so once when the device takes commands again."""
     link = DeviceLink(hass, entities, "device reset", lambda coro: coro)  # type: ignore[arg-type]
+    link._failing = failing  # noqa: SLF001 - the episode lives longer than this link
     try:
         return await link.async_reset()
     except Exception:  # noqa: BLE001 - a safety path catches everything but a cancel

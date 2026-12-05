@@ -339,7 +339,8 @@ class ProfileControl:
         entities = self.device_entities() if run.apply else None
         if entities is not None:
             run.device = DeviceLink(
-                self.hass, entities, self.throttle.station.address, self.throttle.spawn
+                self.hass, entities, self.throttle.station.address, self.throttle.spawn,
+                on_refused=lambda _mode, run=run: self._device_refused(run),
             )
         run.run = ProfileRun(
             profile,
@@ -360,6 +361,8 @@ class ProfileControl:
                 getattr(self.throttle, "autostop", None), "switch_entity", None
             ) is not None,
         )
+        if run.device is not None:
+            self.throttle.device_shot_started()
         self.current = run
         self.last_outcome = {
             "profile": profile.label,
@@ -583,6 +586,21 @@ class ProfileControl:
         # attributes (running, running phase); a power change alone does not.
         self.throttle.notify(live_only=not phase_changed and not first)
 
+    @callback
+    def _device_refused(self, run: _Run) -> None:
+        """The pump device refused the pressure/cap mode (no valid sensor on
+        it): the shot goes on without Home Assistant taking over the control,
+        the pump power is held (``ProfileRun.device_refused``). Never raises."""
+        try:
+            if run.ended or run.run is None or self.current is not run:
+                return
+            held = run.run.device_refused(self.throttle.mono() - run.relay_mono)
+            if held is not None and run.apply:
+                self._set(run, held)
+            self.throttle.notify()
+        except Exception:  # noqa: BLE001 - the shot must never fail on it
+            _LOGGER.exception("%s: handling a refused device mode failed", self.throttle.station.address)
+
     def _device_apply(self, run: _Run, setpoint: Any, t: float) -> None:
         """Send the device setpoint (mode, target pressure, cap) of this
         update; never raises."""
@@ -655,6 +673,11 @@ class ProfileControl:
                     self.throttle.station.address,
                 )
         self.end(REASON_PROFILE_END)  # no-op when the throttle ended it already
+
+    def device_shot_active(self) -> bool:
+        """A running shot drives a pump device (a link, not ended)."""
+        run = self.current
+        return run is not None and not run.ended and run.device is not None
 
     def _device_power(self, run: _Run) -> float | None:
         """Device mode, the device regulates (mode pressure or cap): the pump
@@ -742,7 +765,9 @@ class ProfileControl:
             if value is not None:
                 run.command_value = value
                 task = self.throttle.request(run.pump, value)
-        if run.device is not None and run.device_dirty:
+        if run.device is not None:
+            run.device.close()
+        if (run.device is not None and run.device_dirty) or self.throttle.device_restore:
             self.throttle.device_reset()  # mode power, no cap (retried until it works)
         self.last_run = run
         self.current = None

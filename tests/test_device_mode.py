@@ -127,7 +127,9 @@ class Device:
         self.hass = hass
         self.calls: list[tuple[str, str, Any]] = []
         self.fail = False
+        self.refuse = False  # no valid sensor on the device: it keeps its mode
         self.mode = "power"
+        hass.states.async_set("select.pump_mode", "power")
         pump_handler = hass.services.async_services()["number"]["set_value"].job.target
 
         async def set_value(call: ServiceCall) -> None:
@@ -143,7 +145,10 @@ class Device:
             if self.fail:
                 raise RuntimeError("device unavailable")
             self.calls.append(("select", call.data["entity_id"], call.data["option"]))
+            if self.refuse and call.data["option"] != "power":
+                return  # the select shows the mode that still holds (no state change)
             self.mode = call.data["option"]
+            hass.states.async_set("select.pump_mode", self.mode)
 
         hass.services.async_register("number", "set_value", set_value)
         hass.services.async_register("select", "select_option", select_option)
@@ -389,6 +394,117 @@ async def test_a_device_that_fails_in_the_shot_is_not_replaced_by_home_assistant
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=40))
         await hass.async_block_till_done(wait_background_tasks=True)
     assert device.mode == "power" and station.autostop.throttle.device_restore is None
+
+
+async def test_a_refused_mode_is_noticed_and_the_power_is_held(
+    hass: HomeAssistant, entry, tclock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """S3: the device has no valid sensor, keeps its mode and answers nothing.
+    Home Assistant reads the select back, warns once, does not take over the
+    control and holds the pump power at the loop's start power instead of
+    leaving the 100 % of before."""
+    station = await _station(hass, entry, FILL_HOLD_FLOW)
+    _register(hass, entry)
+    pump = Pump(hass, step=1.0)
+    device = Device(hass)
+    device.refuse = True
+    profiles = station.autostop.throttle.profiles
+    scale = Scale(station, tclock)
+    _tare(scale)
+    _relay(hass, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    run = profiles.current
+    assert run is not None and run.device is not None
+    await _drive(hass, scale, tclock, pump, seconds=2.5, pressure=lambda s, p: 4.0 if s > 1.0 else 0.5)
+    assert run.run.index == 1 and pump.percent == 100.0  # unregulated, at the fill power
+    assert run.device.mode == "pressure"  # what Home Assistant believes
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=3))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    warnings = [r for r in caplog.records if r.levelname == "WARNING" and "refused mode" in r.message]
+    assert len(warnings) == 1
+    assert profiles.current is run and run.device is not None  # no switch to Home Assistant
+    held = run.run._held_power(run.run.phase)  # noqa: SLF001
+    assert 0 < pump.percent < 100.0 and pump.percent == pytest.approx(held, abs=1.0)
+    n_select = len([c for c in device.calls if c[0] == "select" and c[2] == "pressure"])
+    await _drive(hass, scale, tclock, pump, seconds=1.5, pressure=lambda s, p: 4.0)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=6))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len([c for c in device.calls if c[0] == "select" and c[2] == "pressure"]) == n_select
+    assert len([r for r in caplog.records if "refused mode" in r.message]) == 1
+    _relay(hass, False)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert device.mode == "power"
+
+
+async def test_a_failing_reset_warns_once_per_episode(
+    hass: HomeAssistant, entry, tclock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """S2: the reset retries on a timer; one warning for the failure episode,
+    the retries stay quiet, one info line when the device takes commands."""
+    station = await _station(hass, entry, HOLD)
+    _register(hass, entry)
+    pump = Pump(hass, step=1.0)
+    device = Device(hass)
+    throttle = station.autostop.throttle
+    scale = Scale(station, tclock)
+    _tare(scale)
+    _relay(hass, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _drive(hass, scale, tclock, pump, seconds=1.0, pressure=lambda s, p: 4.0)
+    device.fail = True
+    _relay(hass, False)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    for _ in range(4):  # four retries, all failing
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=40))
+        await hass.async_block_till_done(wait_background_tasks=True)
+    warnings = [r for r in caplog.records if r.levelname == "WARNING" and "device mode could not" in r.message]
+    assert len(warnings) == 1, [r.message for r in warnings]
+    device.fail = False
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=80))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert throttle.device_restore is None
+    infos = [r for r in caplog.records if "takes commands again" in r.message]
+    assert len(infos) == 1
+    assert len([r for r in caplog.records if r.levelname == "WARNING" and "device mode could not" in r.message]) == 1
+
+
+async def test_a_pending_reset_does_not_run_inside_the_next_shot(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """S1: the reset of shot 1 failed and retries on a timer; shot 2 starts
+    before the timer fires. The retry must not set the device to power mid
+    shot (the shot's own commands hold), the shot's end resets it."""
+    station = await _station(hass, entry, HOLD)
+    _register(hass, entry)
+    pump = Pump(hass, step=1.0)
+    device = Device(hass)
+    throttle = station.autostop.throttle
+    scale = Scale(station, tclock)
+    _tare(scale)
+    _relay(hass, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _drive(hass, scale, tclock, pump, seconds=1.0, pressure=lambda s, p: 4.0)
+    device.fail = True
+    _relay(hass, False)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert throttle.device_restore is not None  # the reset failed, a retry is armed
+    device.fail = False
+    device.mode = "pressure"  # what the device really still runs
+    device.calls.clear()
+    _tare(scale)
+    _relay(hass, True)  # shot 2 starts before the timer
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _drive(hass, scale, tclock, pump, seconds=1.0, pressure=lambda s, p: 4.0)
+    run = throttle.profiles.current
+    assert run is not None and run.device is not None
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=8))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert ("select", "select.pump_mode", "power") not in device.calls, device.calls
+    assert ("number", "number.pressure_cap", 0.0) not in device.calls, device.calls
+    assert device.mode == "pressure" and throttle.device_restore is not None
+    _relay(hass, False)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert device.mode == "power" and throttle.device_restore is None
 
 
 async def test_the_reset_survives_a_reload(

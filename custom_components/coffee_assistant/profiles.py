@@ -2456,6 +2456,9 @@ class ProfileRun:
         # regulates (mode pressure or cap), None otherwise: it is the power in
         # effect there, as the loop's output is in Home Assistant mode.
         self._dev_power: float | None = None
+        # The device refused mode pressure/cap (no valid sensor on it): the
+        # pressure phases hold the loop's start power, like a lost sensor.
+        self.device_held = False
         self._dev_traced: float | None = None
         self._cflow: float | None = None
         self._cspan = FAST_FLOW_WINDOW
@@ -2525,7 +2528,9 @@ class ProfileRun:
         setpoint: tuple[str, float | None, float | None] = ("power", None, None)
         if phase is not None and phase.pressure is not None:
             target = self._ptarget_now if self._ptarget_now is not None else phase.pressure
-            if phase.flow_limit is None:
+            if self.device_held:
+                pass  # the device refused: the power is held, nothing regulates
+            elif phase.flow_limit is None:
                 setpoint = ("pressure", round(target, 2), None)
             else:
                 setpoint = ("cap", None, round(target, 2))
@@ -3034,6 +3039,8 @@ class ProfileRun:
             # The device regulates the pressure (mode pressure); with a flow
             # limit it holds the pressure at the target as a cap and this run
             # steers the power ceiling (mode cap), see ``device_setpoint``.
+            if self.device_held:
+                return self._held_power(phase)
             if phase.flow_limit is None:
                 return self.command if self.command is not None else self.from_power
             ceiling = self._flow_ceiling(phase, t, weight, flow, power)
@@ -3360,6 +3367,38 @@ class ProfileRun:
         self._trace(t, new)
         self._probe_command(t, before, new, quiet)
         return new
+
+    def _held_power(self, phase: Phase) -> float:
+        """The pump power (physical %) of a pressure phase the device does not
+        regulate: not the power before (a fill's 100 % must not stay without a
+        regulator) but what this machine needs for the target pressure - the
+        learned map, else the share of the maximum pressure."""
+        assert phase.pressure is not None
+        target = self._ptarget_now if self._ptarget_now is not None else phase.pressure
+        seed = PRESSURE_SEED_SHARE * POWER_MAX * target / self.max_pressure
+        learned = self._lag_model().pressure_seed(target)
+        if learned is not None:
+            seed = learned
+        return self._clamp(pump_power(seed, self.pump_min))
+
+    def device_refused(self, t: float) -> float | None:
+        """The device refused mode pressure or cap (it has no valid sensor and
+        keeps its old mode): nothing regulates the pressure. In a pressure
+        phase the pump power is held at the loop's start power (what Home
+        Assistant's loop holds after a lost sensor); returned for the caller
+        to set. Power and flow phases go on with their own power, the cap does
+        not act. None: nothing to set."""
+        if self.device_held:
+            return None
+        self.device_held = True
+        phase = self.phase
+        if phase is None or phase.pressure is None:
+            return None
+        held = self._held_power(phase)
+        self.command = held
+        self.last_change_t = t
+        self._trace(t, held)
+        return held
 
     def _trace_device(self, t: float) -> None:
         """A pressure phase the device regulates sends no command; the power
