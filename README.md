@@ -38,7 +38,10 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 6. Read the last page, **Station ready**, and finish the setup.
 7. Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**. The card name in the list is exactly this text. See [Brew card](#brew-card).
 8. Weigh the dose: tare the portafilter or dosing cup and add the beans. See [Brew recording](#brew-recording).
-9. Start a brew with the timer of the scale. Without a timer, turn on the **Brew** switch of the station. With a socket, start the machine itself. See [Brew switch](#brew-switch).
+9. Start a brew. How depends on the machine switch. See [Brew switch](#brew-switch).
+   - No machine switch: start the timer of the scale. Without a timer, turn on the **Brew** switch of the station.
+   - Relay: turn on the **Brew** switch of the station (or use the button on the card). It turns on the relay and so starts the brew. A start with the timer of the scale only records the brew and does not switch the relay.
+   - Socket: start the machine itself. The station records the brew with the timer of the scale. Without a timer, turn on the **Brew** switch. It only starts the recording and does not switch the socket.
 10. Let the auto-stop learn. It needs the machine switch and gets more exact in the first brews. See [Auto-stop](#auto-stop).
 
 **Do you use DiFluid Microbalance 0.7.0 or 1.0.0b?** See [Upgrading from DiFluid](docs/upgrading.md) (names that changed, how to import, how to return to the old version).
@@ -324,7 +327,7 @@ To use the auto-stop:
 
 The pump must stop immediately when this switch turns off.
 
-**Relay or socket.** A *relay* is a relay in the brew circuit. It starts and stops the brew: the Brew switch turns it on, and pump profiles and the pump throttle work with it. A *socket* is a smart socket that can only stop. The Brew switch never switches it, neither on nor off. Pump profiles do not control the pump with a socket, and there is no pump power; the exit of the last phase of the chosen profile stays the target of the auto-stop. You start the machine yourself. The auto-stop works the same with both: it turns the switch off at the target, learns, measures the latency, tries again and raises repair issues. After the cut, a socket stays off. Turn it on again before the next brew: the Brew switch does not do that. A station that you set up before the option existed has a relay. If you have a socket, change the type under **Configure**.
+**Relay or socket.** A *relay* is a relay in the brew circuit. It starts and stops the brew: the Brew switch turns it on, and pump profiles and the pump throttle work with it. A *socket* is a smart socket that can only stop. The Brew switch never switches it, neither on nor off. Pump profiles do not control the pump with a socket, and there is no pump power; a *weight ≥* or *ratio ≥* exit in the last phase of the chosen profile stays the target of the auto-stop. Without such an exit, the target ratio applies, and an own profile is stopped by hand. You start the machine yourself. The auto-stop works the same with both: it turns the switch off at the target, learns, measures the latency, tries again and raises repair issues. After the cut, a socket stays off. Turn it on again before the next brew: the Brew switch does not do that. A station that you set up before the option existed has a relay. If you have a socket, change the type under **Configure**.
 
 While a brew runs, the integration turns off that switch early. The weight in the cup **after the drips stop** must then be at the target. Without a machine switch, the feature is off.
 
