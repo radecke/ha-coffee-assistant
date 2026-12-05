@@ -1095,6 +1095,10 @@ class PourSession:
         if run.water >= ACTUAL_START_RISE:
             run.rise_t = run.t0
 
+    def countdown_active(self, t: float) -> bool:
+        """The countdown counts at ``t`` (``state``'s ``countdown``)."""
+        return self._countdown_left(t) is not None
+
     def _countdown_left(self, t: float) -> float | None:
         """Seconds of the countdown left (None: none counts)."""
         if self._countdown is None or self.phase not in (PHASE_READY, PHASE_DOSE):

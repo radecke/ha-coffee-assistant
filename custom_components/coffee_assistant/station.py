@@ -39,6 +39,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from .autostop import AutoStop
 from .brew import BrewResult, BrewTracker
 from .brews import BrewHistory, brew_config_from_options, brew_summary
+from . import const as _const
 from .const import (
     BREW_TICK_INTERVAL,
     DOMAIN,
@@ -265,7 +266,8 @@ class Station:
             lambda: self._handle_brew_result(
                 self.brew_tracker.feed_sample(
                     now, weight_g, flow, timer, arrival_monotonic
-                )
+                ),
+                refresh_dose=False,  # refreshed once below, after the auto-stop
             ),
         )
         # After the tracker (brew state is current): the cut goes out without
@@ -576,8 +578,12 @@ class Station:
         return None
 
     @callback
-    def _handle_brew_result(self, result: BrewResult | None) -> None:
-        """Store a finished brew; keep live data and the tick in step."""
+    def _handle_brew_result(
+        self, result: BrewResult | None, refresh_dose: bool = True
+    ) -> None:
+        """Store a finished brew; keep live data and the tick in step.
+        ``refresh_dose`` False: the caller refreshes the next dose itself
+        (``on_sample``: once per frame, after the auto-stop)."""
         if self._unloading:
             return
         try:
@@ -592,7 +598,8 @@ class Station:
             )
             self._notify_brew_switch()
             # A brew that started or ended took or released its dose.
-            self._guarded("next dose", self._refresh_next_dose)
+            if refresh_dose:
+                self._guarded("next dose", self._refresh_next_dose)
 
     @callback
     def _handle_brew_step(self, result: BrewResult | None) -> None:
@@ -641,13 +648,18 @@ class Station:
         if tracker.active and self._live is None:
             # Brew start: its bean is fixed now (stored brew, auto-stop).
             self.autostop.brew_bean(tracker.start)
+            legacy = _const.LIVE_LEGACY_TRACES
             self._live = LiveBrew(
                 tracker,
                 self.autostop.brew_target,
                 self.autostop.cut_offset,
-                self.autostop.throttle.live_info,
+                lambda start: self.autostop.throttle.live_info(
+                    start, traces=legacy
+                ),
                 self.autostop.resolve_dose,
                 self.pressure,
+                self.autostop.throttle.live_traces,
+                compact=not legacy,
             )
             # A running brew suspends the backstop; only its end turns the
             # "Prepare brew" switch off.
@@ -968,14 +980,15 @@ class Station:
         elif not self.pour.engaged:
             self._stop_pour_tick()
         self._notify_brew_switch()
-        state = self._pour_state(now)
+        # Compared cheaply (phase and countdown): the whole state is built
+        # only when it goes out (1.2.0a3; every frame came here).
         shown = self._pour_sent
         if (
             shown is None
-            or shown["phase"] != state["phase"]
-            or shown.get("countdown") != state.get("countdown")
+            or shown["phase"] != self.pour.phase
+            or bool(shown.get("countdown")) != self.pour.countdown_active(now)
         ):
-            self._push_pour(state)
+            self._push_pour(self._pour_state(now))
         # The run's start, its end (the dose is consumed) and every frame may
         # change the next dose; the sensor follows like on the espresso path.
         self._guarded("next dose", self._refresh_next_dose)

@@ -823,6 +823,14 @@ class BrewTracker:
         ]
         return points, max(key, self._last_key - 1)
 
+    def live_open_point(self, key: int) -> tuple[float, float, float] | None:
+        """The newest sample of the still filling bucket (held back by
+        ``live_points_since``): a provisional last point for the live view
+        (1.2.0a3), None when there is none past bucket ``key``."""
+        if self._last_key <= key:
+            return None
+        return self._buckets.get(self._last_key)
+
     # ----------------------------------------------------------------- input
 
     def feed_sample(

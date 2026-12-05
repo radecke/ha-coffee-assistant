@@ -45,6 +45,22 @@ message with current values carries ``pressure`` (bar now, null while the
 sensor shows no number) and ``pressure_lost`` (s since the brew start of the
 last good value once the sensor was lost for this brew, else null).
 
+Delta format (1.2.0a3, only the changes go out; ``live_start`` also carries
+``live_format: 2``): ``power_points`` (new ``[t, %]`` points of the pump
+power trace in profile time) with ``power_reset`` (true: the client drops its
+list and takes ``power_points`` as the whole - always in ``live_start``, later
+only when the trace was thinned or its offset changed), ``flow_phases`` and
+``pressure_phases`` (whole lists, only when they changed and in
+``live_start``), ``open_point`` (``[t, weight, flow]`` of the still open
+0.25 s bucket, provisional, replaced by every message, or null). ``throttle``
+carries the other fields only; in a compact stream (no legacy fields) the
+values that did not change since the last message are left out (``throttle``,
+``target``, ``target_source``, ``timer``, ``phase``, ``stop``, ``cut``,
+``pressure_lost``: absent = unchanged) and ``replace_from`` is absent when
+null; with ``const.LIVE_LEGACY_TRACES`` (until the
+card reads the deltas) it also carries ``power``/``flow_phases``/
+``pressure_phases`` as before 1.2.0a3.
+
 Current values: ``weight``, ``flow``, ``timer`` (scale), ``elapsed`` (s since
 start; frozen at the stop once the timer stopped), ``phase`` (``brewing`` /
 ``tail`` / ``parked``), ``stop`` (s since start of the timer stop, or null).
@@ -58,6 +74,14 @@ from typing import Any
 
 from .brew import PROFILE_RESOLUTION, BrewTracker
 from .pressure import PressureMonitor
+
+LIVE_FORMAT = 2
+# Current values a compact stream sends only when they changed (an absent
+# key means "unchanged"; ``replace_from`` absent means null).
+_COMPACT_KEYS = (
+    "throttle", "target", "target_source", "timer", "phase", "stop", "cut",
+    "pressure_lost",
+)
 
 LIVE_START = "live_start"
 LIVE_POINTS = "live_points"
@@ -80,6 +104,8 @@ class LiveBrew:
         dose_fn: Callable[[float | None, float | None], float | None]
         | None = None,
         pressure: PressureMonitor | None = None,
+        traces_fn: Callable[[float], Any] | None = None,
+        compact: bool = False,
     ) -> None:
         """Start following the tracker's active brew.
 
@@ -91,6 +117,9 @@ class LiveBrew:
         drop in shot time, target time, power trace in profile time, ...;
         None without a relay start); ``dose_fn(weighed, start)`` the dose the
         brew uses (1.0.0b8: the weighed one, else the dose set for it).
+        ``traces_fn(start)`` (1.2.0a3): the throttle's live traces
+        (``throttle.LiveTraces``: references to the power trace and the phase
+        records) for the delta fields; None = no delta fields.
         """
         assert tracker.start is not None
         self.start: float = tracker.start
@@ -107,6 +136,74 @@ class LiveBrew:
         # Pressure sensor (1.2.0a1): None or not configured = no pressure keys.
         self._pressure = pressure if pressure is not None and pressure.active else None
         self._pressure_t: float | None = None  # t of the last point sent
+        # Delta state (1.2.0a3): how much of the power trace was sent, which
+        # list and offset it was, and the phase records as last sent.
+        self._traces_fn = traces_fn
+        # compact: ``throttle``, ``target`` and ``target_source`` go out only
+        # when they changed (the client keeps its last ones).
+        self._compact = compact
+        self._last_open: list[float] | None = None
+        self._power_ref: list | None = None
+        self._power_sent = 0
+        self._power_offset = 0.0
+        self._phases_sent: dict[str, list] = {}
+
+    def _power_delta(self, advance: bool) -> dict[str, Any]:
+        """``power_points`` / ``power_reset`` (module doc). ``advance``: the
+        stream moves on; else (a late subscriber) what was sent is returned
+        whole."""
+        traces = self._traces_fn(self.start) if self._traces_fn else None
+        if traces is None or traces.power is None:
+            return {}
+        trace, offset = traces.power, traces.offset
+
+        def shifted(points: list) -> list[list[float]]:
+            return [[round(t - offset, 2) if offset else t, p] for t, p in points]
+
+        if not advance:
+            if self._power_ref is None:
+                return {"power_points": [], "power_reset": True}
+            sent = self._power_ref[: self._power_sent]
+            return {"power_points": shifted(sent), "power_reset": True}
+        reset = (
+            trace is not self._power_ref
+            or offset != self._power_offset
+            or len(trace) < self._power_sent
+        )
+        first = self._power_ref is None
+        start = 0 if reset or first else self._power_sent
+        new = shifted(trace[start:])
+        self._power_ref, self._power_sent, self._power_offset = trace, len(trace), offset
+        if reset or first:
+            return {"power_points": new, "power_reset": True}
+        return {"power_points": new} if new else {}
+
+    def _phase_delta(self, advance: bool, full: bool) -> dict[str, Any]:
+        """``flow_phases`` / ``pressure_phases``: whole lists when changed
+        (``full``: always, ``live_start``)."""
+        traces = self._traces_fn(self.start) if self._traces_fn else None
+        if traces is None:
+            return {}
+        out: dict[str, Any] = {}
+        for key, value in (
+            ("flow_phases", traces.flow_phases),
+            ("pressure_phases", traces.pressure_phases),
+        ):
+            if not advance:
+                if key in self._phases_sent:
+                    out[key] = self._phases_sent[key]
+                continue
+            if full or self._phases_sent.get(key) != value:
+                self._phases_sent[key] = [dict(e) for e in value]
+                out[key] = [dict(e) for e in value]
+        return out
+
+    def _open_point(self, tracker: BrewTracker) -> list[float] | None:
+        point = tracker.live_open_point(self._key)
+        if point is None:
+            return None
+        t, w, f = point
+        return [round(t, 2), round(w, 1), round(f, 1)]
 
     def _pressure_keys(self) -> dict[str, Any]:
         if self._pressure is None:
@@ -189,7 +286,19 @@ class LiveBrew:
             "dose": self.dose,
             "points": list(self.points),
             **self._pressure_start(pressure),
+            **self._delta_start(tracker),
             **current,
+        }
+
+    def _delta_start(self, tracker: BrewTracker) -> dict[str, Any]:
+        self._last_open = self._open_point(tracker)
+        if self._traces_fn is None:
+            return {"live_format": LIVE_FORMAT, "open_point": self._last_open}
+        return {
+            "live_format": LIVE_FORMAT,
+            **self._power_delta(True),
+            **self._phase_delta(True, True),
+            "open_point": self._last_open,
         }
 
     def _pressure_start(self, points: list[list[float]]) -> dict[str, Any]:
@@ -209,6 +318,10 @@ class LiveBrew:
             "dose": self.dose,
             "points": list(self.points),
             **self._pressure_start(self._pressure_sent()),
+            "live_format": LIVE_FORMAT,
+            **({} if self._traces_fn is None else self._power_delta(False)),
+            **({} if self._traces_fn is None else self._phase_delta(False, False)),
+            "open_point": self._open_point(tracker),
             **(self._last_current or self._current(tracker, now)),
         }
 
@@ -230,20 +343,37 @@ class LiveBrew:
         points, replace_from = self._collect(tracker)
         pressure = self._collect_pressure()
         current = self._current(tracker, now)
+        power = self._power_delta(True) if self._traces_fn else {}
+        phases = self._phase_delta(True, False) if self._traces_fn else {}
+        open_point = self._open_point(tracker)
         if (
             not points
             and replace_from is None
             and not pressure
+            and not power
+            and not phases
+            and open_point == self._last_open
             and current == self._last_current
         ):
             return None
+        shown = current
+        if self._compact and self._last_current is not None:
+            shown = {
+                k: v
+                for k, v in current.items()
+                if k not in _COMPACT_KEYS or v != self._last_current.get(k)
+            }
         self._last_current = current
+        self._last_open = open_point
         return {
             "type": LIVE_POINTS,
             "points": points,
-            "replace_from": replace_from,
+            **({} if self._compact and replace_from is None else {"replace_from": replace_from}),
             **({"pressure_points": pressure} if self._pressure is not None else {}),
-            **current,
+            **power,
+            **phases,
+            "open_point": open_point,
+            **shown,
         }
 
 

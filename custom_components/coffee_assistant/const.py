@@ -176,3 +176,34 @@ DIFLUID_PROVIDER_MINOR_VERSION: Final = 6
 # DiFluid entry (which deletes the marker) cannot break its setup.
 IMPORT_DONE_KEY: Final = "coffee_assistant.import_done.{}"  # .format(station entry_id)
 IMPORT_DONE_VERSION: Final = 1
+
+# 1.2.0a3: the live push sends the power trace and the phase records as deltas
+# (``live.py``). True (until the card reads them): ``throttle`` carries them
+# whole as before as well.
+LIVE_LEGACY_TRACES: Final = True
+
+# 1.2.0a3, device mode: the pump device's own pressure controller (ESPHome
+# component ``psm_pump``). The component creates five entities with fixed
+# English names (``PRESSURE_DEVICE_NAMES``, same order) whose ESPHome object ids
+# are these; their registry unique ids end in the object id (ESPHome <= HA
+# 2026.5: ``<mac>-<type>-<object_id>``) or the name (``<mac>/<device>/<type>/
+# <name>``, HA 2026.12). Platforms: select, number, number, sensor, sensor.
+PRESSURE_DEVICE_OBJECT_IDS: Final = (
+    "pump_mode",
+    "target_pressure",
+    "pressure_cap",
+    "pressure",
+    "controller_power",
+)
+PRESSURE_DEVICE_NAMES: Final = (
+    "Pump mode",
+    "Target pressure",
+    "Pressure cap",
+    "Pressure",
+    "Controller power",
+)
+PRESSURE_DEVICE_PLATFORMS: Final = ("select", "number", "number", "sensor", "sensor")
+# The option that turns the device mode off (the pump device then regulates
+# nothing; Home Assistant's own pressure control runs).
+CONF_DEVICE_MODE: Final = "pressure_device_mode"
+DEFAULT_DEVICE_MODE: Final = True

@@ -481,6 +481,7 @@ class ProfileControl:
     ) -> None:
         prun = run.run
         assert prun is not None
+        first = prun.index < 0  # the run's first update
         self._refresh_dose(run)
         if weight is None and not run.no_scale_logged and self._needs_scale(run):
             run.no_scale_logged = True
@@ -497,7 +498,12 @@ class ProfileControl:
         if prun.shot_over and run.apply:
             self._profile_end(run)
             return
-        if new is None and len(prun.phases) != phases:
+        if new is not None and run.apply:
+            # The command goes out first (an eager task of the pump queue),
+            # before logging and the notifications below (1.2.0a3).
+            self._set(run, new)
+        phase_changed = len(prun.phases) != phases
+        if new is None and phase_changed:
             self.throttle.notify()  # a phase change (select attributes)
         for item in prun.ignored:
             if item not in run.ignored_logged:
@@ -509,10 +515,10 @@ class ProfileControl:
                 )
         if new is None:
             return
-        if run.apply:
-            self._set(run, new)
         self.throttle.last_power = new
-        self.throttle.notify()
+        # A phase change or the run's first command shows in the select's
+        # attributes (running, running phase); a power change alone does not.
+        self.throttle.notify(live_only=not phase_changed and not first)
 
     def _pressure_reading(self, run: _Run, t: float) -> tuple[float | None, bool]:
         """(the pressure in bar or None, the sensor is lost for this run).
@@ -824,8 +830,10 @@ class ProfileControl:
             and any(p[1] < POWER_MAX for p in run.run.trace)
         )
 
-    def record_part(self, brew: _Brew) -> dict[str, Any]:
-        """Profile fields of the throttle record of a brew."""
+    def record_part(self, brew: _Brew, traces: bool = True) -> dict[str, Any]:
+        """Profile fields of the throttle record of a brew. ``traces`` False
+        (the live view, 1.2.0a3): without the power trace and the flow and
+        pressure phase records, which the live push sends as deltas."""
         run = self.run_for(brew)
         label = run.profile.label if run is not None else brew.profile_label
         if label is None:
@@ -846,7 +854,11 @@ class ProfileControl:
                 # 0.7.0b3: the run controlled the pump (throttle mode, usable
                 # pump entity), whether or not a value had to be written.
                 "controlled": bool(run.apply),
-                "power": [[round(t - offset, 2), p] for t, p in prun.trace],
+                **(
+                    {"power": [[round(t - offset, 2), p] for t, p in prun.trace]}
+                    if traces
+                    else {}
+                ),
                 "phases": [
                     [round(p[0] - offset, 2), p[1], p[2], p[3]] for p in prun.phases
                 ],
@@ -858,11 +870,11 @@ class ProfileControl:
         )
         if run.reason is not None:
             data["reason"] = run.reason
-        if prun.flow_phases:
+        if prun.flow_phases and traces:
             # 1.1.3b5: per flow phase the start power, its source, whether
             # the lower limit acted and why the scale flow was not used.
             data["flow_phases"] = [dict(e) for e in prun.flow_phases]
-        if prun.pressure_phases:
+        if prun.pressure_phases and traces:
             # 1.2.0a1: per pressure phase the target, its start power and
             # where that came from (continued / previous / seed).
             data["pressure_phases"] = [dict(e) for e in prun.pressure_phases]
@@ -873,9 +885,9 @@ class ProfileControl:
             data["pressure_lost_shot_time"] = run.pressure_lost_t
         return data
 
-    def live_part(self, brew: _Brew) -> dict[str, Any]:
+    def live_part(self, brew: _Brew, traces: bool = True) -> dict[str, Any]:
         """Profile fields of the live info."""
-        data = self.record_part(brew)
+        data = self.record_part(brew, traces)
         run = self.run_for(brew)
         if run is not None and run.run is not None:
             phase = run.run.phase

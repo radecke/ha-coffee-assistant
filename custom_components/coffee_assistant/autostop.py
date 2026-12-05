@@ -607,6 +607,7 @@ class AutoStop:
             minor_version=STOP_STORAGE_MINOR_VERSION,
         )
         self._dirty = False
+        self._save_held = False  # a save held back during a cut (``_save_soon``)
         # Bean states (0.8.0b2): a file of their own.
         self._bean_store: Store[dict[str, Any]] = Store(
             hass, BEANS_STORAGE_VERSION, BEANS_STORAGE_KEY.format(entry_id)
@@ -1104,7 +1105,7 @@ class AutoStop:
             "dose": self._brew_fallback_dose,
         }
         self._dirty = True
-        self._store.async_delay_save(self._data_to_save, 1)
+        self._save_soon()
 
     @callback
     def _carry_prep(self, start: float, old_start: float) -> None:
@@ -1309,7 +1310,7 @@ class AutoStop:
         if retry is None:
             return
         self._dirty = True  # the handover is consumed
-        self._store.async_delay_save(self._data_to_save, 1)
+        self._save_soon()
         entry = self.station.config_entry
         state = self.hass.states.get(switch) if switch is not None else None
         if retry.switch != switch or (state is not None and state.state == STATE_OFF):
@@ -2564,6 +2565,9 @@ class AutoStop:
         assert cut is not None
         self._cut = None
         self._settle = None
+        if self._save_held:
+            self._save_held = False
+            self._store.async_delay_save(self._data_to_save, 1)
         self.last = {
             "target": round(cut.target, 1),
             "target_source": cut.source,
@@ -2706,10 +2710,22 @@ class AutoStop:
         self._learned_changed()
 
     @callback
+    def _save_soon(self) -> None:
+        """Save the store in a second - but not between the auto-stop's cut
+        and the end of its settle and learning (1.2.0a3): serialising the
+        store there costs the loop in the window where the final weight is
+        read. ``_conclude`` schedules what was held back (unload saves a
+        dirty store anyway)."""
+        if self._cut is not None:
+            self._save_held = True
+            return
+        self._store.async_delay_save(self._data_to_save, 1)
+
+    @callback
     def async_schedule_save(self) -> None:
         """Save the store soon (throttle settings and model)."""
         self._dirty = True
-        self._store.async_delay_save(self._data_to_save, 1)
+        self._save_soon()
 
     def learned(self, brew: dict[str, Any]) -> bool:
         """The brew has a sample in a learning journal (stop or pump
@@ -2726,7 +2742,7 @@ class AutoStop:
         stop = self.journal.set_brew_id(brew["start"], brew["id"])
         if self.throttle.brew_stored(brew) or stop:
             self._dirty = True
-            self._store.async_delay_save(self._data_to_save, 1)
+            self._save_soon()
 
     def learning_pending_for(self, start: str) -> bool:
         """The cut of the brew starting at ``start`` (ISO) is not concluded
@@ -2853,7 +2869,7 @@ class AutoStop:
             # until then). Same for an ``x_params`` dropped as invalid
             # (stored before 1.0.0, when it was ignored).
             self._dirty = True
-            self._store.async_delay_save(self._data_to_save, 1)
+            self._save_soon()
         await self.pourover_profiles.async_load()
         await self.recipes.async_load()
         deviations = data.get("throttled_deviations")
@@ -2938,11 +2954,11 @@ class AutoStop:
                 ):
                     self.ratio = float(recipe["ratio"])
                 self._dirty = True
-                self._store.async_delay_save(self._data_to_save, 1)
+                self._save_soon()
             # Beans but no (valid) active one: the newest becomes active.
             if self._ensure_active_bean():
                 self._dirty = True
-                self._store.async_delay_save(self._data_to_save, 1)
+                self._save_soon()
             self.recipes.fill_missing_ratios(self.ratio)
             return
         # Before 0.5.0 the target ratio lived only in the number entity's
@@ -2955,7 +2971,7 @@ class AutoStop:
         )
         self._ensure_active_bean()
         self._dirty = True
-        self._store.async_delay_save(self._data_to_save, 1)
+        self._save_soon()
         self.recipes.fill_missing_ratios(self.ratio)
 
     def _apply_settings(self, settings: Mapping[str, Any]) -> None:
@@ -3058,7 +3074,7 @@ class AutoStop:
     @callback
     def _async_changed(self) -> None:
         self._dirty = True
-        self._store.async_delay_save(self._data_to_save, 1)
+        self._save_soon()
         for listener in list(self._listeners):
             listener()
 

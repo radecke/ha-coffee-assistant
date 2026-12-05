@@ -299,6 +299,11 @@ class StationThrottleSensor(StationThrottleEntity, SensorEntity):
     entity_description: StationThrottleSensorEntityDescription
 
     @property
+    def _LIVE_VALUES(self) -> bool:  # noqa: N802
+        """The prediction and the last pump power follow every live notify."""
+        return self.entity_description.key in ("predicted_shot_time", "last_pump_power")
+
+    @property
     def native_value(self) -> float | int | None:
         """Return the value from the throttle."""
         return self.entity_description.value_fn(self.station.autostop.throttle)

@@ -19,7 +19,7 @@ import pytest
 
 pytest.importorskip("pytest_homeassistant_custom_component")
 
-from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.core import HomeAssistant, callback  # noqa: E402
 from homeassistant.helpers import issue_registry as ir  # noqa: E402
 from homeassistant.helpers.dispatcher import async_dispatcher_connect  # noqa: E402
 
@@ -501,7 +501,7 @@ async def test_late_subscriber_snapshot_matches_the_stream(
     t0 = clock.t
     messages: list[dict] = []
     async_dispatcher_connect(
-        hass, SIGNAL_LIVE.format(entry.entry_id), lambda m: messages.append(m)
+        hass, SIGNAL_LIVE.format(entry.entry_id), callback(lambda m: messages.append(m))
     )
     for _ in range(80):
         await _put(hass, _curve(clock.t - t0))

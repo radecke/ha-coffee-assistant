@@ -70,7 +70,7 @@ from functools import partial
 import logging
 import math
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
@@ -269,6 +269,17 @@ def _number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+class LiveTraces(NamedTuple):
+    """The live brew's traces by reference (``ThrottleControl.live_traces``):
+    the power trace (None without one) in profile time after ``offset``
+    seconds, and the flow and pressure phase records."""
+
+    power: list[list[float]] | None
+    offset: float
+    flow_phases: list[dict[str, Any]]
+    pressure_phases: list[dict[str, Any]]
+
+
 class _Brew:
     """Throttle state of one brew (by tracker start)."""
 
@@ -360,6 +371,10 @@ class ThrottleControl:
         self._unsub_relay: CALLBACK_TYPE | None = None
         self._brew: _Brew | None = None
         self._listeners: list[CALLBACK_TYPE] = []
+        # Listeners of the live values only (1.2.0a3): written at every
+        # ``notify``, the settings listeners only at a settings change or a
+        # run's start, end or phase.
+        self._live_listeners: list[CALLBACK_TYPE] = []
         self._event_listeners: list[ThrottleEventListener] = []
         self._prediction_written_t: float | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -952,7 +967,7 @@ class ThrottleControl:
             return
         self._prediction_written_t = t
         self.last_prediction = value
-        self._notify()
+        self._notify_live()
 
     def _learn_if_measured(self, brew: _Brew) -> None:
         shot = brew.shot
@@ -1570,8 +1585,36 @@ class ThrottleControl:
             return None
         return self.record(brew)
 
-    def live_info(self, start: float) -> dict[str, Any] | None:
-        """Live values for the card (power trace, target time, offset)."""
+    def live_traces(self, start: float) -> LiveTraces | None:
+        """References to the traces of the live brew (1.2.0a3): the power
+        trace in profile time (the profile run's, else the shot's) with its
+        offset, and the flow/pressure phase records - what ``live_info``
+        leaves out with ``traces=False``. None where ``live_info`` has no
+        traces either."""
+        brew = self._brew
+        if brew is None or brew.start != start:
+            return None
+        if brew.relay_offset is None and brew.shot is None:
+            return None
+        power = None
+        offset = 0.0
+        flow_phases: list[dict[str, Any]] = []
+        pressure_phases: list[dict[str, Any]] = []
+        if brew.shot is not None:
+            power = brew.shot.power_trace
+        if brew.mode != MODE_OFF:
+            run = self.profiles.run_for(brew)
+            if run is not None and run.run is not None:
+                power = run.run.trace
+                offset = brew.relay_offset or 0.0
+                flow_phases = run.run.flow_phases
+                pressure_phases = run.run.pressure_phases
+        return LiveTraces(power, offset, flow_phases, pressure_phases)
+
+    def live_info(self, start: float, traces: bool = True) -> dict[str, Any] | None:
+        """Live values for the card (power trace, target time, offset).
+        ``traces`` False: without the power trace and the phase records
+        (``live_traces`` gives them for the delta push)."""
         brew = self._brew
         if brew is None or brew.start != start:
             return None
@@ -1591,7 +1634,11 @@ class ThrottleControl:
             pred = shot.prediction
             info.update(
                 {
-                    "power": [list(p) for p in shot.power_trace],
+                    **(
+                        {"power": [list(p) for p in shot.power_trace]}
+                        if traces
+                        else {}
+                    ),
                     "applied": shot.apply,
                     "controlled": bool(shot.apply),
                     "triggered": shot.triggered,
@@ -1606,7 +1653,7 @@ class ThrottleControl:
                 }
             )
         if brew.mode != MODE_OFF:
-            info.update(self.profiles.live_part(brew))
+            info.update(self.profiles.live_part(brew, traces))
         if not info.get("profile") and brew.start_profile:
             info["profile"] = brew.start_profile
         return info
@@ -1920,16 +1967,27 @@ class ThrottleControl:
         self._changed()
 
     @callback
-    def notify(self) -> None:
-        """Live values changed."""
-        self._notify()
+    def notify(self, live_only: bool = False) -> None:
+        """Live values changed. ``live_only`` (1.2.0a3): only the live
+        values (the last pump power, the predicted shot time) changed, not
+        the settings, the profile run's state or the model."""
+        if live_only:
+            self._notify_live()
+        else:
+            self._notify()
 
     # --------------------------------------------------------- listeners
+
+    @callback
+    def _notify_live(self) -> None:
+        for listener in list(self._live_listeners):
+            listener()
 
     @callback
     def _notify(self) -> None:
         for listener in list(self._listeners):
             listener()
+        self._notify_live()
 
     @callback
     def _changed(self) -> None:
@@ -1938,13 +1996,19 @@ class ThrottleControl:
         self._notify()
 
     @callback
-    def async_add_listener(self, listener: CALLBACK_TYPE) -> Callable[[], None]:
-        """Call ``listener`` when settings, model or live values change."""
-        self._listeners.append(listener)
+    def async_add_listener(
+        self, listener: CALLBACK_TYPE, live: bool = False
+    ) -> Callable[[], None]:
+        """Call ``listener`` when settings, model or live values change.
+        ``live``: a listener that shows only live values (last pump power,
+        prediction): it is called at every ``notify``, the others not for a
+        ``live_only`` one."""
+        listeners = self._live_listeners if live else self._listeners
+        listeners.append(listener)
 
         @callback
         def _remove() -> None:
-            if listener in self._listeners:
-                self._listeners.remove(listener)
+            if listener in listeners:
+                listeners.remove(listener)
 
         return _remove
