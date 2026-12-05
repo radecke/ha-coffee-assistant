@@ -172,6 +172,39 @@ def dist_one(args):
     return out
 
 
+# The operator event: the scale's timer button gives a spike of SPIKE_GRAMS on
+# SPIKE_FRAMES shown frames while the flow phase holds DIST_FLOW (pure control
+# loop, no step). Judged over SPIKE_JUDGE_S after the spike on the TRUE flow and
+# the fast estimate; the power move is the largest change of the applied power
+# from its value at the spike (a clean run moves it by the loop's own dither).
+SPIKES = {"control (no event)": (2, 0.0), "2 frames +2.5 g": (2, 2.5), "2 frames +3.0 g": (2, 3.0), "2 frames +3.5 g": (2, 3.5)}
+SPIKE_AT = 20.0
+SPIKE_JUDGE_S = 8.0
+
+
+def spike_one(args):
+    mode, gamma, dead, rate, sname, seed = args
+    frames, grams = SPIKES[sname]
+    model = tm.ThrottleModel()
+    out = {}
+    for n in range(SHOT_SHOTS if mode == "new" else 1):
+        shot = _shot(seed + 10 * n, gamma, dead, rate, spike=(SPIKE_AT + 0.37 * seed, frames, grams))
+        shot.max_time = SPIKE_AT + 14.0
+        res = run_profile(shot, _dist_profile(), model=model, full_flow=5.4, fast_flow=(mode == "new"))
+        at = shot.spike[0]
+        win = [(t, q) for t, q in res.true_flows if at <= t <= at + SPIKE_JUDGE_S]
+        before = [p for t, p in res.applied if t <= at][-1:] or [0.0]
+        moves = [abs(p - before[0]) for t, p in res.applied if at <= t <= at + SPIKE_JUDGE_S]
+        fast = [f for t, f in res.fast_flows if at <= t <= at + SPIKE_JUDGE_S and f is not None]
+        out = {
+            "key": [mode, gamma, dead, rate, sname, seed],
+            "dev": max(abs(q - DIST_FLOW) for t, q in win) if win else None,
+            "move": max(moves) if moves else 0.0,
+            "fast_dev": max((abs(f - DIST_FLOW) for f in fast), default=0.0),
+        }
+    return out
+
+
 def exit_one(args):
     mode, gamma, dead, rate, kind, seed = args
     shot = _shot(seed, gamma, dead, rate)
@@ -208,6 +241,11 @@ def run_all(out: str, mode: str) -> None:
         for m in modes for g in GAMMAS for d in DEAD_TIMES for r in RATES
         for s in DISTURBANCES for seed in SEEDS
     ]
+    spike_jobs = [
+        (m, g, d, r, s, seed)
+        for m in modes for g in (0.7, 1.0, 1.5) for d in (0.3, 1.0) for r in RATES
+        for s in SPIKES for seed in SEEDS
+    ]
     exit_jobs = [
         (m, g, d, r, k, seed)
         for m in modes for g in (0.7, 1.0, 1.5) for d in (0.3, 1.0) for r in RATES
@@ -217,8 +255,10 @@ def run_all(out: str, mode: str) -> None:
         steps = pool.map(step_one, step_jobs, chunksize=4)
         dists = pool.map(dist_one, dist_jobs, chunksize=4)
         exits = pool.map(exit_one, exit_jobs, chunksize=4)
-    Path(out).write_text(json.dumps({"step": steps, "dist": dists, "exit": exits}))
-    print(len(steps), "step,", len(dists), "disturbance,", len(exits), "exit runs ->", out)
+        spikes = pool.map(spike_one, spike_jobs, chunksize=4)
+    Path(out).write_text(json.dumps({"step": steps, "dist": dists, "exit": exits, "spike": spikes}))
+    print(len(steps), "step,", len(dists), "disturbance,", len(exits), "exit,", len(spikes),
+          "spike runs ->", out)
 
 
 def _agg(rows, field, fn=statistics.fmean):
@@ -248,6 +288,24 @@ def table(old_path: str, new_path: str) -> None:
     ):
         _step_table(old, new, part, title)
     _exit_table(old, new)
+    if "spike" in new:
+        _spike_table(new)
+
+
+def _spike_table(new):
+    print("\n### Scale timer button: two disturbed frames inside one flow phase (new mode)\n")
+    print("| group | n | worst true-flow deviation g/s (mean / max) | worst fast-estimate deviation g/s "
+          "(mean / max) | applied power move % (mean / max) |")
+    print("|---|---|---|---|---|")
+    for gname, fn in {"rate": lambda k: k[3], "spike": lambda k: k[4], "all": lambda k: "all"}.items():
+        groups = {}
+        for r in new["spike"]:
+            if r["key"][0] == "new":
+                groups.setdefault(fn(r["key"]), []).append(r)
+        for key in sorted(groups, key=str):
+            rows = groups[key]
+            col = lambda f: f"{statistics.fmean(r[f] for r in rows):.2f} / {max(r[f] for r in rows):.2f}"  # noqa: E731
+            print(f"| {gname} {key} | {len(rows)} | {col('dev')} | {col('fast_dev')} | {col('move')} |")
 
 
 def _step_table(old, new, part, title):

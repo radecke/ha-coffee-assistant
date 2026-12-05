@@ -97,6 +97,10 @@ class Shot:
     # the flow at the same pump power is ``factor`` times as large (a channel
     # opening, the grind shifting). None: none.
     flow_step: tuple[float, float] | None = None
+    # 1.2.0a3 (fix round 1): an operator event on the scale (timer button): from
+    # shot time ``at`` the next ``frames`` shown frames carry ``grams`` extra.
+    # Only the profile run applies it; no random draw, other runs unchanged.
+    spike: tuple[float, int, float] | None = None
 
 
 @dataclass
@@ -339,6 +343,7 @@ def run_profile(
     out = ProfileResult(end=None, run=prun)
     since_frame = 0
     last_scale: tuple[float, float] | None = None
+    spike_left = shot.spike[1] if shot.spike is not None else 0
 
     def command(at: float, new: float | None) -> None:
         if new is not None and shot.apply:
@@ -387,6 +392,9 @@ def run_profile(
         if shot.outliers and (since_frame + 7 * shot.seed) % 61 == 30:
             w = -197.4
         w = round(w, 1)
+        if shot.spike is not None and s >= shot.spike[0] and spike_left > 0:
+            w = round(w + shot.spike[2], 1)
+            spike_left -= 1
         t = s - shot.timer_offset
         for ft, fw, shift in filt.feed(t, w):
             flow = est.feed(ft, fw, shift)
