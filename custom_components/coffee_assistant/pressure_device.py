@@ -163,6 +163,7 @@ class DeviceLink:
         self._after: Any = None  # a task the next mode command waits for
         self._confirm: Any = None  # cancel of the pending mode check
         self._refused: str | None = None  # the mode the device refused
+        self._refusal_logged = False  # one warning per shot (the link lives one shot)
         self.entities = entities
         self.address = address
         self._spawn = spawn  # (coroutine) -> asyncio.Task (a tracked task)
@@ -286,7 +287,12 @@ class DeviceLink:
             return  # shown, or the device is not there (a failing device is logged by its calls)
         self._refused = mode
         self.mode = state.state if state.state in (MODE_POWER, MODE_PRESSURE, MODE_CAP) else None
-        _LOGGER.warning(
+        # Every phase asks again (the device may have recovered); only the first
+        # refusal of the shot is a warning, later ones are debug.
+        level = logging.DEBUG if self._refusal_logged else logging.WARNING
+        self._refusal_logged = True
+        _LOGGER.log(
+            level,
             "%s: the pump device refused mode %s and stays in mode %s (it needs a "
             "valid pressure sensor on the device); Home Assistant's own control is "
             "not switched on mid-shot - the pump power is held",

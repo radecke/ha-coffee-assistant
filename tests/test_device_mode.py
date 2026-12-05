@@ -649,3 +649,46 @@ async def test_profile_run_device_setpoint_and_link_order(hass: HomeAssistant) -
     link.apply(Setpoint("power", None, None), 0.2)
     await asyncio.gather(*tasks)
     assert calls == [("select", "select.m", "power"), ("number", "number.c", 0.0)]
+
+
+PRESSURE_THEN_CAPPED_FLOW = {
+    "label": "PressureThenCapped", "type": "pro",
+    "phases": [
+        {"name": "Hold", "duration": 2, "pump": {"target": "pressure", "pressure": 6}},
+        {"name": "Flow", "duration": 20, "pump": {"target": "flow", "flow": 2.0, "pressure": 7}},
+    ],
+}
+
+
+async def test_a_refusing_device_is_warned_about_once_per_shot_not_once_per_phase(
+    hass: HomeAssistant, entry, tclock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """N2: the device refuses mode pressure in the first phase and mode cap in
+    the second. Both are asked and read back (recovery stays possible), but
+    only the first refusal of the shot is a warning."""
+    station = await _station(hass, entry, PRESSURE_THEN_CAPPED_FLOW)
+    _register(hass, entry)
+    pump = Pump(hass, step=1.0)
+    device = Device(hass)
+    device.refuse = True
+    profiles = station.autostop.throttle.profiles
+    scale = Scale(station, tclock)
+    _tare(scale)
+    _relay(hass, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    run = profiles.current
+    assert run is not None and run.device is not None
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=3))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _drive(hass, scale, tclock, pump, seconds=3.0, pressure=lambda s, p: 4.0)
+    assert run.run.index == 1  # the capped flow phase
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=6))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    asked = [c[2] for c in device.calls if c[0] == "select"]
+    assert "pressure" in asked and "cap" in asked, asked  # both were asked
+    refusals = [r for r in caplog.records if "refused mode" in r.message]
+    assert [r.levelname for r in refusals if r.levelname == "WARNING"] == ["WARNING"], [
+        (r.levelname, r.message) for r in refusals
+    ]
+    _relay(hass, False)
+    await hass.async_block_till_done(wait_background_tasks=True)
