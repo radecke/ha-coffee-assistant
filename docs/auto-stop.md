@@ -2,7 +2,7 @@
 
 Reference for [Coffee Assistant for Home Assistant](../README.md#auto-stop). The README has the setup and the overview. This page has the model, the learning rules, each entity attribute and each event.
 
-**Machine switch.** The *machine switch* is the switch that you select in the options of the station. Usually it is the smart plug of the machine or a pump relay. The auto-stop turns it off early, so that the cup stops at the target. The machine or the pump stops at that point. The brew ends when the station has the drips. If you start a brew from Home Assistant, the [Brew switch](brews.md#brew-switch) of the station turns on the machine switch.
+**Machine switch.** The *machine switch* is the switch that you select in the options of the station. It is a *relay* in the brew circuit or a smart *socket*: you choose the **switch type** together with the switch, and there is no preset type. The auto-stop turns it off early, so that the cup stops at the target. The machine or the pump stops at that point. The brew ends when the station has the drips. If the switch is a relay and you start a brew from Home Assistant, the [Brew switch](brews.md#brew-switch) of the station turns on the machine switch. A socket can only stop: the Brew switch never switches it, and there are no pump profiles with it. Cut, learning, latency measurement, retries and repair issues are the same for both types. A station that has a machine switch and no stored type has a relay.
 
 **Basic mode.** A scale can come from plain entities (no scale integration). With such a scale, the auto-stop operates in the same way, but it is less precise:
 
@@ -54,16 +54,16 @@ The **last phase** of the active pump profile can have an exit *weight ≥* or *
 - If an own profile loses that exit later, it is [stopped manually](#own-profiles-without-a-target-stop-by-hand). The recipe continues to ignore the stored ratio.
 - *≤* exits and flow exits end only the phase. The exits of earlier phases end only their phase.
 - Until the stop, the pump keeps the power of the last phase. The exit does not end the phase.
-- Without a machine switch, there is no auto-stop. Then the exit ends the phase and the pump returns to 100 %.
+- Without a machine switch, there is no auto-stop. Then the exit ends the phase and the pump returns to 100 %. With a socket, no pump profile runs (see [Machine switch](#auto-stop)), so the exit only gives the auto-stop its target.
 
 ## End of the profile
 
-With a machine switch, the end of the **last** phase of the pump profile also ends the shot. The last phase can end at its time exit, or at an exit that ends only the phase. This also applies to a profile that you [stop by hand](#own-profiles-without-a-target-stop-by-hand).
+With a relay as machine switch, the end of the **last** phase of the pump profile also ends the shot. The last phase can end at its time exit, or at an exit that ends only the phase. This also applies to a profile that you [stop by hand](#own-profiles-without-a-target-stop-by-hand).
 
 - The integration turns off the machine switch in the same way as at a cut (same call, timeout, retries and repair issue). The pump does not return to 100 %, and the power trace of the brew has no 100 % end point.
 - The `cut` event has `target_source: profile_end`. The stored brew keeps the planned `target` and `target_source` (for example `profile`, or `none`). The profile record of the brew has `profile_end_reason: profile_end`. The brew card shows "profile end" instead of a target.
 - The auto-stop learns nothing from such a shot.
-- Without a machine switch, no profile run starts. The pump profile needs the machine switch.
+- Without a machine switch, or with a socket, no profile run starts. The pump profile needs a relay as machine switch.
 
 - This applies in each [pump control mode](pump-control.md#modes) (`off`, `observe`, `throttle`). The profile is the source of the target, also if it does not control the pump. With a machine switch, a target ratio of 0 does not turn off the auto-stop for such a profile. To turn it off, select a different profile or remove the machine switch.
 
@@ -78,7 +78,7 @@ An **own** profile is an imported profile, a profile that you made in the editor
 - While the profile is active, the attribute `auto_stop_target` of the *Brew profile* select is `false`. In the [diagnostics](../README.md#troubleshooting), `auto_stop` shows `enabled: false` and `stop_by_hand: true`.
 - A recipe for such a profile stores the current target ratio as a number, but ignores it.
 - The recipe tile shows a read-only row **Manual** instead of the Brew Ratio row. The previews show no *Target weight*.
-- The pump does what the profile tells it, and the profile needs a machine switch. The shot ends when the last phase ends, see [End of the profile](#end-of-the-profile).
+- The pump does what the profile tells it, and the profile needs a relay as machine switch. The shot ends when the last phase ends, see [End of the profile](#end-of-the-profile).
 
 **Built-in profiles** do not change: they stop at the target ratio as before.
 

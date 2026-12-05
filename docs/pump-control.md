@@ -26,7 +26,8 @@ All built-in values are start values. The prediction and the controller of the t
 
 ## What you need
 
-- The **machine switch** of the [auto-stop](auto-stop.md) must be the relay that starts and stops the pump.
+- The **machine switch** of the [auto-stop](auto-stop.md) must be the relay that starts and stops the pump (switch type *Relay*).
+  - A *socket* does not work: it can only stop. With a socket, the pump entities do not exist, and pump profiles and the pump throttle do not run. A station without a machine switch has no pump entities either.
   - If you start a brew from Home Assistant, the [Brew switch](brews.md#brew-switch) of the station turns on this relay.
   - Shot time 0 is the `off → on` of the relay. Home Assistant measures it, because the timer of the scale can start late over the wireless link.
   - If the relay was `unavailable` or `unknown` before, the change is not a pump start.
@@ -38,6 +39,7 @@ All built-in values are start values. The prediction and the controller of the t
   - Its `min` is a lower limit of its own.
   - Values stay on its grid (`min + n × step`). The integration rounds the pump minimum up to the next grid value.
   - Without this entity, the throttle and the profiles can only observe.
+- The setup can ask for the three measured values: the step *Pump values* shows for a relay with a pump power entity (a new station only). Every field is optional. The values are the start values of the entities *Pump minimum*, *Flow at 100 %* and *Flow at pump minimum*. The station takes them over one time at the first setup, and only the entities hold them afterwards. How to measure them: [pump minimum](#pump-minimum-and-scaled-powers), [flow at 100 %](#how-to-measure-the-flow-at-100-), [flow at pump minimum](#how-to-measure-the-flow-at-pump-minimum).
 - For the throttle (Target time), also a tared cup. Its prediction starts at the first drop.
 
 ## Modes
@@ -131,7 +133,7 @@ Import, export and delete your own profiles with the [profile services](services
 
 ### Built-in profiles
 
-Read-only. The values are start values, not tuned. They come from published profiles of Decent and Scott Rao. They are **not measurements**.
+Read-only. The values are start values. They come from published profiles of Decent and Scott Rao. They are **not measurements**.
 
 - Their powers are **profile %**: the share of the usable range of your pump above the [pump minimum](#pump-minimum-and-scaled-powers).
 - Adjust them after you measure the pump minimum.
@@ -148,7 +150,7 @@ Read-only. The values are start values, not tuned. They come from published prof
 
 
 
-| Profile | Phases (start values, not tuned) |
+| Profile | Phases (start values) |
 |---|---|
 | `standard` — Standard | The *Standard pump power* for the whole shot (default 100 %: the behaviour without profiles). |
 | `soft_preinfusion` — Soft preinfusion | Preinfusion at 40 % until 2 g in the cup or 15 s. Then a linear ramp of 4 s to 100 %. |
@@ -196,7 +198,7 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - A `flow` target is true when it is met **for 0.5 s** without interruption (2–3 scale frames). It uses a fast flow estimate over 1.25 s (at least 6 frames) that ignores single wrong frames. Before 1.2.0a3 it needed 1 s on the slower estimate over 2 s. A weight jump in the window (the timer key, a touched cup) stops the exit until the jump has left the window.
   - First drops use the rule of the brew metrics: at least 1.5 g for 1 s.
   - Without scale data (no brew detected, cup not tared, no data from the scale), the integration skips weight and flow targets. Only time exits end phases. The integration logs this one time per shot.
-  - After the last phase, the shot ends (see [End of the profile](auto-stop.md#end-of-the-profile)). A profile run starts only with a machine switch.
+  - After the last phase, the shot ends (see [End of the profile](auto-stop.md#end-of-the-profile)). A profile run starts only with a relay as machine switch.
   - A `gte` weight or ratio exit of the **last** phase does not end the phase. It is the target of the shot ([below](#last-phase-the-shots-target)).
 - **Pressure** (1.2.0a1): with a [pressure sensor](pressure.md), a phase can use `{"target": "pressure", "pressure": bar, "flow": g/s}` as `pump`, and a pressure cap on a power or flow phase, and the target type `pressure` (`gte` or `lte`, value in bar). See [Profile format](pressure.md#profile-format).
 - **Not accepted**, with a clear error: the target type `pumped`, and transitions over `volumetric` or `pumped`. Without a pressure sensor, the integration also refuses `pump` `{"target": "pressure"}` and the target type `pressure` (*needs a pressure sensor*). A pressure cap is accepted without a sensor, but it has no effect. A cap value of `0` means no cap, and the flow value `0` in a pressure phase means no flow limit.

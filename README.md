@@ -13,7 +13,7 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 
 - **Brew detection and history:** The station saves each brew automatically. It saves the dose, yield, ratio, brew time, the full flow profile and the shot metrics (first drop, peak flow, mean flow and its variation). Sensors show the latest brew, the totals and the dose of the next brew. An event lets you start your own automations.
 - **Brew switch:** Each station has a switch that starts and ends a brew from Home Assistant. It operates with or without a timer on the scale.
-- **Auto-stop:** The auto-stop turns off the espresso machine through the *machine switch*. The machine switch can be any switch, for example the smart plug of the machine. The auto-stop turns it off early. Then the cup stops at a target ratio (× the dose) at the *weight ≥* exit of the last phase of the pump profile, or when the last phase ends. It learns its timing from each shot and measures the delay of the machine switch. If a switch-off does not operate correctly, it tries again. It reports each attempt on an event entity and in repair issues.
+- **Auto-stop:** The auto-stop turns off the espresso machine through the *machine switch*. The machine switch is a switch that powers the machine or its pump. It is a *relay* in the brew circuit or a smart *socket*, and you choose which when you set it up. The auto-stop turns it off early. Then the cup stops at a target ratio (× the dose) at the *weight ≥* exit of the last phase of the pump profile, or when the last phase ends. It learns its timing from each shot and measures the delay of the machine switch. If a switch-off does not operate correctly, it tries again. It reports each attempt on an event entity and in repair issues.
 - **Pump profiles and pump throttle:** These features are for machines whose pump power Home Assistant can set. This is a number entity, for example a dimmer in the pump circuit. Pump profiles shape the shot: gentle preinfusion, blooming, allongé, a lever-like decline, or your own profiles in a subset of the GaggiMate format. A flow phase holds a target flow. It starts at a power that a pump model predicts, and it gets more exact with two measured flows of your pump. A weight or ratio exit ends a phase at the second fresh scale frame. Time is an exit too. The last phase ends the shot. The pump throttle makes a shot slower if the shot would end too early (profile *Target time*).
 - **Beans, recipes and grind setting:** A bean is a name, a note and optionally a target shot time. A recipe saves these values under a name: a bean, a brew profile (pump or pour-over), a ratio, a grind setting, a dose and the settings of the profile. One choice sets all of them again.
 - **Pour-over:** The station guides a hand pour on the scale. You choose a pour-over profile or a recipe that uses one. The pour-over profiles are the built-in *One and Done* and *Two and Done*, or your own. The card gives a 5-second countdown. Then it shows the poured weight against the target of each pour and the time to the next pour. The chart moves smoothly with the clock. The station stores the brew like each other brew, and the card replays it in the same view. Pour-over does not control the machine.
@@ -33,12 +33,13 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 1. Install Coffee Assistant with HACS and restart Home Assistant. See [Installation](#installation).
 2. Go to **Settings → Devices & services → Add integration → Coffee Assistant**. Type a name for the station. See [Setup](#setup).
 3. Choose the scale: a scale integration, or the weight sensor of your scale (basic mode). See [Requirements](#requirements).
-4. Optional, for the auto-stop: in **Machine control**, choose the **machine switch** of your espresso machine. You can set it later in the options.
-5. Read the last page, **Station ready**, and finish the setup.
-6. Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**. The card name in the list is exactly this text. See [Brew card](#brew-card).
-7. Weigh the dose: tare the portafilter or dosing cup and add the beans. See [Brew recording](#brew-recording).
-8. Start a brew with the timer of the scale. Without a timer, turn on the **Brew** switch of the station. See [Brew switch](#brew-switch).
-9. Let the auto-stop learn. It needs the machine switch and gets more exact in the first brews. See [Auto-stop](#auto-stop).
+4. Optional, for the auto-stop: in **Machine control**, choose the **machine switch** of your espresso machine, and its **switch type**: *relay* (it starts and stops the brew) or *socket* (it can only stop). The type is required with a switch. You can set both later in the options. See [Auto-stop](#auto-stop).
+5. Only with a relay and a pump power entity: enter the pump values that you measured (pump minimum, flow at 100 %, flow at pump minimum). Leave a field empty to measure it later. See [Pump profiles and pump throttle](#pump-profiles-and-pump-throttle).
+6. Read the last page, **Station ready**, and finish the setup.
+7. Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**. The card name in the list is exactly this text. See [Brew card](#brew-card).
+8. Weigh the dose: tare the portafilter or dosing cup and add the beans. See [Brew recording](#brew-recording).
+9. Start a brew with the timer of the scale. Without a timer, turn on the **Brew** switch of the station. With a socket, start the machine itself. See [Brew switch](#brew-switch).
+10. Let the auto-stop learn. It needs the machine switch and gets more exact in the first brews. See [Auto-stop](#auto-stop).
 
 **Do you use DiFluid Microbalance 0.7.0 or 1.0.0b?** See [Upgrading from DiFluid](docs/upgrading.md) (names that changed, how to import, how to return to the old version).
 
@@ -72,8 +73,8 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 - **A scale** in one of two ways:
   - A scale integration that provides the Coffee Assistant [scale interface](docs/scale_provider.md) (today: DiFluid Microbalance 1.0.0 or newer). This way is precise.
   - **Basic mode:** A weight sensor from any integration. The sensor must have the device class `weight` and a mass unit, for example grams or ounces. Optional: a flow sensor, a tare button and a timer. The timer is a binary sensor that is on while the timer of the scale runs. Without a timer entity, a brew starts with the [Brew switch](#brew-switch) of the station.
-- For the auto-stop: the **machine switch**. This is a switch that supplies power to the machine or its pump, for example the smart plug or the pump relay of the machine. When the switch is off, the pump must stop.
-- For pump profiles and the pump throttle, also: the machine switch is the pump relay. To set the pump power (mode `throttle`), a number entity for the pump power is necessary. The mode `observe` operates without one.
+- For the auto-stop: the **machine switch** and its **type**. This is a switch that supplies power to the machine or its pump. When the switch is off, the pump must stop. The type is *relay* (a relay in the brew circuit: it starts and stops the brew) or *socket* (a smart socket: it can only stop).
+- For pump profiles and the pump throttle, also: the machine switch must be a *relay*. A socket does not work for them. To set the pump power (mode `throttle`), a number entity for the pump power is necessary. The mode `observe` operates without one.
 
 ## Installation
 
@@ -108,17 +109,24 @@ To make a new station:
 3. Choose the scale:
    - **Scale integration:** Select the scale. The setup shows this choice only while a scale integration with the scale interface is loaded.
    - **Entities (basic mode):** Choose the weight sensor. Optionally, choose the flow sensor, the tare button and the timer.
-4. Optional: In **Machine control**, choose the **machine switch** for the [auto-stop](#auto-stop). You can also set it later in the options.
-5. Optional: In **Machine control**, choose the **pump power** entity for [pump control](#pump-profiles-and-pump-throttle). You can also set it later in the options.
-6. Read the last page, **Station ready**. It lists the next steps: add the card, start a brew and, if you set a machine switch, that the auto-stop learns. Without a machine switch, it tells you to set one in **Configure** for the auto-stop. A new station shows this page. An import from DiFluid does not.
-7. Add the [brew card](#brew-card) to a dashboard.
+4. Optional: In **Machine control**, choose the **machine switch** for the [auto-stop](#auto-stop). Then choose its **switch type**. There is no preset type, and the form does not continue without one. *Relay*: a relay in the brew circuit, which starts and stops the brew. *Socket*: a smart socket, which can only stop. You can also set both later in the options.
+5. Optional: In **Machine control**, choose the **pump power** entity for [pump control](#pump-profiles-and-pump-throttle). This needs a *relay*. With a *socket*, the form shows an error at this field. You can also set it later in the options.
+6. Only with a relay and a pump power entity: the step **Pump values** asks for the *Pump minimum*, the *Flow at 100 %* and the *Flow at pump minimum*. All fields are optional. Leave a field empty to measure it later. The step links the instructions ([how to measure](docs/pump-control.md#how-to-measure-the-flow-at-100-)). The values you enter are the start values of the entities with the same names. After the setup, only the entities hold the values: change them there.
+7. Read the last page, **Station ready**. It lists the next steps: add the card and start a brew. The text depends on your choices:
+   - No machine switch: it tells you to set one in **Configure** for the auto-stop.
+   - Socket: you start the brew at the machine. The auto-stop turns off the socket at the target.
+   - Relay: the **Brew** switch starts the machine, and the auto-stop learns.
+   - Relay with a pump power entity and an empty pump value: it also tells you to measure the missing values, with the instructions.
+
+   A new station shows this page. An import from DiFluid does not.
+8. Add the [brew card](#brew-card) to a dashboard.
 
 To import from DiFluid: if you used the brew features of DiFluid Microbalance 0.7.0 or 1.0.0b, choose **Import data from DiFluid** instead of a new station. The station takes the brews, the learned stop model, the beans, the recipes and the options. It uses that DiFluid scale. See [Upgrading from DiFluid](docs/upgrading.md).
 
 To change the options later, go to **Settings → Devices & services → Coffee Assistant → Configure**:
 
 - **Scale source:** Change between scale integration and entities, or choose other entities.
-- **Brew detection and machine switch:** The brew detection thresholds, the **machine switch** and the **pump power** entity. The default thresholds are correct for espresso. The form explains each threshold.
+- **Brew detection and machine switch:** The brew detection thresholds, the **machine switch** with its **switch type**, and the **pump power** entity. A change of the type reloads the station. The pump entities exist only with a relay. The default thresholds are correct for espresso. The form explains each threshold.
 - **Grind setting range:** The minimum, maximum and step of the number *Grind setting*. The default is 0–100 in steps of 1. Another example is 0–40 in steps of 0.5. See [Recipes](#recipes).
 - **Pressure sensor:** The optional pressure sensor and the *Maximum machine pressure* (bar). See [Pressure sensor](#pressure-sensor).
 - **Add / Edit / Delete bean profile:** See [Bean profiles](#bean-profiles).
@@ -134,7 +142,7 @@ The entity IDs in the examples are for a station with the name "Kitchen". The en
 | Brews | **Next dose** (sensor: the dose of the next brew, with the attribute `dose_source`), **Last dose**, **Last yield**, **Brew ratio**, **Brew duration**, **Brew count**, **Coffee ground total**, **Dose correction** (number: sets the dose of the latest brew), **Brew** (switch: on while a brew runs. Turn it on to start a brew. Turn it off to end the brew.), **Prepare brew** (switch) — [details](docs/brews.md#brew-entities) |
 | Auto-stop | **Target ratio**, **Learned stop latency**, **Stop drip**, **Last switch latency**, **Stop learning samples**, **Stop deviation**, **Auto-stop** (event), **Reset stop learning** — [details](docs/auto-stop.md#entities) |
 | Beans and recipes | **Bean**, **Recipe** (selects. The *Brew profile* select also lists the [pour-over profiles](#pour-over-profiles)), **Grind setting** (number), **Dose** (number: the station uses it when it did not weigh a dose) — [recipes](#recipes) |
-| Pump control | **Brew profile** (select; each station has it), and only with a [machine switch](#auto-stop): **Pump throttle** (mode select), **Target shot time**, **Pump minimum**, **Standard pump power**, **Allongé flow target**, **Flow at 100 %**, **Flow at pump minimum**, **Pump throttle learning**, **Predicted shot time**, **Last pump power**, **Pump power exponent**, **Pump throttle learning samples**, **Reset pump throttle learning**, **Pump throttle** (event) — [details](docs/pump-control.md#entities) |
+| Pump control | **Brew profile** (select; each station has it), and only with a [machine switch of the type relay](#auto-stop): **Pump throttle** (mode select), **Target shot time**, **Pump minimum**, **Standard pump power**, **Allongé flow target**, **Flow at 100 %**, **Flow at pump minimum**, **Pump throttle learning**, **Predicted shot time**, **Last pump power**, **Pump power exponent**, **Pump throttle learning samples**, **Reset pump throttle learning**, **Pump throttle** (event) — [details](docs/pump-control.md#entities) |
 
 The brew entities keep their values while the scale is off.
 
@@ -158,12 +166,12 @@ All rules and stored fields: [Brew detection and brew data](docs/brews.md).
 
 Each station has a switch **Brew** (`switch.kitchen_brew`). The switch is on while a brew runs, independent of how the brew started.
 
-- Turn the switch on to start a brew from Home Assistant. If the station has a machine switch, the station also turns on the machine switch.
-- Turn the switch off to end the brew. This has the same effect as a stop.
+- Turn the switch on to start a brew from Home Assistant. If the machine switch is a *relay*, the station also turns it on. If it is a *socket*, the switch only starts the recording and never switches the socket: start the machine itself.
+- Turn the switch off to end the brew. This has the same effect as a stop. With a relay, the station also turns the machine switch off. With a socket, it does not.
 - At the target, the auto-stop turns the switch off.
 - With a scale that has no timer, use this switch to record brews.
 
-The scale must be connected and must send a weight. If not, the switch does not turn on and shows an error. The machine also stays off. If the machine switch does not turn on, the station turns it off again. If a brew that the switch started ends without a cut from the auto-stop, the station also turns off the machine. The brew card has the same control as a button. The station also has a button **Tare**. It tares the scale if the scale has this function. Details: [Brew switch](docs/brews.md#brew-switch).
+The scale must be connected and must send a weight. If not, the switch does not turn on and shows an error. The machine also stays off. With a relay: if the machine switch does not turn on, the station turns it off again. If a brew that the switch started ends without a cut from the auto-stop, the station also turns off the relay. With a socket, the station switches it only at a cut. The brew card has the same control as a button. The station also has a button **Tare**. It tares the scale if the scale has this function. Details: [Brew switch](docs/brews.md#brew-switch).
 
 ## Brew card
 
@@ -311,9 +319,12 @@ To use the auto-stop:
 
 1. Set a **target ratio** (for example 2.5, yield ÷ dose).
 2. Go to **Configure → Brew detection and machine switch**.
-3. In *Machine switch*, choose the switch that supplies power to the machine or its pump. Usually this is the smart plug of the machine.
+3. In *Machine switch*, choose the switch that supplies power to the machine or its pump.
+4. In *Switch type*, choose *Relay* or *Socket*. There is no preset type.
 
 The pump must stop immediately when this switch turns off.
+
+**Relay or socket.** A *relay* is a relay in the brew circuit. It starts and stops the brew: the Brew switch turns it on, and pump profiles and the pump throttle work with it. A *socket* is a smart socket that can only stop. The Brew switch never switches it, neither on nor off, and there are no pump profiles and no pump power. You start the machine yourself. The auto-stop works the same with both: it turns the switch off at the target, learns, measures the latency, tries again and raises repair issues. A station that you set up before the option existed has a relay. If you have a socket, change the type under **Configure**.
 
 While a brew runs, the integration turns off that switch early. The weight in the cup **after the drips stop** must then be at the target. Without a machine switch, the feature is off.
 
@@ -323,7 +334,7 @@ The target is ratio × dose. The dose is the weighed dose. If the station did no
 
 **Target from the pump profile.** The last phase of the active pump profile can have an exit *weight ≥* or *ratio ≥* (for example *ratio ≥ 2.7*). If it has one, that exit is the target instead of the target ratio. The auto-stop stops the shot there, with a prediction as always. If the phase has both exits, the exit that the shot reaches first is the target. A ratio exit must have the dose. Without a dose, there is no target. The target ratio and the ratio of a recipe do not apply to such a profile. Details: [Auto-stop → Target from the pump profile](docs/auto-stop.md#target-from-the-pump-profile).
 
-**End of the profile.** With a machine switch, the end of the last phase of the pump profile also ends the shot: the integration turns off the machine switch like at a cut, and the pump does not go back to 100 %. The brew card shows "profile end" instead of a target. Time is an exit like weight, flow and ratio, so a last phase with a time exit ends the shot when that time is over. A phase without a time exit ends at its other exits, and after 600 s at the latest (an export writes 600 then). Details: [Auto-stop → End of the profile](docs/auto-stop.md#end-of-the-profile).
+**End of the profile.** With a relay as machine switch, the end of the last phase of the pump profile also ends the shot: the integration turns off the machine switch like at a cut, and the pump does not go back to 100 %. The brew card shows "profile end" instead of a target. Time is an exit like weight, flow and ratio, so a last phase with a time exit ends the shot when that time is over. A phase without a time exit ends at its other exits, and after 600 s at the latest (an export writes 600 then). Details: [Auto-stop → End of the profile](docs/auto-stop.md#end-of-the-profile).
 
 **How it works, briefly.** After the switch turns off, the weight continues to increase (switch latency, pump, drips). The model for this overshoot is `c + tau × flow at the cut`. The auto-stop learns the model from each saved shot (recursive least squares). Approximately the last 14 shots count. After the cut, the timer of the scale continues to run until the weight is stable, plus `tail_seconds`. Thus the saved yield includes the drips. The brew time ends at the cut. The auto-stop does not learn from bad weight samples, lifted cups and unclear shots. If you delete a brew, the auto-stop removes its sample from the learning data.
 
@@ -646,7 +657,7 @@ These features need hardware that most machines do not have. All built-in values
 
 **Necessary hardware:**
 
-- The **machine switch** of the auto-stop is the relay that starts and stops the pump. Shot time 0 is its `off → on`. The Brew switch of the station turns it on.
+- The **machine switch** of the auto-stop must be a **relay** that starts and stops the pump (switch type *Relay*). Shot time 0 is its `off → on`. The Brew switch of the station turns it on. A socket does not work for pump profiles and the pump throttle: it can only stop. With a socket, the pump entities do not exist.
 - A **number entity that sets the pump power**. Choose it as *Pump power* in the options. For example, an ESPHome phase-angle or pulse-skip dimmer in the pump circuit. Powers are in % of its maximum.
 
 CAUTION: Use only a pump that returns to full power **by itself** when Home Assistant or the connection is not available. In `throttle` mode, the integration sets the pump to its maximum at each shot start and end. It also remembers a pump that it left at low power. But it cannot guarantee full power.
@@ -661,7 +672,7 @@ CAUTION: Use only a pump that returns to full power **by itself** when Home Assi
 
 The powers in the table are profile % (0 % = the pump minimum, see below).
 
-| Profile | Shape (start values, not tuned) |
+| Profile | Shape (start values) |
 |---|---|
 | `standard` — Standard | The *Standard pump power* for the whole shot (default 100 %: as without profiles) |
 | `soft_preinfusion` — Soft preinfusion | 40 % until 2 g in the cup or 15 s, then a 4 s ramp to 100 % |
@@ -672,7 +683,7 @@ The powers in the table are profile % (0 % = the pump minimum, see below).
 
 The integration stores, selects and exports built-in profiles by their ID. It shows them in the language of Home Assistant. Imported profiles keep their label.
 
-A profile shapes the pump power during the shot. With a machine switch, the end of the last phase ends the shot, and the auto-stop can end it earlier at its target (see [Auto-stop](#auto-stop)). An exit *weight ≥* or *ratio ≥* in the **last** phase of a profile is the target of the auto-stop instead of the target ratio. No built-in profile has such an exit. You **stop** an **own** profile without such an exit **manually**: there is no auto-stop target and no target ratio, and the recipe tile shows *Manual*. See [Auto-stop](docs/auto-stop.md#own-profiles-without-a-target-stop-by-hand). Built-in profiles stop at the target ratio. Create your own profiles in the [profile editor](#profile-editor). You can also import them with the [profile services](#services) in a subset of the [GaggiMate profile format](https://docs.gaggimate.eu/docs/profiles/). Pressure targets, pressure caps and pressure exits work only with a [pressure sensor](#pressure-sensor).
+A profile shapes the pump power during the shot. With a relay as machine switch, the end of the last phase ends the shot, and the auto-stop can end it earlier at its target (see [Auto-stop](#auto-stop)). An exit *weight ≥* or *ratio ≥* in the **last** phase of a profile is the target of the auto-stop instead of the target ratio. No built-in profile has such an exit. You **stop** an **own** profile without such an exit **manually**: there is no auto-stop target and no target ratio, and the recipe tile shows *Manual*. See [Auto-stop](docs/auto-stop.md#own-profiles-without-a-target-stop-by-hand). Built-in profiles stop at the target ratio. Create your own profiles in the [profile editor](#profile-editor). You can also import them with the [profile services](#services) in a subset of the [GaggiMate profile format](https://docs.gaggimate.eu/docs/profiles/). Pressure targets, pressure caps and pressure exits work only with a [pressure sensor](#pressure-sensor).
 
 **Prepare brew gate.** A profile runs only if the **Prepare brew** switch is **on when the pump relay turns on**. If not, the shot runs at full power. Thus flushes, rinses and cleaning programs run at full power. Turn on the switch before the shot, manually or from an automation (for example the automation that tares the cup). The card shows a skipped profile, and the brew stores it (`not_prepared`). Target time does not use the switch.
 
@@ -797,7 +808,7 @@ Your own frontends can use the [websocket API](docs/brews.md#websocket-api).
 - **Pour-over:** There is no auto-stop and no control of the water temperature. A weight entity that writes only when the value changes (basic mode) gives no weighed dose, as for espresso. Set the dose of the recipe or the number *Dose*.
 - With bean profiles, there is no "no bean" choice. To brew without a bean, delete all profiles.
 - The pump throttle acts only after the first drop + 3 s, and the main phase that remains is short. Thus very fast shots stay too fast (marked `unreachable`). Its prediction and controller come from simulation. Nobody measured the effect of a throttled shot on taste.
-- Pump profiles are not tuned and not tested on a machine. They control the pump power and, with a pressure sensor, the pressure (no temperature, no valve). They run only if *Prepare brew* is on at the relay start.
+- Pump profiles control the pump power and, with a pressure sensor, the pressure (no temperature, no valve). They run only if *Prepare brew* is on at the relay start.
 - A scale value without a usable weight (for example a unit that the station cannot convert to grams) gives no auto-stop, no throttle and no pump profile. A throttle or profile that runs ends with `no_weight`, the pump returns to full power, and the log shows a warning.
 - After a stall of Home Assistant or of the connection, the station corrects the time of the delayed readings (scale integrations only). The difference to the time when the scale took them is then approximately 1 second or less.
 - In the recipe tile, the pump profile dropdown has no mark when it is different from the chosen recipe. The **modified** badge and `modified_fields` still show the difference. The pump minimum and the Allongé flow target have no control in the tile. Change them on their entities.

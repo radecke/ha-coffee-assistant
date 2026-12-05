@@ -52,22 +52,22 @@ All thresholds in brackets are the defaults. To change them, go to **Settings â†
 
 Each station has a switch **Brew** (`switch.<station>_brew`). The switch is on while a brew runs, independent of how the brew started: with the timer of the scale or with the switch. Its attribute `start_source` is `switch` or `timer`. For a pour-over brew, the switch is on from the start of the [countdown](#pour-over-run).
 
-- **Turn on:** a brew starts immediately (in addition to the timer of the scale). If the station has a machine switch, the station also turns on the machine switch. Without a timer on the scale, this is the only method to start a brew. An example is basic mode without a timer entity. If a brew already runs, nothing occurs.
+- **Turn on:** a brew starts immediately (in addition to the timer of the scale). If the machine switch is a *relay*, the station also turns on the machine switch. If it is a *socket*, the switch only starts the recording and never switches the socket: start the machine yourself. Without a timer on the scale, this is the only method to start a brew. An example is basic mode without a timer entity. If a brew already runs, nothing occurs.
 - **Only with a scale that sends a weight:** without a weight, there is no yield and nothing can end the brew. Thus the switch does not turn on and shows an error in these cases:
   - The scale is not connected.
   - The scale sent no weight in the last few seconds.
   - In basic mode: the weight sensor does not show a number in a mass unit at this time.
 
   The switch stays off, and the station does not turn on the machine switch. The station does not wait. Wake the scale and try again. A scale whose timer is paused is also silent (DiFluid then sends no weight). Reset the timer of the scale, then try again.
-- **Turn off manually:** this has the same effect as a stop. The station turns off the machine switch. The brew ends after the station has the drips.
+- **Turn off manually:** this has the same effect as a stop. With a relay, the station turns off the machine switch. With a socket, it does not switch the socket. The brew ends after the station has the drips.
 - **Auto-stop at the target:** the brew ends and the switch turns off.
-- **Start not successful:** the machine switch does not turn on (error, or no answer in time). Then:
+- **Start not successful** (relay only; a socket is not switched at the start): the machine switch does not turn on (error, or no answer in time). Then:
   - The station ends the brew again and discards a very short run.
   - The station turns the machine switch **off** again, so that the machine does not run without a brew.
   - The switch reports an error.
 - A brew that the switch started ignores the timer of the scale until the brew ends. If the timer starts or stops during the brew, it does not start a second brew and does not end this brew.
 - **Restart or reload during a brew:** the new instance gets a brew that the switch started, as each other brew. The brew continues when the scale sends a weight again. The auto-stop still cuts it at the target.
-- **A brew that ends without a cut:** a brew that the switch started can end in a different way than a cut of the auto-stop, for example if the station lost the scale for too long. Then the station turns off the machine switch, so that the machine does not continue to run.
+- **A brew that ends without a cut:** a brew that the switch started can end in a different way than a cut of the auto-stop, for example if the station lost the scale for too long. Then the station turns off a relay, so that the machine does not continue to run. It does not switch a socket in this case.
 
 The [brew card](card.md#brew-button) shows the same control as a button.
 

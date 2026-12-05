@@ -360,9 +360,9 @@ Not tested on an installation.
 
 1.2.0a4 is a **pre-release**. It makes the first steps easier and removes a group of entities that did nothing on some stations. One change can break your automations.
 
-### Breaking change: pump entities only with a machine switch
+### Breaking change: pump entities only with a relay
 
-A station without a **machine switch** no longer has the 14 pump entities. At the first start with 1.2.0a4, the integration removes them from the entity registry:
+A station without a **machine switch** no longer has the 14 pump entities. A station whose machine switch is a **socket** does not have them either (see below). At the first start with 1.2.0a4, the integration removes them from the entity registry:
 
 - Select: *Pump throttle*.
 - Numbers: *Target shot time*, *Pump minimum*, *Standard pump power*, *Allongé flow target*, *Flow at 100 %*, *Flow at pump minimum*.
@@ -376,13 +376,17 @@ What this means for you:
 - An automation, script or dashboard card that uses one of these entities runs into nothing. It finds no entity. Remove the entity from it, or set a machine switch (see below).
 - The select *Brew profile* stays on every station. It also lists the pour-over profiles.
 - The learned data stay stored. Nothing is deleted from the stores (the learning store, the brews and the recipes). The data are in use again when the entities come back.
-- A station that already has a machine switch does not change.
+- A station that already has a machine switch does not change. It has the new option *Switch type* with the value *Relay*, because no type was stored: the Brew switch turns on the machine switch as before, and the 14 entities stay.
 
-To get the entities back, go to **Settings → Devices & services → Coffee Assistant → Configure** and choose a **machine switch** in **Brew detection and machine switch**. The station reloads, and it makes the entities again. They get their default entity IDs. A custom name, an icon or an area that you set on a removed entity is lost. Set it again.
+**If your machine switch is a smart socket,** go to **Configure → Brew detection and machine switch** and set *Switch type* to *Socket*. A socket can only stop. The station reloads and removes the 14 pump entities. After that, the Brew switch only starts the recording: it does not turn the socket on, and not off, and the auto-stop still turns the socket off at the target. Start the machine yourself. A socket cannot have pump power: remove the *Pump power* entity first, or the form shows an error. You can set the type back to *Relay* at any time. The entities come back with their default IDs.
+
+To get the entities back, go to **Settings → Devices & services → Coffee Assistant → Configure** and choose a **machine switch** with the type *Relay* in **Brew detection and machine switch**. The station reloads, and it makes the entities again. They get their default entity IDs. A custom name, an icon or an area that you set on a removed entity is lost. Set it again.
 
 ### Other changes
 
-- **New last page in the setup.** A new station shows the page **Station ready** before it is created. The page lists the next steps. The import from DiFluid does not show it.
+- **New last page in the setup.** A new station shows the page **Station ready** before it is created. The page lists the next steps, and it has four versions: no machine switch, socket, relay, and relay with a pump power entity and an empty pump value. The import from DiFluid does not show it. The import takes over a machine switch as a relay.
+- **New option *Switch type*** (*Relay* or *Socket*) for the machine switch. It is required in the setup and in the options when a machine switch is set, and it has no preset value. Only a relay has pump profiles, the pump throttle and the pump entities.
+- **New setup step *Pump values*** for a relay with a pump power entity: the measured pump minimum, flow at 100 % and flow at pump minimum, all optional. The station takes the values over one time into its store, and it never writes them into the options afterwards.
 - **No more *experimental* label** on the pump profiles and the pump throttle (README, documentation and the text of the pump power option).
 - **Brew card.** The dialog *Save as new recipe* names the *Target shot time* setting only when the station has this setting.
 - **Version.** The card version and the integration version are both 1.2.0a4. For a dashboard in YAML mode, change `?v=` in the resource URL.
