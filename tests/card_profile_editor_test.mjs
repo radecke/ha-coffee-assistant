@@ -1406,8 +1406,8 @@ const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data
   assert.match(time, /data-role="step-duration"[^]*?value="8"[^]*?<span class="unit">s<\/span>/);
   assert.match(time, /data-action="param" data-uid="[^"]+" data-field="duration" role="switch" aria-checked="false"/);
   assert.match(h, /data-role="step-duration"/);
-  // Only the targets count in "n of max" (the time exit is extra, as on the server).
-  assert.match(h, /1 of 8/);
+  // "n of max" counts all exits: the targets and the time exit (8 targets + 1 time exit).
+  assert.match(h, /2 of 9/);
   // The weight row offers Time too, but not twice in a phase.
   assert.match(h, /data-action="target-type" data-value="time"[^>]*aria-pressed="false" class="" disabled/);
   scenarios++;
@@ -1563,7 +1563,7 @@ const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data
   while (a.targets.length < 8) el._act("add-exit", { uid: a.uid });
   assert.equal(a.targets.length, 8);
   let h = html();
-  assert.match(h, /8 of 8/, "8 targets + the time exit: not 9 of 8");
+  assert.match(h, /9 of 9/, "8 targets + the time exit: 9 of 9");
   assert.doesNotMatch(h, /9 of 8/);
   assert.match(h, /data-action="add-exit"[^>]*disabled/, "no ninth target");
   el._act("add-exit", { uid: a.uid });
@@ -1577,8 +1577,21 @@ const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data
   assert.equal(a.targets.length, 8);
   // One target less: the add button works again.
   el._act("remove-exit", { uid: a.uid, tuid: a.targets[0].tuid });
-  assert.match(html(), /7 of 8/);
+  assert.match(html(), /8 of 9/);
   assert.doesNotMatch(html().match(/<button[^>]*data-action="add-exit"[^>]*>/)[0], /disabled/);
+  scenarios++;
+}
+
+// 36. N1: the counter counts all exits; a phase with only a time exit shows "1 of 9".
+{
+  const { el, html } = await makeEditor();
+  const a = el._draft.phases[0];
+  openPhase(el, 0);
+  assert.equal(a.time, true);
+  el._act("remove-exit", { uid: a.uid, tuid: a.targets[0].tuid });
+  assert.equal(a.targets.length, 0);
+  assert.match(html(), /1 of 9/, "time exit only");
+  assert.doesNotMatch(html(), /0 of 9|0 of 8/);
   scenarios++;
 }
 

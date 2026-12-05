@@ -318,7 +318,8 @@ function makeCard(config = {}) {
   // Stored brews: the cut's source or the profile run's own end reason;
   // an older brew (100 % end point in its trace, no reason) and a cut at
   // the target stay what they were.
-  assert.equal(card._endedByProfile({ target: 0, target_source: "profile_end" }), true);
+  assert.equal(card._endedByProfile({ target: 40, target_source: "profile", throttle: { profile_end_reason: "profile_end" } }), true);
+  assert.equal(card._endedByProfile({ target: 0, target_source: "profile_end" }), false, "the stored target_source is never profile_end");
   assert.equal(card._endedByProfile({ target: 40, target_source: "ratio", throttle: { profile_end_reason: "profile_end" } }), true);
   assert.equal(card._endedByProfile({ target: 40, target_source: "ratio", throttle: { profile_end_reason: null, power: [[0, 100], [30, 100]] } }), false);
   assert.equal(card._endedByProfile({ target: 40, target_source: "profile" }), false);

@@ -4404,10 +4404,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   // A stored brew that the pump profile ended (its last phase ran out): the
-  // cut's source, or the profile run's own end reason in the throttle record.
+  // profile run's end reason in the throttle record. The stored
+  // ``target_source`` keeps the planned target and is never "profile_end".
   _endedByProfile(summary) {
     const th = summary && summary.throttle;
-    return !!summary && (summary.target_source === "profile_end" || (!!th && th.profile_end_reason === "profile_end"));
+    return !!th && th.profile_end_reason === "profile_end";
   }
 
   // "target 40.0 g" for a target in grams; "" without one. 1.0.0b3: a
@@ -11225,7 +11226,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           <div class="ctl">${trChoice}${trDur}${this._errHtml(trErr, "s", `${ph.uid}-tr`)}</div>
         </div>
         <div class="exits">
-          <div class="exits-head"><span class="lbl">${escapeHtml(this._narrow ? this._t("exits_short") : this._t("exits"))}</span><span class="lbl">${escapeHtml(this._t("of", { n: ph.targets.length, max: lim.targets_max }))}</span></div>
+          <div class="exits-head"><span class="lbl">${escapeHtml(this._narrow ? this._t("exits_short") : this._t("exits"))}</span><span class="lbl">${escapeHtml(this._t("of", { n: this._exitCount(ph), max: lim.targets_max + 1 }))}</span></div>
           ${this._errHtml(exitsErr, "", `${ph.uid}-exits`)}
           ${exits}${timeExit}
           ${lockHint}
