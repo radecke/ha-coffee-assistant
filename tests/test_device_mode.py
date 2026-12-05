@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -547,8 +548,7 @@ async def test_the_reset_survives_a_reload(
     ents = detect(hass, PUMP)
     assert ents is not None
     throttle.device_dirty(ents)
-    await asyncio.sleep(1.1)
-    await hass.async_block_till_done()
+    await flush_store_delay(hass)
     stored = hass_storage[STOP_STORAGE_KEY.format(entry.entry_id)]["data"]["throttle"]
     assert stored["device_restore"]["mode"] == "select.pump_mode"
     assert await hass.config_entries.async_reload(entry.entry_id)
@@ -556,6 +556,16 @@ async def test_the_reset_survives_a_reload(
     # The new station set the device back at its start.
     assert device.mode == "power" and device.of("number.pressure_cap")[-1] == 0.0
     assert entry.runtime_data.autostop.throttle.device_restore is None
+
+
+async def flush_store_delay(hass: HomeAssistant, seconds: float = 2.0) -> None:
+    """Let a store's delayed write (``async_delay_save``) happen: its timer is
+    fired with the loop clock moved on (the store ignores a timer that fires
+    before its time), no real waiting."""
+    real = hass.loop.time
+    with patch.object(hass.loop, "time", lambda: real() + seconds):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+        await hass.async_block_till_done(wait_background_tasks=True)
 
 
 FILL_HOLD_FLOW = {

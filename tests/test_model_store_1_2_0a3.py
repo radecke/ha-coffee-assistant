@@ -4,7 +4,6 @@ minimum set (the stored ``model`` is then the journal's replay in physical %).""
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 import pytest
@@ -14,6 +13,7 @@ pytest.importorskip("pytest_homeassistant_custom_component")
 from homeassistant.core import HomeAssistant  # noqa: E402
 
 from custom_components.coffee_assistant.const import STOP_STORAGE_KEY  # noqa: E402
+from test_device_mode import flush_store_delay  # noqa: E402
 from test_profiles_ha import _setup_profiles  # noqa: E402
 from test_throttle_ha import tclock  # noqa: E402,F401
 
@@ -30,8 +30,7 @@ async def test_measured_fields_round_trip(
     throttle.model.learn_pressure_pair(42.0, 8.9)
     throttle.autostop.async_schedule_save()
     await hass.async_block_till_done()
-    await asyncio.sleep(1.1)
-    await hass.async_block_till_done()
+    await flush_store_delay(hass)
     stored = hass_storage[STOP_STORAGE_KEY.format(entry.entry_id)]["data"]["throttle"]["model"]
     assert stored["flow_delays"] == [0.9, 1.1, 1.0]
     assert stored["dead_time"] == 1.2 and stored["pressure_pair"] == [42.0, 8.9]
