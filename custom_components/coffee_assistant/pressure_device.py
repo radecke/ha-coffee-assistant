@@ -48,11 +48,12 @@ TARGET_STEP = 0.05
 # ... and at most this often (s), except the last value of a ramp.
 TARGET_INTERVAL = 0.2
 
-# ESPHome (aioesphomeapi) unique ids, see decision D34:
+# ESPHome (aioesphomeapi) unique ids, decisions D34 and D73 (read on a host):
 #   up to HA 2026.5 (version 1):  <mac>-<type>-<object_id>[@<sub device id>]
-#   HA 2026.12 (version 3):       <mac>/<device id>/<type>/<name>
-_UID_V1 = re.compile(r"^[0-9a-fA-F]+-(?P<type>[a-z_]+)-(?P<oid>.+?)(?:@\d+)?$")
-_UID_V3 = re.compile(r"^[0-9a-fA-F]+/\d+/(?P<type>[a-z_]+)/(?P<name>.+)$")
+#   HA 2026.12 (version 3):       <mac>/<device id>/<type>/<display name>
+# with the MAC upper case and colon separated (``B8:BB:11:13:4D:98``).
+_UID_V1 = re.compile(r"^[0-9A-Fa-f:]+-(?P<type>[a-z_]+)-(?P<oid>.+?)(?:@\d+)?$")
+_UID_V3 = re.compile(r"^[0-9A-Fa-f:]+/\d+/(?P<type>[a-z_]+)/(?P<name>.+)$")
 
 
 def object_id_of_name(name: str) -> str:

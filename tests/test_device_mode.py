@@ -45,9 +45,23 @@ from test_pressure_profiles_ha import (  # noqa: E402
 )
 from test_throttle_ha import PUMP, PUMPS, Pump, _relay  # noqa: E402
 
-MAC = "aabbccddeeff"
+# Real registry entries of the pump device (HA 2026.12.0 host, read 2026-12-05,
+# decision D73): upper case MAC with colons; version 3 carries the display name.
+MAC = "B8:BB:11:13:4D:98"
 V1 = "{mac}-{type}-{oid}"
 V3 = "{mac}/0/{type}/{name}"
+V1_SUB = "{mac}-{type}-{oid}@2"
+V3_SUB = "{mac}/2/{type}/{name}"
+# Other entries of the same MAC and device (other platforms or other names).
+NOISE = (
+    ("sensor", "esphome", "{mac}/0/sensor/Tatsächlicher Anteil", "{mac}-sensor-tats_chlicher_anteil"),
+    ("sensor", "esphome", "{mac}/0/sensor/WLAN-Signal", "{mac}-sensor-wlan_signal"),
+    ("binary_sensor", "esphome", "{mac}/0/binary_sensor/Nulldurchgang vorhanden",
+     "{mac}-binary_sensor-nulldurchgang_vorhanden"),
+    ("switch", "esphome", "{mac}/0/switch/Probelauf ZC-Simulation", "{mac}-switch-probelauf_zc_simulation"),
+    ("device_tracker", "fritz", "{mac}_tracker", "{mac}_tracker"),
+    ("sensor", "fritz", "{mac}", "{mac}"),
+)
 IDS = {
     "pump_mode": ("select", "select.pump_mode"),
     "target_pressure": ("number", "number.target_pressure"),
@@ -80,7 +94,7 @@ def _register(
     """The pump device with its entities in the registries."""
     devices, registry = dr.async_get(hass), er.async_get(hass)
     dev = devices.async_get_or_create(
-        config_entry_id=entry.entry_id, connections={(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff")}
+        config_entry_id=entry.entry_id, connections={(dr.CONNECTION_NETWORK_MAC, MAC.lower())}
     )
     other = devices.async_get_or_create(
         config_entry_id=entry.entry_id, connections={(dr.CONNECTION_NETWORK_MAC, "11:22:33:44:55:66")}
@@ -90,6 +104,12 @@ def _register(
         "number", "esphome", fmt.format(mac=MAC, type="number", oid="pumpenleistung", name="Pumpenleistung"),
         config_entry=entry, device_id=pump_device if device else None, suggested_object_id="pump_power",
     )
+    v3 = fmt in (V3, V3_SUB)
+    for domain, noise_platform, uid3, uid1 in NOISE:
+        registry.async_get_or_create(
+            domain, noise_platform, (uid3 if v3 else uid1).format(mac=MAC),
+            config_entry=entry, device_id=dev.id,
+        )
     for oid, (domain, entity_id) in IDS.items():
         if oid == skip:
             continue
@@ -143,7 +163,10 @@ async def _station(hass, entry, profile: dict, **extra):
 # ------------------------------------------------------------- detection
 
 
-@pytest.mark.parametrize("fmt", [V1, V3], ids=["unique id v1 (HA 2026.5)", "unique id v3 (HA 2026.12)"])
+@pytest.mark.parametrize(
+    "fmt", [V1, V3, V1_SUB, V3_SUB],
+    ids=["unique id v1 (HA 2026.5)", "unique id v3 (HA 2026.12)", "v1 sub device", "v3 sub device"],
+)
 async def test_detection_in_both_unique_id_formats(hass: HomeAssistant, entry, fmt: str) -> None:
     await _setup_p(hass, entry)
     _register(hass, entry, fmt=fmt)
@@ -193,10 +216,17 @@ async def test_a_disabled_entity_is_missing(hass: HomeAssistant, entry) -> None:
 
 
 def test_the_unique_id_parser_and_the_names() -> None:
-    assert object_id_of_unique_id("aabbccddeeff-select-pump_mode") == ("select", "pump_mode")
-    assert object_id_of_unique_id("aabbccddeeff-number-pressure_cap@3") == ("number", "pressure_cap")
-    assert object_id_of_unique_id("aabbccddeeff/0/sensor/Controller power") == (
+    assert object_id_of_unique_id("B8:BB:11:13:4D:98-select-pump_mode") == ("select", "pump_mode")
+    assert object_id_of_unique_id("B8:BB:11:13:4D:98-number-pressure_cap@3") == ("number", "pressure_cap")
+    assert object_id_of_unique_id("B8:BB:11:13:4D:98/0/sensor/Controller power") == (
         "sensor", "controller_power")
+    # HA's own tests (esphome/test_entity.py) use these two shapes
+    assert object_id_of_unique_id("11:22:33:44:55:AA-binary_sensor-my") == ("binary_sensor", "my")
+    assert object_id_of_unique_id("11:22:33:44:55:AA/0/binary_sensor/my") == ("binary_sensor", "my")
+    assert object_id_of_unique_id("B8:BB:11:13:4D:98/0/sensor/Tatsächlicher Anteil") == (
+        "sensor", "tats_chlicher_anteil")
+    assert object_id_of_unique_id("B8:BB:11:13:4D:98_tracker") is None
+    assert object_id_of_unique_id("B8:BB:11:13:4D:98") is None
     assert object_id_of_unique_id("not an esphome id") is None
     assert object_id_of_unique_id(None) is None
     assert [object_id_of_name(n) for n in const.PRESSURE_DEVICE_NAMES] == list(
