@@ -29,12 +29,6 @@ logger:
 api:
   encryption:
     key: !secret pump_api_key
-  on_client_disconnected:
-    # Keeps the power entity in step with the failsafe the component applies
-    # on its own (power mode: 100 % at once, no HA needed).
-    - number.set:
-        id: pump_power
-        value: 100
 
 ota:
   - platform: esphome

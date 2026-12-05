@@ -85,6 +85,12 @@ Coffee Assistant recognises the device by these IDs:
 Your own power number (the one that calls `set_level`) stays as it is: in mode
 `power` it is the pump power, in mode `cap` it is the start and top value.
 
+**Migration.** Older example configurations had an `on_client_disconnected`
+hook under `api:` that set this number to 100. Remove it. The component handles
+the loss of the Home Assistant connection itself (see Failsafe), and the hook
+fires when any API client disconnects (a log viewer, for example), which would
+lift the maximum of mode `cap`.
+
 ### Modes
 
 - `power`: the pump runs at the power you set. Nothing else.
@@ -106,7 +112,11 @@ loop acts on the pressure `lead` (200 ms) ahead at its rise, the integral part
 carries a relative error up to `integral_limit` (0.4), and a move of the target
 moves the power ahead of the error by `setpoint_weight` (0.3) of what
 `setpoint_exponent` (1.6, power over pressure) says. The integration learns that
-exponent and a start power per machine; the device uses the fixed start values.
+exponent and a start power per machine; the device uses the fixed exponent. The
+start power the integration chose is written to your power number before it
+switches to `pressure`: if the mode is entered from `power`, the pressure is
+below 1 bar and the number is between the loop minimum and 100 %, the loop
+starts from that value. Otherwise it uses its own seed.
 
 ### Failsafe
 
@@ -122,10 +132,13 @@ exponent and a start power per machine; the device uses the fixed start values.
   every mode. This watchdog runs on a hardware timer and does not depend on
   anything else.
 
-An open ADC pin that floats in the middle of the curve cannot be told from a
-real reading by voltage alone; the component rejects everything outside the
-curve and anything that drops out of it, but wire the sensor ground and signal
-properly.
+**Wiring a floating pin.** Put a pull-down resistor from the ADC pin to GND (10 kOhm
+or less; the lower resistor of a divider does the same). A broken signal wire
+then reads about 0 V, which is outside the curve (below `min_voltage` minus
+`voltage_tolerance`), and the component rejects it. Without a pull-down the pin
+floats and can settle on a steady voltage inside the curve. A steady voltage
+in the middle of the curve cannot be told from a real pressure by the
+component: it only rejects values outside the curve, jumps and dropouts.
 
 ## Tests
 
