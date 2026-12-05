@@ -43,6 +43,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry  # noqa
 
 from conftest import Clock  # noqa: E402
 from custom_components.coffee_assistant import number as number_mod  # noqa: E402
+from custom_components.coffee_assistant.stop_model import Cut  # noqa: E402
 from custom_components.coffee_assistant.const import (  # noqa: E402
     CONF_FULL_FLOW_START,
     CONF_PUMP_MIN_START,
@@ -575,3 +576,66 @@ async def test_socket_missing_switch_does_not_stop_the_brew_start(
     await weigh(bench)
     await press(hass, BASIC_SWITCH, True)
     assert station.brew_tracker.running
+
+
+# ------------------------------------------- fix round 1: R5 (pump power), R9
+
+
+async def test_setup_pump_power_without_a_switch_is_an_error_at_the_pump_power_field(
+    hass: HomeAssistant,
+) -> None:
+    result = await _new_station(hass, {CONF_PUMP_POWER: PUMP})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "extras"
+    assert result["errors"] == {CONF_PUMP_POWER: "pump_power_needs_relay"}
+    # Without the pump power it goes on.
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "done_no_switch"
+
+
+async def test_options_pump_power_without_a_switch_is_an_error_at_the_field(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _loaded_basic(hass)
+    result = await _detection(hass, entry, {**DETECTION, CONF_PUMP_POWER: PUMP})
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_PUMP_POWER: "pump_power_needs_relay"}
+    assert CONF_PUMP_POWER not in entry.options  # nothing saved
+
+
+async def test_a_station_with_pump_power_and_no_switch_still_loads_unchanged(
+    hass: HomeAssistant,
+) -> None:
+    entry = basic_entry(**{CONF_PUMP_POWER: PUMP})
+    await _setup(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.options[CONF_PUMP_POWER] == PUMP and CONF_STOP_SWITCH not in entry.options
+    assert not any(_family(hass, entry).values())  # no pump entities without a relay
+
+
+async def test_socket_brew_switch_on_ends_a_cut_retry_and_does_not_switch_the_socket(
+    hass: HomeAssistant, clock: Clock
+) -> None:
+    station, bench, on_calls, off_calls = await _station(hass, clock, "socket")
+    await weigh(bench)
+    cut = Cut(start=1.0, t=2.0, weight=30.0, flow=1.0, target=36.0, predicted=1.0)
+    hass.states.async_set(PLUG, "on", PLUG_ATTRS)  # the earlier cut did not work
+    station.autostop._start_retry(cut, PLUG)  # noqa: SLF001
+    assert station.autostop.cut_retry_pending
+    await press(hass, BASIC_SWITCH, True)
+    assert not station.autostop.cut_retry_pending
+    assert station.brew_tracker.running
+    assert on_calls == []  # the socket is not switched on
+    await press_later(hass)
+    assert off_calls == []  # the retry no longer switches it off
+    assert hass.states.get(PLUG).state == "on"
+
+
+async def press_later(hass: HomeAssistant) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    for seconds in (1.5, 6):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+        await hass.async_block_till_done(wait_background_tasks=True)

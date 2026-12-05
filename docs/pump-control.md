@@ -2,7 +2,7 @@
 
 Reference for [Coffee Assistant for Home Assistant](../README.md#pump-profiles-and-pump-throttle). The README gives the overview. This page gives the requirements, the safety rules, the profile format, the maths of the throttle and each stored field.
 
-All built-in values are start values. The prediction and the controller of the throttle come from a simulation only. Try each function in `observe` first.
+All built-in values are start values. The prediction and the controller of the throttle are tuned on one machine. Other machines can need other values. Try each function in `observe` first.
 
 - [What you need](#what-you-need)
 - [Modes](#modes)
@@ -330,7 +330,7 @@ Both issues close automatically when the cause no longer exists (other profile, 
 - It ignores errors up to 0.1 g/s, or up to the noise of the flow estimate if this is larger (scale noise).
 - Below 0.2 g/s, no relative correction is possible. The controller then increases the power by one step.
 
-These gains are **not tuned**. They come from a simulation only (`tests/throttle_sim.py`):
+These gains are tuned on one machine. Other machines can need other values. The simulation (`tests/throttle_sim.py`) shows:
 
 - With a total lag of 1–1.5 s and pump exponents 1–2.2, the flow becomes stable at the target (mean within 0.15 g/s). The power moves up and down by up to 8 % points.
 - Compared with 1.2.0a2, a flow jump settles about 19 % faster in the simulation, with the same calm behaviour. A flow exit fires about 0.7 s earlier. A faster setting that settles about 30 % faster made the pump power swing, and was not used.

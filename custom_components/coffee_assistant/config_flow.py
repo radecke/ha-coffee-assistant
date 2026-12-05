@@ -351,10 +351,13 @@ GRIND_SCHEMA = vol.Schema(
 # profiles) is kept when it is saved.
 def machine_errors(values: Mapping[str, Any]) -> dict[str, str]:
     """Errors at the fields of the machine switch and the pump power: a
-    switch needs its kind (no default), and a plug cannot run pump profiles,
-    so it has no pump power. Without a switch the kind is ignored."""
+    switch needs its kind (no default), and the pump power needs a relay (a
+    plug and no switch cannot start the pump). Without a switch the kind is
+    ignored."""
     errors: dict[str, str] = {}
     if not values.get(CONF_STOP_SWITCH):
+        if values.get(CONF_PUMP_POWER):
+            errors[CONF_PUMP_POWER] = "pump_power_needs_relay"
         return errors
     kind = values.get(CONF_STOP_SWITCH_TYPE)
     if kind not in SWITCH_TYPES:

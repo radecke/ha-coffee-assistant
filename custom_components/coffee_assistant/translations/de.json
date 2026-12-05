@@ -47,7 +47,7 @@
         },
         "data_description": {
           "stop_switch": "Ein Schalter, der die Espressomaschine oder ihre Pumpe mit Strom versorgt. Der Auto-Stopp schaltet ihn am Ziel aus (Maschine bzw. Pumpe stoppt; der Bezug selbst endet, sobald das Nachtropfen erfasst ist). Die Art wählst du unten. Leer lassen, um den Auto-Stopp abzuschalten.",
-          "stop_switch_type": "Relais: ein Relais am Bezugskreis, das den Bezug startet und stoppt. Der Schalter „Bezug“ schaltet es ein, Pumpenprofile und Pumpendrosselung arbeiten mit ihm. Steckdose: kann nur stoppen. Der Schalter „Bezug“ schaltet sie nie, und es gibt keine Pumpenprofile. Pflicht, sobald ein Maschinen-Schalter gesetzt ist.",
+          "stop_switch_type": "Relais: ein Relais am Bezugskreis, das den Bezug startet und stoppt. Der Schalter „Bezug“ schaltet es ein, Pumpenprofile und Pumpendrosselung arbeiten mit ihm. Steckdose: kann nur stoppen. Der Schalter „Bezug“ schaltet sie nie. Mit ihr steuern Pumpenprofile die Pumpe nicht; der Ausstieg der letzten Phase des gewählten Profils bleibt aber das Ziel des Auto-Stopps. Pflicht, sobald ein Maschinen-Schalter gesetzt ist.",
           "pump_power": "Optional. Eine Number-Entität, die die Pumpenleistung setzt (0–100 % ihres Bereichs). Nur wenn deine Maschine die Pumpenleistung regeln kann, z. B. mit einem Dimmer im Pumpenkreis. Braucht ein Relais als Maschinen-Schalter. Sonst leer lassen."
         }
       },
@@ -67,15 +67,15 @@
       },
       "done": {
         "title": "Station fertig",
-        "description": "Deine Station ist eingerichtet. Nächste Schritte:\n\n- Karte hinzufügen: Dashboard bearbeiten, **Karte hinzufügen** wählen, dann **Coffee Assistant Bezugsprofil** auswählen.\n- Einen Bezug startest du mit dem Timer deiner Waage (oder deiner Timer-Entität). Ohne Timer schaltest du den Schalter **Bezug** der Station ein. Wiege vorher die Dosis: Waage tarieren, dann die Bohnen daraufgeben.\n- Der Auto-Stopp lernt in deinen ersten Bezügen und wird dann genauer.\n\nAlle Einstellungen änderst du später unter **Konfigurieren**."
+        "description": "Deine Station ist eingerichtet. Nächste Schritte:\n\n- Karte hinzufügen: Dashboard bearbeiten, **Karte hinzufügen** wählen, dann **Coffee Assistant Bezugsprofil** auswählen.\n- Einen Bezug startest du mit dem Schalter **Bezug** der Station (oder der Taste der Karte). Er schaltet das Relais ein und startet so den Bezug. Ein Start über den Timer der Waage (oder deiner Timer-Entität) zeichnet nur auf und schaltet das Relais nicht. Wiege vorher die Dosis: Waage tarieren, dann die Bohnen daraufgeben.\n- Der Auto-Stopp lernt in deinen ersten Bezügen und wird dann genauer.\n\nAlle Einstellungen änderst du später unter **Konfigurieren**."
       },
       "done_socket": {
         "title": "Station fertig",
-        "description": "Deine Station ist eingerichtet. Nächste Schritte:\n\n- Karte hinzufügen: Dashboard bearbeiten, **Karte hinzufügen** wählen, dann **Coffee Assistant Bezugsprofil** auswählen.\n- Starte den Bezug an der Maschine. Die Station zeichnet ihn mit dem Timer deiner Waage (oder deiner Timer-Entität) auf. Ohne Timer schaltest du den Schalter **Bezug** der Station ein; er startet nur die Aufzeichnung und schaltet die Steckdose nicht. Wiege vorher die Dosis: Waage tarieren, dann die Bohnen daraufgeben.\n- Der Auto-Stopp lernt in deinen ersten Bezügen und wird dann genauer. Am Ziel schaltet er die Steckdose aus.\n\nAlle Einstellungen änderst du später unter **Konfigurieren**."
+        "description": "Deine Station ist eingerichtet. Nächste Schritte:\n\n- Karte hinzufügen: Dashboard bearbeiten, **Karte hinzufügen** wählen, dann **Coffee Assistant Bezugsprofil** auswählen.\n- Starte den Bezug an der Maschine. Die Station zeichnet ihn mit dem Timer deiner Waage (oder deiner Timer-Entität) auf. Ohne Timer schaltest du den Schalter **Bezug** der Station ein; er startet nur die Aufzeichnung und schaltet die Steckdose nicht. Wiege vorher die Dosis: Waage tarieren, dann die Bohnen daraufgeben.\n- Der Auto-Stopp lernt in deinen ersten Bezügen und wird dann genauer. Am Ziel schaltet er die Steckdose aus. Sie bleibt aus: Schalte sie vor dem nächsten Bezug wieder ein. Der Schalter **Bezug** tut das nicht.\n\nAlle Einstellungen änderst du später unter **Konfigurieren**."
       },
       "done_pump": {
         "title": "Station fertig",
-        "description": "Deine Station ist eingerichtet. Nächste Schritte:\n\n- Karte hinzufügen: Dashboard bearbeiten, **Karte hinzufügen** wählen, dann **Coffee Assistant Bezugsprofil** auswählen.\n- Einen Bezug startest du mit dem Timer deiner Waage (oder deiner Timer-Entität). Ohne Timer schaltest du den Schalter **Bezug** der Station ein. Wiege vorher die Dosis: Waage tarieren, dann die Bohnen daraufgeben.\n- Der Auto-Stopp lernt in deinen ersten Bezügen und wird dann genauer.\n- Miss die Pumpenwerte, die noch leer sind (Fördergrenze, Fluss bei 100 %, Fluss bei Fördergrenze), und trage sie in den gleichnamigen Entitäten der Station ein. So misst du: [Fördergrenze](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#pump-minimum-and-scaled-powers), [Fluss bei 100 %](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-100-), [Fluss bei Fördergrenze](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-pump-minimum).\n\nAlle Einstellungen änderst du später unter **Konfigurieren**."
+        "description": "Deine Station ist eingerichtet. Nächste Schritte:\n\n- Karte hinzufügen: Dashboard bearbeiten, **Karte hinzufügen** wählen, dann **Coffee Assistant Bezugsprofil** auswählen.\n- Einen Bezug startest du mit dem Schalter **Bezug** der Station (oder der Taste der Karte). Er schaltet das Relais ein und startet so den Bezug. Ein Start über den Timer der Waage (oder deiner Timer-Entität) zeichnet nur auf und schaltet das Relais nicht. Wiege vorher die Dosis: Waage tarieren, dann die Bohnen daraufgeben.\n- Der Auto-Stopp lernt in deinen ersten Bezügen und wird dann genauer.\n- Miss die Pumpenwerte, die noch leer sind (Fördergrenze, Fluss bei 100 %, Fluss bei Fördergrenze), und trage sie in den gleichnamigen Entitäten der Station ein. So misst du: [Fördergrenze](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#pump-minimum-and-scaled-powers), [Fluss bei 100 %](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-100-), [Fluss bei Fördergrenze](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-pump-minimum).\n\nAlle Einstellungen änderst du später unter **Konfigurieren**."
       },
       "done_no_switch": {
         "title": "Station fertig",
@@ -124,7 +124,7 @@
       "weight_not_mass_unit": "Die Einheit des Gewichtssensors ist keine Masse, die Coffee Assistant in Gramm umrechnen kann (g, kg, mg, oz, lb).",
       "wrong_domain": "Wähle eine Entität des passenden Typs.",
       "stop_switch_type_required": "Wähle die Art des Maschinen-Schalters.",
-      "pump_power_needs_relay": "Die Pumpenleistung braucht ein Relais als Maschinen-Schalter. Eine Steckdose kann die Pumpe nicht starten. Entferne die Pumpenleistung oder ändere die Schalterart."
+      "pump_power_needs_relay": "Die Pumpenleistung braucht ein Relais als Maschinen-Schalter. Ohne Maschinen-Schalter oder mit Steckdose lässt sich die Pumpe nicht starten. Entferne die Pumpenleistung oder setze einen Maschinen-Schalter der Art Relais."
     },
     "abort": {
       "no_scale": "Keine Waagenquelle verfügbar.",
@@ -388,7 +388,7 @@
           "stability_seconds": "Wie lange das Gewicht stabil bleiben muss, damit es als Dosis gilt.",
           "dose_lookback_minutes": "Nur Gewichtsplateaus, die höchstens so lange vor dem Bezug lagen, können seine Dosis werden; ältere werden ignoriert.",
           "stop_switch": "Optional. Der Schalter, der die Espressomaschine oder ihre Pumpe mit Strom versorgt (er schaltet die Maschine aus; der Bezug endet erst, wenn das Nachtropfen erfasst ist). Die Art wählst du unten: Mit Relais schaltet der Schalter „Bezug“ ihn außerdem ein, um einen Bezug zu starten; eine Steckdose schaltet er nie. Während eines Bezugs schaltet die Integration ihn so früh aus, dass die Tasse nach dem Nachtropfen beim Ziel landet, und lernt Verzögerung und Nachtropfen der Maschine aus jedem Bezug. Das Ziel ist die Entität „Zielverhältnis“ × Dosis oder ein Ausstieg „Gewicht ≥“ / „Verhältnis ≥“ in der letzten Phase des Brühprofils. Ein Bezug ohne Ziel wird nicht abgeschaltet und über das Ereignis „Auto-Stopp“ gemeldet („Kein Ziel“). Leer lassen, um den Auto-Stopp abzuschalten.",
-          "stop_switch_type": "Relais: ein Relais am Bezugskreis, das den Bezug startet und stoppt. Der Schalter „Bezug“ schaltet es ein, Pumpenprofile und Pumpendrosselung arbeiten mit ihm. Steckdose: kann nur stoppen. Der Schalter „Bezug“ schaltet sie nie, und es gibt keine Pumpenprofile. Pflicht, sobald ein Maschinen-Schalter gesetzt ist.",
+          "stop_switch_type": "Relais: ein Relais am Bezugskreis, das den Bezug startet und stoppt. Der Schalter „Bezug“ schaltet es ein, Pumpenprofile und Pumpendrosselung arbeiten mit ihm. Steckdose: kann nur stoppen. Der Schalter „Bezug“ schaltet sie nie. Mit ihr steuern Pumpenprofile die Pumpe nicht; der Ausstieg der letzten Phase des gewählten Profils bleibt aber das Ziel des Auto-Stopps. Pflicht, sobald ein Maschinen-Schalter gesetzt ist.",
           "pump_power": "Optional. Eine Number-Entität, die die Pumpenleistung setzt. Nur wenn deine Maschine die Pumpenleistung regeln kann, z. B. mit einem Dimmer im Pumpenkreis. Ihr Bereich (min bis max) gilt als 0–100 %. Braucht ein Relais als Maschinen-Schalter: mit ihm kann die Pumpendrosselung einen Bezug bremsen, der zu früh fertig würde (Entität „Pumpendrosselung“: Aus, Beobachten, Drosseln). Die Pumpe muss ohne Home Assistant selbst auf volle Leistung zurückfallen. Sonst leer lassen."
         }
       },
@@ -511,7 +511,7 @@
       "weight_not_mass_unit": "Die Einheit des Gewichtssensors ist keine Masse, die Coffee Assistant in Gramm umrechnen kann (g, kg, mg, oz, lb).",
       "wrong_domain": "Wähle eine Entität des passenden Typs.",
       "stop_switch_type_required": "Wähle die Art des Maschinen-Schalters.",
-      "pump_power_needs_relay": "Die Pumpenleistung braucht ein Relais als Maschinen-Schalter. Eine Steckdose kann die Pumpe nicht starten. Entferne die Pumpenleistung oder ändere die Schalterart."
+      "pump_power_needs_relay": "Die Pumpenleistung braucht ein Relais als Maschinen-Schalter. Ohne Maschinen-Schalter oder mit Steckdose lässt sich die Pumpe nicht starten. Entferne die Pumpenleistung oder setze einen Maschinen-Schalter der Art Relais."
     },
     "abort": {
       "unknown_bean": "Das Bohnenprofil gibt es nicht mehr.",

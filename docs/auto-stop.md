@@ -54,7 +54,7 @@ The **last phase** of the active pump profile can have an exit *weight ≥* or *
 - If an own profile loses that exit later, it is [stopped manually](#own-profiles-without-a-target-stop-by-hand). The recipe continues to ignore the stored ratio.
 - *≤* exits and flow exits end only the phase. The exits of earlier phases end only their phase.
 - Until the stop, the pump keeps the power of the last phase. The exit does not end the phase.
-- Without a machine switch, there is no auto-stop. Then the exit ends the phase and the pump returns to 100 %. With a socket, no pump profile runs (see [Machine switch](#auto-stop)), so the exit only gives the auto-stop its target.
+- Without a machine switch, there is no auto-stop. Then the exit ends the phase and the pump returns to 100 %. With a socket, no pump profile runs (see [Machine switch](../README.md#auto-stop)), so the exit only gives the auto-stop its target.
 
 ## End of the profile
 

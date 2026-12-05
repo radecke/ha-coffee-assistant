@@ -110,13 +110,13 @@ To make a new station:
    - **Scale integration:** Select the scale. The setup shows this choice only while a scale integration with the scale interface is loaded.
    - **Entities (basic mode):** Choose the weight sensor. Optionally, choose the flow sensor, the tare button and the timer.
 4. Optional: In **Machine control**, choose the **machine switch** for the [auto-stop](#auto-stop). Then choose its **switch type**. There is no preset type, and the form does not continue without one. *Relay*: a relay in the brew circuit, which starts and stops the brew. *Socket*: a smart socket, which can only stop. You can also set both later in the options.
-5. Optional: In **Machine control**, choose the **pump power** entity for [pump control](#pump-profiles-and-pump-throttle). This needs a *relay*. With a *socket*, the form shows an error at this field. You can also set it later in the options.
+5. Optional: In **Machine control**, choose the **pump power** entity for [pump control](#pump-profiles-and-pump-throttle). This needs a *relay*. Without a machine switch, or with a *socket*, the form shows an error at this field. You can also set it later in the options.
 6. Only with a relay and a pump power entity: the step **Pump values** asks for the *Pump minimum*, the *Flow at 100 %* and the *Flow at pump minimum*. All fields are optional. Leave a field empty to measure it later. The step links the instructions ([how to measure](docs/pump-control.md#how-to-measure-the-flow-at-100-)). The values you enter are the start values of the entities with the same names. After the setup, only the entities hold the values: change them there.
 7. Read the last page, **Station ready**. It lists the next steps: add the card and start a brew. The text depends on your choices:
    - No machine switch: it tells you to set one in **Configure** for the auto-stop.
-   - Socket: you start the brew at the machine. The auto-stop turns off the socket at the target.
-   - Relay: the **Brew** switch starts the machine, and the auto-stop learns.
-   - Relay with a pump power entity and an empty pump value: it also tells you to measure the missing values, with the instructions.
+   - Socket: you start the brew at the machine. The auto-stop turns off the socket at the target. The socket stays off: turn it on again before the next brew. The **Brew** switch does not do that.
+   - Relay: the **Brew** switch (or the button on the card) turns on the relay and so starts the brew. A start with the timer of the scale only records the brew and does not switch the relay. The auto-stop learns.
+   - Relay with a pump power entity and an empty pump value: it has the same text as the relay, and it also tells you to measure the missing values, with the instructions.
 
    A new station shows this page. An import from DiFluid does not.
 8. Add the [brew card](#brew-card) to a dashboard.
@@ -324,7 +324,7 @@ To use the auto-stop:
 
 The pump must stop immediately when this switch turns off.
 
-**Relay or socket.** A *relay* is a relay in the brew circuit. It starts and stops the brew: the Brew switch turns it on, and pump profiles and the pump throttle work with it. A *socket* is a smart socket that can only stop. The Brew switch never switches it, neither on nor off, and there are no pump profiles and no pump power. You start the machine yourself. The auto-stop works the same with both: it turns the switch off at the target, learns, measures the latency, tries again and raises repair issues. A station that you set up before the option existed has a relay. If you have a socket, change the type under **Configure**.
+**Relay or socket.** A *relay* is a relay in the brew circuit. It starts and stops the brew: the Brew switch turns it on, and pump profiles and the pump throttle work with it. A *socket* is a smart socket that can only stop. The Brew switch never switches it, neither on nor off. Pump profiles do not control the pump with a socket, and there is no pump power; the exit of the last phase of the chosen profile stays the target of the auto-stop. You start the machine yourself. The auto-stop works the same with both: it turns the switch off at the target, learns, measures the latency, tries again and raises repair issues. After the cut, a socket stays off. Turn it on again before the next brew: the Brew switch does not do that. A station that you set up before the option existed has a relay. If you have a socket, change the type under **Configure**.
 
 While a brew runs, the integration turns off that switch early. The weight in the cup **after the drips stop** must then be at the target. Without a machine switch, the feature is off.
 
@@ -807,7 +807,7 @@ Your own frontends can use the [websocket API](docs/brews.md#websocket-api).
 - With a scale integration: a reload, restart or connection drop can occur between an auto-stop cut and the timer stop. Then the timer continues to run until you stop it manually. The saved brew time is the full timer time, because the station keeps the cut time only in memory.
 - **Pour-over:** There is no auto-stop and no control of the water temperature. A weight entity that writes only when the value changes (basic mode) gives no weighed dose, as for espresso. Set the dose of the recipe or the number *Dose*.
 - With bean profiles, there is no "no bean" choice. To brew without a bean, delete all profiles.
-- The pump throttle acts only after the first drop + 3 s, and the main phase that remains is short. Thus very fast shots stay too fast (marked `unreachable`). Its prediction and controller come from simulation. Nobody measured the effect of a throttled shot on taste.
+- The pump throttle acts only after the first drop + 3 s, and the main phase that remains is short. Thus very fast shots stay too fast (marked `unreachable`). Its prediction and controller are tuned on one machine. Other machines can need other values. Nobody measured the effect of a throttled shot on taste.
 - Pump profiles control the pump power and, with a pressure sensor, the pressure (no temperature, no valve). They run only if *Prepare brew* is on at the relay start.
 - A scale value without a usable weight (for example a unit that the station cannot convert to grams) gives no auto-stop, no throttle and no pump profile. A throttle or profile that runs ends with `no_weight`, the pump returns to full power, and the log shows a warning.
 - After a stall of Home Assistant or of the connection, the station corrects the time of the delayed readings (scale integrations only). The difference to the time when the scale took them is then approximately 1 second or less.

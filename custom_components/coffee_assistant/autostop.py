@@ -2149,15 +2149,17 @@ class AutoStop:
         switched off. Starting a brew ends a cut retry of an earlier brew
         (it would switch the machine off again), like a new cut does.
         """
+        if self._retry is not None:
+            # Also with a plug: a running cut retry would switch the machine
+            # off in the middle of the new brew.
+            self._cancel_retry("machine switch on")
+            self.throttle.release_restore("machine_switch_on")
+            async_clear_cut_failed_issue(self.hass, self.station.config_entry.entry_id)
         switch = self.relay_entity
         if switch is None:
             # No machine switch, or a plug: it can only stop, the brew only
             # starts the recording.
             return True
-        if self._retry is not None:
-            self._cancel_retry("machine switch on")
-            self.throttle.release_restore("machine_switch_on")
-            async_clear_cut_failed_issue(self.hass, self.station.config_entry.entry_id)
         ok = stop_switch_ok(self.hass, switch)
         tracker = self.station.brew_tracker
         sample = tracker.last_sample

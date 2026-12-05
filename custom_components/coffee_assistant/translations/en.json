@@ -47,7 +47,7 @@
         },
         "data_description": {
           "stop_switch": "A switch that powers the espresso machine or its pump. The auto-stop turns it off at the target (the machine or pump stops; the brew itself ends once the drips are captured). Choose its type below. Leave empty to disable the auto-stop.",
-          "stop_switch_type": "Relay: a relay in the brew circuit that starts and stops the brew. The 'Brew' switch turns it on, and pump profiles and the pump throttle work with it. Socket: a smart socket that can only stop. The 'Brew' switch never switches it, and there are no pump profiles. Required with a machine switch.",
+          "stop_switch_type": "Relay: a relay in the brew circuit that starts and stops the brew. The 'Brew' switch turns it on, and pump profiles and the pump throttle work with it. Socket: a smart socket that can only stop. The 'Brew' switch never switches it. With a socket, pump profiles do not control the pump; the auto-stop still takes the exit of the last phase of the chosen profile as its target. Required with a machine switch.",
           "pump_power": "Optional. A number entity that sets the pump power (0-100 % of its range). Only if your machine can regulate it, e.g. with a dimmer in the pump circuit. Needs a relay as machine switch. Leave empty otherwise."
         }
       },
@@ -67,15 +67,15 @@
       },
       "done": {
         "title": "Station ready",
-        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew with the timer of your scale (or your timer entity). Without a timer, turn on the **Brew** switch of the station. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact.\n\nYou can change all settings later with **Configure**."
+        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew with the **Brew** switch of the station (or the button on the card). It turns on the relay and so starts the brew. A start with the timer of your scale (or your timer entity) only records the brew and does not switch the relay. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact.\n\nYou can change all settings later with **Configure**."
       },
       "done_socket": {
         "title": "Station ready",
-        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew at the machine. The station records it with the timer of your scale (or your timer entity). Without a timer, turn on the **Brew** switch of the station; it only starts the recording and does not switch the socket. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact. At the target it turns the socket off.\n\nYou can change all settings later with **Configure**."
+        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew at the machine. The station records it with the timer of your scale (or your timer entity). Without a timer, turn on the **Brew** switch of the station; it only starts the recording and does not switch the socket. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact. At the target it turns the socket off. The socket stays off: turn it on again before the next brew. The **Brew** switch does not do that.\n\nYou can change all settings later with **Configure**."
       },
       "done_pump": {
         "title": "Station ready",
-        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew with the timer of your scale (or your timer entity). Without a timer, turn on the **Brew** switch of the station. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact.\n- Measure the pump values you left empty (pump minimum, flow at 100 %, flow at pump minimum) and enter them in the entities of the same names of the station. How to measure: [pump minimum](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#pump-minimum-and-scaled-powers), [flow at 100 %](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-100-), [flow at pump minimum](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-pump-minimum).\n\nYou can change all settings later with **Configure**."
+        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew with the **Brew** switch of the station (or the button on the card). It turns on the relay and so starts the brew. A start with the timer of your scale (or your timer entity) only records the brew and does not switch the relay. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact.\n- Measure the pump values you left empty (pump minimum, flow at 100 %, flow at pump minimum) and enter them in the entities of the same names of the station. How to measure: [pump minimum](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#pump-minimum-and-scaled-powers), [flow at 100 %](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-100-), [flow at pump minimum](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-pump-minimum).\n\nYou can change all settings later with **Configure**."
       },
       "done_no_switch": {
         "title": "Station ready",
@@ -124,7 +124,7 @@
       "weight_not_mass_unit": "The weight sensor's unit is not a mass Coffee Assistant can convert to grams (g, kg, mg, oz, lb).",
       "wrong_domain": "Choose an entity of the matching type.",
       "stop_switch_type_required": "Choose the type of the machine switch.",
-      "pump_power_needs_relay": "Pump power needs a relay as machine switch. A socket cannot start the pump. Remove the pump power or change the switch type."
+      "pump_power_needs_relay": "Pump power needs a relay as machine switch. Without a machine switch, or with a socket, the pump cannot be started. Remove the pump power, or set a machine switch of the type relay."
     },
     "abort": {
       "no_scale": "No scale source is available.",
@@ -388,7 +388,7 @@
           "stability_seconds": "How long the weight has to stay stable to count as the dose.",
           "dose_lookback_minutes": "Only weight plateaus this recent before the brew can become its dose; older ones are ignored.",
           "stop_switch": "Optional. The switch that powers the espresso machine or its pump (it switches the machine off; the brew ends only after the drip tail is captured). Choose its type below: with a relay, the 'Brew' switch also turns it on to start a brew; a socket is never switched by it. During a brew the integration turns it off early enough that the cup ends on the target once the drips have settled, and learns the machine's delay and drip from every shot. The target is the entity 'Target ratio' × the dose, or a 'weight ≥' / 'ratio ≥' exit in the last phase of the pump profile. A brew without a target is not stopped and reported by the 'Auto-stop' event ('No target'). Leave empty to disable the auto-stop.",
-          "stop_switch_type": "Relay: a relay in the brew circuit that starts and stops the brew. The 'Brew' switch turns it on, and pump profiles and the pump throttle work with it. Socket: a smart socket that can only stop. The 'Brew' switch never switches it, and there are no pump profiles. Required with a machine switch.",
+          "stop_switch_type": "Relay: a relay in the brew circuit that starts and stops the brew. The 'Brew' switch turns it on, and pump profiles and the pump throttle work with it. Socket: a smart socket that can only stop. The 'Brew' switch never switches it. With a socket, pump profiles do not control the pump; the auto-stop still takes the exit of the last phase of the chosen profile as its target. Required with a machine switch.",
           "pump_power": "Optional. A number entity that sets the pump power. Only if your machine can regulate it, e.g. with a dimmer in the pump circuit. Its range (min to max) is used as 0-100 %. Needs a relay as machine switch: with it, the pump throttle can slow down a shot that would end too early (entity 'Pump throttle': off, observe, throttle). The pump must fall back to full power on its own when Home Assistant is unreachable. Leave empty otherwise."
         }
       },
@@ -511,7 +511,7 @@
       "weight_not_mass_unit": "The weight sensor's unit is not a mass Coffee Assistant can convert to grams (g, kg, mg, oz, lb).",
       "wrong_domain": "Choose an entity of the matching type.",
       "stop_switch_type_required": "Choose the type of the machine switch.",
-      "pump_power_needs_relay": "Pump power needs a relay as machine switch. A socket cannot start the pump. Remove the pump power or change the switch type."
+      "pump_power_needs_relay": "Pump power needs a relay as machine switch. Without a machine switch, or with a socket, the pump cannot be started. Remove the pump power, or set a machine switch of the type relay."
     },
     "abort": {
       "unknown_bean": "The bean profile no longer exists.",
