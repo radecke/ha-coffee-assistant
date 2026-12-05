@@ -3,6 +3,7 @@
 // loss, and "no pressure data = the 1.1.3 card".
 // Run: node tests/card_pressure_test.mjs   (also run by test_card.py)
 import assert from "node:assert/strict";
+import { FakeSvg, installFakeDom } from "./svg_fake.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
@@ -26,12 +27,8 @@ globalThis.setInterval = () => 0;
 globalThis.clearInterval = () => {};
 console.info = () => {};
 
-const node = (tag) => ({
-  tag, attrs: {}, children: [], textContent: "",
-  setAttribute(k, v) { this.attrs[k] = v; },
-  appendChild(c) { this.children.push(c); return c; },
-});
-globalThis.document = { createElementNS: (_ns, tag) => node(tag) };
+const node = (tag) => new FakeSvg(tag);
+installFakeDom();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CARD = path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");

@@ -9,6 +9,7 @@
 // coffee, German, theme tokens only. No browser: the markup is read as text.
 // Run: node tests/card_pour_live_test.mjs (also run by test_card.py).
 import assert from "node:assert/strict";
+import { chartBox, installFakeDom } from "./svg_fake.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +37,7 @@ globalThis.clearInterval = (id) => live.delete(id);
 console.info = () => {};
 // A stored brew without pours falls back to the espresso chart, which builds
 // DOM nodes: a stub is enough here (the markup is not looked at).
-globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, textContent: "" }) };
+installFakeDom();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CARD = process.env.CARD_JS || path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
@@ -83,8 +84,7 @@ function makeCard({ language = "en", calls = [], fail = null, config = {}, realC
   card._load = (id) => card.loads.push(id);
   const els = {};
   card._els = new Proxy(els, { get: (t, k) => (t[k] ??= new FakeEl()) });
-  card._chartBox = new FakeEl();
-  card._chartBox.appendChild = () => {};
+  card._chartBox = chartBox(new FakeEl());
   card.setConfig(config);
   card._chartH = 300;
   card._width = 600;
@@ -761,8 +761,6 @@ let scenarios = 0;
 //      chart; the picture is the same as before, so it must not be skipped as unchanged).
 {
   const card = makeCard({ realChart: true });
-  // (A real element's textContent = "" empties it; the espresso chart is built from DOM nodes, which this fake does not serialise.)
-  Object.defineProperty(card._chartBox, "textContent", { get() { return this.innerHTML; }, set(v) { this.innerHTML = v; } });
   card._brews = [POUR_BREW(), ESPRESSO_BREW()];
   card._index = 0;
   card._cache.set("p1", { profile: curve(135, oneFlow) });
@@ -773,7 +771,8 @@ let scenarios = 0;
   assert.match(before, />End 2:15</);
   card._index = 1;
   card._renderContent();
-  assert.equal(svgOf(card), "", "the espresso chart took the box over");
+  assert.match(svgOf(card), /aria-label="Flow \/ Weight"/, "the espresso chart took the box over");
+  assert.doesNotMatch(svgOf(card), /data-role="weight"|pv-hatch/, "no pour-over chart is left in the box");
   card._index = 0;
   card._renderContent();
   assert.equal(svgOf(card), before, "back at the pour-over brew: its chart is there again");

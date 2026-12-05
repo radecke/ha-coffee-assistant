@@ -153,8 +153,9 @@ function makeHass(state = "off", calls = [], fail = null) {
   assert.equal(findBrewSwitch(hass, { entry_id: "entryA" }), "switch.kitchen_brew");
   assert.equal(findBrewSwitch(hass, { entry_id: "entryB" }), null);
   assert.equal(findBrewSwitch(hass, { entity: "switch.kitchen_brew_ready" }), "switch.kitchen_brew", "device of the entity");
-  hass.entities["switch.second_brew"] = reg("switch.second_brew", "devB");
-  hass.devices.devB = { id: "devB", primary_config_entry: "entryB" };
+  // (Home Assistant replaces the registry objects when they change; the lookup is kept per object.)
+  hass.entities = { ...hass.entities, "switch.second_brew": reg("switch.second_brew", "devB") };
+  hass.devices = { ...hass.devices, devB: { id: "devB", primary_config_entry: "entryB" } };
   assert.equal(findBrewSwitch(hass, {}), null, "two stations, no target");
   assert.equal(findBrewSwitch(hass, { entry_id: "entryB" }), "switch.second_brew");
   assert.equal(findBrewSwitch(null, {}), null);
@@ -209,7 +210,7 @@ function makeHass(state = "off", calls = [], fail = null) {
 // 5. Tapping: off -> switch.turn_on, on -> switch.turn_off, with the Brew
 //    switch's entity_id only; a second tap while the call runs does nothing;
 //    a failing call (the machine switch could not be turned on) leaves the
-//    control usable again, the error is Home Assistant's to show.
+//    control as it was, the error is Home Assistant's to show.
 {
   const calls = [];
   const card = makeCard();
@@ -217,10 +218,12 @@ function makeHass(state = "off", calls = [], fail = null) {
   card._syncBrewSwitch();
   await card._toggleBrewSwitch();
   assert.deepEqual(calls, [["switch", "turn_on", { entity_id: "switch.kitchen_brew" }]]);
+  card._settleBrewSwitch();
   card._hass = makeHass("on", calls);
   card._syncBrewSwitch();
   await card._toggleBrewSwitch();
   assert.deepEqual(calls[1], ["switch", "turn_off", { entity_id: "switch.kitchen_brew" }]);
+  card._settleBrewSwitch();
 
   let release;
   const slow = makeHass("off", calls);
@@ -231,12 +234,12 @@ function makeHass(state = "off", calls = [], fail = null) {
   card._hass = slow;
   card._syncBrewSwitch();
   const first = card._toggleBrewSwitch();
-  assert.equal(card._els.brewSwitch.disabled, true, "busy while the call runs");
   await card._toggleBrewSwitch();
   assert.equal(calls.length, 3, "no second call while busy");
   release();
   await first;
   assert.equal(card._els.brewSwitch.disabled, false);
+  card._settleBrewSwitch();
 
   card._hass = makeHass("off", calls, new Error("machine switch failed"));
   card._syncBrewSwitch();
@@ -249,6 +252,70 @@ function makeHass(state = "off", calls = [], fail = null) {
   card._syncBrewSwitch();
   await card._toggleBrewSwitch();
   assert.equal(calls.length, 4);
+  scenarios++;
+}
+
+// 5b. T3.6: label and state change with the tap, not with the answer; the
+//     entity's state takes over when it has caught up; a failed call (or an
+//     entity that never follows) puts the control back. The button is not
+//     greyed meanwhile, and there is no confirmation.
+{
+  const e = (card) => card._els.brewSwitch;
+  const text = (card) => card._els.brewSwitchText.textContent;
+  // The tap, the answer pending: "Stop brew" already shows.
+  let release;
+  let card = makeCard();
+  const slow = makeHass("off");
+  slow.callService = () => new Promise((r) => (release = r));
+  card._hass = slow;
+  card._syncBrewSwitch();
+  assert.equal(text(card), "Start brew");
+  const pending = card._toggleBrewSwitch();
+  assert.equal(text(card), "Stop brew", "the label changed at once");
+  assert.equal(e(card).on, true);
+  assert.equal(e(card).attrs["aria-pressed"], "true");
+  assert.equal(e(card).disabled, false, "not greyed");
+  // A hass update that still shows "off" (the entity has not caught up) keeps the tapped state.
+  card.hass = makeHass("off");
+  assert.equal(text(card), "Stop brew");
+  release();
+  await pending;
+  assert.equal(text(card), "Stop brew", "after the answer, before the entity follows");
+  // The entity follows: its state shows (and the tap's expectation is gone).
+  card.hass = makeHass("on");
+  assert.equal(text(card), "Stop brew");
+  assert.equal(card._brewSwitchWant, null);
+  card.hass = makeHass("off");
+  assert.equal(text(card), "Start brew", "later changes follow the entity again");
+  card._settleBrewSwitch();
+
+  // A failed call: back at once (and the state is the entity's).
+  card = makeCard();
+  card._hass = makeHass("off", [], new Error("machine switch failed"));
+  card._syncBrewSwitch();
+  const failed = card._toggleBrewSwitch();
+  assert.equal(text(card), "Stop brew", "shown at the tap");
+  await failed;
+  assert.equal(text(card), "Start brew", "reverted by the error");
+  assert.equal(e(card).on, false);
+  assert.equal(card._brewSwitchWant, null);
+
+  // The call went through but the entity never follows: after the grace time the real state shows.
+  card = makeCard();
+  card._hass = makeHass("off");
+  card._syncBrewSwitch();
+  const realSetTimeout = globalThis.setTimeout;
+  let fire = null;
+  globalThis.setTimeout = (fn) => ((fire = fn), 1);
+  try {
+    await card._toggleBrewSwitch();
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  assert.equal(text(card), "Stop brew");
+  assert.ok(fire, "a grace timer runs");
+  fire();
+  assert.equal(text(card), "Start brew", "the entity did not follow: its state shows");
   scenarios++;
 }
 

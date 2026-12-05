@@ -4,6 +4,7 @@
 // click after a swipe, reduced motion. Run: node tests/card_swipe_test.mjs
 // (also run by test_card.py)
 import assert from "node:assert/strict";
+import { FakeSvg, installFakeDom } from "./svg_fake.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -26,23 +27,12 @@ globalThis.cancelAnimationFrame = () => {};
 globalThis.setInterval = () => 0;
 globalThis.clearInterval = () => {};
 let reduced = false;
-globalThis.matchMedia = (q) => ({ matches: reduced && q.includes("reduce") });
+// (``matches`` is live, like a browser's media query list.)
+globalThis.matchMedia = (q) => ({ get matches() { return reduced && q.includes("reduce"); } });
 console.info = () => {};
 
-const node = (tag) => ({
-  tag,
-  attrs: {},
-  children: [],
-  textContent: "",
-  setAttribute(k, v) {
-    this.attrs[k] = v;
-  },
-  appendChild(c) {
-    this.children.push(c);
-    return c;
-  },
-});
-globalThis.document = { createElementNS: (_ns, tag) => node(tag) };
+const node = (tag) => new FakeSvg(tag);
+installFakeDom();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 await import(path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js"));

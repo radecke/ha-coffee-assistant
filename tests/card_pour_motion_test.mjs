@@ -7,6 +7,7 @@
 // and the intervals. No browser.
 // Run: node tests/card_pour_motion_test.mjs (also run by test_card.py).
 import assert from "node:assert/strict";
+import { chartBox, installFakeDom, stats } from "./svg_fake.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,7 +45,8 @@ globalThis.setInterval = (cb, ms) => {
 };
 globalThis.clearInterval = (id) => intervals.delete(id);
 let reduced = false;
-globalThis.matchMedia = () => ({ matches: reduced });
+// (``matches`` is live, like a browser's media query list.)
+globalThis.matchMedia = () => ({ get matches() { return reduced; } });
 // Moves the clock by ms in steps of one 60 Hz frame: what is due runs, then
 // the frames; each() looks at the picture after every step.
 function advance(ms, each) {
@@ -67,7 +69,7 @@ function advance(ms, each) {
 console.info = () => {};
 // A stored brew without pours falls back to the espresso chart, which builds
 // DOM nodes: a stub is enough here (the markup is not looked at).
-globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, textContent: "" }) };
+installFakeDom();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CARD = process.env.CARD_JS || path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
@@ -117,8 +119,7 @@ function makeCard({ language = "en", calls = [], fail = null, config = {}, realC
   card._load = (id) => card.loads.push(id);
   const els = {};
   card._els = new Proxy(els, { get: (t, k) => (t[k] ??= new FakeEl()) });
-  card._chartBox = new FakeEl();
-  card._chartBox.appendChild = () => {};
+  card._chartBox = chartBox(new FakeEl());
   card.setConfig(config);
   card._chartH = 300;
   card._width = 600;
@@ -704,30 +705,38 @@ scenario("13 Reduced motion in a live run: the end jumps to the newest point and
   scenarios++;
 });
 
-// 14. Only a changed picture is put into the DOM.
-scenario("14 The chart is put in only when it changed", () => {
+// 14. The chart is one SVG that stays: a picture that did not change writes
+//     nothing into the DOM, and a frame that moved only the curve's end and the
+//     marker writes only attributes (no markup, no new elements).
+scenario("14 The chart writes only what changed", () => {
   const card = liveAt(12);
-  let sets = 0;
-  let html = "";
-  const count = (box) => Object.defineProperty(box, "innerHTML", { get: () => html, set: (v) => ((html = v), sets++), configurable: true });
-  count(card._chartBox);
   card._renderChart();
-  const n = sets;
+  const svg = card._chartBox.children[0];
+  assert.ok(svg, "the chart is in the box");
+  const n = stats.writes;
   card._renderChart();
   card._renderChart();
-  assert.equal(sets, n, "the same picture is not put in again");
+  assert.equal(stats.writes, n, "the same picture writes nothing again");
   advance(500);
-  assert.ok(sets > n, "a picture that moved is");
-  const m = sets;
-  const f0 = frames;
+  assert.ok(stats.writes > n, "a picture that moved is written");
+  assert.equal(card._chartBox.children[0], svg, "the SVG itself stays");
+  // (Frames that move nothing - the clock does not change a drawn 0.1 px - leave the DOM alone.)
+  let moved = 0;
+  let drawn = 0;
+  const frame = card._pourFrame.bind(card);
+  card._pourFrame = () => {
+    const w = stats.writes;
+    frame();
+    drawn++;
+    if (stats.writes !== w) moved++;
+  };
   advance(1000);
-  assert.ok(sets - m < (frames - f0) * 0.8, `frames that moved nothing leave the DOM alone: ${sets - m} puts in ${frames - f0} frames`);
-  const box2 = new FakeEl();
-  count(box2);
+  assert.ok(drawn > 0 && moved < drawn * 0.8, `frames that moved nothing leave the DOM alone: ${moved} of ${drawn} frames wrote`);
+  assert.equal(card._chartBox.children[0], svg, "still the same SVG after the frames");
+  const box2 = chartBox(new FakeEl());
   card._chartBox = box2;
-  const k = sets;
   card._renderChart();
-  assert.equal(sets, k + 1, "another box gets the picture");
+  assert.equal(box2.children.length, 1, "another box gets the picture");
   scenarios++;
 });
 

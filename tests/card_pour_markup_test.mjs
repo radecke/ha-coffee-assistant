@@ -1,0 +1,87 @@
+// Node-only test that the pour-over chart's markup function (pourChartSvg) still
+// draws exactly what it drew before the chart was made persistent (1.2.0a3):
+// 400 seeded specs (ready, live with and without a countdown, gliding axes,
+// history; three widths) give markup whose hashes were taken from the card of
+// commit 65946e4 (tests/fixtures/pour_chart_markup_65946e4.json). The persistent
+// chart is held to this function in tests/card_dom_test.mjs.
+// Run: node tests/card_pour_markup_test.mjs   (also run by test_card.py)
+// (Regenerate the fixture from a card file: CARD_JS=<file> WRITE=1 node ...)
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+class FakeHTMLElement {
+  attachShadow() {
+    this.shadowRoot = {};
+    return this.shadowRoot;
+  }
+}
+const registry = new Map();
+globalThis.HTMLElement = FakeHTMLElement;
+globalThis.customElements = { get: (n) => registry.get(n), define: (n, c) => registry.set(n, c) };
+globalThis.window = globalThis;
+globalThis.navigator ??= { language: "en" };
+globalThis.requestAnimationFrame = () => 1;
+globalThis.cancelAnimationFrame = () => {};
+globalThis.setInterval = () => 0;
+globalThis.clearInterval = () => {};
+console.info = () => {};
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const CARD = process.env.CARD_JS || path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
+await import(CARD);
+const Card = customElements.get("coffee-assistant-brew-card");
+const FIXTURE = path.join(here, "fixtures/pour_chart_markup_65946e4.json");
+
+let seed = 7;
+const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+const fmt = (v, d) => Number(v).toFixed(d);
+const labels = { zone: "Target time", end: "End", aria: "chart" };
+const hashes = [];
+for (let it = 0; it < 400; it++) {
+  const steps = [];
+  let st = 0;
+  const k = 1 + Math.floor(rnd() * 4);
+  for (let i = 0; i < k; i++) {
+    st += i ? 20 + rnd() * 40 : 0;
+    steps.push({ n: i + 1, start: st, target: 40 + i * 60 + rnd() * 30, band: rnd() < 0.6 ? [3 + rnd() * 3, 7 + rnd() * 4] : null });
+  }
+  const mode = ["live", "ready", "history"][Math.floor(rnd() * 3)];
+  const pts = [];
+  let w = 0;
+  const T = rnd() * 200;
+  for (let t = 0; t <= T; t += 0.5) {
+    const f = rnd() < 0.5 ? rnd() * 10 : 0;
+    w += f * 0.5;
+    pts.push([t, +w.toFixed(1), +f.toFixed(1)]);
+  }
+  const spec = { steps, zeit: rnd() < 0.7 ? [100 + rnd() * 50, 150 + rnd() * 60] : null, pts, mode, cur: Math.floor(rnd() * k) };
+  if (mode === "history") spec.end = T;
+  if (mode === "live") {
+    const last = pts[pts.length - 1];
+    spec.now = last ? [last[0] + rnd() * 2, last[1], last[2], last[0], w] : [rnd() * 5, 0, 0, null, 0];
+    if (rnd() < 0.2) {
+      spec.pre = 5 + rnd() * 5;
+      spec.preLeft = rnd() * spec.pre;
+      spec.pts = [];
+      spec.now = [-spec.preLeft, 0, 0];
+    }
+  }
+  if (rnd() < 0.3) spec.axes = { tMax: 60 + rnd() * 60, wMax: 100 + rnd() * 100, fMax: 6 + rnd() * 6, tMin: spec.pre ? -spec.pre * rnd() : 0 };
+  const W = [280, 400, 600][Math.floor(rnd() * 3)];
+  const H = 200 + Math.floor(rnd() * 100);
+  const svg = Card.pourChart.svg(spec, W, H, labels, fmt);
+  hashes.push(crypto.createHash("sha256").update(svg).digest("hex").slice(0, 16));
+}
+if (process.env.WRITE === "1") {
+  fs.writeFileSync(FIXTURE, `${JSON.stringify(hashes)}\n`);
+  console.log(`wrote ${hashes.length} hashes`);
+} else {
+  const want = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
+  assert.equal(hashes.length, want.length);
+  const bad = hashes.map((h, i) => (h === want[i] ? -1 : i)).filter((i) => i >= 0);
+  assert.deepEqual(bad, [], `the markup of ${bad.length} charts changed (first: ${bad[0]})`);
+  console.log(`card pour markup: ${hashes.length} charts the same as at 65946e4 - 1 scenarios OK`);
+}
