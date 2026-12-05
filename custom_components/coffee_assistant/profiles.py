@@ -374,6 +374,13 @@ FLOW_STEP_MAX = 15.0
 FLOW_TOLERANCE = 0.1  # g/s
 # Below this flow no relative correction is possible: raise by a step.
 FLOW_MIN = 0.2  # g/s
+# 1.1.6b1 (decision 0071): in a flow phase entered after a pause the first
+# raise is capped at FLOW_FIRST_RAISE_MAX profile % points when the flow used
+# for the decision is below FLOW_FIRST_RAISE_SHARE of the phase flow target
+# (a residual trickle before the water front arrives, not "too little power").
+# Any raise ends the cap for the phase; lowering is never capped.
+FLOW_FIRST_RAISE_MAX = 4.0  # profile % points
+FLOW_FIRST_RAISE_SHARE = 0.6
 # Where a flow phase's start power came from (stored per flow phase).
 FLOW_START_MEASURED = "measured_flow"
 FLOW_START_FULL = "full_flow"
@@ -2045,6 +2052,7 @@ class ProfileRun:
         self._rise: deque[tuple[float, float]] = deque()
         self._flow_after_pause = False
         self._flow_phase_t = 0.0
+        self._flow_first_raise_done = False
         self.dose = dose
         self.start_power = start_power
         self.index = -1
@@ -2200,6 +2208,7 @@ class ProfileRun:
         after_pause = self.from_power <= self.off + 1e-9
         self._flow_after_pause = after_pause
         self._flow_phase_t = t
+        self._flow_first_raise_done = False  # decision 0071: reset per phase entry
         if flow is not None and flow > FLOW_MIN and base > 0:
             self.flow_unreliable = self._flow_unreliable(t)
             if self.flow_unreliable is None and self._rising(t):
@@ -2335,7 +2344,17 @@ class ProfileRun:
             wanted_p = profile_percent(
                 model_power(model, base, ratio, self.model_min, FLOW_STEP_MAX), f
             )
-        wanted_p = min(current_p + FLOW_STEP_MAX, max(current_p - FLOW_STEP_MAX, wanted_p))
+        step_up = FLOW_STEP_MAX
+        if (
+            self._flow_after_pause
+            and not self._flow_first_raise_done
+            and wanted_p > current_p
+            and flow < FLOW_FIRST_RAISE_SHARE * phase.flow
+        ):
+            step_up = FLOW_FIRST_RAISE_MAX  # decision 0071
+        wanted_p = min(current_p + step_up, max(current_p - FLOW_STEP_MAX, wanted_p))
+        if wanted_p > current_p:
+            self._flow_first_raise_done = True  # any raise ends the cap
         return self._clamp(pump_power(wanted_p, f))
 
     def _want(
