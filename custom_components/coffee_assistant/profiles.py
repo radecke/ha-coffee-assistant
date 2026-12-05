@@ -57,9 +57,10 @@ When the LAST phase ends and a machine switch is configured
 (``ProfileRun(stop_exits_end_shot=True)``) the shot is over
 (``ProfileRun.shot_over``): the pump is not set to 100 % to run on, the
 profile control turns the machine switch off on the auto-stop's way and the
-run ends with the reason ``profile_end``. Without a machine switch nothing
-can stop the shot: the pump goes back to 100 % and the shot is ended by the
-user (or the pump switch's own limits).
+run ends with the reason ``profile_end``. Without that flag
+(a ProfileRun level behaviour only) the run itself sets the pump back to
+100 % after the last phase; in the integration no profile run starts without
+a machine switch, so the user never sees this.
 
 Stop exits (1.0.0b3, ``stop_exits``): the ``gte`` weight and ratio exits
 of the LAST phase are the shot's target, not a phase end: the auto-stop
@@ -83,8 +84,7 @@ shots (the Brew Ratio does not apply), the global Brew
 Ratio (and a bean's or recipe's ratio) does not apply to it, and the
 previews draw no target weight. The pump does what the profile says; with a
 machine switch the shot ends when the last phase ends (``profile_end``, see
-Execution); without one the pump goes back to 100 % after the last phase and
-nothing ends the shot but the user (or the pump switch's own limits).
+Execution); without one no profile run starts (the profile needs the machine switch).
 Built-in profiles have no stop exits and keep stopping at the Brew Ratio. A duplicated built-in gets a stop exit (``with_stop_exit``,
 ratio >= the target ratio; none while the ratio is off) so the copy stops
 as the original did. A GaggiMate top-level ``ratio`` target of an own

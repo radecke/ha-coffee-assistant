@@ -195,7 +195,7 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - A `flow` target is true when it is met **for 1 s** without interruption. The scale flow is noisy and late.
   - First drops use the rule of the brew metrics: at least 1.5 g for 1 s.
   - Without scale data (no brew detected, cup not tared, no data from the scale), the integration skips weight and flow targets. Only time exits end phases. The integration logs this one time per shot.
-  - After the last phase, the shot ends if a machine switch is set (see [End of the profile](auto-stop.md#end-of-the-profile)). Without a machine switch, the pump returns to 100 %.
+  - After the last phase, the shot ends (see [End of the profile](auto-stop.md#end-of-the-profile)). A profile run starts only with a machine switch.
   - A `gte` weight or ratio exit of the **last** phase does not end the phase. It is the target of the shot ([below](#last-phase-the-shots-target)).
 - **Not accepted**, with a clear error, because they must have a pressure sensor: `pump` `{"target": "pressure"}`, the target types `pressure` and `pumped`, and transitions over `volumetric` or `pumped`.
 - **`x_params`** (own profiles): the values that a [recipe](../README.md#recipes-with-your-own-profiles) can store. It is a list of `{"key", "phase", "field"}`.
@@ -235,7 +235,7 @@ A `volumetric` or `ratio` exit with `gte` in the **last** phase ends the shot, n
 
 Example: a copy of *Blooming* with `{"type": "ratio", "operator": "gte", "value": 2.7}` in its flow phase stops at 1 : 2.7 (48.6 g at an 18 g dose). The Brew Ratio has no effect.
 
-An **own** profile whose last phase has no such exit has no target. You [stop it manually](auto-stop.md#own-profiles-without-a-target-stop-by-hand). After the maximum duration of its last phase, the pump runs at 100 % until you stop the machine.
+An **own** profile whose last phase has no such exit has no target. You [stop it manually](auto-stop.md#own-profiles-without-a-target-stop-by-hand). When its last phase ends, the shot ends and the integration turns off the machine switch (see [End of the profile](auto-stop.md#end-of-the-profile)).
 
 **Duplicate** in the profile editor (and the export of a built-in profile) gives the copy a `ratio` `gte` exit. The exit is in `x_params` (adjustable in recipe). Thus the copy stops like the original. The value is the ratio at which the built-in profile would stop if you chose it now:
 
@@ -534,7 +534,7 @@ If the mode is not `off`, a brew also stores `throttle`:
     - `controlled`: the run controlled the pump.
     - `power`: `[t, %]` at each change.
     - `phases`: `[t, index, name, exit reason]`. Reasons: `volumetric`, `flow`, `ratio`, `duration`, `end`.
-    - `profile_end_reason`: `relay_off`, `relay_lost`, `cut`, `unloaded`, `options` (machine switch or pump entity changed), `mode`, `no_weight`, `error`.
+    - `profile_end_reason`: `relay_off`, `relay_lost`, `cut`, `profile_end` (the last phase ended the shot), `unloaded`, `options` (machine switch or pump entity changed), `mode`, `no_weight`, `error`.
     - `profile_ignored_targets`, `bloom_not_possible`, `scale_auto_stop_timing`.
     - `reason` `profile`. If a profile in `throttle` mode was only observed because there was no usable pump entity: `no_pump` or `pump_unavailable`.
     - `target_time` null.

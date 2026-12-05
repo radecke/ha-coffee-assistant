@@ -2312,6 +2312,30 @@ class AutoStop:
         )
         self.station.end_brew(tail=True)
 
+    @callback
+    def profile_end_fallback(self) -> None:
+        """``profile_end`` failed: the machine switch still goes off, on the
+        same way as a cut (timeout, timed retries, repair issue) and with the
+        pump restore held until the relay is off. Nothing to do when the
+        failed call had issued the switch-off already, or no machine switch
+        is configured."""
+        switch = self.switch_entity
+        if switch is None:
+            return
+        tracker = self.station.brew_tracker
+        start = tracker.start
+        self.throttle.hold_restore()
+        if start is not None and self._off_issued_for == start:
+            return
+        sample = tracker.last_sample
+        t, weight, flow = (
+            (sample[0], sample[1], sample[2]) if sample else (start or 0.0, 0.0, 0.0)
+        )
+        self._hand_switch_off(
+            switch, start if start is not None else 0.0, t, weight, flow,
+            None, source=SOURCE_PROFILE_END,
+        )
+
     async def _async_hand_stop_timer(self) -> None:
         """Stop the scale timer after a hand stop, only while it is timing
         (the same rule as ``_async_stop_timer``, but the capture tail stays)."""

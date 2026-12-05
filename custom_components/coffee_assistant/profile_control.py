@@ -27,9 +27,8 @@ restore hold as a cut) and the run ends with the reason ``profile_end``
 (``profile_end_reason`` of the brew's record). The pump is not set to 100 %
 to run on, and the stored power curve ends at the last profile power (the
 pump's reset value is not a point of it). Only a run that controls the pump
-(mode throttle, usable pump entity) ends the shot. Without a machine switch
-nothing can stop the shot: the pump goes back to 100 % after the last phase
-and the user stops it.
+(mode throttle, usable pump entity) ends the shot. Without a machine
+switch no profile run starts (the profile needs the machine switch).
 
 Pending restores (``ThrottleControl.restore_pending``) and the restore
 hold after an auto-stop cut are described in ``throttle``.
@@ -459,7 +458,8 @@ class ProfileControl:
         switch off, restore hold, retries, event) and the run ends with
         ``profile_end``. The pump gets no value to run on at 100 %. A failure
         of the call itself is handled there (timeout, retries, repair
-        issue); any error before it still ends the run."""
+        issue); after any error in it the machine switch goes off by the fallback
+        (``AutoStop.profile_end_fallback``), and the run ends."""
         _LOGGER.debug(
             "%s: profile %s ended: machine switch off",
             self.throttle.station.address, run.profile.label,
@@ -471,6 +471,17 @@ class ProfileControl:
                 "%s: ending the shot after profile %s failed",
                 self.throttle.station.address, run.profile.label,
             )
+            # Safety path: the machine switch goes off anyway (the same
+            # call, timeout, retries and repair issue) and the pump stays
+            # held, not set to 100 % while it still runs.
+            try:
+                self.throttle.autostop.profile_end_fallback()
+            except Exception:
+                _LOGGER.exception(
+                    "%s: turning the machine switch off after a failed profile "
+                    "end failed",
+                    self.throttle.station.address,
+                )
         self.end(REASON_PROFILE_END)  # no-op when the throttle ended it already
 
     def _power_in_effect(self, run: _Run) -> float:

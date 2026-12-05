@@ -31,7 +31,8 @@ from test_profiles_ha import (  # noqa: E402,F401
     _tick,
     tclock,
 )
-from test_throttle_ha import PLUG, PUMP, Pump, _relay  # noqa: E402
+from test_throttle_ha import PLUG, PUMP, Pump, _relay, _shot  # noqa: E402
+from scale_sim import CMD_TIMER_STOP  # noqa: E402
 
 # The end reason of a run and ``target_source`` of its ``cut`` event.
 REASON_PROFILE_END = SOURCE_PROFILE_END = "profile_end"
@@ -303,3 +304,77 @@ async def test_import_without_exit_is_refused_and_the_export_writes_600(
     assert res["phases"] == 2
     out = await _call(hass, "export_profile", {"label": "Export"})
     assert [p["duration"] for p in out["profile"]["phases"]] == [9, 600.0]
+
+
+async def test_profile_end_with_a_running_brew_and_scale_frames(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """F7: the profile ends the shot while the scale reports weight frames
+    (not only a tare): the machine switch goes off once, the scale timer is
+    stopped, the brew is stored with ``profile_end_reason`` ``profile_end``
+    and its power curve has no 100 % end point."""
+    await _setup_profiles(hass, entry, profile="soft_preinfusion")
+    await _call(hass, "import_profile", {"profile": {
+        **SHORT_LAST,
+        "phases": [SHORT_LAST["phases"][0], {**SHORT_LAST["phases"][1], "targets": [UNREACHED]}],
+    }, "activate": True})
+    calls = mock_plug(hass)
+    pump = Pump(hass)
+    station = entry.runtime_data
+    profiles = station.autostop.throttle.profiles
+    events: list[tuple[str, dict]] = []
+    station.autostop.async_add_event_listener(lambda t, d: events.append((t, d)))
+    scale = Scale(station, tclock)
+    _tare(scale)
+    stored_before = station.brews.last
+    # Weight frames: first drops after 3 s, then a steady flow; the profile
+    # ends at 9 s of shot time, long before 2 x the dose.
+    info = await _shot(hass, scale, tclock, pump=pump, first_drop=3.0, seconds=25.0, dose=18.0)
+    assert [c.data["entity_id"] for c in calls] == [PLUG], "one turn_off"
+    assert "cut" not in info or info["cut"] > 8.0
+    run = profiles.last_run
+    assert run is not None and run.end_reason == REASON_PROFILE_END
+    assert [(t, d["target_source"]) for t, d in events if t == "cut"] == [
+        ("cut", SOURCE_PROFILE_END)
+    ]
+    assert CMD_TIMER_STOP in scale.client.written, "the scale timer was stopped"
+    brew = station.brews.last
+    assert brew is not stored_before, "the brew is stored"
+    record = brew["throttle"]
+    assert record["profile_end_reason"] == REASON_PROFILE_END
+    assert brew["yield"] > 0 and brew["duration"] > 0, "the frames were recorded"
+    power = [p[1] for p in record["power"]]
+    assert 100.0 not in power, power  # no 100 % end point
+    assert power[-1] == pytest.approx(50.0, abs=0.5)
+
+
+async def test_a_failing_profile_end_still_turns_the_machine_switch_off(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """F12 (safety path): ``AutoStop.profile_end`` raises. The run ends, the
+    machine switch is turned off anyway (the same switch-off path), and the
+    pump is not set to 100 % before the relay is off."""
+    from unittest.mock import patch
+
+    await _setup_profiles(hass, entry, profile="soft_preinfusion")
+    await _call(hass, "import_profile", {"profile": {
+        **SHORT_LAST,
+        "phases": [SHORT_LAST["phases"][0], {**SHORT_LAST["phases"][1], "targets": [UNREACHED]}],
+    }, "activate": True})
+    calls = mock_plug(hass, report="never")
+    pump = Pump(hass)
+    station = entry.runtime_data
+    profiles = station.autostop.throttle.profiles
+    _tare(Scale(station, tclock))
+    _relay(hass, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert profiles.current is not None and len(calls) == 0
+    with patch.object(type(station.autostop), "profile_end", side_effect=RuntimeError("boom")):
+        await _tick(hass, tclock, profiles, 10.0)  # the last phase ended
+    assert [c.data["entity_id"] for c in calls] == [PLUG], "turned off anyway"
+    assert profiles.current is None and profiles.last_run.end_reason == REASON_PROFILE_END
+    assert pump.percent == pytest.approx(50.0, abs=0.5), "held until the relay is off"
+    assert 100.0 not in [round(v / float(pump.attrs["max"]) * 100.0) for v in pump.calls]
+    _relay(hass, False)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert pump.percent == 100.0

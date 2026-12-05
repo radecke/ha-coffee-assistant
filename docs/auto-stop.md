@@ -35,7 +35,7 @@ Reference for [Coffee Assistant for Home Assistant](../README.md#auto-stop). The
 | Last switch latency | Last auto-stop: the seconds from the `turn_off` call until the machine switch reported `off`. Unknown: no report within 5 s, the switch was `off` or unavailable at the cut, or the call did not operate correctly. Attributes: `nominal_switch_latency` (median of the last 15 measurements, 0.07 s until 3 measurements are known), `measurements` (diagnostic) |
 | Stop drip | Learned `c` in grams (diagnostic) |
 | Stop learning samples | Number of shots that the model learned from (diagnostic). Attributes: `journal_samples` (the samples of this number that are in the learning journal. If you delete their brew, the model removes the sample again.) and `journal_base_samples` (the older samples). The sum of the two attributes is the state. |
-| Stop deviation | Yield after the drips stop − target, for the last shot that the auto-stop stopped. Attributes: `target`, `target_source` (`ratio`, `profile` or `hand`), `dose`, `dose_source`, `bean`, `cut_weight`, `cut_flow`, `predicted_overshoot`, `lead`, `final_yield`, `overshoot`, `accepted`, `reason` (`outlier`, `not_settled`, `cup_lifted`, `brew_discarded`, `brew_truncated`, `switch_latency_unknown`, `delayed_data`), `delayed_data` (true: the stop occurred on held-back data), `switch_latency`, `nominal_switch_latency`, `adjusted_overshoot` (the learned value: overshoot − flow × (switch latency − nominal)), and for the pump throttle `throttled`, `throttled_deviation_mean`, `throttled_deviation_count` (mean deviation of the throttled brews) |
+| Stop deviation | Yield after the drips stop − target, for the last shot that the auto-stop stopped. Attributes: `target`, `target_source` (`ratio`, `profile`, `hand`, or `profile_end` in the `cut` event only), `dose`, `dose_source`, `bean`, `cut_weight`, `cut_flow`, `predicted_overshoot`, `lead`, `final_yield`, `overshoot`, `accepted`, `reason` (`outlier`, `not_settled`, `cup_lifted`, `brew_discarded`, `brew_truncated`, `switch_latency_unknown`, `delayed_data`), `delayed_data` (true: the stop occurred on held-back data), `switch_latency`, `nominal_switch_latency`, `adjusted_overshoot` (the learned value: overshoot − flow × (switch latency − nominal)), and for the pump throttle `throttled`, `throttled_deviation_mean`, `throttled_deviation_count` (mean deviation of the throttled brews) |
 | Auto-stop | Event entity, see below |
 | Reset stop learning | Button: sets the model back to the start values. It also empties the learning journal. |
 
@@ -61,9 +61,9 @@ The **last phase** of the active pump profile can have an exit *weight ≥* or *
 With a machine switch, the end of the **last** phase of the pump profile also ends the shot. The last phase can end at its time exit, or at an exit that ends only the phase. This also applies to a profile that you [stop by hand](#own-profiles-without-a-target-stop-by-hand).
 
 - The integration turns off the machine switch in the same way as at a cut (same call, timeout, retries and repair issue). The pump does not return to 100 %, and the power trace of the brew has no 100 % end point.
-- The `cut` event has `target_source: profile_end`. The stored brew has `target_source: profile_end`, and the profile record of the brew has `profile_end_reason: profile_end`. The brew card shows "profile end" instead of a target.
+- The `cut` event has `target_source: profile_end`. The stored brew keeps the planned `target` and `target_source` (for example `profile`, or `none`). The profile record of the brew has `profile_end_reason: profile_end`. The brew card shows "profile end" instead of a target.
 - The auto-stop learns nothing from such a shot.
-- Without a machine switch, nothing turns off the machine. The pump returns to 100 %, and you stop the shot.
+- Without a machine switch, no profile run starts. The pump profile needs the machine switch.
 
 - This applies in each [pump control mode](pump-control.md#modes) (`off`, `observe`, `throttle`). The profile is the source of the target, also if it does not control the pump. With a machine switch, a target ratio of 0 does not turn off the auto-stop for such a profile. To turn it off, select a different profile or remove the machine switch.
 
@@ -78,7 +78,7 @@ An **own** profile is an imported profile, a profile that you made in the editor
 - While the profile is active, the attribute `auto_stop_target` of the *Brew profile* select is `false`. In the [diagnostics](../README.md#troubleshooting), `auto_stop` shows `enabled: false` and `stop_by_hand: true`.
 - A recipe for such a profile stores the current target ratio as a number, but ignores it.
 - The recipe tile shows a read-only row **Manual** instead of the Brew Ratio row. The previews show no *Target weight*.
-- The pump does what the profile tells it. With a machine switch, the shot ends when the last phase ends, see [End of the profile](#end-of-the-profile). Without a machine switch, the pump returns to **100 %** after the last phase and continues to run until you stop the machine.
+- The pump does what the profile tells it, and the profile needs a machine switch. The shot ends when the last phase ends, see [End of the profile](#end-of-the-profile).
 
 **Built-in profiles** do not change: they stop at the target ratio as before.
 

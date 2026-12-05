@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.1.4b3";
+const CARD_VERSION = "1.1.4b4";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -235,7 +235,7 @@ const STRINGS = {
     preview_from_profile: "(from profile)",
     param_field_power: "Pump power",
     param_field_flow: "Flow",
-    param_field_duration: "Duration",
+    param_field_duration: "Time",
     param_field_volumetric: "Exit weight",
     param_field_target_flow: "Exit flow",
     param_field_ratio: "Exit ratio",
@@ -430,7 +430,7 @@ const STRINGS = {
     preview_from_profile: "(aus Profil)",
     param_field_power: "Pumpenleistung",
     param_field_flow: "Fluss",
-    param_field_duration: "Dauer",
+    param_field_duration: "Zeit",
     param_field_volumetric: "Ausstieg Gewicht",
     param_field_target_flow: "Ausstieg Fluss",
     param_field_ratio: "Ausstieg Ratio",
@@ -8958,7 +8958,7 @@ const EDITOR_STRINGS = {
     "ease-out": "ease-out",
     "ease-in-out": "ease-in-out",
     time: "Zeit",
-    last_exit: "Eine Phase braucht mindestens einen Ausgang",
+    last_exit: "Eine Phase braucht mindestens einen Ausstieg",
     exits: "Ausstiegsbedingungen – die erste erfüllte beendet die Phase",
     exits_short: "Ausstiegsbedingungen",
     no_exits: "keine Ausstiege",
@@ -8985,7 +8985,7 @@ const EDITOR_STRINGS = {
     err_taken: "So heißt schon ein anderes Profil",
     err_stage2: "Braucht einen Drucksensor (nicht unterstützt)",
     err_param: "Kein einstellbarer Wert",
-    err_no_exit: "Eine Phase braucht mindestens einen Ausgang",
+    err_no_exit: "Eine Phase braucht mindestens einen Ausstieg",
     err_invalid: "Ungültiger Wert",
     err_in_recipe: "Verwendet von den Rezepten {names}: nicht gelöscht.",
     err_in_recipe_one: "Verwendet vom Rezept {names}: nicht gelöscht.",
@@ -10260,7 +10260,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         break;
       }
       case "add-exit":
-        if (!ph || this._exitCount(ph) >= lim.targets_max) return;
+        // Only the targets count against targets_max (the time exit is extra).
+        if (!ph || ph.targets.length >= lim.targets_max) return;
         ph.targets.push({ tuid: editorId("t"), raw: { type: "volumetric", operator: "gte", value: 36 } });
         break;
       case "remove-exit":
@@ -10278,6 +10279,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       case "time-type": {
         // The time exit becomes a weight, flow or ratio exit.
         if (!ph || !ph.time || d.value === "time" || !EDITOR_TARGETS.includes(d.value)) return;
+        if (ph.targets.length >= lim.targets_max) return;
         ph.time = false;
         delete ph.raw.duration;
         ph.targets.push({ tuid: editorId("t"), raw: { type: d.value, operator: "gte", value: d.value === "volumetric" ? 36 : d.value === "flow" ? 1 : 2 } });
@@ -11189,7 +11191,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     let timeExit = "";
     if (ph.time) {
       const tu = ` data-uid="${ph.uid}"`;
-      const typeSeg = this._seg("time-type", EDITOR_TARGETS.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), "time", tu, ro);
+      const typeSeg = this._seg("time-type", EDITOR_TARGETS.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), "time", tu, ro, ph.targets.length >= lim.targets_max ? EDITOR_TARGETS.slice() : []);
       const opSeg = `<div class="seg op" role="group">${["gte", "lte"].map((op) => `<button${op === "gte" ? "" : " disabled"} data-action="op" data-value="${op}"${tu} aria-pressed="${op === "gte"}" aria-label="${escapeHtml(this._t(op))}" class="${op === "gte" ? "on" : ""}">${op === "gte" ? "≥" : "≤"}</button>`).join("")}</div>`;
       const remove = ro ? "" : `<button class="btn icon" data-action="remove-time"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}"${total <= 1 ? ` disabled title="${escapeHtml(this._t("last_exit"))}"` : ""}>${this._icon(ICON_CLOSE)}</button>`;
       timeExit = `<div class="exit" data-role="exit" data-kind="time">
@@ -11201,7 +11203,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         </div>`;
     }
     const lockHint = !ro && total <= 1 ? `<span class="hint" data-role="exit-lock">${escapeHtml(this._t("last_exit"))}</span>` : "";
-    const addExit = ro ? "" : `<button class="btn" data-action="add-exit"${uid} aria-label="${escapeHtml(this._t("add_exit_label"))}"${total >= lim.targets_max ? " disabled" : ""}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_exit"))}</span></button>`;
+    const addExit = ro ? "" : `<button class="btn" data-action="add-exit"${uid} aria-label="${escapeHtml(this._t("add_exit_label"))}"${ph.targets.length >= lim.targets_max ? " disabled" : ""}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_exit"))}</span></button>`;
     return `
       <div class="phase open" data-uid="${ph.uid}" data-role="phase">
         <div class="ohead">
@@ -11223,7 +11225,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           <div class="ctl">${trChoice}${trDur}${this._errHtml(trErr, "s", `${ph.uid}-tr`)}</div>
         </div>
         <div class="exits">
-          <div class="exits-head"><span class="lbl">${escapeHtml(this._narrow ? this._t("exits_short") : this._t("exits"))}</span><span class="lbl">${escapeHtml(this._t("of", { n: total, max: lim.targets_max }))}</span></div>
+          <div class="exits-head"><span class="lbl">${escapeHtml(this._narrow ? this._t("exits_short") : this._t("exits"))}</span><span class="lbl">${escapeHtml(this._t("of", { n: ph.targets.length, max: lim.targets_max }))}</span></div>
           ${this._errHtml(exitsErr, "", `${ph.uid}-exits`)}
           ${exits}${timeExit}
           ${lockHint}

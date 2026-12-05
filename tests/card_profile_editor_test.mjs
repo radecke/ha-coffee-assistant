@@ -593,7 +593,7 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.match(html(), /Das Profil „Low Contact“ löschen\?/);
   assert.equal(M.ownParamLabel({ phase: "Bezug", field: "target", target_type: "ratio" }, "de").label, "Bezug · Ausstieg Ratio");
   assert.equal(M.ownParamLabel({ phase: "Bezug", field: "target", target_type: "ratio" }, "de").ratio, true);
-  assert.equal(M.ownParamLabel({ phase: "Bezug", field: "duration" }, "de").label, "Bezug · Dauer");
+  assert.equal(M.ownParamLabel({ phase: "Bezug", field: "duration" }, "de").label, "Bezug · Zeit");
   // K2: a stop exit that the tile calls "Target" is called so in the dialog too.
   assert.equal(M.ownParamLabel({ phase: "Bezug", field: "target", target_type: "volumetric", target: true }, "de").label, "Bezug · Ziel");
   assert.deepEqual(M.ownParamLabel({ phase: "Main", field: "target", target_type: "volumetric", target: true }, "en"), { label: "Main · Target", unit: "g" });
@@ -1406,8 +1406,8 @@ const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data
   assert.match(time, /data-role="step-duration"[^]*?value="8"[^]*?<span class="unit">s<\/span>/);
   assert.match(time, /data-action="param" data-uid="[^"]+" data-field="duration" role="switch" aria-checked="false"/);
   assert.match(h, /data-role="step-duration"/);
-  // The time exit counts in "n of max".
-  assert.match(h, /2 of 8/);
+  // Only the targets count in "n of max" (the time exit is extra, as on the server).
+  assert.match(h, /1 of 8/);
   // The weight row offers Time too, but not twice in a phase.
   assert.match(h, /data-action="target-type" data-value="time"[^>]*aria-pressed="false" class="" disabled/);
   scenarios++;
@@ -1536,7 +1536,7 @@ const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data
   const de = await makeEditor({ language: "de" });
   de.el._errors = [{ path: "phases[0].targets", code: "no_exit", message: "x" }];
   de.el._render(true);
-  assert.match(de.html(), /Eine Phase braucht mindestens einen Ausgang</);
+  assert.match(de.html(), /Eine Phase braucht mindestens einen Ausstieg</);
   assert.match(de.html(), /data-kind="time"[^]*?>Zeit</);
   assert.match(de.html(), /Pumpe Pause · Zeit ≥ 3 s</);
   scenarios++;
@@ -1551,6 +1551,34 @@ const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data
   assert.deepEqual(exitRows(h), ["target", "time"]);
   assert.doesNotMatch(h, /data-action="remove-time"|data-action="remove-exit"|exit-lock/);
   assert.match(h, /data-action="time-type"[^>]*disabled/);
+  scenarios++;
+}
+
+// 35. F9: only targets count against targets_max; the time exit is extra.
+{
+  const { el, html } = await makeEditor();
+  const a = el._draft.phases[0];
+  openPhase(el, 0);
+  assert.equal(a.time, true);
+  while (a.targets.length < 8) el._act("add-exit", { uid: a.uid });
+  assert.equal(a.targets.length, 8);
+  let h = html();
+  assert.match(h, /8 of 8/, "8 targets + the time exit: not 9 of 8");
+  assert.doesNotMatch(h, /9 of 8/);
+  assert.match(h, /data-action="add-exit"[^>]*disabled/, "no ninth target");
+  el._act("add-exit", { uid: a.uid });
+  assert.equal(a.targets.length, 8, "a ninth target is refused");
+  // The time exit stays: 8 targets + duration is valid on the server.
+  assert.equal(a.time, true);
+  // Time -> weight would make a ninth target: refused, and the type is off.
+  assert.match(h.slice(h.indexOf('data-kind="time"')), /data-action="time-type"[^>]*data-value="ratio"[^>]*disabled/);
+  el._act("time-type", { uid: a.uid, value: "ratio" });
+  assert.equal(a.time, true);
+  assert.equal(a.targets.length, 8);
+  // One target less: the add button works again.
+  el._act("remove-exit", { uid: a.uid, tuid: a.targets[0].tuid });
+  assert.match(html(), /7 of 8/);
+  assert.doesNotMatch(html().match(/<button[^>]*data-action="add-exit"[^>]*>/)[0], /disabled/);
   scenarios++;
 }
 

@@ -7,7 +7,7 @@ same key, e.g. the target shot time). Without a recipe ("none") nothing
 changes: the global settings and the bean memory are what a brew uses.
 
 Own profiles (1.0.0) declare their adjustable values in the profile
-editor (``x_params``: a phase's pump power or flow, its maximum duration,
+editor (``x_params``: a phase's pump power or flow, its time exit,
 an exit's value, each under a stable key). They have no global setting:
 choosing a recipe puts its values over the definition's for the runs and
 the preview (``overrides``, kept in this store while the recipe stays
