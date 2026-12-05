@@ -190,10 +190,18 @@ from .pressure_model import (
     CapLoop,
     PressureLoop,
 )
-from .stop_model import FLOW_MAX, FLOW_MIN_FRAMES, FLOW_WINDOW, JUMP_DT_MAX
+from .stop_model import (
+    FAST_FLOW_WINDOW,
+    FLOW_MAX,
+    FLOW_MIN_FRAMES,
+    FLOW_WINDOW,
+    JUMP_DT_MAX,
+)
 from .throttle_model import (  # noqa: F401 - pump_power/profile_percent re-exported
     POWER_MAX,
     PowerGrid,
+    FLOW_LAG_MAX,
+    FLOW_LAG_START,
     SteadyPair,
     ThrottleModel,
     flat_flow,
@@ -410,8 +418,24 @@ def phase_display_name(profile: Profile, name: str, language: str | None) -> str
 # FLOW_WINDOW + FLOW_LAG after a change does the flow window hold nothing
 # from before it. A correction earlier would act on a flow that does not
 # show the last change yet (the loop would overshoot).
-FLOW_LAG = 1.5  # s
+FLOW_LAG = FLOW_LAG_START  # s
 FLOW_WAIT = FLOW_WINDOW + FLOW_LAG
+# 1.2.0a3 (decision 0072, run latenz-druckgeraet): with the fast flow estimate
+# (``ProfileRun(fast_flow=True)``, the integration's way) the controller waits
+# the machine's learned lag (``ThrottleModel.flow_lag``, start FLOW_LAG) plus
+# the estimate's window (FAST_FLOW_WINDOW, not FLOW_WINDOW), and a flow exit
+# counts after FLOW_EXIT_HOLD (not TARGET_HOLD) on that estimate. The 2 s
+# estimate and FLOW_WAIT stay for the start power, the reliability checks and
+# the steady pairs (they need the window free of the last change).
+FLOW_EXIT_HOLD = 0.5  # s
+# A response is measured (``ProfileRun._probe``) from a change that is
+# expected to move the flow by at least this much (g/s) from at least this flow.
+FLOW_LEARN_MIN_STEP = 0.5
+FLOW_LEARN_MIN_FLOW = 0.8
+# A change is measured only after no change for this long (s): even a slow
+# machine (FLOW_LAG_MAX) has then settled, so the response seen is the one of
+# this change alone.
+PROBE_QUIET = 3.0
 # Share of the relative error corrected per step (1 = all at once).
 FLOW_GAIN = 0.85
 # Largest change per correction (% points).
@@ -419,6 +443,18 @@ FLOW_STEP_MAX = 15.0
 # The scale flow's noise (2 s Theil-Sen on 0.1 g steps): smaller errors are
 # not corrected (a tolerance, not a delay).
 FLOW_TOLERANCE = 0.1  # g/s
+# The fast estimate is noisier than the 2 s one (a standard deviation of
+# 0.1-0.2 g/s at 4-5 frames per s, simulation): a wider tolerance, and a
+# gain to match (see ``tests/sim/flow_latency_sim.py``).
+FLOW_TOLERANCE_FAST = 0.1  # g/s
+# ... which is at least this many standard deviations of the estimate (the
+# estimator measures its own scatter): smaller errors are noise.
+FLOW_TOLERANCE_NOISE_K = 1.0
+# A correction is also shrunk by e^2 / (e^2 + (FLOW_SHRINK_K sigma)^2) for an
+# error e of the fast estimate (standard deviation sigma): an error of the size
+# of the noise moves the power little, a real step (many sigma) the full gain.
+FLOW_SHRINK_K = 2.0
+FLOW_GAIN_FAST = 0.85
 # Below this flow no relative correction is possible: raise by a step.
 FLOW_MIN = 0.2  # g/s
 # 1.1.6b1 (decision 0071): in a flow phase entered after a pause the first
@@ -2299,6 +2335,7 @@ class ProfileRun:
         recipe_pair: tuple[float, float] | None = None,
         pressure_enabled: bool = False,
         max_pressure: float = 9.0,
+        fast_flow: bool = False,
     ) -> None:
         self.profile = profile
         # 1.0.0b3 (module doc): the last phase's stop exits are the
@@ -2381,6 +2418,15 @@ class ProfileRun:
         self._wish_t: float | None = None
         self._flim: float | None = None  # a pressure phase's flow limit: ceiling (profile %)
         self._flim_t: float | None = None
+        # Fast flow estimate (1.2.0a3, see FLOW_EXIT_HOLD): ``update`` gets it
+        # from the caller; the controller and the flow exits act on it, wait
+        # the learned lag and measure step responses for it (``_probe``).
+        self._fast = fast_flow
+        self._cflow: float | None = None
+        self._cspan = FAST_FLOW_WINDOW
+        self._cnoise: float | None = None
+        self._probe: dict[str, Any] | None = None
+        self._own_model: ThrottleModel | None = None
         # One record per pressure phase (stored with the brew).
         self.pressure_phases: list[dict[str, Any]] = []
         self.pressure_skips = 0
@@ -2460,6 +2506,15 @@ class ProfileRun:
                 # The scale flow is ~0 until the first drops: a flow exit
                 # (above all ``lte``) would fire at once after the tare.
                 continue
+            hold = TARGET_HOLD
+            if target.type == TARGET_FLOW and self._fast:
+                value = self._ctl_flow(t)
+                hold = FLOW_EXIT_HOLD
+                if value is None:
+                    # Too few frames, or a jump of the weight in the window
+                    # (the scale's timer button): no value to act on.
+                    self._met_since.pop(i, None)
+                    continue
             met = Target(target.type, target.operator, limit).met(value)
             if target.type != TARGET_FLOW:
                 # Weight and ratio: fresh frames count, a repeated one does not.
@@ -2476,7 +2531,7 @@ class ProfileRun:
                 self._met_since.pop(i, None)
                 continue
             since = self._met_since.setdefault(i, t)
-            if t - since >= TARGET_HOLD - 1e-9:
+            if t - since >= hold - 1e-9:
                 return target.type
         if t - self.phase_start >= phase.duration - 1e-9:
             return EXIT_DURATION
@@ -2503,6 +2558,7 @@ class ProfileRun:
         self._wish_t = None
         self._flim = None
         self._flim_t = None
+        self._probe = None
         self._pcap.reset()
         if phase.pressure is not None:
             self._enter_pressure(phase, t, flow, power)
@@ -2644,7 +2700,11 @@ class ProfileRun:
         of this shot (idle frames before the pump started flatten it), no
         power change within FLOW_WAIT (it does not show it yet) and no jump
         of the weight in that time (phantom flow)."""
-        if self.last_change_t is not None and t - self.last_change_t < FLOW_WAIT - 1e-9:
+        # With the fast flow estimate the run waits its own (learned) wait
+        # after a change, not FLOW_WAIT: the steady pair and the flat checks
+        # of the 2 s estimate (``flat_flow``) guard the remaining bias.
+        wait = self._flow_wait() if self._fast else FLOW_WAIT
+        if self.last_change_t is not None and t - self.last_change_t < wait - 1e-9:
             return FLOW_UNRELIABLE_CHANGED
         if sum(1 for ft, _ in self._frames if ft >= t - FLOW_WINDOW) < FLOW_MIN_FRAMES:
             return FLOW_UNRELIABLE_FRAMES
@@ -2688,14 +2748,20 @@ class ProfileRun:
             self._wish if own
             else self.command if self.command is not None else self.from_power
         )
+        if self._fast:
+            flow = self._ctl_flow(t)  # the fast estimate (None: hold)
         if flow is None or weight is None or self.drop_t is None:
             return current  # no scale data or no drops yet: hold
         last = self._wish_t if own else self.last_change_t
-        if last is not None and t - last < FLOW_WAIT:
-            return current  # the flow does not show the last change yet
         assert phase.flow is not None
         error = phase.flow - flow
-        if abs(error) <= FLOW_TOLERANCE:
+        if last is not None and t - last < self._flow_wait():
+            return current  # the flow does not show the last change yet
+        if self._probe_open(t, flow):
+            return current  # a measured step: no correction before it shows
+        self._probe_finish(t, flow)
+        tolerance = self._tolerance()
+        if abs(error) <= tolerance:
             return current
         if (
             error > 0
@@ -2716,7 +2782,8 @@ class ProfileRun:
         if flow < FLOW_MIN:
             wanted_p = base_p + FLOW_STEP_MAX
         else:
-            ratio = 1.0 + FLOW_GAIN * (phase.flow / flow - 1.0)
+            gain = self._gain(error)
+            ratio = 1.0 + gain * (phase.flow / flow - 1.0)
             model = self.model or ThrottleModel()
             wanted_p = profile_percent(
                 model_power(model, base, ratio, self.model_min, FLOW_STEP_MAX), f
@@ -2868,9 +2935,11 @@ class ProfileRun:
         up below it; as soon as the loop does not want more any more the
         limit is released."""
         limit = phase.flow_limit
+        if self._fast:
+            flow = self._ctl_flow(t)
         if limit is None or flow is None or weight is None or self.drop_t is None:
             return self._flim
-        if self._flim_t is not None and t - self._flim_t < FLOW_WAIT:
+        if self._flim_t is not None and t - self._flim_t < self._flow_wait():
             return self._flim  # the pressure and the flow do not show it yet
         if self._flim is not None and not self._ploop.limited:
             # The pressure loop is below it: not limiting. A new ceiling waits
@@ -2878,9 +2947,10 @@ class ProfileRun:
             self._flim = None
             self._flim_t = t
             return None
-        if self._flim is None and flow - limit <= FLOW_TOLERANCE:
+        tolerance = self._tolerance()
+        if self._flim is None and flow - limit <= tolerance:
             return None
-        if self._flim is not None and abs(flow - limit) <= FLOW_TOLERANCE:
+        if self._flim is not None and abs(flow - limit) <= tolerance:
             return self._flim
         f = self.pump_min
         loop_power = self._ploop.power
@@ -2890,7 +2960,8 @@ class ProfileRun:
         if flow < FLOW_MIN:
             wanted_p = base_p + FLOW_STEP_MAX
         else:
-            ratio = 1.0 + FLOW_GAIN * (limit / flow - 1.0)
+            gain = self._gain(limit - flow)
+            ratio = 1.0 + gain * (limit / flow - 1.0)
             model = self.model or ThrottleModel()
             wanted_p = profile_percent(
                 model_power(model, base, ratio, self.model_min, FLOW_STEP_MAX), f
@@ -2899,6 +2970,133 @@ class ProfileRun:
         self._flim_t = t
         self._flim = min(POWER_MAX, max(PRESSURE_P_MIN, wanted_p))
         return self._flim
+
+    # ------------------------------------------------ fast flow (1.2.0a3)
+
+    def _lag_model(self) -> ThrottleModel:
+        if self.model is not None:
+            return self.model
+        if self._own_model is None:
+            self._own_model = ThrottleModel()
+        return self._own_model
+
+    def _flow_wait(self) -> float:
+        """How long after a change the flow controller waits: the machine's
+        learned lag plus the fast estimate's window (FLOW_WAIT with the 2 s
+        estimate, which is what a run without ``fast_flow`` has)."""
+        if not self._fast:
+            return FLOW_WAIT
+        return self._lag_model().flow_lag + self._cspan
+
+    def _gain(self, error: float) -> float:
+        """The share of the relative error a correction applies for ``error``
+        (g/s): FLOW_GAIN; with the fast estimate FLOW_GAIN_FAST, shrunk for an
+        error of the size of its noise (FLOW_SHRINK_K)."""
+        if not self._fast:
+            return FLOW_GAIN
+        if self._cnoise is None:
+            return FLOW_GAIN_FAST
+        noise = FLOW_SHRINK_K * self._cnoise
+        return FLOW_GAIN_FAST * error * error / (error * error + noise * noise + 1e-12)
+
+    def _tolerance(self) -> float:
+        """The flow error (g/s) below which nothing is corrected: the fixed
+        tolerance, with the fast estimate at least FLOW_TOLERANCE_NOISE_K
+        standard deviations of its own scatter."""
+        if not self._fast:
+            return FLOW_TOLERANCE
+        noise = 0.0 if self._cnoise is None else FLOW_TOLERANCE_NOISE_K * self._cnoise
+        return max(FLOW_TOLERANCE_FAST, noise)
+
+    def _jump_in_window(self, t: float) -> bool:
+        """A jump of the weight inside the fast estimate's window (the scale's
+        timer button gives spikes of 3 g and more; an outlier frame): the
+        estimate is not to be acted on. The same rule as ``_flow_unreliable``."""
+        recent = [f for f in self._frames if f[0] >= t - self._cspan - 0.3]
+        for (t1, w1), (t2, w2) in zip(recent, recent[1:]):  # noqa: B905
+            rise = FLOW_JUMP_GRAMS + FLOW_MAX * min(max(t2 - t1, 0.0), JUMP_DT_MAX)
+            if w2 - w1 > rise or w1 - w2 > FLOW_JUMP_GRAMS:
+                return True
+        return False
+
+    def _ctl_flow(self, t: float) -> float | None:
+        """The flow the controller and the flow exits act on: the fast
+        estimate; None without one or while a jump of the weight is in its
+        window."""
+        if self._cflow is None or self._jump_in_window(t):
+            return None
+        return self._cflow
+
+    def _probe_command(
+        self, t: float, before: float | None, after: float, quiet: bool
+    ) -> None:
+        """A flow phase's command changed: remember what was expected of the
+        flow (``_probe_finish`` measures the response). Only a change after a
+        quiet time counts (PROBE_QUIET waits): the flow has settled, so the
+        response of this change is the only one in the data."""
+        self._probe = None
+        phase = self.phase
+        if (
+            not self._fast
+            or not quiet
+            or before is None
+            or phase is None
+            or phase.flow is None
+            or self.drop_t is None
+            or self._cflow is None
+            or self._cflow < FLOW_LEARN_MIN_FLOW
+            or self._cap_acts(phase)
+        ):
+            return
+        f = self.pump_min
+        p0, p1 = profile_percent(before, f), profile_percent(after, f)
+        if p0 <= 0.5 or p1 <= 0.5 or self._jump_in_window(t):
+            return
+        expected = self._cflow * self._lag_model().flow_ratio(p0, p1)
+        if abs(expected - self._cflow) < FLOW_LEARN_MIN_STEP:
+            return
+        self._probe = {
+            "t": t, "q0": self._cflow, "expected": expected,
+            "dir": 1.0 if expected > self._cflow else -1.0,
+            "series": [(t, self._cflow)],
+        }
+
+    def _probe_open(self, t: float, flow: float) -> bool:
+        """The step being measured has not shown yet (less than half of what
+        was expected, and not longer than FLOW_LAG_MAX plus the window ago):
+        the controller does not correct again before it does - on a machine
+        slower than its lag says, the correction would act on a flow that
+        still shows the one before."""
+        probe = self._probe
+        if probe is None:
+            return False
+        if t - probe["t"] >= FLOW_LAG_MAX + self._cspan:
+            self._probe = None
+            return False
+        moved = (flow - probe["q0"]) * probe["dir"]
+        return moved < 0.5 * abs(probe["expected"] - probe["q0"])
+
+    def _probe_finish(self, t: float, flow: float) -> None:
+        """The wait after a change is over: the response of the fast estimate
+        (if the change was a clean step, followed by no other) gives the half-
+        response delay - the time at which the flow had moved half of the way
+        to what it shows now, less the estimate's own half window. Learned
+        into the model (``ThrottleModel.learn_flow_delay``, persisted)."""
+        probe, self._probe = self._probe, None
+        if probe is None or self._jump_in_window(t):
+            return
+        q0, direction = probe["q0"], probe["dir"]
+        moved = (flow - q0) * direction
+        if moved < 0.5 * abs(probe["expected"] - q0):
+            return  # the flow did not follow (a limit, the cap, noise)
+        level = q0 + 0.5 * (flow - q0)
+        series = probe["series"]
+        for (t1, q1), (t2, q2) in zip(series, series[1:]):  # noqa: B905
+            if (q2 - level) * direction >= 0 > (q1 - level) * direction:
+                crossing = t1 + (t2 - t1) * (level - q1) / (q2 - q1)
+                delay = max(0.0, crossing - probe["t"] - self._cspan / 2)
+                self._lag_model().learn_flow_delay(delay)
+                return
 
     def quantize(self, percent: float) -> float:
         """Physical % -> the % of the entity value that is set: 0 (or the
@@ -2917,20 +3115,31 @@ class ProfileRun:
         fresh: bool = True,
         pressure: float | None = None,
         pressure_lost: bool = False,
+        flow_fast: float | None = None,
+        flow_span: float = FAST_FLOW_WINDOW,
+        flow_noise: float | None = None,
     ) -> float | None:
         """Advance to shot time ``t``; the new power or None (unchanged).
         ``fresh``: ``weight`` is a new scale frame (not the last one repeated
         on a clock tick); only those count for the flow's reliability.
         ``pressure`` (1.2.0a1): the pressure in bar, None while the sensor
         shows no number; ``pressure_lost``: the sensor is lost for this shot
-        (sticky: the run goes on without it)."""
+        (sticky: the run goes on without it). ``flow_fast`` (1.2.0a3, runs
+        with ``fast_flow``): the fast flow estimate (None until it has its
+        frames) and the window it spans, in s."""
         self._pressure = pressure
+        self._cflow = flow_fast
+        self._cspan = flow_span
+        self._cnoise = flow_noise
         if pressure_lost:
             self.pressure_lost = True
         if fresh and flow is not None:
             self._rise.append((t, flow))
             while self._rise and self._rise[0][0] < t - 3.0:
                 self._rise.popleft()
+        if fresh and self._probe is not None and flow_fast is not None:
+            self._probe["series"].append((t, flow_fast))
+            del self._probe["series"][:-80]
         if fresh and weight is not None:
             self._frames.append((t, weight))
             while self._frames and self._frames[0][0] < t - FLOW_WAIT - FLOW_WINDOW:
@@ -2965,9 +3174,15 @@ class ProfileRun:
         new = self.quantize(self._want(t, weight, flow, power))
         if self.command is not None and abs(new - self.command) < 1e-6:
             return None
-        self.command = new
+        before, self.command = self.command, new
+        # The previous change is long past, and the flow stood still before this one.
+        quiet = (
+            self.last_change_t is None
+            or t - self.last_change_t >= PROBE_QUIET - 1e-9
+        ) and self._flow_flat(t)
         self.last_change_t = t
         self._trace(t, new)
+        self._probe_command(t, before, new, quiet)
         return new
 
     def _trace(self, t: float, value: float) -> None:

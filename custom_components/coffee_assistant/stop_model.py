@@ -735,6 +735,114 @@ class FlowEstimator:
         return self._flow
 
 
+# Fast flow estimate (1.2.0a3, for the pump profile's flow controller and flow
+# exits; the 2 s estimate above stays for the stop model's learning and the
+# metrics): the Theil-Sen slope of the frames of the last FAST_FLOW_WINDOW s,
+# at least FAST_FLOW_MIN_FRAMES of them (the window grows with a slow scale).
+# Five frames are the least for which one stray frame (a timer button on the
+# scale gives spikes of 3 g and more) cannot move the median of the pairwise
+# slopes: 10 pairs, at most 4 involve one frame. The estimate is the flow
+# about half a window ago, 0.5-0.65 s with the scale's real 4-5 frames per s
+# (the 2 s estimate: 1 s).
+FAST_FLOW_WINDOW = 1.25  # s
+FAST_FLOW_MIN_FRAMES = 6
+# Frames closer than this make no pair (a bunch of frames that arrived at
+# once, e.g. after a BLE backlog, has no flow in it).
+FAST_FLOW_MIN_DT = 0.12  # s
+FAST_FLOW_MAX_FRAMES = 40
+FAST_FLOW_MIN_SCATTER = 0.05  # g
+# The fast estimate has its own, tighter outlier filter (``SampleFilter``
+# with these): a frame 2 g below the last one (the pump's vibration makes
+# falls of 0.3-3.2 g) or more than 2 g + FAST_FLOW_JUMP_FLOW x dt above it is
+# held and left out unless the next frame confirms it. The first filter
+# (JUMP_GRAMS, 5 g) guards the cut, which must not act late; a stray frame
+# of 3 g (the scale's timer button) must not move a flow the controller acts on.
+FAST_FLOW_JUMP = 2.0  # g
+FAST_FLOW_JUMP_FLOW = 5.0  # g/s
+
+
+class FastFlowEstimator:
+    """Short-window flow estimate (see ``FAST_FLOW_WINDOW``). ``feed`` takes
+    the frames that passed ``SampleFilter`` (with its ``shift``); ``flow`` is
+    None until FAST_FLOW_MIN_FRAMES frames are in the window."""
+
+    def __init__(self, window: float | None = None) -> None:
+        """Initialize."""
+        self.window = FAST_FLOW_WINDOW if window is None else window
+        self._samples: deque[tuple[float, float]] = deque()
+        self.flow: float | None = None
+        # The standard deviation of the estimate (g/s), from the scatter of the
+        # frames around the line (robust: 1.48 x MAD); None with no estimate.
+        self.noise: float | None = None
+        self._last = 0.0
+
+    def clear(self) -> None:
+        """Forget all samples."""
+        self._samples.clear()
+        self.flow = None
+        self.noise = None
+        self._last = 0.0
+
+    @property
+    def count(self) -> int:
+        """Frames in the window."""
+        return len(self._samples)
+
+    @property
+    def span(self) -> float:
+        """The window actually used (s): at least FAST_FLOW_MIN_FRAMES frames."""
+        samples = self._samples
+        if len(samples) < FAST_FLOW_MIN_FRAMES:
+            return self.window
+        return max(self.window, samples[-1][0] - samples[-FAST_FLOW_MIN_FRAMES][0])
+
+    def feed(self, t: float, weight: float, shift: bool = False) -> float | None:
+        """Add a frame; the flow (g/s) at ``t``, None while too few frames."""
+        if not math.isfinite(weight):
+            return self.flow
+        samples = self._samples
+        while samples and t < samples[-1][0]:
+            samples.pop()  # clock went back: only the newer samples go
+        if shift and samples:
+            last_t, last_w = samples[-1]
+            step = weight - (last_w + self._last * (t - last_t))
+            for i, (ts, ws) in enumerate(samples):
+                samples[i] = (ts, ws + step)
+        samples.append((t, weight))
+        while len(samples) > FAST_FLOW_MAX_FRAMES:
+            samples.popleft()
+        if len(samples) < FAST_FLOW_MIN_FRAMES:
+            self.flow = None
+            return None
+        # Keep the last window (>= the five newest frames) only.
+        edge = t - max(self.window, t - samples[-FAST_FLOW_MIN_FRAMES][0])
+        while samples[0][0] < edge - 1e-9:
+            samples.popleft()
+        points = list(samples)
+        slopes = [
+            (w2 - w1) / (t2 - t1)
+            for i, (t1, w1) in enumerate(points)
+            for t2, w2 in points[i + 1 :]
+            if t2 - t1 >= FAST_FLOW_MIN_DT
+        ]
+        if not slopes:
+            self.flow = None
+            return None
+        flow = _median(slopes)
+        self.flow = max(0.0, flow) if math.isfinite(flow) else None
+        self._last = self.flow or 0.0
+        self.noise = None
+        if math.isfinite(flow):
+            base = _median([w - flow * ts for ts, w in points])
+            scatter = 1.4826 * _median([abs(w - flow * ts - base) for ts, w in points])
+            mean_t = sum(ts for ts, _ in points) / len(points)
+            spread = math.sqrt(sum((ts - mean_t) ** 2 for ts, _ in points))
+            if spread > 0:
+                # A frame quantised to 0.1 g scatters at least by ~0.03 g.
+                self.noise = max(scatter, FAST_FLOW_MIN_SCATTER) / spread
+        return self.flow
+
+
 class IntervalEstimator:
     """Running median of the recent sample intervals (clamped)."""
 

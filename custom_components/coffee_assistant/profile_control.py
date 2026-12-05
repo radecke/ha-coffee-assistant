@@ -72,6 +72,12 @@ from .profiles import (
     params_revision,
     with_params,
 )
+from .stop_model import (
+    FAST_FLOW_JUMP,
+    FAST_FLOW_JUMP_FLOW,
+    FastFlowEstimator,
+    SampleFilter,
+)
 from .throttle_model import MODE_OFF, MODE_THROTTLE, POWER_MAX, PowerGrid
 
 if TYPE_CHECKING:
@@ -139,6 +145,10 @@ class _Run:
         # is counted from it) and when the sensor was lost for this run.
         self.pressure_ref: float | None = None
         self.pressure_lost_t: float | None = None
+        # The fast flow estimate of this run (1.2.0a3): fed with every
+        # accepted frame, the flow controller and the flow exits act on it.
+        self.fast = FastFlowEstimator()
+        self.fast_filter = SampleFilter(FAST_FLOW_JUMP, FAST_FLOW_JUMP_FLOW)
 
 
 class ProfileControl:
@@ -308,6 +318,7 @@ class ProfileControl:
             pressure_enabled=self.pressure_active(),
             max_pressure=self._monitor.max_pressure if self._monitor is not None else 9.0,
             dose=self._dose(),
+            fast_flow=True,
             # 1.0.0b3: with a machine switch the last phase's weight/ratio
             # exits are the auto-stop's target, not a phase end.
             stop_exits_end_shot=getattr(
@@ -428,15 +439,18 @@ class ProfileControl:
         self._safe_update(run, now - run.relay_mono, weight, flow, fresh=False)
 
     @callback
-    def sample(self, weight: float, flow: float) -> None:
+    def sample(self, weight: float, flow: float, shift: bool = False) -> None:
         """Every accepted weight frame (outlier filter passed), whether or
         not the scale timer runs: the cup's tare is the reference, the
-        scale shows the weight net since it."""
+        scale shows the weight net since it. ``shift``: the frame confirmed
+        a level change (cup lifted or placed)."""
         run = self.current
         if run is None or run.ended or run.run is None:
             return
         now = self.throttle.mono()
         run.frame = (now, weight, flow)
+        for ft, fw, fshift in run.fast_filter.feed(now - run.relay_mono, weight):
+            run.fast.feed(ft, fw, fshift or shift)
         self._safe_update(run, now - run.relay_mono, weight, flow)
 
     @callback
@@ -494,7 +508,10 @@ class ProfileControl:
         power = self._power_in_effect(run)
         phases = len(prun.phases)
         pressure, lost = self._pressure_reading(run, t)
-        new = prun.update(t, weight, flow, power, fresh, pressure=pressure, pressure_lost=lost)
+        new = prun.update(
+            t, weight, flow, power, fresh, pressure=pressure, pressure_lost=lost,
+            flow_fast=run.fast.flow, flow_span=run.fast.span, flow_noise=run.fast.noise,
+        )
         if prun.shot_over and run.apply:
             self._profile_end(run)
             return

@@ -156,6 +156,17 @@ UNREACHABLE_LATE = "late_trigger"
 # so learning is the user's lever) before rate_limit before late_trigger.
 UNREACHABLE_TRIGGER_CAP = "trigger_cap"
 FLOW_MIN = 0.2  # g/s: below this no relative correction is possible
+# The pump profile's flow controller (1.2.0a3, decision 0072): how long a
+# change takes to show in the fast flow estimate, learned per machine from
+# measured step responses (``ThrottleModel.flow_lag``). The value is the
+# half-response delay (command -> half of the flow step visible at the
+# scale: call, pump, scale delay) plus FLOW_LAG_ALLOWANCE for the rest of the
+# pump's settling; ``FLOW_LAG_START`` until measured. The controller waits
+# this plus the fast estimate's window after a change.
+FLOW_LAG_START = 1.5  # s
+FLOW_LAG_ALLOWANCE = 0.3  # s
+FLOW_LAG_MIN, FLOW_LAG_MAX = 0.6, 4.0  # s
+FLOW_LAG_SAMPLES = 7  # the median of the last responses counts
 # The measured dead time counts for waits and the end boost up to this
 # (it includes the flow estimate's lag; a call/PSM/pump/scale chain of
 # ~3.5 s measured ~4 s in the simulation, a slow puck alone 4.2 s).
@@ -302,6 +313,40 @@ class ThrottleModel:
         self.gamma = GAMMA_PRIOR
         self.p = P_PRIOR
         self.count = 0
+        # 1.2.0a3: half-response delays (s) of the last measured flow steps.
+        self.flow_delays: list[float] = []
+        # 1.2.0a3: the throttle's measured dead time (s), None until measured
+        # (the next shot starts from it instead of DEAD_TIME_MAX).
+        self.dead_time: float | None = None
+
+    @property
+    def flow_lag(self) -> float:
+        """What a change needs to show in the fast flow estimate (s): the
+        median measured half-response delay plus FLOW_LAG_ALLOWANCE;
+        FLOW_LAG_START until a response was measured."""
+        if not self.flow_delays:
+            return FLOW_LAG_START
+        ordered = sorted(self.flow_delays)
+        mid = len(ordered) // 2
+        median = (
+            ordered[mid]
+            if len(ordered) % 2
+            else (ordered[mid - 1] + ordered[mid]) / 2
+        )
+        return _clamp(median + FLOW_LAG_ALLOWANCE, FLOW_LAG_MIN, FLOW_LAG_MAX)
+
+    def learn_flow_delay(self, delay: float) -> bool:
+        """One measured half-response delay (s); False for an implausible one."""
+        if not math.isfinite(delay) or not 0.0 <= delay <= FLOW_LAG_MAX:
+            return False
+        self.flow_delays.append(round(delay, 3))
+        del self.flow_delays[:-FLOW_LAG_SAMPLES]
+        return True
+
+    def learn_dead_time(self, dead: float) -> None:
+        """The throttle's dead time measured in a shot (s)."""
+        if math.isfinite(dead) and dead >= 0:
+            self.dead_time = round(min(dead, DEAD_TIME_MAX), 3)
 
     def reset(self) -> None:
         """Forget everything learned."""
@@ -349,7 +394,13 @@ class ThrottleModel:
 
     def to_dict(self) -> dict[str, Any]:
         """Plain data for the store."""
-        return {"gamma": self.gamma, "p": self.p, "count": self.count}
+        data: dict[str, Any] = {"gamma": self.gamma, "p": self.p, "count": self.count}
+        # Additive (1.2.0a3): only once measured, an old store has neither.
+        if self.flow_delays:
+            data["flow_delays"] = list(self.flow_delays)
+        if self.dead_time is not None:
+            data["dead_time"] = self.dead_time
+        return data
 
     @classmethod
     def from_dict(cls, data: Any) -> ThrottleModel:
@@ -372,6 +423,14 @@ class ThrottleModel:
         model.gamma = _clamp(gamma, GAMMA_MIN, GAMMA_MAX)
         model.p = min(P_MAX, p)
         model.count = count
+        delays = data.get("flow_delays")
+        if isinstance(delays, list):
+            for delay in delays[-FLOW_LAG_SAMPLES:]:
+                if isinstance(delay, (int, float)) and not isinstance(delay, bool):
+                    model.learn_flow_delay(float(delay))
+        dead = data.get("dead_time")
+        if isinstance(dead, (int, float)) and not isinstance(dead, bool):
+            model.learn_dead_time(float(dead))
         return model
 
     def copy(self) -> ThrottleModel:
@@ -883,6 +942,12 @@ class ShotThrottle:
         self._step_done = False
         self.dead_time = 0.0  # measured at the first step (s)
         self.dead_time_known = False
+        # 1.2.0a3: the next shot starts from the dead time the last one
+        # measured (``ThrottleModel.dead_time``), not from DEAD_TIME_MAX;
+        # its own first step measures it again.
+        if model.dead_time is not None:
+            self.dead_time = model.dead_time
+            self.dead_time_known = True
         self.sample: dict[str, float] | None = None
         self.sample_reason: str | None = None
 
@@ -1333,6 +1398,7 @@ class ShotThrottle:
                     step["onset"] = step["run_t"]
                     self.dead_time = max(0.0, step["onset"] - step["t"])
                     self.dead_time_known = True
+                    self.model.learn_dead_time(self.dead_time)
             else:
                 step["run"] = 0
             if step["onset"] is None and t > step["t"] + LEARN_RESPONSE_TIMEOUT:

@@ -1514,7 +1514,7 @@ class AutoStop:
                 # ended without an answer): close it, never touch this brew.
                 self._conclude(self._final_weight(), REASON_NOT_SETTLED)
         if tracker.state != BREWING:
-            self._profile_sample(weight, flow)
+            self._profile_sample(weight, flow, shift)
             return
         start = tracker.start
         if self._interval_start != start:
@@ -1523,7 +1523,7 @@ class AutoStop:
         self._intervals.feed(t)
         self._check_cut(start, t, weight, flow)
         # After the cut decision: a pump command never delays a cut.
-        self._profile_sample(weight, flow)
+        self._profile_sample(weight, flow, shift)
         # After the cut decision: the throttle never delays a cut, and an
         # error in it never reaches the cut.
         try:
@@ -1546,11 +1546,13 @@ class AutoStop:
                 )
 
     @callback
-    def _profile_sample(self, weight: float, flow: float) -> None:
+    def _profile_sample(self, weight: float, flow: float, shift: bool = False) -> None:
         """Pump profiles get every accepted frame, scale timer or not
-        (0.7.0); an error there never reaches the auto-stop."""
+        (0.7.0); an error there never reaches the auto-stop. ``shift``: the
+        frame confirmed a level change (the fast flow estimate moves its
+        frames by the step)."""
         try:
-            self.throttle.profiles.sample(weight, flow)
+            self.throttle.profiles.sample(weight, flow, shift)
         except Exception:
             _LOGGER.exception("%s: error in the pump profile", self.station.address)
 

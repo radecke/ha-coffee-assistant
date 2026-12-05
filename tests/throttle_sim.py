@@ -89,6 +89,14 @@ class Shot:
     gamma_model: float = 1.0
     exponent: float | None = None  # prediction exponent (None: start value)
     learn: bool = True  # the learning switch (holds the first step)
+    # 1.2.0a3: the scale's frame interval range (s). The real scale sends 4-5
+    # frames per s (recorder, n = 11,944: 200-350 ms); (0.2, 0.35) is the
+    # simulation's own old default, (0.08, 0.12) the ~10 Hz of old comments.
+    frame: tuple[float, float] = (0.2, 0.35)
+    # 1.2.0a3: a step of the puck's flow (shot time s, factor): from then on
+    # the flow at the same pump power is ``factor`` times as large (a channel
+    # opening, the grind shifting). None: none.
+    flow_step: tuple[float, float] | None = None
 
 
 @dataclass
@@ -171,7 +179,7 @@ def run(shot: Shot, stop_model=None, model=None) -> Result:
         history.append((s, weight_true))
         if s < next_frame:
             continue
-        next_frame = s + rng.uniform(0.2, 0.35)
+        next_frame = s + rng.uniform(*shot.frame)
         since_frame += 1
         # Scale reading: delayed true weight, noise, rounding.
         seen_at = s - shot.scale_delay
@@ -255,6 +263,8 @@ class ProfileResult:
     stopped_at: float | None = None
     # 1.1.3b5: the true flow (s, g/s) every 0.1 s, to judge a flow phase.
     true_flows: list[tuple[float, float]] = field(default_factory=list)
+    # 1.2.0a3: the fast flow estimate at every accepted frame (s, g/s or None).
+    fast_flows: list[tuple[float, float | None]] = field(default_factory=list)
     # 1.1.4b4: shot time at which the last phase ended with a machine switch
     # (the integration turns it off, end reason ``profile_end``); None else.
     profile_end: float | None = None
@@ -269,6 +279,7 @@ def run_profile(
     scale: bool = True,
     stop_exits_end_shot: bool = False,
     full_flow: float | None = None,
+    fast_flow: bool = False,
 ) -> ProfileResult:
     """One shot of ``profile`` on the simulated machine ``shot``.
 
@@ -283,7 +294,9 @@ def run_profile(
     ``shot.target`` None or <= 0 (1.0.0b4: a profile stopped by hand, or
     the auto-stop off): no cut, the shot runs ``max_time``.
     1.1.3b5: ``full_flow``: the flow at 100 % (g/s) the start of a flow
-    phase after a pause may use (only where the code under test knows it)."""
+    phase after a pause may use (only where the code under test knows it).
+    1.2.0a3: ``fast_flow``: the run acts on the fast flow estimate
+    (``FastFlowEstimator``), as the integration's profile control does."""
     if profile.throttle == pf.THROTTLE_TARGET_TIME:
         res = run(shot, stop_model=stop_model, model=model)
         return ProfileResult(end=res.end, trace=res.trace, throttle=res)
@@ -302,6 +315,10 @@ def run_profile(
         kwargs["full_flow"] = full_flow
     if shot.model_min is not None:
         kwargs["model_min"] = shot.model_min
+    if fast_flow:
+        kwargs["fast_flow"] = True
+    fast = sm.FastFlowEstimator() if fast_flow else None
+    fast_filter = sm.SampleFilter(sm.FAST_FLOW_JUMP, sm.FAST_FLOW_JUMP_FLOW) if fast_flow else None
     prun = pf.ProfileRun(profile, pump_min=shot.floor, grid=grid, model=model, dose=dose, **kwargs)
     # Frames and clock ticks differ for the flow's reliability (1.1.3b5);
     # code before that has no such argument.
@@ -344,6 +361,8 @@ def run_profile(
                 amp * shot.puck_p * age ** (shot.puck_p - 1.0)
                 + shot.rise * max(0.0, age - 2.0),
             )
+            if shot.flow_step is not None and s >= shot.flow_step[0]:
+                q100 *= shot.flow_step[1]
             weight_true += q100 * mult * dt
         history.append((s, weight_true))
         if abs(s / 0.1 - round(s / 0.1)) < 0.5 * dt / 0.1:
@@ -351,11 +370,14 @@ def run_profile(
         in_effect = power if shot.apply else 100.0
         if s >= next_tick:
             next_tick = s + TICK
-            command(s, prun.update(s, None, None, in_effect, **tick_kw) if not scale or last_scale is None
-                    else prun.update(s, last_scale[0], last_scale[1], in_effect, **tick_kw))
+            tick_fast = (
+                {"flow_fast": fast.flow, "flow_span": fast.span, "flow_noise": fast.noise} if fast is not None else {}
+            )
+            command(s, prun.update(s, None, None, in_effect, **tick_kw, **tick_fast) if not scale or last_scale is None
+                    else prun.update(s, last_scale[0], last_scale[1], in_effect, **tick_kw, **tick_fast))
         if not scale or s < next_frame:
             continue
-        next_frame = s + rng.uniform(0.2, 0.35)
+        next_frame = s + rng.uniform(*shot.frame)
         since_frame += 1
         seen_at = s - shot.scale_delay
         w = next((hw for hs, hw in reversed(history) if hs <= seen_at), 0.0)
@@ -378,7 +400,13 @@ def run_profile(
             last_scale = (fw, flow)
             out.flows.append((round(s, 2), flow))
             out.weights.append((round(s, 2), fw))
-            command(s, prun.update(s, fw, flow, in_effect))
+            if fast is not None:
+                for xt, xw, xs in fast_filter.feed(s, fw):
+                    fast.feed(xt, xw, xs or shift)
+                out.fast_flows.append((round(s, 2), fast.flow))
+                command(s, prun.update(s, fw, flow, in_effect, flow_fast=fast.flow, flow_span=fast.span, flow_noise=fast.noise))
+            else:
+                command(s, prun.update(s, fw, flow, in_effect))
         if out.end is not None:
             break
     prun.finish(out.end if out.end is not None else s)

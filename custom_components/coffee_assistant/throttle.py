@@ -522,7 +522,11 @@ class ThrottleControl:
         The journal's base (samples folded in beyond its cap, or a model
         learned before the journal existed) stays as it is."""
         self.journal.update = partial(throttle_update, pump_min=self.model_min)
+        measured = (self.model.flow_delays, self.model.dead_time)
         self.model = self.journal.replay()
+        # What the pump model's journal does not hold (1.2.0a3: the flow
+        # controller's measured lag, the throttle's dead time) stays.
+        self.model.flow_delays, self.model.dead_time = measured
 
     @property
     def throttle_blocked(self) -> bool:
