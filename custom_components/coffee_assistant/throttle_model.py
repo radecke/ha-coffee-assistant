@@ -167,6 +167,21 @@ FLOW_LAG_START = 1.5  # s
 FLOW_LAG_ALLOWANCE = 0.3  # s
 FLOW_LAG_MIN, FLOW_LAG_MAX = 0.6, 4.0  # s
 FLOW_LAG_SAMPLES = 7  # the median of the last responses counts
+# The pressure controller's learned map (1.2.0a3): at a steady pressure the pump
+# power (profile %) makes, ``power`` of a pressure p goes like p ** PRESSURE_EXP
+# (a vibration pump against a puck: the exponent was 1.6-1.7 for fine and
+# coarse pucks in the pressure simulation). The last steady pair (power,
+# pressure) and the exponent are learned per machine (``ThrottleModel``).
+PRESSURE_EXP_START = 1.6
+PRESSURE_EXP_MIN, PRESSURE_EXP_MAX = 1.0, 2.5
+# A learned pair is a base only for a target within this factor of its pressure.
+PRESSURE_PAIR_RANGE = 4.0
+PRESSURE_PAIR_MIN = 2.0  # bar: below it a pair says little
+# The seed of a pressure phase is this share of what the map says: a dry puck
+# holds back suddenly, and the pressure then rises faster than the loop can
+# brake (dead time, pump lag); a seed a little below the steady power makes
+# the rise end at the target instead of past it (pressure simulation).
+PRESSURE_SEED_FACTOR = 0.6
 # The measured dead time counts for waits and the end boost up to this
 # (it includes the flow estimate's lag; a call/PSM/pump/scale chain of
 # ~3.5 s measured ~4 s in the simulation, a slow puck alone 4.2 s).
@@ -315,6 +330,10 @@ class ThrottleModel:
         self.count = 0
         # 1.2.0a3: half-response delays (s) of the last measured flow steps.
         self.flow_delays: list[float] = []
+        # 1.2.0a3: the last steady pressure (profile % power, bar) and the
+        # exponent of power over pressure (``PRESSURE_EXP_START`` until learned).
+        self.pressure_pair: tuple[float, float] | None = None
+        self.pressure_exp = PRESSURE_EXP_START
         # 1.2.0a3: the throttle's measured dead time (s), None until measured
         # (the next shot starts from it instead of DEAD_TIME_MAX).
         self.dead_time: float | None = None
@@ -342,6 +361,37 @@ class ThrottleModel:
         self.flow_delays.append(round(delay, 3))
         del self.flow_delays[:-FLOW_LAG_SAMPLES]
         return True
+
+    def learn_pressure_pair(self, power: float, pressure: float, same_shot: bool = False) -> None:
+        """A steady pressure of a shot (profile % power, bar). A second one
+        in the same shot at another pressure (a ratio of at least 1.4) also
+        teaches the exponent (moved a third of the way, within its bounds)."""
+        if not (math.isfinite(power) and math.isfinite(pressure)):
+            return
+        if power <= 0 or pressure < PRESSURE_PAIR_MIN:
+            return
+        old = self.pressure_pair
+        if same_shot and old is not None and old[1] > 0 and old[0] > 0:
+            r_p, r_u = pressure / old[1], power / old[0]
+            if (r_p >= 1.4 or r_p <= 1 / 1.4) and r_u > 0:
+                sample = math.log(r_u) / math.log(r_p)
+                if math.isfinite(sample):
+                    sample = _clamp(sample, PRESSURE_EXP_MIN, PRESSURE_EXP_MAX)
+                    self.pressure_exp = round(
+                        _clamp(self.pressure_exp + (sample - self.pressure_exp) / 3.0,
+                               PRESSURE_EXP_MIN, PRESSURE_EXP_MAX), 3)
+        self.pressure_pair = (round(power, 2), round(pressure, 2))
+
+    def pressure_seed(self, target: float) -> float | None:
+        """The pump power (profile %) the learned map gives for ``target`` bar,
+        None without a pair or for a target too far from it."""
+        pair = self.pressure_pair
+        if pair is None or target <= 0:
+            return None
+        ratio = target / pair[1]
+        if not (1.0 / PRESSURE_PAIR_RANGE <= ratio <= PRESSURE_PAIR_RANGE):
+            return None
+        return min(100.0, PRESSURE_SEED_FACTOR * pair[0] * ratio ** self.pressure_exp)
 
     def learn_dead_time(self, dead: float) -> None:
         """The throttle's dead time measured in a shot (s)."""
@@ -400,6 +450,9 @@ class ThrottleModel:
             data["flow_delays"] = list(self.flow_delays)
         if self.dead_time is not None:
             data["dead_time"] = self.dead_time
+        if self.pressure_pair is not None:
+            data["pressure_pair"] = list(self.pressure_pair)
+            data["pressure_exp"] = self.pressure_exp
         return data
 
     @classmethod
@@ -431,6 +484,15 @@ class ThrottleModel:
         dead = data.get("dead_time")
         if isinstance(dead, (int, float)) and not isinstance(dead, bool):
             model.learn_dead_time(float(dead))
+        pair = data.get("pressure_pair")
+        if (
+            isinstance(pair, list) and len(pair) == 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in pair)
+        ):
+            model.learn_pressure_pair(float(pair[0]), float(pair[1]))
+            exp = data.get("pressure_exp")
+            if isinstance(exp, (int, float)) and not isinstance(exp, bool) and math.isfinite(exp):
+                model.pressure_exp = _clamp(float(exp), PRESSURE_EXP_MIN, PRESSURE_EXP_MAX)
         return model
 
     def copy(self) -> ThrottleModel:

@@ -41,8 +41,9 @@ from __future__ import annotations
 
 import math
 
-# Shortest interval between two control steps (s): the sensor may report
-# faster, the pump entity and the HA service call cannot follow.
+# The control step (s, 1.2.0a3: every sensor value is filtered, the loop steps
+# at this fixed interval): the pump entity and the HA service call cannot
+# follow a faster one.
 PRESSURE_DT = 0.1
 # Low pass of the pressure reading (s): pump vibration and ADC noise.
 PRESSURE_FILTER = 0.15
@@ -59,6 +60,20 @@ PRESSURE_REF_MIN = 1.0
 PRESSURE_STEP_MAX = 0.35
 # The error the integral part works on is at most this (relative).
 PRESSURE_INT_MAX = 0.25
+# 1.2.0a3: the loop acts on the pressure as it will be PRESSURE_LEAD s ahead
+# at the rise of the last values (``RiseEstimator``): dead time and pump lag
+# of 0.3-0.6 s otherwise make a fast rise overshoot, and the loop has to be
+# slow. The bound of the integral part's error grows to PRESSURE_INT_MAX_FAST.
+PRESSURE_LEAD = 0.2
+PRESSURE_INT_MAX_FAST = 0.4
+# Setpoint weighting (1.2.0a3): a move of the target (a ramp, the step from a
+# preinfusion to the main pressure) moves the power ahead of the error by this
+# share of what the pressure map says (ln power = exponent x ln target).
+PRESSURE_SETPOINT_WEIGHT = 0.3
+# A sensor value older than this many sensor intervals (at least
+# PRESSURE_STALE_MIN s) no longer steers: the power is held (``stale``).
+PRESSURE_STALE_INTERVALS = 2.5
+PRESSURE_STALE_MIN = 0.5
 # Lowest power the loop commands (profile %): the pump minimum is mapped to 0
 # %, but a power of 0 cannot be raised by a relative step.
 PRESSURE_P_MIN = 1.0
@@ -162,6 +177,17 @@ class PressureLoop:
         self.filtered: float | None = None
         self.measured_prev: float | None = None
         self.power = PRESSURE_P_MIN
+        # Every sensor value (``observe``): its time, the rise of the last
+        # values and the sensor's interval (median of the last gaps).
+        self._obs_t: float | None = None
+        self._rise = RiseEstimator()
+        self.rise = 0.0
+        self.int_max = PRESSURE_INT_MAX
+        # Setpoint weighting: the exponent of power over pressure and the
+        # weight (0 = off, the loop of 1.2.0a2); the last target it saw.
+        self.sp_exp = 0.0
+        self.sp_weight = 0.0
+        self._target_prev: float | None = None
         # The last step wanted more power than ``hi`` allowed (the limit
         # binds); the flow limit of a pressure phase needs it.
         self.limited = False
@@ -176,15 +202,45 @@ class PressureLoop:
         self.holding = False
         self._slow = None
         self.u_dry = self.u + math.log(PRESSURE_FILL_BOOST)
+        self._obs_t = None
+        self._rise.reset()
+        self.rise = 0.0
+        self._target_prev = None
+
+    def observe(self, t: float, pressure: float) -> None:
+        """A new sensor value at time ``t`` (1.2.0a3: every value, none is
+        dropped): the low pass, the rise and the slow filter of the fill guard
+        take it at its own time. The control step (``update``) runs at its own
+        fixed interval on what they hold."""
+        if self._obs_t is not None and t <= self._obs_t + 1e-9:
+            return  # the same value again
+        dt = PRESSURE_DT if self._obs_t is None else min(1.0, t - self._obs_t)
+        self._obs_t = t
+        if self.filtered is None:
+            self.filtered = pressure
+        else:
+            self.filtered += (pressure - self.filtered) * (1.0 - math.exp(-dt / PRESSURE_FILTER))
+        self.rise = self._rise.update(t, pressure)
+        if self.fill_guard and not self.holding:
+            self._slow = pressure if self._slow is None else (
+                self._slow + (pressure - self._slow) * (1.0 - math.exp(-dt / PRESSURE_FILL_FILTER))
+            )
 
     def update(
-        self, t: float, target: float, pressure: float, hi: float = 100.0,
-        lo: float = PRESSURE_P_MIN,
+        self, t: float, target: float, pressure: float | None = None, hi: float = 100.0,
+        lo: float = PRESSURE_P_MIN, lead: float = 0.0,
     ) -> float:
         """The loop's power (profile %) at time ``t`` for ``target`` and the
-        measured ``pressure`` (bar); at most ``hi``. Called at most every
-        PRESSURE_DT s by the caller (a faster call just returns the last
-        power)."""
+        measured ``pressure`` (bar); at most ``hi``. ``pressure`` None: the
+        values ``observe`` took are used (the integration's way, 1.2.0a3);
+        given: it is observed first (as time ``t``). A call within PRESSURE_DT
+        s of the last step just returns the last power. ``lead``: the loop
+        acts on the pressure as it will be ``lead`` s ahead at its rise (the
+        pressure phase passes PRESSURE_LEAD, the cap's loop has its own)."""
+        if pressure is not None:
+            self.observe(t, pressure)
+        if self.filtered is None:
+            return self.power
         top = max(lo, min(100.0, hi))
         if self.t is not None and t - self.t < PRESSURE_DT - 1e-9:
             # Too soon for a step; a limit that came in meanwhile still binds.
@@ -195,11 +251,10 @@ class PressureLoop:
             return self.power
         dt = PRESSURE_DT if self.t is None else t - self.t
         self.t = t
-        if self.filtered is None:
-            self.filtered = pressure
-        else:
-            self.filtered += (pressure - self.filtered) * (1.0 - math.exp(-dt / PRESSURE_FILTER))
-        err_bar = target - self.filtered
+        # The pressure as it will be ``lead`` s ahead (never below the
+        # filtered one: a falling pressure is not anticipated).
+        ahead = self.filtered + lead * max(0.0, self.rise)
+        err_bar = target - ahead
         if abs(err_bar) <= PRESSURE_TOLERANCE:
             err_bar = 0.0
         ref = max(target, PRESSURE_REF_MIN)
@@ -211,18 +266,21 @@ class PressureLoop:
         # relative scale (ref = target) turns the measurement into
         # measured/target, so a new target rescales the P term - a small feed
         # forward, harmless in the simulation (review F11).
-        measured = self.filtered / ref
+        measured = ahead / ref
         kick = 0.0 if self.measured_prev is None else -self.kp * (measured - self.measured_prev)
         self.measured_prev = measured
         ki = self.ki_over if err < 0 else self.ki
-        du = kick + ki * min(PRESSURE_INT_MAX, max(-PRESSURE_INT_MAX, err)) * dt
+        du = kick + ki * min(self.int_max, max(-self.int_max, err)) * dt
         du = min(self.step_max, max(-self.step_max, du))
+        if self.sp_weight > 0 and self._target_prev is not None:
+            if target >= PRESSURE_REF_MIN * 0.5 and self._target_prev >= PRESSURE_REF_MIN * 0.5:
+                # Ahead of the error: not limited by the step bound of the
+                # error terms, which a step of the target would saturate.
+                du += self.sp_weight * self.sp_exp * math.log(target / self._target_prev)
+        self._target_prev = target
         self.u += du
         if self.fill_guard and not self.holding:
-            self._slow = pressure if self._slow is None else (
-                self._slow + (pressure - self._slow) * (1.0 - math.exp(-dt / PRESSURE_FILL_FILTER))
-            )
-            if self._slow >= max(PRESSURE_FILL_MIN, PRESSURE_FILL_FRACTION * target):
+            if self._slow is not None and self._slow >= max(PRESSURE_FILL_MIN, PRESSURE_FILL_FRACTION * target):
                 self.holding = True
             else:
                 self.u_dry += PRESSURE_FILL_RAMP * dt

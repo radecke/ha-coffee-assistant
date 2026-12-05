@@ -511,6 +511,7 @@ class ProfileControl:
         new = prun.update(
             t, weight, flow, power, fresh, pressure=pressure, pressure_lost=lost,
             flow_fast=run.fast.flow, flow_span=run.fast.span, flow_noise=run.fast.noise,
+            pressure_age=self._pressure_age(),
         )
         if prun.shot_over and run.apply:
             self._profile_end(run)
@@ -536,6 +537,14 @@ class ProfileControl:
         # A phase change or the run's first command shows in the select's
         # attributes (running, running phase); a power change alone does not.
         self.throttle.notify(live_only=not phase_changed and not first)
+
+    def _pressure_age(self) -> float | None:
+        """How old the newest pressure value is (s, on the station's clock);
+        None without a sensor or before the first value."""
+        monitor = self._monitor
+        if monitor is None or not monitor.active or monitor.latest_at is None:
+            return None
+        return max(0.0, monitor.now() - monitor.latest_at)
 
     def _pressure_reading(self, run: _Run, t: float) -> tuple[float | None, bool]:
         """(the pressure in bar or None, the sensor is lost for this run).

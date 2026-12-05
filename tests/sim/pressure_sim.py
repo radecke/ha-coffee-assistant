@@ -27,6 +27,7 @@ All numbers of the machine are ASSUMPTIONS of this model, not measurements
 
 from __future__ import annotations
 
+import inspect
 import json
 from multiprocessing import Pool
 import math
@@ -59,6 +60,8 @@ VARIANTS = {
     "hz10": {"sensor_dt": 0.1},
 }
 FILLS = (5, 15, 30)
+# 1.2.0a3: the sensor rates of the dry puck scenario (10 Hz, 5 Hz).
+DRY_RATES = {"hz10": 0.1, "hz5": 0.2}
 
 
 class Machine:
@@ -122,18 +125,27 @@ class Machine:
         return round(w + self.rng.gauss(0.0, self.scale_noise), 1)
 
 
+# 1.2.0a3: the run takes the age of the reading; older code does not.
+_AGE = "pressure_age" in inspect.signature(pf.ProfileRun.update).parameters
+
+
+def _age(age: float) -> dict:
+    return {"pressure_age": age} if _AGE else {}
+
+
 def simulate(
     profile, resistance: float, dead: float, seed: int, *, seconds: float,
     fill: float | None = None, erosion: float = 0.0, dose: float | None = 18.0,
     lose_at: float | None = None, max_pressure: float = 9.0,
     sensor_dt: float = SENSOR_DT, machine: dict | None = None,
+    model: object | None = None,
 ) -> dict:
     """One shot of ``profile``; the series of the true pressure and flow.
     ``sensor_dt``: the sensor's report interval; ``machine``: overrides of
     ``Machine`` (compliance, q0, ...)."""
     m = Machine(resistance, dead, seed, fill=fill, erosion=erosion, **(machine or {}))
     grid = tm.PowerGrid(0.0, 100.0, STEP)
-    model = tm.ThrottleModel()
+    model = model if model is not None else tm.ThrottleModel()
     prun = pf.ProfileRun(
         profile, pump_min=PUMP_MIN, grid=grid, model=model, dose=dose,
         pressure_enabled=True, max_pressure=max_pressure,
@@ -142,6 +154,7 @@ def simulate(
     rng = random.Random(seed + 1000)
     last_scale: tuple[float, float] | None = None
     last_p: float | None = None
+    last_p_t = 0.0  # when the sensor last reported (1.2.0a3: the run gets its age)
     last_cmd = 100.0
     next_sensor, next_tick, next_frame = 0.0, 0.0, rng.uniform(0.0, 0.3)
     rows: list[tuple[float, float, float, float, float]] = []  # t, P, Q, cmd, target
@@ -157,7 +170,8 @@ def simulate(
         lost = lose_at is not None and t >= lose_at
         reading = None if lost else last_p
         w, f = (None, None) if last_scale is None else last_scale
-        push(t, prun.update(t, w, f, last_cmd, fresh, pressure=reading, pressure_lost=lost))
+        push(t, prun.update(t, w, f, last_cmd, fresh, pressure=reading, pressure_lost=lost,
+                            **_age(t - last_p_t)))
 
     t = 0.0
     while t < seconds:
@@ -167,6 +181,7 @@ def simulate(
             next_sensor += sensor_dt
             if not (lose_at is not None and t >= lose_at):
                 last_p = m.sensor()
+                last_p_t = t
             feed(t, False)
         if t >= next_tick:
             next_tick += TICK
@@ -180,7 +195,8 @@ def simulate(
                 flows.append((round(t, 2), flow))
                 push(t, prun.update(t, fw, flow, last_cmd, True,
                                     pressure=None if (lose_at is not None and t >= lose_at) else last_p,
-                                    pressure_lost=lose_at is not None and t >= lose_at))
+                                    pressure_lost=lose_at is not None and t >= lose_at,
+                                    **_age(t - last_p_t)))
         if abs(t / 0.05 - round(t / 0.05)) < 0.05:
             target = prun._ptarget_now if prun.phase is not None else None  # noqa: SLF001
             rows.append((round(t, 3), m.p, m.q, last_cmd, target if target is not None else 0.0))
@@ -282,6 +298,38 @@ def one_step(args):
             out["peak"] = max(p for t, p, q, c, tg in rows if pre_end is not None and t >= pre_end)
             tail = [p for t, p, *_ in rows if t >= 35.0]
             out["end"] = statistics.fmean(tail)
+    elif scenario.startswith("drylearned_"):
+        # The same, the second shot of a row on the same puck (1.2.0a3: the
+        # first learns the machine's power-to-pressure map into the model).
+        _, rate, fillname = scenario.split("_")
+        fill = float(fillname[len("fill"):])
+        prof = _profile({"pump": {"target": "pressure", "pressure": 9.0}})
+        model = tm.ThrottleModel()
+        for n in range(2):
+            res = simulate(prof, r, dead, seed + 10 * n, seconds=30.0, fill=fill,
+                           sensor_dt=DRY_RATES[rate], model=model)
+        out = step_metrics(res["rows"], 9.0)
+        hold = next((t for t, p, *_ in res["rows"] if p > 0.5), None)
+        reach = next((t for t, p, *_ in res["rows"] if p >= 9.0 - BAND), None)
+        out["rise"] = None if reach is None else reach - (hold or 0.0)
+        out["reach"] = reach
+        out["hold"] = hold
+        out["source"] = res["pressure_phases"][0]["source"] if res["pressure_phases"] else None
+    elif scenario.startswith("dry_"):
+        # 1.2.0a3: a pressure phase of 9 bar on a dry puck that holds back
+        # after ``fill`` mL (``dry_hz10_fill10``): rise time to 9 bar (first
+        # time within BAND of it), overshoot, settling, steady error, with the
+        # sensor at 10 / 5 Hz.
+        _, rate, fillname = scenario.split("_")
+        fill = float(fillname[len("fill"):])
+        prof = _profile({"pump": {"target": "pressure", "pressure": 9.0}})
+        res = simulate(prof, r, dead, seed, seconds=30.0, fill=fill, sensor_dt=DRY_RATES[rate])
+        out = step_metrics(res["rows"], 9.0)
+        hold = next((t for t, p, *_ in res["rows"] if p > 0.5), None)  # the puck holds back
+        reach = next((t for t, p, *_ in res["rows"] if p >= 9.0 - BAND), None)
+        out["rise"] = None if reach is None else reach - (hold or 0.0)
+        out["reach"] = reach
+        out["hold"] = hold
     elif scenario == "flow_limit":
         limit = 1.2
         prof = _profile({"pump": {"target": "pressure", "pressure": 9.0, "flow": limit}})
@@ -318,6 +366,13 @@ def run_all(out: str) -> None:
                     jobs.append((f"cap_power_{name}", puck, dead, 0.0, seed))
                     for target in TARGETS:
                         jobs.append((f"target_{name}", puck, dead, target, seed))
+    for puck in PUCKS:
+        for dead in DEAD_TIMES:
+            for seed in SEEDS:
+                for rate in DRY_RATES:
+                    for fill in (5, 15):
+                        jobs.append((f"dry_{rate}_fill{fill}", puck, dead, 0.0, seed))
+                        jobs.append((f"drylearned_{rate}_fill{fill}", puck, dead, 0.0, seed))
     with Pool() as pool:
         rows = pool.map(one_step, jobs, chunksize=4)
     Path(out).write_text(json.dumps(rows))
@@ -426,6 +481,21 @@ def table(path: str) -> None:
                     f"| {name} | {puck} | {dead:g} | {_f(_agg(rs, 'over', max))} | {_f(_agg(rs, 'sse'))} | "
                     f"{_f(_agg(rs, 'swing', max))} | {'yes' if any(r['osc'] for r in rs) else 'no'} |"
                 )
+    print("\n### Dry puck: pressure phase 9 bar, rise time after the puck holds back (30 s)\n")
+    print("| sensor | fill mL | puck | dead s | rise to 9 bar (-0.3) s | overshoot bar | settle s | swing last 5 s bar | oscillation |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    for rate in DRY_RATES:
+        for fill in (5, 15):
+            for puck in PUCKS:
+                for dead in DEAD_TIMES:
+                    rs = pick(f"dry_{rate}_fill{fill}", puck, dead)
+                    never = sum(1 for r in rs if r["rise"] is None)
+                    print(
+                        f"| {rate} | {fill} | {puck} | {dead:g} | "
+                        f"{_f(_agg(rs, 'rise'), 2)}{f' ({never}/{len(rs)} never)' if never else ''} | "
+                        f"{_f(_agg(rs, 'over', max))} | {_f(_agg(rs, 'settle'), 1)} | "
+                        f"{_f(_agg(rs, 'swing', max))} | {'yes' if any(r['osc'] for r in rs) else 'no'} |"
+                    )
     print("\n### Pressure step to the target with other sensor rates (14 s)\n")
     print("| rate | target bar | puck | dead s | settle s | overshoot bar | swing last 5 s bar | oscillation |")
     print("|---|---|---|---|---|---|---|---|")
@@ -443,8 +513,43 @@ def table(path: str) -> None:
                     )
 
 
+def dry_compare(old_path: str, new_path: str) -> None:
+    """The dry puck scenarios of two runs side by side (old tree / new tree)."""
+    old = json.loads(Path(old_path).read_text())
+    new = json.loads(Path(new_path).read_text())
+
+    def pick(rows, scenario, puck, dead):
+        return [r for r in rows if r["key"][:3] == [scenario, puck, dead]]
+
+    print("| sensor | shot | fill mL | puck | rise to 9 bar s old / new | overshoot bar old / new | settle s old / new |")
+    print("|---|---|---|---|---|---|---|")
+    for rate in DRY_RATES:
+        for kind, label in (("dry", "first"), ("drylearned", "learned map")):
+            for fill in (5, 15):
+                for puck in PUCKS:
+                    o = [r for d in DEAD_TIMES for r in pick(old, f"dry_{rate}_fill{fill}", puck, d)]
+                    n = [r for d in DEAD_TIMES for r in pick(new, f"{kind}_{rate}_fill{fill}", puck, d)]
+                    print(
+                        f"| {rate} | {label} | {fill} | {puck} | {_f(_agg(o, 'rise'))} / {_f(_agg(n, 'rise'))} | "
+                        f"{_f(_agg(o, 'over', max))} / {_f(_agg(n, 'over', max))} | "
+                        f"{_f(_agg(o, 'settle'), 1)} / {_f(_agg(n, 'settle'), 1)} |"
+                    )
+    print()
+    for rate in DRY_RATES:
+        for kind, label in (("dry", "first"), ("drylearned", "learned map")):
+            o = [r for r in old if r["key"][0].startswith(f"dry_{rate}")]
+            n = [r for r in new if r["key"][0].startswith(f"{kind}_{rate}")]
+            print(
+                f"{rate} {label}: rise {_f(_agg(o, 'rise'))} -> {_f(_agg(n, 'rise'))} s, "
+                f"overshoot (max) {_f(_agg(o, 'over', max))} -> {_f(_agg(n, 'over', max))} bar, "
+                f"overshoot (mean) {_f(_agg(o, 'over'))} -> {_f(_agg(n, 'over'))} bar"
+            )
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "run":
         run_all(sys.argv[2])
+    elif sys.argv[1] == "dry":
+        dry_compare(sys.argv[2], sys.argv[3])
     else:
         table(sys.argv[2])

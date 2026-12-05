@@ -184,7 +184,12 @@ import unicodedata
 
 from .brew import FIRST_DROP_GRAMS, FIRST_DROP_SUSTAIN
 from .pressure_model import (
+    PRESSURE_INT_MAX_FAST,
+    PRESSURE_LEAD,
+    PRESSURE_SETPOINT_WEIGHT,
     PRESSURE_P_MIN,
+    PRESSURE_STALE_INTERVALS,
+    PRESSURE_STALE_MIN,
     PRESSURE_SEED_MIN_PRESSURE,
     PRESSURE_SEED_SHARE,
     CapLoop,
@@ -522,6 +527,11 @@ TARGET_FRAMES = 2
 # the pressure sensor has no scale delay, only noise and pump vibration, so a
 # single outlier must not end a phase but 1 s would be far too long.
 PRESSURE_HOLD = 0.3  # s
+# A steady pressure (1.2.0a3): within this many bar of the target, the loop's
+# power within the share of itself, for this long (s): its pump power is learned.
+PRESSURE_PLATEAU_BAND = 0.35
+PRESSURE_PLATEAU_POWER = 0.12  # of the power
+PRESSURE_PLATEAU_S = 2.0
 # Removed in 1.1.4b2: accepted when loading or importing, ignored and dropped.
 X_FIRST_DROP_DEADLINE = "x_first_drop_deadline"
 
@@ -2407,8 +2417,22 @@ class ProfileRun:
         self.pressure_enabled = pressure_enabled
         self.max_pressure = max_pressure if max_pressure and max_pressure > 0 else 9.0
         self._pressure: float | None = None
+        # 1.2.0a3: when the reading was taken (shot time; None: the caller
+        # gives no age, every call is a new value), the gaps between values.
+        self._pressure_t: float | None = None
+        self._pressure_aged = False
+        self._pressure_new = True
+        self._pgaps: list[float] = []
+        self.pressure_stale = False  # the reading is too old to steer on (not lost)
         self.pressure_lost = False  # sticky for the run
         self._ploop = PressureLoop()
+        self._ploop.int_max = PRESSURE_INT_MAX_FAST
+        self._ploop.sp_weight = PRESSURE_SETPOINT_WEIGHT
+        self._pplateau: float | None = None  # since when the pressure stands at its target
+        self._pplateau_power = [0.0, 0.0]
+        self._pplateau_sum = [0.0, 0.0, 0.0]
+        self._pplateau_t = -1e9  # when a steady pair was last learned
+        self._ppair_in_shot = False
         self._pcap = CapLoop()
         self._ptarget: float | None = None  # the target of the last pressure phase
         self._ptarget_now: float | None = None
@@ -2431,10 +2455,41 @@ class ProfileRun:
         self.pressure_phases: list[dict[str, Any]] = []
         self.pressure_skips = 0
 
+    def _note_pressure(self, t: float, pressure: float | None, age: float | None) -> None:
+        """The reading of this call and its age (s; None: not given, then
+        every call is a new value as before 1.2.0a3). A value older than
+        ``PRESSURE_STALE_INTERVALS`` sensor intervals (at least
+        ``PRESSURE_STALE_MIN`` s) no longer steers (``pressure_stale``): the
+        power is held until a fresh one comes - or the sensor counts as lost."""
+        self._pressure_aged = age is not None
+        self.pressure_stale = False
+        if pressure is None or age is None:
+            if age is None:
+                self._pressure_t = t if pressure is not None else None
+            return
+        sampled = t - age
+        if self._pressure_t is None or sampled > self._pressure_t + 1e-9:
+            if self._pressure_t is not None:
+                self._pgaps.append(min(2.0, sampled - self._pressure_t))
+                del self._pgaps[:-7]
+            self._pressure_t = sampled
+            self._pressure_new = True
+        else:
+            self._pressure_new = False
+        if len(self._pgaps) >= 3:
+            interval = sorted(self._pgaps)[len(self._pgaps) // 2]
+            limit = max(PRESSURE_STALE_MIN, PRESSURE_STALE_INTERVALS * interval)
+        else:
+            limit = PRESSURE_STALE_MIN
+        self.pressure_stale = age > limit
+
     @property
     def pressure_usable(self) -> bool:
         """A pressure reading to act on now."""
-        return self.pressure_enabled and not self.pressure_lost and self._pressure is not None
+        return (
+            self.pressure_enabled and not self.pressure_lost and self._pressure is not None
+            and not self.pressure_stale
+        )
 
     @property
     def shot_over(self) -> bool:
@@ -2604,7 +2659,13 @@ class ProfileRun:
             else:
                 seed = PRESSURE_SEED_SHARE * POWER_MAX * phase.pressure / self.max_pressure
                 source = "seed"
+                learned = self._lag_model().pressure_seed(phase.pressure)
+                if learned is not None:
+                    # The machine's learned map (power at a steady pressure).
+                    seed, source = learned, "learned"
             self._ploop.start(seed, t)
+        self._ploop.sp_exp = self._lag_model().pressure_exp
+        self._pplateau = None
         self._ptarget_now = self._pfrom
         self.pressure_phases.append(
             {
@@ -2880,7 +2941,7 @@ class ProfileRun:
             return value
         f = self.pump_min
         wanted = profile_percent(value, f)
-        if self._pressure is None:
+        if self._pressure is None or self.pressure_stale:
             ceiling = self._pcap.ceiling
             return value if ceiling is None else self._clamp(pump_power(min(wanted, ceiling), f))
         assert phase.pressure_cap is not None
@@ -2918,8 +2979,51 @@ class ProfileRun:
             return self._clamp(pump_power(self._ploop.power, f))
         ceiling = self._flow_ceiling(phase, t, weight, flow, power)
         hi = POWER_MAX if ceiling is None else ceiling
-        wanted = self._ploop.update(t, target, self._pressure, hi=hi)  # type: ignore[arg-type]
+        if self._pressure_aged:
+            # Every new value goes through the filter; the loop steps at its
+            # own fixed interval on what the filter holds.
+            if self._pressure_new and self._pressure_t is not None:
+                self._ploop.observe(self._pressure_t, self._pressure)  # type: ignore[arg-type]
+            wanted = self._ploop.update(t, target, hi=hi, lead=PRESSURE_LEAD)
+        else:
+            wanted = self._ploop.update(t, target, self._pressure, hi=hi)  # type: ignore[arg-type]
+        self._learn_plateau(t, target, wanted)
         return self._clamp(pump_power(wanted, f))
+
+    def _learn_plateau(self, t: float, target: float, power: float) -> None:
+        """The pressure stands at its target (PRESSURE_PLATEAU_BAND) and the
+        loop's power at one level (within PRESSURE_PLATEAU_POWER of itself) for
+        PRESSURE_PLATEAU_S: that power (profile %) and that pressure are a
+        steady pair of this machine, learned into the model (the next shot's
+        pressure phase starts from the map)."""
+        filtered = self._ploop.filtered
+        if (
+            filtered is None
+            or abs(filtered - target) > PRESSURE_PLATEAU_BAND
+            or self._ploop.limited
+        ):
+            self._pplateau = None
+            return
+        if self._pplateau is None:
+            self._pplateau = t
+            self._pplateau_power = [power, power]
+            self._pplateau_sum = [power, filtered, 1.0]
+        else:
+            self._pplateau_power = [min(self._pplateau_power[0], power), max(self._pplateau_power[1], power)]
+            self._pplateau_sum = [
+                self._pplateau_sum[0] + power, self._pplateau_sum[1] + filtered, self._pplateau_sum[2] + 1.0
+            ]
+        low, high = self._pplateau_power
+        if high - low > PRESSURE_PLATEAU_POWER * high:
+            self._pplateau = None  # the power still moves: not steady
+            return
+        if t - self._pplateau >= PRESSURE_PLATEAU_S and t - self._pplateau_t >= PRESSURE_PLATEAU_S:
+            self._pplateau_t = t
+            n = self._pplateau_sum[2]
+            self._lag_model().learn_pressure_pair(
+                self._pplateau_sum[0] / n, self._pplateau_sum[1] / n, self._ppair_in_shot
+            )
+            self._ppair_in_shot = True
 
     def _flow_ceiling(
         self, phase: Phase, t: float, weight: float | None, flow: float | None,
@@ -3118,6 +3222,7 @@ class ProfileRun:
         flow_fast: float | None = None,
         flow_span: float = FAST_FLOW_WINDOW,
         flow_noise: float | None = None,
+        pressure_age: float | None = None,
     ) -> float | None:
         """Advance to shot time ``t``; the new power or None (unchanged).
         ``fresh``: ``weight`` is a new scale frame (not the last one repeated
@@ -3128,6 +3233,7 @@ class ProfileRun:
         with ``fast_flow``): the fast flow estimate (None until it has its
         frames) and the window it spans, in s."""
         self._pressure = pressure
+        self._note_pressure(t, pressure, pressure_age)
         self._cflow = flow_fast
         self._cspan = flow_span
         self._cnoise = flow_noise
