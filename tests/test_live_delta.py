@@ -186,22 +186,16 @@ async def test_profile_run_trace_delta_survives_thinning(
         assert client.power == [[round(t - offset, 2), p] for t, p in run.run.trace]
 
 
-_SIZES: dict[bool, float] = {}
 _DELTA_KEYS = (
     "live_format", "power_points", "power_reset", "flow_phases", "pressure_phases",
     "open_point",
 )
 
 
-@pytest.mark.parametrize("legacy", [True, False], ids=["before", "after"])
-async def test_payload_of_a_tick_after_30_s_is_at_most_a_quarter(
+async def _payload_of_a_tick(
     hass: HomeAssistant, entry, tclock, legacy: bool
-) -> None:
-    """Measured on the same shot (profile with a flow phase, ~45 s): a
-    ``live_points`` tick after 30 s of brewing, JSON bytes, mean of ten.
-    ``before`` is the legacy stream without the delta keys (= the format of
-    1.2.0a2), ``after`` the compact deltas (``before`` runs first, ``after``
-    compares)."""
+) -> float:
+    """JSON bytes of a ``live_points`` tick after 30 s of brewing, mean of ten."""
     with patch.object(const, "LIVE_LEGACY_TRACES", legacy):
         await _setup_profiles(hass, entry, profile="allonge")
         mock_plug(hass)
@@ -216,12 +210,26 @@ async def test_payload_of_a_tick_after_30_s_is_at_most_a_quarter(
     if legacy:
         chosen = [{k: v for k, v in m.items() if k not in _DELTA_KEYS} for m in chosen]
     size = sum(len(json.dumps(m, separators=(",", ":"))) for m in chosen) / len(chosen)
-    _SIZES[legacy] = size
     print(f"PAYLOAD legacy={legacy}: {size:.0f} bytes per tick")
     print("SAMPLE", json.dumps(chosen[3], separators=(",", ":")))
-    if not legacy:
-        assert _SIZES[True] > 0
-        assert size <= 0.25 * _SIZES[True], (size, _SIZES[True])
+    return size
+
+
+async def test_payload_of_a_tick_after_30_s_is_at_most_a_quarter(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """Measured on the same shot (profile with a flow phase, ~45 s): a
+    ``live_points`` tick after 30 s of brewing, JSON bytes, mean of ten.
+    ``before`` is the legacy stream without the delta keys (= the format of
+    1.2.0a2), ``after`` the compact deltas. Both run in this one test (the
+    entry is unloaded between them), so it does not depend on the order or the
+    worker of two separate tests."""
+    before = await _payload_of_a_tick(hass, entry, tclock, True)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    after = await _payload_of_a_tick(hass, entry, tclock, False)
+    assert before > 0
+    assert after <= 0.25 * before, (after, before)
 
 
 async def test_live_notify_writes_only_the_live_sensors(
