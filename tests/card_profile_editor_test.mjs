@@ -1391,6 +1391,35 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
 const openPhase = (el, i) => { el._open = el._draft.phases[i].uid; el._render(); };
 const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data-kind="time")?>/g)].map((m) => (m[1] ? "time" : "target"));
 
+// The type of each exit row (the pressed type button).
+function rowTypes(h) {
+  return h.split('data-role="exit"').slice(1).map((row) => {
+    const on = /data-action="(?:target|time)-type" data-value="(\w+)"[^>]*aria-pressed="true"/.exec(row);
+    return on && on[1];
+  });
+}
+function btnState(m) { return /aria-pressed="true"/.test(m) ? "on" : /disabled/.test(m) ? "off" : "free"; }
+function typeButtons(h) {
+  return h.split('data-role="exit"').slice(1).filter((r) => !r.startsWith(' data-kind="time"')).map((row) => {
+    const out = {};
+    for (const m of row.matchAll(/<button data-action="target-type" data-value="(\w+)"[^>]*>/g)) out[m[1]] = btnState(m[0]);
+    return out;
+  });
+}
+function timeTypeButtons(h) {
+  const row = h.slice(h.indexOf('data-kind="time"'));
+  const out = {};
+  for (const m of row.slice(0, row.indexOf("remove-time")).matchAll(/<button data-action="time-type" data-value="(\w+)"[^>]*>/g)) if (m[1] !== "time") out[m[1]] = btnState(m[0]);
+  return out;
+}
+function opButtons(h) {
+  return h.split('data-role="exit"').slice(1).filter((r) => !r.startsWith(' data-kind="time"')).map((row) => {
+    const out = {};
+    for (const m of row.matchAll(/<button[^>]*data-action="op" data-value="(\w+)"[^>]*>/g)) out[m[1]] = btnState(m[0]);
+    return out;
+  });
+}
+
 // 30. No "max. duration" field any more: the time exit is a row of the
 // exits list (type, "≥" only, value in s, recipe switch, remove), last.
 {
@@ -1406,8 +1435,8 @@ const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data
   assert.match(time, /data-role="step-duration"[^]*?value="8"[^]*?<span class="unit">s<\/span>/);
   assert.match(time, /data-action="param" data-uid="[^"]+" data-field="duration" role="switch" aria-checked="false"/);
   assert.match(h, /data-role="step-duration"/);
-  // "n of max" counts all exits: the targets and the time exit (8 targets + 1 time exit).
-  assert.match(h, /2 of 9/);
+  // No "n of max" counter in the exits header.
+  assert.doesNotMatch(h.slice(h.indexOf('class="exits-head"'), h.indexOf('data-role="exit"')), /\d+ of \d+/);
   // The weight row offers Time too, but not twice in a phase.
   assert.match(h, /data-action="target-type" data-value="time"[^>]*aria-pressed="false" class="" disabled/);
   scenarios++;
@@ -1446,13 +1475,13 @@ const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data
   // Add an exit, then the time exit can go; one time exit at most.
   el._act("add-exit", { uid: a.uid });
   assert.equal(a.targets.length, 1);
-  assert.deepEqual(exitRows(html()), ["target", "time"]);
+  assert.deepEqual(exitRows(html()), ["time", "target"]);
   el._act("target-type", { uid: a.uid, tuid: a.targets[0].tuid, value: "time" });
   assert.equal(a.targets.length, 1, "a second time exit is refused");
   el._act("remove-time", { uid: a.uid });
   assert.equal(a.time, false);
   assert.equal(a.raw.duration, undefined);
-  // Time -> weight: the time exit becomes a weight exit after the others.
+  // Time -> weight: the time exit becomes a weight exit in its place.
   el._act("target-type", { uid: a.uid, tuid: a.targets[0].tuid, value: "time" });
   el._act("time-type", { uid: a.uid, value: "ratio" });
   assert.equal(a.time, false);
@@ -1560,29 +1589,31 @@ const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data
   const a = el._draft.phases[0];
   openPhase(el, 0);
   assert.equal(a.time, true);
-  while (a.targets.length < 8) el._act("add-exit", { uid: a.uid });
+  // Stored profiles can have more exits than the editor offers (duplicates).
+  while (a.targets.length < 8) a.targets.push({ tuid: `x${a.targets.length}`, raw: { type: "volumetric", operator: "gte", value: 30 + a.targets.length } });
   assert.equal(a.targets.length, 8);
+  el._changed();
+  await flush();
   let h = html();
-  assert.match(h, /9 of 9/, "8 targets + the time exit: 9 of 9");
-  assert.doesNotMatch(h, /9 of 8/);
   assert.match(h, /data-action="add-exit"[^>]*disabled/, "no ninth target");
   el._act("add-exit", { uid: a.uid });
   assert.equal(a.targets.length, 8, "a ninth target is refused");
   // The time exit stays: 8 targets + duration is valid on the server.
   assert.equal(a.time, true);
   // Time -> weight would make a ninth target: refused, and the type is off.
-  assert.match(h.slice(h.indexOf('data-kind="time"')), /data-action="time-type"[^>]*data-value="ratio"[^>]*disabled/);
-  el._act("time-type", { uid: a.uid, value: "ratio" });
+  assert.match(h.slice(h.indexOf('data-kind="time"')), /data-action="time-type"[^>]*data-value="flow"[^>]*disabled/);
+  el._act("time-type", { uid: a.uid, value: "flow" });
   assert.equal(a.time, true);
   assert.equal(a.targets.length, 8);
   // One target less: the add button works again.
   el._act("remove-exit", { uid: a.uid, tuid: a.targets[0].tuid });
-  assert.match(html(), /8 of 9/);
+  assert.equal(a.targets.length, 7);
+  // A free type is left (ratio): the add button works again.
   assert.doesNotMatch(html().match(/<button[^>]*data-action="add-exit"[^>]*>/)[0], /disabled/);
   scenarios++;
 }
 
-// 36. N1: the counter counts all exits; a phase with only a time exit shows "1 of 9".
+// 36. N1: a phase with only a time exit shows no counter (it is removed).
 {
   const { el, html } = await makeEditor();
   const a = el._draft.phases[0];
@@ -1590,8 +1621,151 @@ const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data
   assert.equal(a.time, true);
   el._act("remove-exit", { uid: a.uid, tuid: a.targets[0].tuid });
   assert.equal(a.targets.length, 0);
-  assert.match(html(), /1 of 9/, "time exit only");
-  assert.doesNotMatch(html(), /0 of 9|0 of 8/);
+  assert.deepEqual(exitRows(html()), ["time"], "time exit only");
+  assert.doesNotMatch(html(), /\d of 9|0 of 8/);
+  scenarios++;
+}
+
+// 37. Exits: the display order is the order the user made (also with the
+// time row), a type change keeps the row in place, a loaded profile shows
+// its time row last, the stored data format does not change.
+{
+  const { el, html } = await makeEditor();
+  const a = el._draft.phases[0];
+  openPhase(el, 0);
+  assert.deepEqual(exitRows(html()), ["target", "time"], "loaded: time last");
+  // A new exit is the last row, behind the time row.
+  el._act("add-exit", { uid: a.uid });
+  assert.deepEqual(exitRows(html()), ["target", "time", "target"], "new exit behind the time row");
+  assert.equal(a.targets.length, 2);
+  // Stored: time is the duration, the others stay targets in their order.
+  const def = M.definitionFromDraft(el._draft).phases[0];
+  assert.equal(def.duration, 8);
+  assert.deepEqual(def.targets.map((t) => t.type), ["volumetric", "ratio"]);
+  // Weight (row 1) -> Time is taken: the time row stays where it is.
+  // Time -> ratio frees "time": the row keeps its (middle) place.
+  el._act("time-type", { uid: a.uid, value: "flow" });
+  assert.equal(a.time, false);
+  assert.deepEqual(exitRows(html()), ["target", "target", "target"]);
+  assert.deepEqual(rowTypes(html()), ["volumetric", "flow", "ratio"], "time -> flow in the middle row");
+  // Middle row -> Time: the row stays in the middle.
+  el._act("target-type", { uid: a.uid, tuid: a.targets.find((t) => t.raw.type === "flow").tuid, value: "time" });
+  assert.deepEqual(exitRows(html()), ["target", "time", "target"], "type change to time keeps the place");
+  assert.equal(a.time, true);
+  assert.equal(a.targets.length, 2);
+  // First row -> Time is refused (time exists); remove the time row, then
+  // the first row -> Time stays first.
+  el._act("remove-time", { uid: a.uid });
+  el._act("target-type", { uid: a.uid, tuid: a.targets[0].tuid, value: "time" });
+  assert.deepEqual(exitRows(html()), ["time", "target"], "first row -> time stays first");
+  // A new exit after that is last again.
+  el._act("add-exit", { uid: a.uid });
+  assert.deepEqual(exitRows(html()), ["time", "target", "target"]);
+  assert.equal(rowTypes(html()).at(-1), "volumetric", "the weight exit became time: weight is free, it is added last");
+  scenarios++;
+}
+
+// 38. Unique per phase: type choices already taken are off; weight, ratio
+// and time once; flow twice (one "≥", one "≤").
+{
+  const { el, html } = await makeEditor();
+  const a = el._draft.phases[0];
+  openPhase(el, 0);
+  // Phase 1: weight + time. The weight row: weight is its own type, ratio
+  // and flow are free, time is taken.
+  let rows = typeButtons(html());
+  assert.deepEqual(rows[0], { volumetric: "on", flow: "free", ratio: "free", time: "off" });
+  // The time row: weight is taken.
+  assert.deepEqual(timeTypeButtons(html()), { volumetric: "off", flow: "free", ratio: "free" });
+  // Refused: a handler call for a taken type does nothing.
+  el._act("time-type", { uid: a.uid, value: "volumetric" });
+  assert.equal(a.time, true);
+  // Add: ratio (weight is taken), then flow gte, then flow lte, then nothing.
+  el._act("add-exit", { uid: a.uid });
+  assert.equal(a.targets.at(-1).raw.type, "ratio");
+  el._act("add-exit", { uid: a.uid });
+  assert.deepEqual([a.targets.at(-1).raw.type, a.targets.at(-1).raw.operator], ["flow", "gte"]);
+  el._act("add-exit", { uid: a.uid });
+  assert.deepEqual([a.targets.at(-1).raw.type, a.targets.at(-1).raw.operator], ["flow", "lte"], "second flow takes the free operator");
+  assert.equal(a.targets.length, 4);
+  assert.match(html().match(/<button[^>]*data-action="add-exit"[^>]*>/)[0], /disabled/, "nothing free: add is off");
+  el._act("add-exit", { uid: a.uid });
+  assert.equal(a.targets.length, 4, "add does nothing");
+  // With two flows, flow is off on the other rows and on the time row.
+  rows = typeButtons(html());
+  assert.equal(rows[0].flow, "off");
+  assert.equal(rows[1].flow, "off");
+  assert.equal(rows[2].flow, "on");
+  assert.equal(timeTypeButtons(html()).flow, "off");
+  // Weight/ratio rows: the other's type is off.
+  assert.equal(rows[0].ratio, "off");
+  assert.equal(rows[1].volumetric, "off");
+  // Handler: a taken type is refused.
+  el._act("target-type", { uid: a.uid, tuid: a.targets[0].tuid, value: "flow" });
+  assert.equal(a.targets[0].raw.type, "volumetric");
+  el._act("target-type", { uid: a.uid, tuid: a.targets[0].tuid, value: "ratio" });
+  assert.equal(a.targets[0].raw.type, "volumetric");
+  // Removing a flow row frees flow again; the weight row can become flow
+  // and then gets the opposite operator of the remaining flow.
+  const f1 = a.targets[2];
+  const f2 = a.targets[3];
+  el._act("remove-exit", { uid: a.uid, tuid: f2.tuid });
+  assert.doesNotMatch(html().match(/<button[^>]*data-action="add-exit"[^>]*>/)[0], /disabled/);
+  el._act("target-type", { uid: a.uid, tuid: a.targets[0].tuid, value: "flow" });
+  assert.deepEqual([a.targets[0].raw.type, a.targets[0].raw.operator], ["flow", "lte"], "flow next to a gte flow: lte");
+  assert.equal(f1.raw.operator, "gte");
+  // The flow pair: the operator the other flow has is off, on both rows.
+  const ops = opButtons(html());
+  assert.deepEqual(ops[0], { gte: "off", lte: "on" });
+  assert.deepEqual(ops[2], { gte: "on", lte: "off" });
+  el._act("op", { uid: a.uid, tuid: a.targets[0].tuid, value: "gte" });
+  assert.equal(a.targets[0].raw.operator, "lte", "same operator as the other flow: refused");
+  el._act("op", { uid: a.uid, tuid: f1.tuid, value: "lte" });
+  assert.equal(f1.raw.operator, "gte");
+  // A flow on its own picks either operator.
+  el._act("remove-exit", { uid: a.uid, tuid: a.targets[0].tuid });
+  const ops2 = opButtons(html());
+  assert.deepEqual(ops2[1], { gte: "on", lte: "free" });
+  el._act("op", { uid: a.uid, tuid: f1.tuid, value: "lte" });
+  assert.equal(f1.raw.operator, "lte");
+  // Time -> flow next to a flow: the opposite operator.
+  el._act("time-type", { uid: a.uid, value: "flow" });
+  assert.equal(a.targets.at(-1).raw.operator, "gte");
+  scenarios++;
+}
+
+// 39. A stored duplicate (the profile "Soup": two weights) shows its error at
+// the row and a duplicate row can be removed; the editor does not change it.
+{
+  const { el, be, html } = await makeEditor();
+  const a = el._draft.phases[0];
+  openPhase(el, 0);
+  a.targets.push({ tuid: "dup", raw: { type: "volumetric", operator: "gte", value: 1 } });
+  be.validateErrors = [{ path: "phases[0].targets[1]", code: "duplicate", message: "x" }];
+  el._changed();
+  await flush();
+  await flush();
+  const h = html();
+  assert.match(h, /data-role="error" data-path="phases\[0\]\.targets\[1\]"/);
+  assert.match(h, /This exit is a duplicate: weight, ratio and time once, flow once as ≥ and once as ≤/);
+  // The duplicate's current type is not off; the remove buttons work.
+  assert.deepEqual(typeButtons(h)[1].volumetric, "on");
+  el._act("remove-exit", { uid: a.uid, tuid: "dup" });
+  assert.equal(a.targets.length, 1);
+  scenarios++;
+}
+
+// 40. German text of the duplicate error.
+{
+  const { el, be, html } = await makeEditor({ language: "de" });
+  const a = el._draft.phases[0];
+  openPhase(el, 0);
+  a.targets.push({ tuid: "dup", raw: { type: "ratio", operator: "gte", value: 3 } });
+  be.validateErrors = [{ path: "phases[0].targets[1]", code: "duplicate", message: "x" }];
+  el._changed();
+  await flush();
+  await flush();
+  assert.match(html(), /Dieser Ausstieg ist doppelt/);
   scenarios++;
 }
 

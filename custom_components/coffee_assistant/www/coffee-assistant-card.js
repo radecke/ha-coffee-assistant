@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.1.4";
+const CARD_VERSION = "1.1.5b1";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -8713,6 +8713,7 @@ const EDITOR_HIT_MIN = 44; // px, the narrowest tap area of a phase in the previ
 const EDITOR_NARROW = 600; // px: below, the phone layout
 const EDITOR_TRANSITIONS = ["instant", "linear", "ease-in", "ease-out", "ease-in-out"];
 const EDITOR_TARGETS = ["volumetric", "flow", "ratio"];
+const EDITOR_DEFAULT_VALUE = { volumetric: 36, flow: 1, ratio: 2 };
 const EDITOR_LIMITS = {
   label_max: 60, phases_max: 20, targets_max: 8, duration_max: 600,
   power_max: 100, flow_max: 10, weight_min: 1, weight_max: 500, ratio_max: 20,
@@ -8813,6 +8814,7 @@ const EDITOR_STRINGS = {
     err_stage2: "Needs a pressure sensor (not supported)",
     err_param: "Not an adjustable value",
     err_no_exit: "A phase needs at least one exit",
+    err_duplicate: "This exit is a duplicate: weight, ratio and time once, flow once as ≥ and once as ≤",
     err_invalid: "Invalid value",
     err_in_recipe: "Used by the recipes {names}: not deleted.",
     err_in_recipe_one: "Used by the recipe {names}: not deleted.",
@@ -8987,6 +8989,7 @@ const EDITOR_STRINGS = {
     err_stage2: "Braucht einen Drucksensor (nicht unterstützt)",
     err_param: "Kein einstellbarer Wert",
     err_no_exit: "Eine Phase braucht mindestens einen Ausstieg",
+    err_duplicate: "Dieser Ausstieg ist doppelt: Gewicht, Ratio und Zeit je einmal, Fluss einmal als ≥ und einmal als ≤",
     err_invalid: "Ungültiger Wert",
     err_in_recipe: "Verwendet von den Rezepten {names}: nicht gelöscht.",
     err_in_recipe_one: "Verwendet vom Rezept {names}: nicht gelöscht.",
@@ -10239,32 +10242,51 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       case "op": {
         const t = ph && ph.targets.find((x) => x.tuid === d.tuid);
         if (!t) return;
+        // Two flow exits are one "≥" and one "≤": the other's operator is taken.
+        if (t.raw.type === "flow" && this._otherFlows(ph, t.tuid).some((f) => (f.raw.operator || "gte") === d.value)) return;
         t.raw.operator = d.value;
         break;
       }
       case "target-type": {
         const t = ph && ph.targets.find((x) => x.tuid === d.tuid);
         if (!t || t.raw.type === d.value) return;
+        const order = this._exitOrder(ph);
         if (d.value === "time") {
-          // The exit becomes the phase's time exit (one at most; "≥" only).
+          // The exit becomes the phase's time exit (one at most; "≥" only),
+          // in the same row.
           if (ph.time) return;
           ph.targets = ph.targets.filter((x) => x.tuid !== d.tuid);
           ph.time = true;
           ph.raw.duration = 30;
+          ph.order = order.map((k) => (k === d.tuid ? "time" : k));
           this._dropUnfit();
           break;
         }
+        // One weight and one ratio exit per phase, two flow exits at most.
+        if (this._typeTaken(ph, d.value, d.tuid)) return;
         t.raw.type = d.value;
+        if (d.value === "flow") this._flowOperator(ph, t);
         const v = Number(t.raw.value);
         const max = d.value === "volumetric" ? lim.weight_max : d.value === "flow" ? lim.flow_max : lim.ratio_max;
         if (!Number.isFinite(v) || v > max || (d.value === "volumetric" && v < (lim.weight_min ?? 1))) t.raw.value = d.value === "volumetric" ? 36 : d.value === "flow" ? 1 : 2;
         break;
       }
-      case "add-exit":
-        // Only the targets count against targets_max (the time exit is extra).
-        if (!ph || ph.targets.length >= lim.targets_max) return;
-        ph.targets.push({ tuid: editorId("t"), raw: { type: "volumetric", operator: "gte", value: 36 } });
+      case "add-exit": {
+        // The first free type (weight, ratio, flow, time), as the last row.
+        const next = ph && this._nextExit(ph);
+        if (!next) return;
+        const order = this._exitOrder(ph);
+        if (next.type === "time") {
+          ph.time = true;
+          ph.raw.duration = 30;
+          ph.order = [...order, "time"];
+        } else {
+          const tuid = editorId("t");
+          ph.targets.push({ tuid, raw: { type: next.type, operator: next.operator, value: EDITOR_DEFAULT_VALUE[next.type] } });
+          ph.order = [...order, tuid];
+        }
         break;
+      }
       case "remove-exit":
         // A phase keeps at least one exit.
         if (!ph || this._exitCount(ph) <= 1) return;
@@ -10280,10 +10302,15 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       case "time-type": {
         // The time exit becomes a weight, flow or ratio exit.
         if (!ph || !ph.time || d.value === "time" || !EDITOR_TARGETS.includes(d.value)) return;
-        if (ph.targets.length >= lim.targets_max) return;
+        if (ph.targets.length >= lim.targets_max || this._typeTaken(ph, d.value, null)) return;
+        const order = this._exitOrder(ph);
+        const tuid = editorId("t");
         ph.time = false;
         delete ph.raw.duration;
-        ph.targets.push({ tuid: editorId("t"), raw: { type: d.value, operator: "gte", value: d.value === "volumetric" ? 36 : d.value === "flow" ? 1 : 2 } });
+        const nt = { tuid, raw: { type: d.value, operator: "gte", value: EDITOR_DEFAULT_VALUE[d.value] } };
+        ph.targets.push(nt);
+        if (d.value === "flow") this._flowOperator(ph, nt);
+        ph.order = order.map((k) => (k === "time" ? tuid : k));
         this._dropUnfit();
         break;
       }
@@ -10686,6 +10713,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       case "stage2": return this._t("err_stage2");
       case "param": return this._t("err_param");
       case "no_exit": return this._t("err_no_exit");
+      case "duplicate": return this._t("err_duplicate");
       default: return this._t("err_invalid");
     }
   }
@@ -11056,6 +11084,49 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     return ph.targets.length + (ph.time ? 1 : 0);
   }
 
+  // The display order of a phase's exits: keys (an exit's id, or "time").
+  // Not stored: a loaded profile shows its time exit last. Edits keep the
+  // order the user made.
+  _exitOrder(ph) {
+    const keys = [...ph.targets.map((t) => t.tuid), ...(ph.time ? ["time"] : [])];
+    const order = (ph.order || []).filter((k) => keys.includes(k));
+    for (const k of keys) if (!order.includes(k)) order.push(k);
+    return order;
+  }
+
+  // The other flow exits of a phase (not the one with ``tuid``).
+  _otherFlows(ph, tuid) {
+    return ph.targets.filter((t) => t.tuid !== tuid && t.raw.type === "flow");
+  }
+
+  // A type that another exit of the phase already has and that cannot
+  // repeat: weight and ratio once, flow twice ("≥" and "≤"), time once.
+  _typeTaken(ph, type, tuid) {
+    if (type === "time") return !!ph.time;
+    const others = ph.targets.filter((t) => t.tuid !== tuid && t.raw.type === type);
+    return type === "flow" ? others.length >= 2 : others.length >= 1;
+  }
+
+  // A flow exit next to another one gets the opposite operator.
+  _flowOperator(ph, t) {
+    const other = this._otherFlows(ph, t.tuid)[0];
+    if (other) t.raw.operator = (other.raw.operator || "gte") === "gte" ? "lte" : "gte";
+  }
+
+  // What "add exit" adds: the first free type (weight, ratio, flow with a
+  // free operator, time), or null if nothing is free.
+  _nextExit(ph) {
+    const room = ph.targets.length < this._limits.targets_max;
+    if (room) {
+      for (const type of ["volumetric", "ratio"]) if (!this._typeTaken(ph, type, null)) return { type, operator: "gte" };
+      if (!this._typeTaken(ph, "flow", null)) {
+        const used = this._otherFlows(ph, null).map((f) => f.raw.operator || "gte");
+        return { type: "flow", operator: used.includes("gte") ? "lte" : "gte" };
+      }
+    }
+    return ph.time ? null : { type: "time", operator: "gte" };
+  }
+
   _timeText(ph) {
     return `${this._t("time")} ≥ ${this._num(ph.raw.duration, 1)} s`;
   }
@@ -11165,16 +11236,20 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const total = this._exitCount(ph);
     const exitsErr = this._errorAt(`${b}.targets`);
     const lastPhase = !!this._draft && i === this._draft.phases.length - 1;
-    const exits = ph.targets.map((t, j) => {
+    const exitRow = (t, j) => {
       const tb = `${b}.targets[${j}]`;
       const tErr = this._errorAt(tb, true);
       const tu = ` data-uid="${ph.uid}" data-tuid="${t.tuid}"`;
       const unit = t.raw.type === "flow" ? "g/s" : t.raw.type === "ratio" ? "×" : "g";
-      // The type list: weight, flow, ratio, time (one time exit per phase).
-      const typeSeg = this._seg("target-type", EDITOR_TARGETS.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), t.raw.type, tu, ro, ph.time ? ["time"] : []);
+      // The type list: weight, flow, ratio, time. A type that the phase has
+      // already is off (flow: when it has two; time: one per phase).
+      const taken = [...EDITOR_TARGETS, "time"].filter((k) => k !== t.raw.type && this._typeTaken(ph, k, t.tuid));
+      const typeSeg = this._seg("target-type", EDITOR_TARGETS.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), t.raw.type, tu, ro, taken);
+      // A flow pair is one "≥" and one "≤": the other's operator is off.
+      const otherOps = t.raw.type === "flow" ? this._otherFlows(ph, t.tuid).map((f) => f.raw.operator || "gte") : [];
       const opSeg = `<div class="seg op" role="group">${["gte", "lte"].map((op) => {
         const on = (t.raw.operator || "gte") === op;
-        return `<button data-action="op" data-value="${op}"${tu} aria-pressed="${on}" aria-label="${escapeHtml(this._t(op))}" class="${on ? "on" : ""}"${dis}>${op === "gte" ? "≥" : "≤"}</button>`;
+        return `<button data-action="op" data-value="${op}"${tu} aria-pressed="${on}" aria-label="${escapeHtml(this._t(op))}" class="${on ? "on" : ""}"${dis || (!on && otherOps.includes(op)) ? " disabled" : ""}>${op === "gte" ? "≥" : "≤"}</button>`;
       }).join("")}</div>`;
       const remove = ro ? "" : `<button class="btn icon" data-action="remove-exit"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}"${total <= 1 ? ` disabled title="${escapeHtml(this._t("last_exit"))}"` : ""}>${this._icon(ICON_CLOSE)}</button>`;
       return `<div class="exit" data-role="exit">
@@ -11186,25 +11261,30 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
             ? `<span class="hint ov" data-role="ends-shot">${escapeHtml(this._t("ends_shot"))}</span>` : ""}
           ${this._errHtml(tErr, unit, `${ph.uid}-t-${t.tuid}`)}
         </div>`;
-    }).join("");
+    };
     // The time exit: a row like the others (type, "≥" only, value in s,
-    // recipe switch, remove), last in the list (as the integration reads it).
-    let timeExit = "";
-    if (ph.time) {
+    // recipe switch, remove).
+    const timeRow = () => {
       const tu = ` data-uid="${ph.uid}"`;
-      const typeSeg = this._seg("time-type", EDITOR_TARGETS.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), "time", tu, ro, ph.targets.length >= lim.targets_max ? EDITOR_TARGETS.slice() : []);
+      const typeSeg = this._seg("time-type", EDITOR_TARGETS.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), "time", tu, ro, ph.targets.length >= lim.targets_max ? EDITOR_TARGETS.slice() : EDITOR_TARGETS.filter((k) => this._typeTaken(ph, k, null)));
       const opSeg = `<div class="seg op" role="group">${["gte", "lte"].map((op) => `<button${op === "gte" ? "" : " disabled"} data-action="op" data-value="${op}"${tu} aria-pressed="${op === "gte"}" aria-label="${escapeHtml(this._t(op))}" class="${op === "gte" ? "on" : ""}">${op === "gte" ? "≥" : "≤"}</button>`).join("")}</div>`;
       const remove = ro ? "" : `<button class="btn icon" data-action="remove-time"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}"${total <= 1 ? ` disabled title="${escapeHtml(this._t("last_exit"))}"` : ""}>${this._icon(ICON_CLOSE)}</button>`;
-      timeExit = `<div class="exit" data-role="exit" data-kind="time">
+      return `<div class="exit" data-role="exit" data-kind="time">
           ${typeSeg}${opSeg}
           ${this._stepper(ph, "duration", raw.duration, "s", { digits: 1, invalid: !!durErr, label: this._t("time") })}
           ${this._switch(ph, "duration", null, true)}${remove}
           ${this._hintHtml(ph.uid, "duration", null, "s")}
           ${this._errHtml(durErr, "s", `${ph.uid}-dur`)}
         </div>`;
-    }
+    };
+    // The rows in the order the user made them.
+    const exits = this._exitOrder(ph).map((k) => {
+      if (k === "time") return timeRow();
+      const j = ph.targets.findIndex((t) => t.tuid === k);
+      return exitRow(ph.targets[j], j);
+    }).join("");
     const lockHint = !ro && total <= 1 ? `<span class="hint" data-role="exit-lock">${escapeHtml(this._t("last_exit"))}</span>` : "";
-    const addExit = ro ? "" : `<button class="btn" data-action="add-exit"${uid} aria-label="${escapeHtml(this._t("add_exit_label"))}"${ph.targets.length >= lim.targets_max ? " disabled" : ""}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_exit"))}</span></button>`;
+    const addExit = ro ? "" : `<button class="btn" data-action="add-exit"${uid} aria-label="${escapeHtml(this._t("add_exit_label"))}"${this._nextExit(ph) ? "" : " disabled"}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_exit"))}</span></button>`;
     return `
       <div class="phase open" data-uid="${ph.uid}" data-role="phase">
         <div class="ohead">
@@ -11226,9 +11306,9 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           <div class="ctl">${trChoice}${trDur}${this._errHtml(trErr, "s", `${ph.uid}-tr`)}</div>
         </div>
         <div class="exits">
-          <div class="exits-head"><span class="lbl">${escapeHtml(this._narrow ? this._t("exits_short") : this._t("exits"))}</span><span class="lbl">${escapeHtml(this._t("of", { n: this._exitCount(ph), max: lim.targets_max + 1 }))}</span></div>
+          <div class="exits-head"><span class="lbl">${escapeHtml(this._narrow ? this._t("exits_short") : this._t("exits"))}</span></div>
           ${this._errHtml(exitsErr, "", `${ph.uid}-exits`)}
-          ${exits}${timeExit}
+          ${exits}
           ${lockHint}
           ${addExit}
         </div>

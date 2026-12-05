@@ -41,6 +41,7 @@ from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
 from .profiles import (
+    CODE_DUPLICATE,
     CODE_RESERVED,
     CODE_TAKEN,
     CODE_TOO_LONG,
@@ -182,7 +183,33 @@ def check(
     if long_names:
         errors = sorted([*errors, *long_names], key=lambda e: _path_order(e.path))
         profile = None
+    if duplicates := _duplicate_exits(draft):
+        errors = sorted([*errors, *duplicates], key=lambda e: _path_order(e.path))
+        profile = None
     return profile, errors, draft
+
+
+def _duplicate_exits(draft: Any) -> list[ProfileError]:
+    """The editor allows one weight, one ratio exit per phase and two flow
+    exits (one ``gte``, one ``lte``). Each exit that repeats an earlier one
+    gets an error. Stored profiles and imports are not checked this way."""
+    errors: list[ProfileError] = []
+    phases = draft.get("phases") if isinstance(draft, dict) else None
+    for i, ph in enumerate(phases if isinstance(phases, list) else []):
+        targets = ph.get("targets") if isinstance(ph, dict) else None
+        seen: set[tuple[Any, ...]] = set()
+        for j, t in enumerate(targets if isinstance(targets, list) else []):
+            if not isinstance(t, dict):
+                continue
+            kind = t.get("type")
+            key = (kind, t.get("operator", "gte")) if kind == "flow" else (kind,)
+            if key in seen:
+                errors.append(ProfileError(
+                    f"phase {i + 1}: exit {j + 1} repeats an earlier {kind} exit",
+                    f"phases[{i}].targets[{j}]", CODE_DUPLICATE,
+                ))
+            seen.add(key)
+    return errors
 
 
 def _current(draft: dict[str, Any]) -> dict[str, Any]:

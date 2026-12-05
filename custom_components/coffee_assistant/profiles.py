@@ -263,6 +263,7 @@ CODE_STAGE2 = "stage2"
 CODE_PARAM = "param"
 # A phase has no exit: neither a ``duration`` nor a target (1.1.4b4).
 CODE_NO_EXIT = "no_exit"
+CODE_DUPLICATE = "duplicate"  # the editor only: a repeated exit type in a phase
 
 RESERVED_LABELS = frozenset({"", "none", "unknown", "unavailable"})
 
