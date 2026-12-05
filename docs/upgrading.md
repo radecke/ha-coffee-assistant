@@ -277,36 +277,32 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
 
 Tested on an installation.
 
-## From 1.1.3 to 1.1.4b1
+## From 1.1.3 to 1.1.4
 
-1.1.4b1 changes one rule of the flow controller in flow phases. You do not need to do anything. The stored data, the entities, the services and the options do not change.
+1.1.4 changes how a pump profile ends. It also changes the flow controller after a pause, the card colours and one attribute of the *Brew profile* select. You do not need to do anything. The entities, the services and the options do not change. Your stored profiles, recipes and brews load as before.
 
-- **Flow phase after a pause: the controller waits for a flat flow.**
-  - Before, the controller did not turn the power up while the flow of the scale rose by 0.5 g/s² or more. A flow that stood still for a moment (uneven scale frames), or a run-up that ran out slowly, released the raise too early. The power then went too high, and the flow overshot the target.
-  - Now the controller turns the power up only when the flow is flat: the last 3 s of frames cover at least 2.5 s, the flow changes by at most 0.6 g/s over them, and its slope is 0.3 g/s² or less over the 3 s and over each half of them. It still waits at most 9 s after the start of the phase.
-  - The controller turns the power down as before. A flow phase without a pause before it works as before. The start power of the phase and the start pair of a recipe work as before.
-  - A scale that sends fewer than about 8 values in 3 s (about 2.3 values per second) never gives a flat flow. After a pause, the controller then raises the power only 9 s after the start of the phase. The controller still lowers the power as usual.
-  - Side effects: a press of the timer key of the scale (a jump of 3 g or more) can move the power by some points, because the controller waits for the jump to leave the 3 s window. If the pump is much weaker than the recipe pair says, the first raise comes later, at the latest 9 s after the start of the phase.
+- **Time is an exit.** A phase of a pump profile ends at one of its exits: weight, flow, ratio or time.
+  - The profile editor has no *Max. duration* field any more. *Time ≥* is an exit in the exit list. It has 0.5 to 600 s, one for each phase. A new phase starts with *Time ≥ 30 s*.
+  - A phase needs at least one exit. The editor does not remove the last exit of a phase.
+  - A stored phase keeps its duration as its time exit. A recipe value "duration" now sets that time exit.
+- **The last phase ends the shot.** With a machine switch, the end of the last phase turns off the machine switch, in the same way as an auto-stop cut. The pump does not return to 100 %. See [Auto-stop → End of the profile](auto-stop.md#end-of-the-profile).
+  - Your own profile with a short last phase now ends after the time of that phase. Before, the pump returned to 100 % and the shot continued until you stopped it or the auto-stop cut.
+  - To keep a long last phase, give it a longer time exit or a weight or ratio exit.
+  - The profile previews and the brew chart end with the last phase. They show no return to 100 %.
+- **A phase without a time exit ends after 600 s at the latest.** The export writes `duration: 600` for such a phase, because the GaggiMate format needs a `duration`.
+- **New end reason `profile_end`.** The profile record of a stored brew has `profile_end_reason: profile_end`. The `cut` event has `target_source: profile_end`. The brew card shows "profile end" in place of a target. The stored brew keeps its planned `target` and `target_source`.
+- **Flow phase after a pause: the controller waits for a flat flow.** Before, the controller waited only while the flow rose. Now it turns the power up only when the flow of the last 3 s is flat. It still waits 9 s at the most. It turns the power down as before. A scale that sends fewer than about 8 values in 3 s never gives a flat flow. The controller then raises the power 9 s after the start of the phase.
+- **The "no coffee" deadline is removed.** The integration does not calculate or publish it any more.
+  - The attributes `first_drop_deadline`, `running_first_drop_deadline` and `running_first_drop_deadline_at` of the *Brew profile* select are removed. An automation or template that reads them must change.
+  - A new brew has no `first_drop_deadline` field. A stored brew keeps the field.
+  - A profile with `x_first_drop_deadline` still loads. The integration ignores the key and does not write it.
+- **New card colours.** The pump line is petrol. A light area shows under it in the brew chart. Hints and "modified" marks use the warning text colour `ha-color-on-warning-quiet` of Home Assistant. The legend does not name the profile any more. To get the yellow pump line back, set `coffee-assistant-pump-color: var(--yellow-color)` in your theme.
 
-Not tested on an installation yet.
+### Going back to 1.1.3
 
-## From 1.1.4b1 to 1.1.4b2
+1.1.3 needs a `duration` in each phase. It does not load a profile that has a phase without one.
 
-1.1.4b2 removes the "no coffee → abort" deadline. The integration no longer calculates or publishes it. The detection of the first drops does not change. The flow controller, the brew metrics and the stored data do not change.
+1. Before you go back, give each phase a time exit in the profile editor. Then save the profile.
+2. Or restore the stores of the profiles and recipes from a backup that you made before the update.
 
-- **Three attributes of the *Brew profile* select are removed:** `first_drop_deadline`, `running_first_drop_deadline` and `running_first_drop_deadline_at`. An automation or template that reads them must change. Remove the "no coffee → abort" step, or use your own time.
-- **New brews have no `first_drop_deadline` field** in the brew record and in the live data. Stored brews keep the field. They load and show as before.
-- **`x_first_drop_deadline` in a profile is ignored.** A stored profile with this key still loads. An import accepts the key and drops it. The integration does not write it on save or export.
-
-Not tested on an installation yet.
-
-## From 1.1.4b2 to 1.1.4b3
-
-1.1.4b3 changes colours of the card. You do not need to do anything. The stored data, the entities, the services and the options do not change.
-
-- **The pump line is petrol.** The card takes the colour from the chart colours of Home Assistant. A light area now shows under the line in the brew chart. The legend key of the pump shows the line and the area. The profile preview and the profile editor use the new colour, without an area.
-- **Warnings use a readable colour.** Hints and "modified" marks use the warning text colour `ha-color-on-warning-quiet` of Home Assistant.
-- **The legend no longer names the profile.** The name of the profile stays at the top of the card.
-- **To get the yellow line back,** set this variable in your theme: `coffee-assistant-pump-color: var(--yellow-color)`.
-
-Not tested on an installation yet.
+Tested on an installation.
