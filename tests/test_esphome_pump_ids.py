@@ -7,6 +7,8 @@
   integration's constant ``const.PRESSURE_DEVICE_OBJECT_IDS`` (same IDs, same order).
 * The native plant model of the controller test is a port of ``tests/sim/pressure_sim.py``;
   the committed Python trace must still be what the Python model produces.
+* The native controller is compared step by step with the integration's controller
+  (``pressure_model.py``): the committed trace must still be what the Python controller makes.
 * The native controller tests (``esphome/tests/run_tests.sh``, g++) pass.
 """
 
@@ -80,6 +82,20 @@ def test_plant_reference_is_what_the_python_model_makes() -> None:
     finally:
         sys.path.remove(str(ESPHOME_TESTS))
     assert gen.trace() == (ESPHOME_TESTS / "plant_reference.txt").read_text()
+
+
+def test_component_converts_times_without_truncating() -> None:
+    """``TimePeriodMilliseconds.total_seconds`` is whole seconds (150 ms gives 0): use milliseconds / 1000."""
+    assert "total_seconds" not in COMPONENT_INIT.read_text()
+
+
+def test_controller_reference_is_what_the_python_controller_makes() -> None:
+    sys.path.insert(0, str(ESPHOME_TESTS))
+    try:
+        gen = importlib.import_module("gen_controller_reference")
+    finally:
+        sys.path.remove(str(ESPHOME_TESTS))
+    assert gen.trace() == (ESPHOME_TESTS / "controller_reference.txt").read_text()
 
 
 def test_native_controller_tests_pass() -> None:

@@ -85,9 +85,14 @@ class PSMPump : public PollingComponent {
     cal.filter_tau = filter_tau;
     cal.max_jump_fraction = max_jump_fraction;
     this->sensor_.configure(cal);
+    this->params_.filter_tau = filter_tau;  // the controller filters the raw value with the same constant
   }
   void set_pressure_gains(float kp, float ki, float tolerance, float max_pressure, float fill_fraction,
-                          float fill_boost) {
+                          float fill_boost, float lead, float int_max, float sp_weight, float sp_exp) {
+    this->params_.lead = lead;
+    this->params_.int_max = int_max;
+    this->params_.sp_weight = sp_weight;
+    this->params_.sp_exp = sp_exp;
     this->params_.kp = kp;
     this->params_.ki = ki;
     this->params_.tolerance = tolerance;

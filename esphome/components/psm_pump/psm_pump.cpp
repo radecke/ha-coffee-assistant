@@ -132,7 +132,7 @@ void PSMPump::control_tick_(uint32_t now_us) {
   const float dt = elapsed * 1e-6f;
   // A failed read is NaN: implausible, never a pressure.
   this->sensor_.feed(this->adc_->sample(), dt);
-  const float level = this->ctrl_.step(dt, this->sensor_.bar());
+  const float level = this->ctrl_.step(dt, this->sensor_.raw_bar());
   if (this->ctrl_.mode() != PumpMode::POWER)
     this->apply_level_(level);
   const bool valid = this->sensor_.valid();

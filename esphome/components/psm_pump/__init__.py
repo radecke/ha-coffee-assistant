@@ -56,6 +56,10 @@ CONF_TOLERANCE = "tolerance"
 CONF_MAX_PRESSURE = "max_pressure"
 CONF_FILL_FRACTION = "fill_fraction"
 CONF_FILL_BOOST = "fill_boost"
+CONF_LEAD = "lead"
+CONF_INTEGRAL_LIMIT = "integral_limit"
+CONF_SETPOINT_WEIGHT = "setpoint_weight"
+CONF_SETPOINT_EXPONENT = "setpoint_exponent"
 CONF_CAP_KP = "cap_kp"
 CONF_CAP_KI = "cap_ki"
 CONF_CAP_KI_OVER = "cap_ki_over"
@@ -163,6 +167,14 @@ PRESSURE_SENSOR_SCHEMA = cv.All(
                     cv.Optional(CONF_KI, default=1.5): cv.float_range(min=0.0, max=20.0),
                     cv.Optional(CONF_TOLERANCE, default=0.1): cv.float_range(min=0.0, max=2.0),
                     cv.Optional(CONF_MAX_PRESSURE, default=9.0): cv.float_range(min=1.0, max=PRESSURE_MAX_TARGET),
+                    # Acts on the pressure as it will be this far ahead at its rise.
+                    cv.Optional(CONF_LEAD, default="200ms"): cv.positive_time_period_milliseconds,
+                    # Largest relative error the integral part works on.
+                    cv.Optional(CONF_INTEGRAL_LIMIT, default=0.4): cv.float_range(min=0.05, max=2.0),
+                    # Share of the power step a move of the target makes ahead of the error,
+                    # and the exponent of power over pressure it assumes.
+                    cv.Optional(CONF_SETPOINT_WEIGHT, default=0.3): cv.float_range(min=0.0, max=1.0),
+                    cv.Optional(CONF_SETPOINT_EXPONENT, default=1.6): cv.float_range(min=1.0, max=2.5),
                     cv.Optional(CONF_FILL_FRACTION, default=0.25): cv.float_range(min=0.0, max=1.0),
                     cv.Optional(CONF_FILL_BOOST, default=2.0): cv.float_range(min=1.0, max=10.0),
                     cv.Optional(CONF_CAP_KP, default=1.5): cv.float_range(min=0.0, max=20.0),
@@ -276,7 +288,7 @@ async def _pressure_to_code(var, conf):
             conf[CONF_VOLTAGE_TOLERANCE],
             conf[CONF_VOLTAGE_FACTOR],
             conf[CONF_VALID_AFTER_SAMPLES],
-            conf[CONF_FILTER_TIME_CONSTANT].total_seconds,
+            conf[CONF_FILTER_TIME_CONSTANT].total_milliseconds / 1000.0,
             conf[CONF_MAX_JUMP],
         )
     )
@@ -289,6 +301,10 @@ async def _pressure_to_code(var, conf):
             ctl[CONF_MAX_PRESSURE],
             ctl[CONF_FILL_FRACTION],
             ctl[CONF_FILL_BOOST],
+            ctl[CONF_LEAD].total_milliseconds / 1000.0,
+            ctl[CONF_INTEGRAL_LIMIT],
+            ctl[CONF_SETPOINT_WEIGHT],
+            ctl[CONF_SETPOINT_EXPONENT],
         )
     )
     cg.add(
@@ -296,7 +312,7 @@ async def _pressure_to_code(var, conf):
             ctl[CONF_CAP_KP],
             ctl[CONF_CAP_KI],
             ctl[CONF_CAP_KI_OVER],
-            ctl[CONF_CAP_LEAD].total_seconds,
+            ctl[CONF_CAP_LEAD].total_milliseconds / 1000.0,
         )
     )
     cg.add(var.set_sample_period_us(round(1e6 / conf[CONF_SAMPLE_RATE])))

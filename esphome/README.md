@@ -96,7 +96,15 @@ The controller is the same method and uses the same start values as the Coffee
 Assistant integration (`custom_components/coffee_assistant/pressure_model.py`),
 but it runs on every ADC sample on the device. The start values are untuned;
 change them under `controller:` (`kp`, `ki`, `tolerance`, `max_pressure`,
-`fill_fraction`, `fill_boost`, `cap_kp`, `cap_ki`, `cap_ki_over`, `cap_lead`).
+`lead`, `integral_limit`, `setpoint_weight`, `setpoint_exponent`, `fill_fraction`,
+`fill_boost`, `cap_kp`, `cap_ki`, `cap_ki_over`, `cap_lead`).
+
+Same as the integration (1.2.0a3): every sample goes through the low pass, the
+loop acts on the pressure `lead` (200 ms) ahead at its rise, the integral part
+carries a relative error up to `integral_limit` (0.4), and a move of the target
+moves the power ahead of the error by `setpoint_weight` (0.3) of what
+`setpoint_exponent` (1.6, power over pressure) says. The integration learns that
+exponent and a start power per machine; the device uses the fixed start values.
 
 ### Failsafe
 

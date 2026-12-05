@@ -152,6 +152,7 @@ class PressureSensor {
     }
     float bar = (v - this->cal_.v_min) / (this->cal_.v_max - this->cal_.v_min) * this->cal_.full_scale;
     bar = std::min(this->cal_.full_scale, std::max(0.0f, bar));
+    this->raw_ = bar;
     if (!this->have_filtered_) {
       this->filtered_ = bar;
       this->have_filtered_ = true;
@@ -169,10 +170,14 @@ class PressureSensor {
   bool valid() const { return this->valid_; }
   /// Filtered pressure in bar; NaN while not valid.
   float bar() const { return this->valid_ ? this->filtered_ : NAN; }
+  /// The unfiltered value of the last sample in bar (the controller filters it
+  /// itself, like the integration does); NaN while not valid.
+  float raw_bar() const { return this->valid_ ? this->raw_ : NAN; }
 
  protected:
   SensorCal cal_;
   float filtered_{0.0f};
+  float raw_{0.0f};
   bool have_filtered_{false};
   bool valid_{false};
   uint32_t good_{0};
@@ -181,7 +186,11 @@ class PressureSensor {
 };
 
 // ---------------------------------------------------------------------------
-// Pressure controller (mirror of pressure_model.py, see the comments there).
+// Pressure controller (mirror of pressure_model.py of the integration, 1.2.0a3:
+// every sensor value is observed, the loop acts on the pressure LEAD s ahead,
+// the integral part carries a larger error, a move of the target moves the
+// power ahead of the error). Same constants as start values; the time base is
+// one step per ADC sample, so the per-step bounds are given per second.
 // ---------------------------------------------------------------------------
 
 struct ControlParams {
@@ -191,7 +200,11 @@ struct ControlParams {
   float tolerance{0.1f};          // bar
   float ref_min{1.0f};            // bar
   float step_max_per_s{3.5f};     // ln(power) per s (0.35 per 0.1 s in the integration)
-  float int_max{0.25f};
+  float int_max{0.4f};            // PRESSURE_INT_MAX_FAST (the cap's loop keeps 0.25)
+  float lead{0.2f};               // s, PRESSURE_LEAD
+  float sp_weight{0.3f};          // PRESSURE_SETPOINT_WEIGHT
+  float sp_exp{1.6f};             // PRESSURE_EXP_START: ln power over ln pressure (not learned on the device)
+  float filter_tau{0.15f};        // s, PRESSURE_FILTER
   float p_min{1.0f};              // % of the pump entity
   float seed_share{0.2f};
   float seed_min_pressure{1.0f};  // bar
@@ -202,6 +215,7 @@ struct ControlParams {
   float fill_ramp{0.05f};         // ln(power) per s
   float fill_filter{0.6f};        // s
   // Cap loop (CAP_*)
+  float cap_int_max{0.25f};
   float cap_headroom{0.12f};
   float cap_kp{1.5f};
   float cap_ki{1.5f};
@@ -211,46 +225,75 @@ struct ControlParams {
   float cap_slope_window{0.4f};    // s
 };
 
-/// The rise of the pressure (bar/s): least-squares slope over the last
-/// ``cap_slope_window`` s; one sample per control step, so no duplicate check.
+/// The rise of the pressure (bar/s): a least-squares slope over the last
+/// samples, exactly ``RiseEstimator`` of pressure_model.py: a repeated value
+/// is not a new sample, samples older than 3 s and beyond the last 40 are
+/// dropped, the window is ``window`` s or 2.5 median sample gaps if longer.
 class RiseEstimator {
  public:
-  static const int N = 64;
+  static const int N = 40;  // RISE_MAX_SAMPLES
 
-  void reset() {
-    this->n_ = 0;
-    this->head_ = 0;
-  }
+  void reset() { this->n_ = 0; }
 
-  float update(double t, float pressure, float window) {
-    this->t_[this->head_] = t;
-    this->p_[this->head_] = pressure;
-    this->head_ = (this->head_ + 1) % N;
-    if (this->n_ < N)
+  float update(double t, float pressure, float window_min) {
+    if (this->n_ == 0 || pressure != this->p_[this->n_ - 1]) {
+      if (this->n_ == N) {
+        for (int i = 1; i < N; i++) {
+          this->t_[i - 1] = this->t_[i];
+          this->p_[i - 1] = this->p_[i];
+        }
+        this->n_--;
+      }
+      this->t_[this->n_] = t;
+      this->p_[this->n_] = pressure;
       this->n_++;
-    // Samples inside the window, newest first.
-    int count = 0;
-    double mt = 0, mp = 0;
-    for (int i = 0; i < this->n_; i++) {
-      const int k = (this->head_ - 1 - i + 2 * N) % N;
-      if (this->t_[k] < t - window - 1e-9)
-        break;
-      mt += this->t_[k];
-      mp += this->p_[k];
-      count++;
     }
-    if (count < 3)
+    // Drop samples older than RISE_KEEP (3 s).
+    int first = 0;
+    while (first < this->n_ && this->t_[first] < t - 3.0)
+      first++;
+    if (first > 0) {
+      for (int i = first; i < this->n_; i++) {
+        this->t_[i - first] = this->t_[i];
+        this->p_[i - first] = this->p_[i];
+      }
+      this->n_ -= first;
+    }
+    double window = window_min;
+    if (this->n_ >= 2) {
+      double gaps[N];
+      int g = 0;
+      for (int i = 1; i < this->n_; i++)
+        gaps[g++] = this->t_[i] - this->t_[i - 1];
+      for (int i = 1; i < g; i++) {  // insertion sort, g <= 39
+        const double v = gaps[i];
+        int j = i - 1;
+        while (j >= 0 && gaps[j] > v) {
+          gaps[j + 1] = gaps[j];
+          j--;
+        }
+        gaps[j + 1] = v;
+      }
+      window = std::max(window, 2.5 * gaps[g / 2]);
+    }
+    const double last = this->t_[this->n_ - 1];
+    int from = 0;
+    while (from < this->n_ && this->t_[from] < last - window - 1e-9)
+      from++;
+    const int count = this->n_ - from;
+    if (count < 3 || last - this->t_[from] < 0.5 * window)
       return 0.0f;
-    const int oldest = (this->head_ - count + 2 * N) % N;
-    if (t - this->t_[oldest] < 0.5 * window)
-      return 0.0f;
+    double mt = 0, mp = 0;
+    for (int i = from; i < this->n_; i++) {
+      mt += this->t_[i];
+      mp += this->p_[i];
+    }
     mt /= count;
     mp /= count;
     double var = 0, cov = 0;
-    for (int i = 0; i < count; i++) {
-      const int k = (this->head_ - 1 - i + 2 * N) % N;
-      var += (this->t_[k] - mt) * (this->t_[k] - mt);
-      cov += (this->t_[k] - mt) * (this->p_[k] - mp);
+    for (int i = from; i < this->n_; i++) {
+      var += (this->t_[i] - mt) * (this->t_[i] - mt);
+      cov += (this->t_[i] - mt) * (this->p_[i] - mp);
     }
     const double slope = var > 0 ? cov / var : 0.0;
     return slope > 0 ? (float) slope : 0.0f;
@@ -260,21 +303,23 @@ class RiseEstimator {
   double t_[N]{};
   float p_[N]{};
   int n_{0};
-  int head_{0};
 };
 
 class PressureLoop {
  public:
   PressureLoop() = default;
   PressureLoop(const ControlParams *prm, float kp, float ki, float ki_over, float step_max_per_s, bool fill_guard,
-               float filter_tau = 0.0f)
+               float int_max, float filter_tau, float sp_weight = 0.0f, float sp_exp = 0.0f)
       : prm_(prm),
         kp_(kp),
         ki_(ki),
         ki_over_(ki_over),
         step_max_per_s_(step_max_per_s),
         fill_guard_(fill_guard),
-        filter_tau_(filter_tau) {
+        int_max_(int_max),
+        filter_tau_(filter_tau),
+        sp_weight_(sp_weight),
+        sp_exp_(sp_exp) {
     this->u_ = std::log(prm->p_min);
     this->power_ = prm->p_min;
   }
@@ -287,48 +332,73 @@ class PressureLoop {
     this->holding_ = false;
     this->slow_valid_ = false;
     this->u_dry_ = this->u_ + std::log(this->prm_->fill_boost);
+    this->obs_valid_ = false;
+    this->rise_.reset();
+    this->rise_now_ = 0.0f;
+    this->target_prev_valid_ = false;
   }
 
-  /// One control step of ``dt`` s; the loop's power (%) for ``target`` and the
-  /// measured ``pressure`` (bar), at most ``hi``.
-  float update(float dt, float target, float pressure, float hi = 100.0f, float lo = -1.0f) {
+  /// A new sensor value at time ``t`` (``dt`` s after the previous one): the
+  /// low pass, the rise and the fill guard's slow filter take it.
+  void observe(double t, float dt, float pressure) {
+    dt = this->obs_valid_ ? std::min(1.0f, dt) : 0.0f;
+    this->obs_valid_ = true;
+    if (!this->filtered_valid_) {
+      this->filtered_ = pressure;
+      this->filtered_valid_ = true;
+    } else {
+      this->filtered_ += (pressure - this->filtered_) * (1.0f - std::exp(-dt / this->filter_tau_));
+    }
+    this->rise_now_ = this->rise_.update(t, pressure, this->prm_->cap_slope_window);
+    if (this->fill_guard_ && !this->holding_) {
+      if (!this->slow_valid_) {
+        this->slow_ = pressure;
+        this->slow_valid_ = true;
+      } else {
+        this->slow_ += (pressure - this->slow_) * (1.0f - std::exp(-dt / this->prm_->fill_filter));
+      }
+    }
+  }
+
+  /// One control step of ``dt`` s on what ``observe`` holds: the loop's power
+  /// (%) for ``target``, at most ``hi``. ``lead``: act on the pressure as it
+  /// will be that many s ahead at its rise.
+  float step(float dt, float target, float hi = 100.0f, float lo = -1.0f, float lead = 0.0f) {
     const ControlParams &c = *this->prm_;
+    if (!this->filtered_valid_)
+      return this->power_;
     if (lo < 0.0f)
       lo = c.p_min;
     const float top = std::max(lo, std::min(100.0f, hi));
     if (dt <= 0.0f)
       dt = 0.01f;
     dt = std::min(dt, 0.25f);  // a stalled loop must not turn into one huge step
-    if (!this->filtered_valid_ || this->filter_tau_ <= 0.0f) {
-      this->filtered_ = pressure;
-      this->filtered_valid_ = true;
-    } else {
-      this->filtered_ += (pressure - this->filtered_) * (1.0f - std::exp(-dt / this->filter_tau_));
-    }
-    float err_bar = target - this->filtered_;
+    // The pressure as it will be ``lead`` s ahead (never below the filtered
+    // one: a falling pressure is not anticipated).
+    const float ahead = this->filtered_ + lead * std::max(0.0f, this->rise_now_);
+    float err_bar = target - ahead;
     if (std::fabs(err_bar) <= c.tolerance)
       err_bar = 0.0f;
     const float ref = std::max(target, c.ref_min);
     const float err = err_bar / ref;
-    // Proportional part on the filtered measurement, integral part on the
-    // error, limited (see pressure_model.py).
-    const float measured = this->filtered_ / ref;
+    const float measured = ahead / ref;
     const float kick = this->prev_valid_ ? -this->kp_ * (measured - this->measured_prev_) : 0.0f;
     this->measured_prev_ = measured;
     this->prev_valid_ = true;
     const float ki = err < 0 ? this->ki_over_ : this->ki_;
-    float du = kick + ki * std::min(c.int_max, std::max(-c.int_max, err)) * dt;
+    float du = kick + ki * std::min(this->int_max_, std::max(-this->int_max_, err)) * dt;
     const float step_max = this->step_max_per_s_ * dt;
     du = std::min(step_max, std::max(-step_max, du));
+    if (this->sp_weight_ > 0.0f && this->target_prev_valid_) {
+      if (target >= c.ref_min * 0.5f && this->target_prev_ >= c.ref_min * 0.5f)
+        // Ahead of the error, not limited by the step bound of the error terms.
+        du += this->sp_weight_ * this->sp_exp_ * std::log(target / this->target_prev_);
+    }
+    this->target_prev_ = target;
+    this->target_prev_valid_ = true;
     this->u_ += du;
     if (this->fill_guard_ && !this->holding_) {
-      if (!this->slow_valid_) {
-        this->slow_ = pressure;
-        this->slow_valid_ = true;
-      } else {
-        this->slow_ += (pressure - this->slow_) * (1.0f - std::exp(-dt / c.fill_filter));
-      }
-      if (this->slow_ >= std::max(c.fill_min, c.fill_fraction * target)) {
+      if (this->slow_valid_ && this->slow_ >= std::max(c.fill_min, c.fill_fraction * target)) {
         this->holding_ = true;
       } else {
         this->u_dry_ += c.fill_ramp * dt;
@@ -348,14 +418,25 @@ class PressureLoop {
     return power;
   }
 
+  /// ``observe`` then ``step`` (the cap's loop passes its own lead pressure).
+  float update(double t, float dt, float target, float pressure, float hi = 100.0f, float lead = 0.0f) {
+    this->observe(t, dt, pressure);
+    return this->step(dt, target, hi, -1.0f, lead);
+  }
+
   float power() const { return this->power_; }
   bool holding() const { return this->holding_; }
+  bool limited() const { return this->limited_; }
+  float filtered() const { return this->filtered_; }
+  float rise() const { return this->rise_now_; }
 
  protected:
   const ControlParams *prm_{nullptr};
   float kp_{1.0f}, ki_{1.5f}, ki_over_{1.5f}, step_max_per_s_{3.5f};
   bool fill_guard_{true};
-  float filter_tau_{0.0f};
+  float int_max_{0.25f};
+  float filter_tau_{0.15f};
+  float sp_weight_{0.0f}, sp_exp_{0.0f};
   bool holding_{false};
   float slow_{0.0f};
   bool slow_valid_{false};
@@ -363,8 +444,13 @@ class PressureLoop {
   float u_{0.0f};
   float filtered_{0.0f};
   bool filtered_valid_{false};
+  bool obs_valid_{false};
+  RiseEstimator rise_;
+  float rise_now_{0.0f};
   float measured_prev_{0.0f};
   bool prev_valid_{false};
+  float target_prev_{0.0f};
+  bool target_prev_valid_{false};
   float power_{1.0f};
   bool limited_{false};
 };
@@ -379,13 +465,14 @@ class CapLoop {
 
   void reset() {
     this->loop_ = PressureLoop(this->prm_, this->prm_->cap_kp, this->prm_->cap_ki, this->prm_->cap_ki_over,
-                               this->prm_->cap_step_max_per_s, false);
+                               this->prm_->cap_step_max_per_s, false, this->prm_->cap_int_max,
+                               this->prm_->filter_tau);
     this->has_ceiling_ = false;
     this->ceiling_ = 100.0f;
     this->rise_.reset();
   }
 
-  /// The power (%) to command: ``wanted`` limited by the cap.
+  /// The power (%) to command: ``wanted`` limited by the cap; ``pressure`` is the raw value.
   float update(double t, float dt, float cap, float pressure, float wanted) {
     const ControlParams &c = *this->prm_;
     if (!this->has_ceiling_) {
@@ -401,11 +488,12 @@ class CapLoop {
     }
     const float top = std::min(100.0f, std::max(c.p_min, wanted * (1.0f + c.cap_headroom)));
     const float lead = pressure + c.cap_lead * this->rise_.update(t, pressure, c.cap_slope_window);
-    this->ceiling_ = this->loop_.update(dt, cap, lead, top);
+    this->ceiling_ = this->loop_.update(t, dt, cap, lead, top);
     return std::min(wanted, this->ceiling_);
   }
 
   bool limiting(float wanted) const { return this->has_ceiling_ && this->ceiling_ < wanted; }
+  float ceiling() const { return this->ceiling_; }
 
  protected:
   const ControlParams *prm_{nullptr};
@@ -468,8 +556,8 @@ class PumpController {
 
   // --- the control step -----------------------------------------------------
 
-  /// One step of ``dt`` s with the filtered pressure (NaN: not valid).
-  /// Returns the pump level in % (0..100, unrounded).
+  /// One step of ``dt`` s with the unfiltered pressure of this sample (NaN:
+  /// not valid). Returns the pump level in % (0..100, unrounded).
   float step(float dt, float pressure_bar) {
     this->time_ += dt;
     const bool valid = !std::isnan(pressure_bar) && this->has_sensor_;
@@ -497,7 +585,7 @@ class PumpController {
         this->loop_.start(std::max(this->prm_.p_min, std::min(100.0f, seed)));
         this->started_ = true;
       }
-      this->level_ = this->loop_.update(dt, this->target_, pressure_bar);
+      this->level_ = this->loop_.update(this->time_, dt, this->target_, pressure_bar, 100.0f, this->prm_.lead);
     } else {  // CAP
       if (this->cap_ > 0.0f) {
         this->level_ = this->cap_loop_.update(this->time_, dt, this->cap_, pressure_bar, this->wanted_);
@@ -519,7 +607,8 @@ class PumpController {
  protected:
   void reset_loops_() {
     this->loop_ = PressureLoop(&this->prm_, this->prm_.kp, this->prm_.ki, this->prm_.ki, this->prm_.step_max_per_s,
-                               true);
+                               true, this->prm_.int_max, this->prm_.filter_tau, this->prm_.sp_weight,
+                               this->prm_.sp_exp);
     this->started_ = false;
     this->cap_loop_.reset();
   }

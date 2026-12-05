@@ -330,7 +330,7 @@ struct Rig {
     now += step_t;
     const float adc = use_override ? adc_override : volts(plant.sensor());
     sensor.feed(adc, (float) step_t);
-    const float lv = ctl.step((float) step_t, sensor.bar());
+    const float lv = ctl.step((float) step_t, sensor.raw_bar());
     if (ctl.mode() != PumpMode::POWER)
       level = psm_quantise(lv);
     else
@@ -492,6 +492,141 @@ static void test_cap_closed() {
     rig.ctl.set_wanted_power(100.0f);
     rig.run(1.0);
     CHECK(rig.level == 100, "cap 0 limited the power: %u", rig.level);
+  }
+}
+
+// The C++ controller against the Python controller (pressure_model.py), step by
+// step on the same raw sensor values and targets (controller_reference.txt, made
+// by gen_controller_reference.py with the Python controller in closed loop on the
+// Python plant with sensor noise and pump ripple).
+static double g_ctl_worst = 0.0;
+
+static void test_controller_matches_python() {
+  std::ifstream f("controller_reference.txt");
+  CHECK(f.good(), "controller_reference.txt not found (run from esphome/tests)");
+  ControlParams prm;
+  PressureLoop pl;
+  CapLoop cl;
+  cl.configure(&prm);
+  std::string line, cur;
+  size_t rows = 0, scenarios = 0;
+  double worst = 0.0, worst_rel = 0.0;
+  std::string worst_at;
+  bool is_cap = false;
+  while (std::getline(f, line)) {
+    if (line.empty())
+      continue;
+    std::istringstream is(line);
+    if (line[0] == '#') {
+      std::string hash, name, kind;
+      is >> hash >> name >> kind;
+      cur = name;
+      is_cap = kind == "cap";
+      scenarios++;
+      if (is_cap) {
+        cl.reset();
+      } else {
+        double seed;
+        is >> hash >> seed;  // "seed <value>"
+        // Per-second bounds as the device has them: 3.5 ln/s (0.035 per 10 ms step).
+        pl = PressureLoop(&prm, prm.kp, prm.ki, prm.ki, prm.step_max_per_s, true, prm.int_max, prm.filter_tau,
+                          prm.sp_weight, prm.sp_exp);
+        pl.start((float) seed);
+      }
+      continue;
+    }
+    std::string name;
+    double t, raw, target, wanted, out;
+    is >> name >> t >> raw >> target >> wanted >> out;
+    float mine;
+    if (is_cap)
+      mine = cl.update(t, 0.01f, (float) target, (float) raw, (float) wanted);
+    else
+      mine = pl.update(t, 0.01f, (float) target, (float) raw, 100.0f, prm.lead);
+    const double d = std::fabs(mine - out);
+    if (d > worst) {
+      worst = d;
+      worst_at = name + " t=" + std::to_string(t);
+    }
+    worst_rel = std::max(worst_rel, d / std::max(1.0, std::fabs(out)));
+    rows++;
+  }
+  g_ctl_worst = worst;
+  std::printf("controller vs Python: %zu scenarios, %zu steps, worst deviation %.2e %% of power (%s), relative %.2e\n",
+              scenarios, rows, worst, worst_at.c_str(), worst_rel);
+  CHECK(rows > 4000 && scenarios == 5, "rows %zu scenarios %zu", rows, scenarios);
+  CHECK(worst < 0.01, "controller deviates from the Python model by %g %% of power", worst);
+}
+
+// The 1.2.0a3 additions of the controller, each on its own.
+static void test_controller_additions() {
+  ControlParams prm;
+  auto make = [&](float sp_weight, float int_max) {
+    return PressureLoop(&prm, prm.kp, prm.ki, prm.ki, prm.step_max_per_s, false, int_max, prm.filter_tau, sp_weight,
+                        prm.sp_exp);
+  };
+  // Setpoint weighting: a step of the target 3 -> 9 bar moves ln(power) ahead by
+  // weight x exponent x ln(9/3) = 0.3 x 1.6 x 1.0986 = 0.527 in the one step.
+  {
+    PressureLoop a = make(prm.sp_weight, prm.int_max), b = make(0.0f, prm.int_max);
+    a.start(40.0f);
+    b.start(40.0f);
+    double t = 0;
+    float pa = 0, pb = 0;
+    for (int i = 0; i < 100; i++) {  // 1 s steady at the target: nothing moves
+      t += 0.01;
+      pa = a.update(t, 0.01f, 3.0f, 3.0f);
+      pb = b.update(t, 0.01f, 3.0f, 3.0f);
+    }
+    CHECK(std::fabs(pa - pb) < 1e-3f, "weighting acts without a target move: %.3f vs %.3f", pa, pb);
+    t += 0.01;
+    const float na = a.update(t, 0.01f, 9.0f, 3.0f), nb = b.update(t, 0.01f, 9.0f, 3.0f);
+    const float ratio = (na / pa) / (nb / pb);
+    CHECK(std::fabs(std::log(ratio) - 0.3 * 1.6 * std::log(3.0)) < 1e-3, "weighting step ln ratio %.4f", std::log(ratio));
+    // The first target (no previous) and a target below 0.5 bar give no weighting step.
+    PressureLoop c = make(prm.sp_weight, prm.int_max);
+    c.start(40.0f);
+    const float p0 = c.update(0.01, 0.01f, 9.0f, 9.0f);
+    CHECK(std::fabs(p0 - 40.0f) < 0.2f, "first step moved the power: %.2f", p0);
+  }
+  // Lead: on a rising pressure the loop acts on the pressure ahead and gives less power.
+  {
+    PressureLoop a = make(0.0f, prm.int_max), b = make(0.0f, prm.int_max);
+    a.start(40.0f);
+    b.start(40.0f);
+    float pa = 0, pb = 0;
+    for (int i = 1; i <= 100; i++) {
+      const double t = i * 0.01;
+      const float p = 2.0f + 5.0f * (float) t;  // 5 bar/s
+      pa = a.update(t, 0.01f, 9.0f, p, 100.0f, prm.lead);
+      pb = b.update(t, 0.01f, 9.0f, p, 100.0f, 0.0f);
+    }
+    CHECK(pa < pb, "lead did not lower the power on a rising pressure: %.2f vs %.2f", pa, pb);
+    CHECK(std::fabs(a.rise() - 5.0f) < 0.1f, "rise %.3f", a.rise());
+  }
+  // Integral bound: at a large error (relative 0.8) the integral term is capped at 0.4 (vs 0.25).
+  {
+    PressureLoop a = make(0.0f, 0.4f), b = make(0.0f, 0.25f);
+    a.start(10.0f);
+    b.start(10.0f);
+    float pa = 0, pb = 0;
+    for (int i = 1; i <= 50; i++) {
+      pa = a.update(i * 0.01, 0.01f, 9.0f, 1.8f);
+      pb = b.update(i * 0.01, 0.01f, 9.0f, 1.8f);
+    }
+    // ln ratio after 0.5 s: ki x (0.4 - 0.25) x 0.5 s = 0.1125 (the step bound is not reached)
+    CHECK(std::fabs(std::log(pa / pb) - 1.5 * 0.15 * 0.5) < 5e-3, "integral bound ln ratio %.4f", std::log(pa / pb));
+  }
+  // The filter takes every sample: a step of the reading reaches 63 % after the 0.15 s time constant.
+  {
+    PressureLoop a = make(0.0f, prm.int_max);
+    a.start(40.0f);
+    a.update(0.0, 0.01f, 9.0f, 0.0f);
+    float f0 = a.filtered();
+    for (int i = 1; i <= 15; i++)
+      a.update(i * 0.01, 0.01f, 9.0f, 6.0f);
+    CHECK(std::fabs(f0) < 1e-6f, "start value");
+    CHECK(std::fabs(a.filtered() - 6.0f * (1.0f - std::exp(-1.0f))) < 0.05f, "filter at one time constant: %.3f", a.filtered());
   }
 }
 
@@ -725,6 +860,8 @@ static void test_open_pin() {
 int main() {
   test_power_mode_bit_identical();
   test_plant_matches_python();
+  test_controller_matches_python();
+  test_controller_additions();
   test_rise_estimator();
   test_pressure_loop_closed();
   test_cap_closed();
