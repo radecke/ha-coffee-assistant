@@ -41,6 +41,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
@@ -68,6 +69,7 @@ from .beans import (
     name_error,
 )
 from .const import (
+    CONF_DEVICE_MODE,
     CONF_DOSE_LOOKBACK,
     CONF_DOSE_MAX,
     CONF_DOSE_MIN,
@@ -90,6 +92,7 @@ from .const import (
     CONF_TARE_ENTITY,
     CONF_TIMER_ENTITY,
     CONF_WEIGHT_ENTITY,
+    DEFAULT_DEVICE_MODE,
     DEFAULT_MAX_PRESSURE,
     DEFAULT_OPTIONS,
     DOMAIN,
@@ -330,6 +333,9 @@ PRESSURE_SCHEMA = vol.Schema(
         vol.Required(CONF_MAX_PRESSURE, default=DEFAULT_MAX_PRESSURE): _number(
             MAX_PRESSURE_MIN, MAX_PRESSURE_MAX, MAX_PRESSURE_STEP, UnitOfPressure.BAR
         ),
+        # 1.2.0a3: the pump device's own pressure controller (ESPHome component
+        # ``psm_pump``); on by default, only acts where the device has it.
+        vol.Optional(CONF_DEVICE_MODE, default=DEFAULT_DEVICE_MODE): BooleanSelector(),
     }
 )
 PRESSURE_KEYS = {str(key) for key in PRESSURE_SCHEMA.schema}
@@ -840,9 +846,12 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
             data = {**kept, CONF_MAX_PRESSURE: float(user_input[CONF_MAX_PRESSURE])}
             if user_input.get(CONF_PRESSURE_SENSOR):
                 data[CONF_PRESSURE_SENSOR] = user_input[CONF_PRESSURE_SENSOR]
+            if not user_input.get(CONF_DEVICE_MODE, DEFAULT_DEVICE_MODE):
+                data[CONF_DEVICE_MODE] = False  # only the exception is stored
             return self.async_create_entry(data=data)
         values = {
             CONF_MAX_PRESSURE: DEFAULT_MAX_PRESSURE,
+            CONF_DEVICE_MODE: DEFAULT_DEVICE_MODE,
             **{k: v for k, v in self.config_entry.options.items() if k in PRESSURE_KEYS},
         }
         return self.async_show_form(

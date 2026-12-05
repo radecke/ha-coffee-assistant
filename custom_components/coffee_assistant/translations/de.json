@@ -447,11 +447,13 @@
         "description": "Optional. Ein Drucksensor an der Brühleitung zeigt den Druck jedes Bezugs auf der Karte und lässt Pumpenprofile nach Druck regeln. Ohne Sensor sind die Druckfunktionen aus.",
         "data": {
           "pressure_sensor": "Drucksensor",
-          "max_pressure": "Maximaler Maschinendruck"
+          "max_pressure": "Maximaler Maschinendruck",
+          "pressure_device_mode": "Druckregelung auf dem Pumpengerät"
         },
         "data_description": {
           "pressure_sensor": "Ein Sensor mit der Geräteklasse Druck. Seine Einheit wird nach bar umgerechnet. Eine Einheit, die sich nicht umrechnen lässt, schaltet die Druckfunktionen aus und erzeugt eine Reparatur.",
-          "max_pressure": "Die Einstellung des Überdruckventils der Maschine, in bar. Sie ist das obere Ende der Druckachse und der Bezug für die Druckphasen in der Profilvorschau."
+          "max_pressure": "Die Einstellung des Überdruckventils der Maschine, in bar. Sie ist das obere Ende der Druckachse und der Bezug für die Druckphasen in der Profilvorschau.",
+          "pressure_device_mode": "Ausschalten, damit die eigene Druckregelung von Home Assistant läuft, auch wenn das Pumpengerät eine eigene hat (die ESPHome-Komponente psm_pump dieser Integration). Das Gerät wird aus der Pumpenleistungs-Entität selbst gefunden; angeschaltet lassen."
         }
       }
     },

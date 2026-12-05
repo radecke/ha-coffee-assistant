@@ -56,9 +56,10 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_interval
 
-from .const import BREW_TICK_INTERVAL
+from .const import BREW_TICK_INTERVAL, CONF_DEVICE_MODE, DEFAULT_DEVICE_MODE
 from .issues import async_update_profile_issues
 from .pressure import PRESSURE_LOST_AFTER
+from .pressure_device import MODE_POWER, DeviceLink, Setpoint, detect
 from .recipes import chosen_recipe_pair
 from .profiles import (
     PROFILE_STANDARD,
@@ -145,6 +146,10 @@ class _Run:
         # is counted from it) and when the sensor was lost for this run.
         self.pressure_ref: float | None = None
         self.pressure_lost_t: float | None = None
+        # Device mode (1.2.0a3): the writer of the pump device's commands for
+        # this shot (None: Home Assistant regulates), decided at the relay start.
+        self.device: DeviceLink | None = None
+        self.device_dirty = False
         # The fast flow estimate of this run (1.2.0a3): fed with every
         # accepted frame, the flow controller and the flow exits act on it.
         self.fast = FastFlowEstimator()
@@ -181,6 +186,23 @@ class ProfileControl:
     def _monitor(self) -> Any:
         """The station's pressure monitor (None for a station without one)."""
         return getattr(self.throttle.station, "pressure", None)
+
+    def device_entities(self) -> Any:
+        """The pump device's pressure entities when the device mode is on for a
+        shot now: the option is on (default), a working pressure sensor is set
+        up, and the pump power entity belongs to a device that has the five
+        entities of the ESPHome component (``pressure_device.detect``); else
+        None - Home Assistant regulates."""
+        options = self.throttle.station.config_entry.options
+        if not options.get(CONF_DEVICE_MODE, DEFAULT_DEVICE_MODE):
+            return None
+        if not self.pressure_active():
+            return None
+        try:
+            return detect(self.hass, self.throttle.pump_entity)
+        except Exception:  # noqa: BLE001 - detection never stops a shot
+            _LOGGER.exception("%s: device mode detection failed", self.throttle.station.address)
+            return None
 
     def pressure_active(self) -> bool:
         """A pressure sensor with a unit that converts to bar is set up."""
@@ -307,6 +329,11 @@ class ProfileControl:
                 run.grid = self.throttle.grid_of(state)
         if self.pressure_active():
             run.pressure_ref = self._monitor.now()
+        entities = self.device_entities() if run.apply else None
+        if entities is not None:
+            run.device = DeviceLink(
+                self.hass, entities, self.throttle.station.address, self.throttle.spawn
+            )
         run.run = ProfileRun(
             profile,
             pump_min=self.throttle.pump_min,
@@ -319,6 +346,7 @@ class ProfileControl:
             max_pressure=self._monitor.max_pressure if self._monitor is not None else 9.0,
             dose=self._dose(),
             fast_flow=True,
+            device_mode=run.device is not None,
             # 1.0.0b3: with a machine switch the last phase's weight/ratio
             # exits are the auto-stop's target, not a phase end.
             stop_exits_end_shot=getattr(
@@ -516,10 +544,19 @@ class ProfileControl:
         if prun.shot_over and run.apply:
             self._profile_end(run)
             return
+        setpoint = prun.device_setpoint() if run.device is not None else None
+        leaving = (
+            setpoint is not None and setpoint[0] == MODE_POWER
+            and run.device is not None and run.device.mode not in (None, MODE_POWER)
+        )
+        if leaving:
+            self._device_apply(run, setpoint, t)  # the mode goes back before the power
         if new is not None and run.apply:
             # The command goes out first (an eager task of the pump queue),
             # before logging and the notifications below (1.2.0a3).
             self._set(run, new)
+        if setpoint is not None and not leaving:
+            self._device_apply(run, setpoint, t)  # after the power (cap: its maximum)
         phase_changed = len(prun.phases) != phases
         if new is None and phase_changed:
             self.throttle.notify()  # a phase change (select attributes)
@@ -537,6 +574,18 @@ class ProfileControl:
         # A phase change or the run's first command shows in the select's
         # attributes (running, running phase); a power change alone does not.
         self.throttle.notify(live_only=not phase_changed and not first)
+
+    def _device_apply(self, run: _Run, setpoint: Any, t: float) -> None:
+        """Send the device setpoint (mode, target pressure, cap) of this
+        update; never raises."""
+        link = run.device
+        if link is None:
+            return
+        mode, target, cap = setpoint
+        if mode != MODE_POWER and not run.device_dirty:
+            run.device_dirty = True
+            self.throttle.device_dirty(link.entities)  # stored until it is set back
+        link.apply(Setpoint(mode, target, cap), t)
 
     def _pressure_age(self) -> float | None:
         """How old the newest pressure value is (s, on the station's clock);
@@ -670,6 +719,8 @@ class ProfileControl:
             if value is not None:
                 run.command_value = value
                 task = self.throttle.request(run.pump, value)
+        if run.device is not None and run.device_dirty:
+            self.throttle.device_reset()  # mode power, no cap (retried until it works)
         self.last_run = run
         self.current = None
         _LOGGER.debug(
@@ -745,6 +796,10 @@ class ProfileControl:
                     "bloom_not_possible": run.bloom_not_possible,
                 }
             )
+        entities = self.device_entities()
+        if entities is not None:
+            # 1.2.0a3: the pump device regulates pressure phases and caps.
+            attrs["pressure_device"] = entities.as_dict()
         unavailable = self.unavailable_profiles(by_label=True)
         if unavailable:
             # 1.2.0a1: profiles that need the pressure sensor while none

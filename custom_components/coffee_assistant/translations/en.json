@@ -447,11 +447,13 @@
         "description": "Optional. A pressure sensor on the brew line shows the pressure of every brew on the card and lets pump profiles steer by pressure. Leave the sensor empty to switch the pressure features off.",
         "data": {
           "pressure_sensor": "Pressure sensor",
-          "max_pressure": "Maximum machine pressure"
+          "max_pressure": "Maximum machine pressure",
+          "pressure_device_mode": "Pressure control on the pump device"
         },
         "data_description": {
           "pressure_sensor": "A sensor with the device class pressure. Its unit is converted to bar. A unit that cannot be converted switches the pressure features off and raises a repair.",
-          "max_pressure": "The setting of the machine's overpressure valve, in bar. It is the top of the pressure axis and the reference for the pressure phases in the profile preview."
+          "max_pressure": "The setting of the machine's overpressure valve, in bar. It is the top of the pressure axis and the reference for the pressure phases in the profile preview.",
+          "pressure_device_mode": "Turn it off to let Home Assistant's own pressure control run even when the pump device has its own (the ESPHome component psm_pump of this integration). The device is found on its own from the pump power entity; leave it on."
         }
       }
     },

@@ -84,6 +84,7 @@ from homeassistant.util import dt as dt_util
 from .beans import BEAN_SHOT_TIME
 from .brew import BREWING, FirstDropDetector
 from .const import CONF_PUMP_POWER
+from .pressure_device import DEVICE_RETRY_AFTER, DEVICE_RETRY_LONG, DeviceEntities, async_reset_device
 from .profile_control import ProfileControl
 from .profiles import (
     ALLONGE_FLOW_DEFAULT,
@@ -392,6 +393,10 @@ class ThrottleControl:
         # back at it yet (stored: survives a restart). Retried whenever the
         # entity shows a number again and at setup, in every mode.
         self.restore_pending: set[str] = set()
+        # Device mode (1.2.0a3): the entities of a pump device a shot set to
+        # another mode than power, until it was set back (kept in the store:
+        # a reload between must not leave a pump device regulating pressure).
+        self.device_restore: dict[str, str] | None = None
         # Last value queued per pump (the pending flag clears only when the
         # entity shows its maximum AND that was the last value asked for).
         self._last_requested: dict[str, float] = {}
@@ -522,13 +527,12 @@ class ThrottleControl:
         The journal's base (samples folded in beyond its cap, or a model
         learned before the journal existed) stays as it is."""
         self.journal.update = partial(throttle_update, pump_min=self.model_min)
-        old = self.model
+        measured = self.model.measured_dict()
         self.model = self.journal.replay()
         # What the pump model's journal does not hold (1.2.0a3: the flow
         # controller's measured lag, the throttle's dead time, the pressure
         # map) stays.
-        self.model.flow_delays, self.model.dead_time = old.flow_delays, old.dead_time
-        self.model.pressure_pair, self.model.pressure_exp = old.pressure_pair, old.pressure_exp
+        self.model.apply_measured(measured)
 
     @property
     def throttle_blocked(self) -> bool:
@@ -651,6 +655,8 @@ class ThrottleControl:
         self._track_pumps()
         for pump in sorted(self.restore_pending):
             self._retry_restore(pump)
+        if self.device_restore:
+            self.device_reset()  # a reload left a pump device in another mode
         if self._unsub_station is None:
             self._unsub_station = self.station.async_add_listener(
                 self.profiles.check_issues
@@ -1020,6 +1026,10 @@ class ThrottleControl:
         self._request(pump, value)
         return True
 
+    def spawn(self, coro: Any) -> asyncio.Task:
+        """A tracked background task of this station (eager)."""
+        return self._spawn(coro)
+
     def _spawn(self, coro: Any) -> asyncio.Task:
         task = self.station.config_entry.async_create_background_task(
             self.hass, coro, "coffee_assistant throttle pump"
@@ -1111,6 +1121,49 @@ class ThrottleControl:
             self._retry_restore(pump)
 
         self._retry_timers[pump] = async_call_later(self.hass, delay, _again)
+
+    @callback
+    def device_dirty(self, entities: DeviceEntities) -> None:
+        """A shot set a pump device to another mode than power (kept in the
+        store until ``device_reset`` worked)."""
+        if self.device_restore != entities.as_dict():
+            self.device_restore = entities.as_dict()
+            self.autostop.async_schedule_save()
+
+    @callback
+    def device_reset(self) -> asyncio.Task | None:
+        """Set the pump device back to mode power with no cap (the shot ended,
+        or a reload left it). A safety path: a timeout per call, no exception
+        gets out, a failure retries on a timer until it works or the station
+        unloads."""
+        entities = DeviceEntities.from_dict(self.device_restore)
+        if entities is None:
+            self.device_restore = None
+            return None
+        return self._spawn(self._async_device_reset(entities))
+
+    async def _async_device_reset(self, entities: DeviceEntities) -> None:
+        ok = await async_reset_device(self.hass, entities)
+        timer = self._retry_timers.pop("device", None)
+        if timer is not None:
+            timer()
+        if ok:
+            self.device_restore = None
+            self.autostop.async_schedule_save()
+            return
+        if self.station.unloading or not self.device_restore:
+            return
+        failures = self._restore_failures.get("device", 0) + 1
+        self._restore_failures["device"] = failures
+        delay = DEVICE_RETRY_AFTER if failures <= RESTORE_FAILED_FAST else DEVICE_RETRY_LONG
+
+        @callback
+        def _again(_now: Any) -> None:
+            self._retry_timers.pop("device", None)
+            if not self.station.unloading and self.device_restore:
+                self.device_reset()
+
+        self._retry_timers["device"] = async_call_later(self.hass, delay, _again)
 
     async def _async_set_pump(self, pump: str, value: float) -> bool:
         """Set the pump power; never raises (logged)."""
@@ -1876,6 +1929,8 @@ class ThrottleControl:
             # current pump minimum.
             self.journal = journal
             self.refit()
+        if model is not None:
+            self.model.apply_measured(model.measured_dict())  # not in the journal
         last = data.get("last")
         self.last = last if isinstance(last, dict) else None
         self.last_relay_off = _number(data.get("last_relay_off"))
@@ -1887,6 +1942,8 @@ class ThrottleControl:
             for r in (recent if isinstance(recent, list) else [])
             if isinstance(r, dict)
         ][-EXPONENT_RECENT:]
+        restored = DeviceEntities.from_dict(data.get("device_restore"))
+        self.device_restore = None if restored is None else restored.as_dict()
         pending = data.get("restore_pending")
         self.restore_pending = {
             p for p in (pending if isinstance(pending, list) else []) if isinstance(p, str) and p
@@ -1918,7 +1975,7 @@ class ThrottleControl:
             },
             # The model replayed in PHYSICAL % (F = 0), what older versions
             # read; this version refits from the journal on load.
-            "model": self.physical_model().to_dict(),
+            "model": {**self.physical_model().to_dict(), **self.model.measured_dict()},
             "journal": self.journal.to_dict(),
             "last": self.last,
             "last_relay_off": self.last_relay_off,
@@ -1927,6 +1984,8 @@ class ThrottleControl:
             "exponent_recent": list(self.exponent_recent),
             "profiles": self.profiles.to_store(),
             "restore_pending": sorted(self.restore_pending),
+            # Additive (1.2.0a3), only while a pump device waits to be reset.
+            **({"device_restore": self.device_restore} if self.device_restore else {}),
         }
 
     # ------------------------------------------- shared with the profiles

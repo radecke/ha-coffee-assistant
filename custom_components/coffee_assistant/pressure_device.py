@@ -1,0 +1,293 @@
+"""Device mode of the pressure control (1.2.0a3, decision 0072, D31/D32/D34).
+
+A pump device that runs the ESPHome component ``psm_pump`` of this repository
+carries its own pressure controller. It has five entities with fixed names
+(``const.PRESSURE_DEVICE_NAMES``, ESPHome object ids
+``const.PRESSURE_DEVICE_OBJECT_IDS``): the select ``Pump mode``
+(``power | pressure | cap``), the numbers ``Target pressure`` and
+``Pressure cap`` and the sensors ``Pressure`` and ``Controller power``.
+
+``detect``: the pump power entity chosen in the options belongs to a device
+(entity registry); when that device has all five entities (platform
+``esphome``, found by the end of their registry ``unique_id``), the pump profile
+steers pressure phases and pressure caps through them, and Home Assistant's own
+loop (``pressure_model``) is not used for the shot. Nothing else is guessed: no
+device, an entity missing or disabled, the option off - Home Assistant regulates.
+
+``DeviceLink`` is the writer of one shot: ``apply`` sends mode, target pressure
+and cap when they change (newest wins, one worker), ``finish`` sets the device
+back to the power mode with no cap (a safety path: timeout, retry, kept in the
+store until it worked, see ``ThrottleControl.device_restore``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+import logging
+import re
+from typing import Any
+
+from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+
+from .const import PRESSURE_DEVICE_OBJECT_IDS, PRESSURE_DEVICE_PLATFORMS
+
+_LOGGER = logging.getLogger(__name__)
+
+MODE_POWER = "power"
+MODE_PRESSURE = "pressure"
+MODE_CAP = "cap"
+# Seconds a call to the device may take; a retry follows on a timer.
+DEVICE_CALL_TIMEOUT = 3.0
+DEVICE_RETRY_AFTER = 5.0
+DEVICE_RETRY_LONG = 30.0
+# A target pressure is sent again only when it moved this much (bar) ...
+TARGET_STEP = 0.05
+# ... and at most this often (s), except the last value of a ramp.
+TARGET_INTERVAL = 0.2
+
+# ESPHome (aioesphomeapi) unique ids, see decision D34:
+#   up to HA 2026.5 (version 1):  <mac>-<type>-<object_id>[@<sub device id>]
+#   HA 2026.12 (version 3):       <mac>/<device id>/<type>/<name>
+_UID_V1 = re.compile(r"^[0-9a-fA-F]+-(?P<type>[a-z_]+)-(?P<oid>.+?)(?:@\d+)?$")
+_UID_V3 = re.compile(r"^[0-9a-fA-F]+/\d+/(?P<type>[a-z_]+)/(?P<name>.+)$")
+
+
+def object_id_of_name(name: str) -> str:
+    """ESPHome's object id of an entity name: lower case, spaces to
+    underscores, anything but letters, digits and underscores to underscores."""
+    return re.sub(r"[^a-z0-9_]", "_", name.lower().replace(" ", "_"))
+
+
+def object_id_of_unique_id(unique_id: str | None) -> tuple[str, str] | None:
+    """(entity type, ESPHome object id) of an ESPHome registry unique id in
+    either format, None for anything else."""
+    if not isinstance(unique_id, str):
+        return None
+    if match := _UID_V3.match(unique_id):
+        return match["type"], object_id_of_name(match["name"])
+    if match := _UID_V1.match(unique_id):
+        return match["type"], match["oid"]
+    return None
+
+
+@dataclass(frozen=True)
+class DeviceEntities:
+    """The entity ids of the five entities of a pump device."""
+
+    mode: str
+    target: str
+    cap: str
+    pressure: str
+    power: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "mode": self.mode, "target": self.target, "cap": self.cap,
+            "pressure": self.pressure, "power": self.power,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> DeviceEntities | None:
+        try:
+            values = {k: data[k] for k in ("mode", "target", "cap", "pressure", "power")}
+        except (KeyError, TypeError):
+            return None
+        if not all(isinstance(v, str) and v for v in values.values()):
+            return None
+        return cls(**values)
+
+
+def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | None:
+    """The pressure entities of the device the pump power entity belongs to,
+    None when it has no device or one of the five is missing or disabled."""
+    if not pump_entity:
+        return None
+    registry = er.async_get(hass)
+    pump = registry.async_get(pump_entity)
+    if pump is None or pump.device_id is None:
+        return None
+    found: dict[str, str] = {}
+    for entry in er.async_entries_for_device(registry, pump.device_id):
+        if entry.platform != "esphome" or entry.disabled_by is not None:
+            continue
+        parsed = object_id_of_unique_id(entry.unique_id)
+        if parsed is None:
+            continue
+        typ, oid = parsed
+        if oid in PRESSURE_DEVICE_OBJECT_IDS:
+            index = PRESSURE_DEVICE_OBJECT_IDS.index(oid)
+            if (
+                typ == PRESSURE_DEVICE_PLATFORMS[index]
+                and entry.domain == PRESSURE_DEVICE_PLATFORMS[index]
+            ):
+                found[oid] = entry.entity_id
+    if len(found) != len(PRESSURE_DEVICE_OBJECT_IDS):
+        return None
+    ids = [found[o] for o in PRESSURE_DEVICE_OBJECT_IDS]
+    return DeviceEntities(*ids)
+
+
+@dataclass(frozen=True)
+class Setpoint:
+    """What the device is to do: mode, target pressure (bar, None: leave) and
+    pressure cap (bar, None: no cap)."""
+
+    mode: str
+    target: float | None = None
+    cap: float | None = None
+
+
+class DeviceLink:
+    """The writer of one shot's device commands (see the module doc)."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entities: DeviceEntities,
+        address: str,
+        spawn: Any,
+    ) -> None:
+        self.hass = hass
+        self.entities = entities
+        self.address = address
+        self._spawn = spawn  # (coroutine) -> asyncio.Task (a tracked task)
+        self.mode: str | None = None  # the mode last sent successfully
+        self._sent: dict[str, Any] = {}
+        self._queue: list[tuple[str, str, Any]] = []
+        self._worker: asyncio.Task | None = None
+        self._target_t: float | None = None
+        self._failing = False
+        self.sent_any = False
+
+    # --------------------------------------------------------------- send
+
+    def desired(self, setpoint: Setpoint, now: float) -> list[tuple[str, str, Any]]:
+        """The commands (domain, entity, value) that bring the device to
+        ``setpoint``, in the order they have to go."""
+        ents = self.entities
+        cap = 0.0 if setpoint.cap is None else round(float(setpoint.cap), 2)
+        commands: list[tuple[str, str, Any]] = []
+        if setpoint.mode == MODE_POWER:
+            if self.mode != MODE_POWER:
+                commands.append(("select", ents.mode, MODE_POWER))
+            if self._sent.get(ents.cap) != 0.0:
+                commands.append(("number", ents.cap, 0.0))
+            return commands
+        if setpoint.mode == MODE_PRESSURE:
+            if setpoint.target is not None:
+                target = round(float(setpoint.target), 2)
+                previous = self._sent.get(ents.target)
+                moved = previous is None or abs(target - previous) >= TARGET_STEP
+                due = self._target_t is None or now - self._target_t >= TARGET_INTERVAL
+                if moved and (due or self.mode != MODE_PRESSURE):
+                    commands.append(("number", ents.target, target))
+                    self._target_t = now
+            if self.mode != MODE_PRESSURE:
+                commands.append(("select", ents.mode, MODE_PRESSURE))
+            return commands
+        # Cap: the cap value (for a pressure phase with a flow limit ProfileRun
+        # passes the target as the cap), then the mode; the pump power number
+        # (the maximum in this mode) is written by the pump queue.
+        previous = self._sent.get(ents.cap)
+        due = self._target_t is None or now - self._target_t >= TARGET_INTERVAL
+        if (previous is None or abs(cap - previous) >= TARGET_STEP) and (
+            due or self.mode != MODE_CAP
+        ):
+            commands.append(("number", ents.cap, cap))
+            self._target_t = now
+        if self.mode != MODE_CAP:
+            commands.append(("select", ents.mode, MODE_CAP))
+        return commands
+
+    @callback
+    def apply(self, setpoint: Setpoint, now: float) -> None:
+        """Send what changed. Never raises."""
+        try:
+            commands = self.desired(setpoint, now)
+        except Exception:  # noqa: BLE001 - the shot must never fail on it
+            _LOGGER.exception("%s: device mode setpoint failed", self.address)
+            return
+        if commands:
+            self._queue.extend(commands)
+            # Newest wins per entity: keep the last command of each, in order.
+            seen: set[str] = set()
+            kept = []
+            for item in reversed(self._queue):
+                if item[1] not in seen:
+                    seen.add(item[1])
+                    kept.append(item)
+            self._queue = list(reversed(kept))
+            self._kick()
+
+    def _kick(self) -> None:
+        if self._worker is None or self._worker.done():
+            self._worker = self._spawn(self._run())
+
+    async def _run(self) -> None:
+        while self._queue:
+            domain, entity, value = self._queue.pop(0)
+            if await self._call(domain, entity, value):
+                self.sent_any = True
+                if entity == self.entities.mode:
+                    self.mode = value
+                else:
+                    self._sent[entity] = value
+
+    async def _call(self, domain: str, entity: str, value: Any) -> bool:
+        data: dict[str, Any] = {ATTR_ENTITY_ID: entity}
+        if domain == "select":
+            data["option"] = value
+            service = "select_option"
+        else:
+            data["value"] = value
+            service = "set_value"
+        try:
+            async with asyncio.timeout(DEVICE_CALL_TIMEOUT):
+                await self.hass.services.async_call(domain, service, data, blocking=True)
+        except Exception as err:  # noqa: BLE001 - never breaks the shot
+            if not self._failing:
+                self._failing = True
+                _LOGGER.warning(
+                    "%s: device mode could not set %s to %s: %s (the device keeps "
+                    "its last setpoint; Home Assistant's own control is not "
+                    "switched on mid-shot)", self.address, entity, value, err,
+                )
+            else:
+                _LOGGER.debug("%s: device mode: %s still failing: %s", self.address, entity, err)
+            return False
+        if self._failing:
+            self._failing = False
+            _LOGGER.info("%s: device mode: the device takes commands again", self.address)
+        return True
+
+    # ------------------------------------------------------------- finish
+
+    async def async_reset(self) -> bool:
+        """The shot ended: mode power, no cap. True when both were set."""
+        ents = self.entities
+        ok = await self._call("select", ents.mode, MODE_POWER)
+        ok = await self._call("number", ents.cap, 0.0) and ok
+        if ok:
+            self.mode = MODE_POWER
+            self._sent[ents.cap] = 0.0
+        return ok
+
+
+async def async_reset_device(hass: HomeAssistant, entities: DeviceEntities) -> bool:
+    """Set a device back to mode power with no cap (the retry of a shot's
+    reset after a reload or a failure). Never raises."""
+    link = DeviceLink(hass, entities, "device reset", lambda coro: coro)  # type: ignore[arg-type]
+    try:
+        return await link.async_reset()
+    except Exception:  # noqa: BLE001 - a safety path catches everything but a cancel
+        _LOGGER.exception("device mode reset failed")
+        return False
+
+
+__all__ = [
+    "DeviceEntities", "DeviceLink", "MODE_CAP", "MODE_POWER", "MODE_PRESSURE", "Setpoint",
+    "async_reset_device", "detect", "object_id_of_name", "object_id_of_unique_id",
+]

@@ -444,8 +444,17 @@ class ThrottleModel:
 
     def to_dict(self) -> dict[str, Any]:
         """Plain data for the store."""
-        data: dict[str, Any] = {"gamma": self.gamma, "p": self.p, "count": self.count}
-        # Additive (1.2.0a3): only once measured, an old store has neither.
+        return {
+            "gamma": self.gamma, "p": self.p, "count": self.count, **self.measured_dict()
+        }
+
+    def measured_dict(self) -> dict[str, Any]:
+        """What the model holds besides the power law (1.2.0a3, additive: only
+        once measured, an old store has none of it): the flow controller's
+        measured half-response delays, the throttle's dead time, the pressure
+        map. Not part of the journal's replay: ``ThrottleControl`` keeps it
+        across a refit and stores it next to the replayed model."""
+        data: dict[str, Any] = {}
         if self.flow_delays:
             data["flow_delays"] = list(self.flow_delays)
         if self.dead_time is not None:
@@ -454,6 +463,29 @@ class ThrottleModel:
             data["pressure_pair"] = list(self.pressure_pair)
             data["pressure_exp"] = self.pressure_exp
         return data
+
+    def apply_measured(self, data: Any) -> None:
+        """Take what ``measured_dict`` wrote (junk is ignored)."""
+        if not isinstance(data, dict):
+            return
+        self.flow_delays = []
+        delays = data.get("flow_delays")
+        if isinstance(delays, list):
+            for delay in delays[-FLOW_LAG_SAMPLES:]:
+                if isinstance(delay, (int, float)) and not isinstance(delay, bool):
+                    self.learn_flow_delay(float(delay))
+        dead = data.get("dead_time")
+        if isinstance(dead, (int, float)) and not isinstance(dead, bool):
+            self.learn_dead_time(float(dead))
+        pair = data.get("pressure_pair")
+        if (
+            isinstance(pair, list) and len(pair) == 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in pair)
+        ):
+            self.learn_pressure_pair(float(pair[0]), float(pair[1]))
+            exp = data.get("pressure_exp")
+            if isinstance(exp, (int, float)) and not isinstance(exp, bool) and math.isfinite(exp):
+                self.pressure_exp = _clamp(float(exp), PRESSURE_EXP_MIN, PRESSURE_EXP_MAX)
 
     @classmethod
     def from_dict(cls, data: Any) -> ThrottleModel:
@@ -476,23 +508,7 @@ class ThrottleModel:
         model.gamma = _clamp(gamma, GAMMA_MIN, GAMMA_MAX)
         model.p = min(P_MAX, p)
         model.count = count
-        delays = data.get("flow_delays")
-        if isinstance(delays, list):
-            for delay in delays[-FLOW_LAG_SAMPLES:]:
-                if isinstance(delay, (int, float)) and not isinstance(delay, bool):
-                    model.learn_flow_delay(float(delay))
-        dead = data.get("dead_time")
-        if isinstance(dead, (int, float)) and not isinstance(dead, bool):
-            model.learn_dead_time(float(dead))
-        pair = data.get("pressure_pair")
-        if (
-            isinstance(pair, list) and len(pair) == 2
-            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in pair)
-        ):
-            model.learn_pressure_pair(float(pair[0]), float(pair[1]))
-            exp = data.get("pressure_exp")
-            if isinstance(exp, (int, float)) and not isinstance(exp, bool) and math.isfinite(exp):
-                model.pressure_exp = _clamp(float(exp), PRESSURE_EXP_MIN, PRESSURE_EXP_MAX)
+        model.apply_measured(data)
         return model
 
     def copy(self) -> ThrottleModel:

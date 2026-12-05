@@ -2346,6 +2346,7 @@ class ProfileRun:
         pressure_enabled: bool = False,
         max_pressure: float = 9.0,
         fast_flow: bool = False,
+        device_mode: bool = False,
     ) -> None:
         self.profile = profile
         # 1.0.0b3 (module doc): the last phase's stop exits are the
@@ -2446,6 +2447,11 @@ class ProfileRun:
         # from the caller; the controller and the flow exits act on it, wait
         # the learned lag and measure step responses for it (``_probe``).
         self._fast = fast_flow
+        # Device mode (1.2.0a3, ``pressure_device``): the pump device runs the
+        # pressure loop and the caps; this run only says what it is to do
+        # (``device_setpoint``) and holds the pump power in those phases.
+        self.device_mode = device_mode
+        self._dev_last: Any = None
         self._cflow: float | None = None
         self._cspan = FAST_FLOW_WINDOW
         self._cnoise: float | None = None
@@ -2482,6 +2488,44 @@ class ProfileRun:
         else:
             limit = PRESSURE_STALE_MIN
         self.pressure_stale = age > limit
+
+    def _loop_limited(self) -> bool:
+        """The pressure loop wants more power than the ceiling gives. In device
+        mode the loop is the device's and unseen: the ceiling follows the flow
+        both ways (the device's cap holds the pressure at the target)."""
+        return True if self.device_mode else self._ploop.limited
+
+    def _loop_power(self) -> float:
+        """The pressure loop's power (profile %); in device mode the last
+        command (100 % before any)."""
+        if not self.device_mode:
+            return self._ploop.power
+        command = self.command if self.command is not None else self.from_power
+        return profile_percent(command, self.pump_min)
+
+    def device_setpoint(self) -> tuple[str, float | None, float | None] | None:
+        """What the pump device is to do now: (mode, target pressure, cap), None
+        for a run without device mode. ``pressure`` in a pressure phase,
+        ``cap`` in a pressure phase with a flow limit (cap = the target, the
+        power ceiling is the pump power) and in a power or flow phase with a
+        cap, else ``power``. After the pressure sensor was lost for this run
+        the last setpoint stays (the device holds it)."""
+        if not self.device_mode:
+            return None
+        if self.pressure_lost and self._dev_last is not None:
+            return self._dev_last
+        phase = self.phase
+        setpoint: tuple[str, float | None, float | None] = ("power", None, None)
+        if phase is not None and phase.pressure is not None:
+            target = self._ptarget_now if self._ptarget_now is not None else phase.pressure
+            if phase.flow_limit is None:
+                setpoint = ("pressure", round(target, 2), None)
+            else:
+                setpoint = ("cap", None, round(target, 2))
+        elif phase is not None and phase.pressure_cap is not None and not self.pressure_lost:
+            setpoint = ("cap", None, phase.pressure_cap)
+        self._dev_last = setpoint
+        return setpoint
 
     @property
     def pressure_usable(self) -> bool:
@@ -2939,6 +2983,8 @@ class ProfileRun:
         sensor shows no number the last ceiling is kept."""
         if not self._cap_acts(phase):
             return value
+        if self.device_mode:
+            return value  # the device caps the pressure itself
         f = self.pump_min
         wanted = profile_percent(value, f)
         if self._pressure is None or self.pressure_stale:
@@ -2975,6 +3021,15 @@ class ProfileRun:
         target = self._pressure_target(phase, t)
         self._ptarget_now = target
         self._ptarget = target
+        if self.device_mode:
+            # The device regulates the pressure (mode pressure); with a flow
+            # limit it holds the pressure at the target as a cap and this run
+            # steers the power ceiling (mode cap), see ``device_setpoint``.
+            if phase.flow_limit is None:
+                return self.command if self.command is not None else self.from_power
+            ceiling = self._flow_ceiling(phase, t, weight, flow, power)
+            wish = POWER_MAX if ceiling is None else ceiling
+            return self._clamp(pump_power(wish, f))
         if not self.pressure_usable:
             return self._clamp(pump_power(self._ploop.power, f))
         ceiling = self._flow_ceiling(phase, t, weight, flow, power)
@@ -3045,7 +3100,7 @@ class ProfileRun:
             return self._flim
         if self._flim_t is not None and t - self._flim_t < self._flow_wait():
             return self._flim  # the pressure and the flow do not show it yet
-        if self._flim is not None and not self._ploop.limited:
+        if self._flim is not None and not self._loop_limited():
             # The pressure loop is below it: not limiting. A new ceiling waits
             # for the next FLOW_WAIT, like any change.
             self._flim = None
@@ -3057,7 +3112,7 @@ class ProfileRun:
         if self._flim is not None and abs(flow - limit) <= tolerance:
             return self._flim
         f = self.pump_min
-        loop_power = self._ploop.power
+        loop_power = self._loop_power()
         base = power if power is not None else self._clamp(pump_power(loop_power, f))
         base_p = profile_percent(base, f)
         current_p = self._flim if self._flim is not None else loop_power
