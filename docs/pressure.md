@@ -176,17 +176,17 @@ Go to **Configure → Pressure sensor** and turn off **Pressure control on the p
 
 ### What the integration sends
 
-The profile, the exits, the recording, the flow control and the auto-stop work as before. Only the pressure loop moves to the device. In a pressure phase, Home Assistant does not calculate a pump power: the pump power entity stays as it is, and the device sets the real power (the entity `Controller power`).
+The profile, the exits, the recording, the flow control and the auto-stop work as before. Only the pressure loop moves to the device. In a pressure phase, Home Assistant does not run a pump power loop. It writes the learned start power to the pump power entity once, right before it switches the device from `power` to `pressure` (see *Limits of device mode*). After that, the entity stays as it is, and the device sets the real power (the entity `Controller power`).
 
 | Phase | Mode on the device | Target pressure | Pressure cap | Pump power entity |
 |---|---|---|---|---|
-| Pressure phase | `pressure` | the target | – | unchanged |
+| Pressure phase | `pressure` | the target | – | the start power, written once before the switch from `power`; then unchanged |
 | Pressure phase with *Max. flow* | `cap` | – | the target (the cap holds the pressure) | the flow limit: it follows the scale flow up and down |
 | Power or flow phase with a pressure cap | `cap` | – | the cap | the power of the phase (for a flow phase, the output of the flow control) |
 | Any other phase | `power` | – | 0 (no cap) | the power of the phase |
 
 - **Ramps.** While a target moves, Home Assistant sends a new value at most each 0.2 s and only for a change of 0.05 bar or more. The last value of a ramp is always sent.
-- **Order.** At the start of a pressure phase, Home Assistant sends the target or cap first and the mode after it. When a phase ends and the device goes back to `power`, the mode comes before the power. For `cap`, the pump power is the top value, so Home Assistant writes the power first.
+- **Order.** At the start of a pressure phase, Home Assistant sends the target or cap first and the mode after it. When the device comes from `power`, the start power goes to the pump power entity before the mode (the mode command waits for that write, up to 3 s). When a phase ends and the device goes back to `power`, the mode comes before the power. For `cap`, the pump power is the top value, so Home Assistant writes the power first.
 - **The newest value wins.** If the device answers slowly, an old value that is not sent yet is dropped. A call that takes more than 3 s counts as failed.
 - **At the end of the shot,** Home Assistant sets the device back to `power` with no cap.
 
