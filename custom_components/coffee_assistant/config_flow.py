@@ -367,6 +367,7 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._name: str | None = None
         self._scale: dict[str, Any] = {}
+        self._extras: dict[str, Any] = {}
         # DiFluid import: the entries on offer, the chosen one, its plan.
         self._candidates: dict[str, ConfigEntry] = {}
         self._source: ConfigEntry | None = None
@@ -648,13 +649,39 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def _finish(self, extras: dict[str, Any]) -> ConfigFlowResult:
+        """The station is complete: show the last page, then create it."""
+        self._extras = extras
+        if extras.get(CONF_STOP_SWITCH):
+            return await self.async_step_done()
+        return await self.async_step_done_no_switch()
+
+    async def async_step_done(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Last page of a new station with a machine switch: the card, how a
+        brew starts, that the auto-stop learns. Nothing to enter."""
+        if user_input is not None:
+            return await self._create_station()
+        return self.async_show_form(step_id="done", data_schema=vol.Schema({}))
+
+    async def async_step_done_no_switch(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The same page without the auto-stop point (no machine switch)."""
+        if user_input is not None:
+            return await self._create_station()
+        return self.async_show_form(
+            step_id="done_no_switch", data_schema=vol.Schema({})
+        )
+
+    async def _create_station(self) -> ConfigFlowResult:
         """Create the entry. unique_id: a random ULID per station. A station
         is a user-named setup without a hardware identity, its scale source
         can be changed, and two stations may share one scale."""
         assert self._name is not None
         await self.async_set_unique_id(ulid_now())
         return self.async_create_entry(
-            title=self._name, data={}, options={**self._scale, **extras}
+            title=self._name, data={}, options={**self._scale, **self._extras}
         )
 
 

@@ -24,6 +24,10 @@ async def _setup(hass: HomeAssistant, entry) -> None:
 
 
 async def test_entities_belong_to_the_station_device(hass: HomeAssistant, entry) -> None:
+    # The pump entities exist only with a machine switch (onboarding).
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "stop_switch": "switch.espresso"}
+    )
     await _setup(hass, entry)
     registry = er.async_get(hass)
     entities = er.async_entries_for_config_entry(registry, entry.entry_id)

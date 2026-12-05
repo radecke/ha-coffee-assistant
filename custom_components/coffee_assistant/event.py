@@ -41,9 +41,10 @@ async def async_setup_entry(
     async_add_entities(
         [
             StationAutoStopEvent(station, AUTO_STOP),
-            StationThrottleEvent(station, THROTTLE),
         ]
     )
+    if station.has_pump_entities:
+        async_add_entities([StationThrottleEvent(station, THROTTLE)])
 
 
 class StationAutoStopEvent(StationEntity, EventEntity):

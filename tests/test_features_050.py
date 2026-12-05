@@ -1475,7 +1475,13 @@ async def test_live_and_ready_messages_carry_the_target(
     result = await _options_step(hass, entry, "detection")
     await hass.config_entries.options.async_configure(result["flow_id"], dict(DETECTION))
     await hass.async_block_till_done()
-    scale.run(1, 0.5)
+    # Removing the machine switch reloads the station (the pump entities go):
+    # a new brew on the reloaded station has no target.
+    station = entry.runtime_data
+    scale = Scale(station, clock)
+    scale.status(DeviceState.TIMING)
+    scale.timer_start = clock.t
+    scale.run(3, 0.0)
     points = [m for m in live if m["type"] == "live_points"]
     assert points[-1]["target"] is None and points[-1]["target_source"] is None
 
@@ -1828,6 +1834,7 @@ async def test_stored_brew_target_cut_or_effective_or_none(
     result = await _options_step(hass, entry, "detection")
     await hass.config_entries.options.async_configure(result["flow_id"], dict(DETECTION))
     await hass.async_block_till_done()
+    station = entry.runtime_data  # reloaded: the machine switch was removed
     clock.t += 120
     scale = Scale(station, clock)
     assert await _auto_shot(hass, scale, dose=18.0, seconds=20) is None

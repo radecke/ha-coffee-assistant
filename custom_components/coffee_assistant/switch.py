@@ -43,9 +43,12 @@ async def async_setup_entry(
         [
             StationBrewSwitch(station, BREW),
             StationBrewReadySwitch(station, BREW_READY),
-            StationThrottleLearningSwitch(station, THROTTLE_LEARNING),
         ]
     )
+    if station.has_pump_entities:
+        async_add_entities(
+            [StationThrottleLearningSwitch(station, THROTTLE_LEARNING)]
+        )
 
 
 class StationBrewSwitch(StationEntity, SwitchEntity):

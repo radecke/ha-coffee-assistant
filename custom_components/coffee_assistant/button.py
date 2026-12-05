@@ -41,9 +41,12 @@ async def async_setup_entry(
         [
             StationTareButton(station, TARE),
             StationResetStopButton(station, RESET_STOP_LEARNING),
-            StationResetThrottleButton(station, RESET_THROTTLE_LEARNING),
         ]
     )
+    if station.has_pump_entities:
+        async_add_entities(
+            [StationResetThrottleButton(station, RESET_THROTTLE_LEARNING)]
+        )
 
 
 class StationTareButton(StationEntity, ButtonEntity):

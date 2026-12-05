@@ -169,16 +169,21 @@ async def async_setup_entry(
         [
             StationDoseNumber(station, DOSE_CORRECTION),
             StationTargetRatioNumber(station, TARGET_RATIO),
-            StationTargetShotTimeNumber(station, TARGET_SHOT_TIME),
-            StationPumpMinimumNumber(station, PUMP_MINIMUM),
-            StationStandardPowerNumber(station, STANDARD_PUMP_POWER),
-            StationAllongeFlowNumber(station, ALLONGE_FLOW),
-            StationFullFlowNumber(station, FULL_FLOW),
-            StationRestFlowNumber(station, REST_FLOW),
             StationGrindNumber(station, GRIND_SETTING),
             StationFallbackDoseNumber(station, FALLBACK_DOSE),
         ]
     )
+    if station.has_pump_entities:
+        async_add_entities(
+            [
+                StationTargetShotTimeNumber(station, TARGET_SHOT_TIME),
+                StationPumpMinimumNumber(station, PUMP_MINIMUM),
+                StationStandardPowerNumber(station, STANDARD_PUMP_POWER),
+                StationAllongeFlowNumber(station, ALLONGE_FLOW),
+                StationFullFlowNumber(station, FULL_FLOW),
+                StationRestFlowNumber(station, REST_FLOW),
+            ]
+        )
 
 
 class StationDoseNumber(StationBrewEntity, NumberEntity):

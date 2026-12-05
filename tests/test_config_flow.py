@@ -75,6 +75,8 @@ async def test_provider_flow_creates_station(hass: HomeAssistant) -> None:
     )
     assert result["step_id"] == "extras"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "done_no_switch"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Kitchen"
     assert result["options"] == {
@@ -141,6 +143,8 @@ async def test_basic_flow_with_all_entities_and_machine(hass: HomeAssistant) -> 
         result["flow_id"],
         {CONF_STOP_SWITCH: "switch.espresso", CONF_PUMP_POWER: "number.pump"},
     )
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "done"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["options"] == {
         CONF_SCALE_MODE: "basic",
@@ -162,6 +166,8 @@ async def test_basic_flow_weight_only(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_WEIGHT_ENTITY: WEIGHT}
     )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "done_no_switch"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["options"] == {CONF_SCALE_MODE: "basic", CONF_WEIGHT_ENTITY: WEIGHT}
 
@@ -230,6 +236,7 @@ async def test_two_stations_get_different_unique_ids(hass: HomeAssistant) -> Non
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_WEIGHT_ENTITY: WEIGHT}
         )
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         assert result["type"] is FlowResultType.CREATE_ENTRY
         ids.append(result["result"].unique_id)

@@ -42,6 +42,7 @@ from .brews import BrewHistory, brew_config_from_options, brew_summary
 from . import const as _const
 from .const import (
     BREW_TICK_INTERVAL,
+    CONF_STOP_SWITCH,
     DOMAIN,
     READY_TIMEOUT_SECONDS,
     SCALE_SOURCE_KEYS,
@@ -107,6 +108,9 @@ class Station:
         # The scale source the running instance was built with: only a
         # change of it needs a reload, other options apply live.
         self._source_options = _source_options(entry.options)
+        # Whether the running instance has the pump entities (they exist only
+        # with a machine switch); setting or removing the switch reloads.
+        self.has_pump_entities = bool(entry.options.get(CONF_STOP_SWITCH))
         self.brew_tracker = BrewTracker(brew_config_from_options(dict(entry.options)))
         # Optional pressure sensor (1.2.0a1); inactive without the option.
         self.pressure = PressureMonitor(
@@ -201,8 +205,12 @@ class Station:
         return value if isinstance(value, bool) else None
 
     def options_need_reload(self, options: Any) -> bool:
-        """The scale source changed: the listener must be re-attached."""
-        return _source_options(options) != self._source_options
+        """The scale source changed (the listener must be re-attached) or the
+        machine switch was set or removed (the pump entities appear or go)."""
+        return (
+            _source_options(options) != self._source_options
+            or bool(options.get(CONF_STOP_SWITCH)) != self.has_pump_entities
+        )
 
     # -------------------------------------------------------------- listeners
 

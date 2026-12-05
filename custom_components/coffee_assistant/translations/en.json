@@ -46,8 +46,16 @@
         },
         "data_description": {
           "stop_switch": "A switch that powers the espresso machine or its pump, usually the machine's smart plug. The auto-stop turns it off at the target (the machine or pump stops; the brew itself ends once the drips are captured), and the 'Brew' switch turns it on to start a brew. Leave empty to disable the auto-stop.",
-          "pump_power": "Optional, experimental. A number entity that sets the pump power (0-100 % of its range). Leave empty if your machine has no such control."
+          "pump_power": "Optional. A number entity that sets the pump power (0-100 % of its range). Only if your machine can regulate it, e.g. with a dimmer in the pump circuit. Needs the machine switch. Leave empty otherwise."
         }
+      },
+      "done": {
+        "title": "Station ready",
+        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew with the timer of your scale (or your timer entity). Without a timer, turn on the **Brew** switch of the station. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact.\n\nYou can change all settings later with **Configure**."
+      },
+      "done_no_switch": {
+        "title": "Station ready",
+        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew with the timer of your scale (or your timer entity). Without a timer, turn on the **Brew** switch of the station. Weigh the dose first: tare the scale, then put the beans on it.\n\nYou can change all settings later with **Configure**. To use the auto-stop, add a machine switch there."
       },
       "menu": {
         "title": "Coffee station",
@@ -353,7 +361,7 @@
           "stability_seconds": "How long the weight has to stay stable to count as the dose.",
           "dose_lookback_minutes": "Only weight plateaus this recent before the brew can become its dose; older ones are ignored.",
           "stop_switch": "Optional. The switch that powers the espresso machine or its pump, usually the machine's smart plug (it switches the machine off; the brew ends only after the drip tail is captured). The 'Brew' switch also turns it on to start a brew. During a brew the integration turns it off early enough that the cup ends on the target once the drips have settled, and learns the machine's delay and drip from every shot. The target is the entity 'Target ratio' × the dose, or a 'weight ≥' / 'ratio ≥' exit in the last phase of the pump profile. A brew without a target is not stopped and reported by the 'Auto-stop' event ('No target'). Leave empty to disable the auto-stop.",
-          "pump_power": "Optional, experimental. A number entity that sets the pump power (e.g. a phase or pulse-skip dimmer in the pump circuit). Its range (min to max) is used as 0-100 %. With it and the machine switch, the pump throttle can slow down a shot that would end too early (entity 'Pump throttle': off, observe, throttle). The pump must fall back to full power on its own when Home Assistant is unreachable. Leave empty if your machine has no such control: the throttle then only observes."
+          "pump_power": "Optional. A number entity that sets the pump power. Only if your machine can regulate it, e.g. with a dimmer in the pump circuit. Its range (min to max) is used as 0-100 %. Needs the machine switch: with it, the pump throttle can slow down a shot that would end too early (entity 'Pump throttle': off, observe, throttle). The pump must fall back to full power on its own when Home Assistant is unreachable. Leave empty otherwise."
         }
       },
       "grind": {

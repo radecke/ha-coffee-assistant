@@ -220,9 +220,10 @@ async def async_setup_entry(
         StationBrewSensor(station, desc) for desc in BREW_SENSORS
     )
     async_add_entities(StationStopSensor(station, desc) for desc in STOP_SENSORS)
-    async_add_entities(
-        StationThrottleSensor(station, desc) for desc in THROTTLE_SENSORS
-    )
+    if station.has_pump_entities:
+        async_add_entities(
+            StationThrottleSensor(station, desc) for desc in THROTTLE_SENSORS
+        )
     async_add_entities([StationNextDoseSensor(station, NEXT_DOSE_SENSOR)])
 
 

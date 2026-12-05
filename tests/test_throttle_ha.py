@@ -834,6 +834,10 @@ async def test_host_store_migration(
     host = json.loads(FIXTURE.read_text())
     key = STOP_STORAGE_KEY.format(entry.entry_id)
     hass_storage[key] = {**host, "key": key}
+    # The pump entities exist only with a machine switch (onboarding).
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "stop_switch": PLUG}
+    )
     await _setup(hass, entry)
     stop = entry.runtime_data.autostop
     assert stop.model.tau == pytest.approx(0.5022520056392453, abs=0)
@@ -910,6 +914,10 @@ async def test_delete_brew_takes_out_throttle_sample(
              "yield": 36, "ratio": 2, "profile": [[0, 0, 0], [1, 1, 0]]},
         ], "brew_count": 2, "coffee_total": 36},
     }
+    # The pump entities exist only with a machine switch (onboarding).
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "stop_switch": PLUG}
+    )
     await _setup(hass, entry)
     throttle = entry.runtime_data.autostop.throttle
     assert throttle.model.count == 2 and throttle.exponent.value > 1.55

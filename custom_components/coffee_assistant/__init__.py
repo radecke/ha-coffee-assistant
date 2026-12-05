@@ -7,6 +7,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.start import async_at_started
@@ -23,6 +24,7 @@ from .const import (
     MANUFACTURER,
     MODEL,
     POUR_PROFILES_STORAGE_KEY,
+    PUMP_ENTITY_KEYS,
     POUR_PROFILES_STORAGE_VERSION,
     RECIPES_STORAGE_KEY,
     RECIPES_STORAGE_VERSION,
@@ -111,6 +113,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> bo
     await station.brews.async_load()
     await station.autostop.async_load()
     entry.runtime_data = station
+    if not station.has_pump_entities:
+        _async_remove_pump_entities(hass, entry)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     station.async_restore_brew()
@@ -170,6 +174,20 @@ async def _async_import(
     if done:
         # DiFluid sees the marker at its next setup and cleans up.
         hass.async_create_task(async_reload_difluid(hass, difluid_entry_id))
+
+
+@callback
+def _async_remove_pump_entities(hass: HomeAssistant, entry: CoffeeConfigEntry) -> None:
+    """A station without a machine switch has no pump entities: remove the
+    registry entries an older version created (by unique_id and platform,
+    never by entity_id). Learned data and settings stay in the stores."""
+    registry = er.async_get(hass)
+    for domain, keys in PUMP_ENTITY_KEYS.items():
+        for key in keys:
+            if entity_id := registry.async_get_entity_id(
+                domain, DOMAIN, f"{entry.entry_id}_{key}"
+            ):
+                registry.async_remove(entity_id)
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: CoffeeConfigEntry) -> None:

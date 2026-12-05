@@ -22,6 +22,29 @@ CONF_STOP_SWITCH: Final = "stop_switch"
 # Pump throttle (0.6.0): number entity (0-100 %) that sets the pump power
 # (e.g. an ESPHome PSM dimmer); none = the throttle can only observe.
 CONF_PUMP_POWER: Final = "pump_power"
+# Pump entities (onboarding): only a station with a machine switch gets them
+# (the switch is the pump relay, so without it they have no effect). Keys of
+# the entities by platform; the ``unique_id`` is ``<entry_id>_<key>``.
+PUMP_ENTITY_KEYS: Final = {
+    "select": ("throttle_mode",),
+    "number": (
+        "target_shot_time",
+        "throttle_floor",
+        "standard_pump_power",
+        "allonge_flow",
+        "full_flow",
+        "rest_flow",
+    ),
+    "sensor": (
+        "predicted_shot_time",
+        "last_pump_power",
+        "throttle_power_exponent",
+        "throttle_samples",
+    ),
+    "switch": ("throttle_learning",),
+    "button": ("reset_throttle_learning",),
+    "event": ("throttle",),
+}
 # Pressure sensor (1.2.0a1): a ``sensor`` entity with device class
 # ``pressure`` (empty = no pressure feature) and the machine's maximum
 # pressure in bar (the overpressure valve's setting: the top of the pressure

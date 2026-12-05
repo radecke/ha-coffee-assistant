@@ -45,11 +45,12 @@ async def async_setup_entry(
     async_add_entities(
         [
             StationBeanSelect(station, BEAN),
-            StationThrottleModeSelect(station, THROTTLE_MODE),
             StationPumpProfileSelect(station, PUMP_PROFILE),
             StationRecipeSelect(station, RECIPE),
         ]
     )
+    if station.has_pump_entities:
+        async_add_entities([StationThrottleModeSelect(station, THROTTLE_MODE)])
 
 
 class StationBeanSelect(StationStopEntity, SelectEntity):

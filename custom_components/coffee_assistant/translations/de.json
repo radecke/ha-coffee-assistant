@@ -46,8 +46,16 @@
         },
         "data_description": {
           "stop_switch": "Ein Schalter, der die Espressomaschine oder ihre Pumpe mit Strom versorgt, meist die Steckdose der Maschine. Der Auto-Stopp schaltet ihn am Ziel aus (Maschine bzw. Pumpe stoppt; der Bezug selbst endet, sobald das Nachtropfen erfasst ist), und der Schalter „Bezug“ schaltet ihn ein, um einen Bezug zu starten. Leer lassen, um den Auto-Stopp abzuschalten.",
-          "pump_power": "Optional, experimentell. Eine Number-Entität, die die Pumpenleistung setzt (0–100 % ihres Bereichs). Leer lassen, wenn die Maschine so etwas nicht hat."
+          "pump_power": "Optional. Eine Number-Entität, die die Pumpenleistung setzt (0–100 % ihres Bereichs). Nur wenn deine Maschine die Pumpenleistung regeln kann, z. B. mit einem Dimmer im Pumpenkreis. Braucht den Maschinen-Schalter. Sonst leer lassen."
         }
+      },
+      "done": {
+        "title": "Station fertig",
+        "description": "Deine Station ist eingerichtet. Nächste Schritte:\n\n- Karte hinzufügen: Dashboard bearbeiten, **Karte hinzufügen** wählen, dann **Coffee Assistant Bezugsprofil** auswählen.\n- Einen Bezug startest du mit dem Timer deiner Waage (oder deiner Timer-Entität). Ohne Timer schaltest du den Schalter **Bezug** der Station ein. Wiege vorher die Dosis: Waage tarieren, dann die Bohnen daraufgeben.\n- Der Auto-Stopp lernt in deinen ersten Bezügen und wird dann genauer.\n\nAlle Einstellungen änderst du später unter **Konfigurieren**."
+      },
+      "done_no_switch": {
+        "title": "Station fertig",
+        "description": "Deine Station ist eingerichtet. Nächste Schritte:\n\n- Karte hinzufügen: Dashboard bearbeiten, **Karte hinzufügen** wählen, dann **Coffee Assistant Bezugsprofil** auswählen.\n- Einen Bezug startest du mit dem Timer deiner Waage (oder deiner Timer-Entität). Ohne Timer schaltest du den Schalter **Bezug** der Station ein. Wiege vorher die Dosis: Waage tarieren, dann die Bohnen daraufgeben.\n\nAlle Einstellungen änderst du später unter **Konfigurieren**. Für den Auto-Stopp setzt du dort einen Maschinen-Schalter."
       },
       "menu": {
         "title": "Kaffeestation",
@@ -353,7 +361,7 @@
           "stability_seconds": "Wie lange das Gewicht stabil bleiben muss, damit es als Dosis gilt.",
           "dose_lookback_minutes": "Nur Gewichtsplateaus, die höchstens so lange vor dem Bezug lagen, können seine Dosis werden; ältere werden ignoriert.",
           "stop_switch": "Optional. Der Schalter, der die Espressomaschine oder ihre Pumpe mit Strom versorgt, meist die Steckdose der Maschine (er schaltet die Maschine aus; der Bezug endet erst, wenn das Nachtropfen erfasst ist). Der Schalter „Bezug“ schaltet ihn außerdem ein, um einen Bezug zu starten. Während eines Bezugs schaltet die Integration ihn so früh aus, dass die Tasse nach dem Nachtropfen beim Ziel landet, und lernt Verzögerung und Nachtropfen der Maschine aus jedem Bezug. Das Ziel ist die Entität „Zielverhältnis“ × Dosis oder ein Ausstieg „Gewicht ≥“ / „Verhältnis ≥“ in der letzten Phase des Brühprofils. Ein Bezug ohne Ziel wird nicht abgeschaltet und über das Ereignis „Auto-Stopp“ gemeldet („Kein Ziel“). Leer lassen, um den Auto-Stopp abzuschalten.",
-          "pump_power": "Optional, experimentell. Eine Number-Entität, die die Pumpenleistung setzt (z. B. ein Phasen- oder Pulspaket-Dimmer im Pumpenzweig). Ihr Bereich (min bis max) gilt als 0–100 %. Mit ihr und dem Maschinen-Schalter kann die Pumpendrosselung einen Bezug bremsen, der zu früh fertig würde (Entität „Pumpendrosselung“: Aus, Beobachten, Drosseln). Die Pumpe muss ohne Home Assistant selbst auf volle Leistung zurückfallen. Leer lassen, wenn die Maschine so etwas nicht hat: die Drosselung beobachtet dann nur."
+          "pump_power": "Optional. Eine Number-Entität, die die Pumpenleistung setzt. Nur wenn deine Maschine die Pumpenleistung regeln kann, z. B. mit einem Dimmer im Pumpenkreis. Ihr Bereich (min bis max) gilt als 0–100 %. Braucht den Maschinen-Schalter: mit ihm kann die Pumpendrosselung einen Bezug bremsen, der zu früh fertig würde (Entität „Pumpendrosselung“: Aus, Beobachten, Drosseln). Die Pumpe muss ohne Home Assistant selbst auf volle Leistung zurückfallen. Sonst leer lassen."
         }
       },
       "grind": {
