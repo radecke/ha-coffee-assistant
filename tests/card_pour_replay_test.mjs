@@ -8,6 +8,7 @@
 // the server ends it; the espresso replay stays as it is. No browser.
 // Run: node tests/card_pour_replay_test.mjs (also run by test_card.py).
 import assert from "node:assert/strict";
+import { chartBox, installFakeDom } from "./svg_fake.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,7 +38,7 @@ globalThis.clearInterval = (id) => live.delete(id);
 console.info = () => {};
 // A stored brew without pours falls back to the espresso chart, which builds
 // DOM nodes: a stub is enough here (the markup is not looked at).
-globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, textContent: "" }) };
+installFakeDom();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CARD = process.env.CARD_JS || path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
@@ -84,8 +85,7 @@ function makeCard({ language = "en", calls = [], fail = null, config = {}, realC
   card._load = (id) => card.loads.push(id);
   const els = {};
   card._els = new Proxy(els, { get: (t, k) => (t[k] ??= new FakeEl()) });
-  card._chartBox = new FakeEl();
-  card._chartBox.appendChild = () => {};
+  card._chartBox = chartBox(new FakeEl());
   card.setConfig(config);
   card._chartH = 300;
   card._width = 600;

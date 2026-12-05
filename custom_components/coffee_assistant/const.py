@@ -178,9 +178,9 @@ IMPORT_DONE_KEY: Final = "coffee_assistant.import_done.{}"  # .format(station en
 IMPORT_DONE_VERSION: Final = 1
 
 # 1.2.0a3: the live push sends the power trace and the phase records as deltas
-# (``live.py``). True (until the card reads them): ``throttle`` carries them
-# whole as before as well.
-LIVE_LEGACY_TRACES: Final = True
+# (``live.py``), a compact stream the card reads. True: ``throttle`` carries
+# them whole as before as well (the transition switch of the delta format).
+LIVE_LEGACY_TRACES: Final = False
 
 # 1.2.0a3, device mode: the pump device's own pressure controller (ESPHome
 # component ``psm_pump``). The component creates five entities with fixed

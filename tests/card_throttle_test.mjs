@@ -3,6 +3,7 @@
 // first drop in shot time. Run: node tests/card_throttle_test.mjs
 // (also run by test_card.py)
 import assert from "node:assert/strict";
+import { FakeSvg, installFakeDom } from "./svg_fake.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
@@ -32,25 +33,27 @@ globalThis.clearInterval = () => {};
 console.info = () => {};
 
 // Minimal SVG DOM: elements keep their attributes and children.
-const node = (tag) => ({
-  tag,
-  attrs: {},
-  children: [],
-  textContent: "",
-  setAttribute(k, v) {
-    this.attrs[k] = v;
-  },
-  appendChild(c) {
-    this.children.push(c);
-    return c;
-  },
-});
-globalThis.document = { createElementNS: (_ns, tag) => node(tag) };
+const node = (tag) => new FakeSvg(tag);
+installFakeDom();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CARD = path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
 await import(CARD);
 const Card = customElements.get("coffee-assistant-brew-card");
+// The live messages of these scenarios carry the pump power inside
+// ``throttle`` (the format before 1.2.0a3); the card reads the delta format
+// (``power_points``, tests/card_live_delta_test.mjs), so they are converted.
+{
+  const onLive = Card.prototype._onLive;
+  Card.prototype._onLive = function (msg) {
+    const th = msg && msg.throttle;
+    if (th && Array.isArray(th.power)) {
+      const { power, ...rest } = th;
+      msg = { ...msg, throttle: rest, power_points: power, ...(msg.type === "live_start" ? { power_reset: true } : {}) };
+    }
+    return onLive.call(this, msg);
+  };
+}
 const { throttleView, powerSteps } = Card.math;
 let scenarios = 0;
 

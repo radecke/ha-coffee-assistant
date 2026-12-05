@@ -259,7 +259,8 @@ def test_card_dose() -> None:
 def test_card_station() -> None:
     """T7: the basic-mode hint from live_ready (same words as the strings,
     en/de), the station's Brew switch control (found by device or entry,
-    state, tap, busy, failure, unavailable) and the card's element names."""
+    state, tap, busy, failure, unavailable; 1.2.0a3: the tap shows its result
+    at once and goes back on a failure) and the card's element names."""
     out = subprocess.run(
         [NODE, str(HERE / "card_station_test.mjs")],
         check=True,
@@ -267,7 +268,7 @@ def test_card_station() -> None:
         text=True,
         timeout=60,
     )
-    assert "7 scenarios OK" in out.stdout
+    assert "8 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -403,3 +404,74 @@ def test_card_profile_select_marker() -> None:
         timeout=60,
     )
     assert "3 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_live_delta() -> None:
+    """1.2.0a3 (T3.9, run decision D33): the live path reads the delta format
+    - ``power_points`` / ``power_reset``, ``flow_phases`` / ``pressure_phases``
+    on the message level, ``open_point`` as the provisional last point, what a
+    compact stream leaves out (absent: unchanged), a late subscriber's snapshot
+    - and the incremental display of the live curve is displayProfile's."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_live_delta_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "9 scenarios OK" in out.stdout
+
+
+def _browser_test(name: str) -> str:
+    out = subprocess.run(
+        [NODE, str(HERE / name)],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if "SKIP" in out.stdout:
+        pytest.skip(out.stdout.strip().splitlines()[-1])
+    return out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_dom() -> None:
+    """1.2.0a3 (T3): the persistent charts and live tiles in a browser: the
+    pour-over chart draws what its markup function draws (pixel for pixel), a
+    chart updated many times is the one made at once (pour-over and espresso,
+    figure tiles), the live line's shown end is a clip, a stored brew's picked
+    point, and no frames or clocks while the card is out of sight."""
+    assert "6 scenarios OK" in _browser_test("card_dom_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_perf() -> None:
+    """1.2.0a3 (T3): a 40 s espresso with pressure and a 3 min pour-over
+    replayed with the CPU throttled x4 cost at least 5 times less script per
+    frame than at the start of the run, the chart's SVG is made once, and no
+    console errors."""
+    assert "2 scenarios OK" in _browser_test("card_perf_test.mjs")
+
+
+def test_live_legacy_traces_off() -> None:
+    """With the card on the delta format the transition switch is off: the
+    live push does not carry the whole power trace and the phase records in
+    ``throttle`` any more (D33)."""
+    text = (COMPONENT / "const.py").read_text(encoding="utf-8")
+    assert re.search(r"^LIVE_LEGACY_TRACES: Final = False$", text, re.M)
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_pour_markup() -> None:
+    """1.2.0a3: the pour-over chart's markup function draws what it drew before
+    the chart became persistent (hashes of 400 charts from commit 65946e4)."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_pour_markup_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "1 scenarios OK" in out.stdout

@@ -160,7 +160,8 @@ globalThis.clearInterval = () => {};
 globalThis.innerHeight = 716;
 globalThis.innerWidth = 1470;
 globalThis.document = { documentElement: { clientWidth: 1470, clientHeight: 716 } };
-globalThis.matchMedia = (q) => ({ matches: reduced && q.includes("reduce") });
+// (``matches`` is live, like a browser's media query list.)
+globalThis.matchMedia = (q) => ({ get matches() { return reduced && q.includes("reduce"); } });
 globalThis.getComputedStyle = (el) => ({ opacity: "1", display: "block", visibility: "visible", ...(el.cs || {}) });
 globalThis.ResizeObserver = class {
   observe() {}
