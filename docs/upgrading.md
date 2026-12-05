@@ -306,3 +306,18 @@ Tested on an installation.
 2. Or restore the stores of the profiles and recipes from a backup that you made before the update.
 
 Tested on an installation.
+
+## From 1.1.4 to 1.1.5
+
+1.1.5 changes the exit conditions in the profile editor. You do not need to do anything. The entities, the services, the options and the data format do not change. Your stored profiles, recipes and brews load as before.
+
+- **Exits keep the order of use.** A new exit is the last row. A type change keeps the row in place.
+- **Each type once.** A phase has *Weight*, *Ratio* and *Time* once, and *Flow* twice (one *≥* and one *≤*). The editor turns off a type that is taken.
+- **Band for a second flow.** A second *Flow* exit gets a start value that forms a band: half or double the other flow.
+- **No exit counter.** The "n of m" counter is removed.
+- **Built-in profiles.** The *≥* button of the *Time* row is off.
+- **A profile with repeated exits.** The profile still runs. The editor shows the error when you open the profile. Remove the repeated exit before you save.
+
+### Going back to 1.1.4
+
+The data format did not change. Install 1.1.4 over 1.1.5. Stored profiles, recipes and brews load as before.

@@ -560,7 +560,7 @@ From top to bottom:
   - You cannot duplicate *Target time*. It is an adaptive throttle, not a course of phases.
   - If you duplicate your own profile while it has unsaved changes, the copy opens with those changes. You must still save the copy. The original stays as stored.
 - **Preview:** The pump power course of the profile while you edit it. The card draws it as the [profile preview](#profile-preview-tile-feature) and draws it again a moment after each change. The phase that is open below is highlighted. **Tap a phase in the preview** to open it in the list. The open phase closes, and the list scrolls to the new phase. Tap the phase that is already open to close it. Then no phase is open or highlighted. You can also tap very short phases.
-- **Phases** (1–20) as cards. A closed card shows one line: pump and exits (the time exit last). One card is open with the full form:
+- **Phases** (1–20) as cards. A closed card shows one line: pump and exits, in the order of the rows. One card is open with the full form:
   - **Name** of the phase (at most 40 characters).
   - **Pump:** one of these types:
     - *Power* (0–100 %, profile %). A hint below the field shows "0 % = pump minimum (F %)". Without a measured pump minimum, it shows "Pump minimum not measured: 0 % = pump at 0 %; use Pause for a bloom".
@@ -571,7 +571,9 @@ From top to bottom:
   - **Transition:** *instant*, *linear*, *ease-in*, *ease-out* or *ease-in-out*, with its duration (s).
   - **Exit conditions** (*Weight*, *Ratio* and *Time* once each, *Flow* twice as one *≥* and one *≤*): *Weight* (g), *Flow* (g/s), *Ratio* (× the dose) or *Time* (s), then *≥* or *≤*, and a value. The first condition that is true ends the phase.
     - *Time* is an exit like the others. It has only *≥*, 0.5–600 s, in steps of 0.5 s. A phase has at most one *Time* exit. A new phase starts with *Time ≥ 30 s*.
-    - The editor turns off a type that the phase already has, does not save a repeated exit, and adds a new exit as the last row, but earlier profiles with repeated exits still load and run.
+    - The editor keeps the exits in the order of use. A new exit is the last row. A type change keeps the row in place.
+    - The editor turns off a type that the phase already has. A second *Flow* gets a start value that forms a band: half or double the other flow.
+    - The editor does not save a repeated exit. It shows the error when a profile opens. Earlier profiles with repeated exits still load and run.
     - A phase needs at least one exit. The button that removes the last exit is off, and a note tells why ("A phase needs at least one exit").
     - A phase without a *Time* exit ends at one of its other exits, and at 600 s at the latest.
     - In the **last** phase, a *Weight ≥* or *Ratio ≥* exit ends the shot instead.

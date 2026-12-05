@@ -262,7 +262,7 @@ A pour-over profile has its own form: name, ratio, temperature, target time, and
 - Open a phase card to set its values:
   - the pump: *Power* in %, *Flow* in g/s or *Pause*
   - the transition
-  - the exit conditions: weight, flow, ratio or time (a phase needs at least one exit)
+  - the exit conditions: weight, flow, ratio or time (a phase needs at least one exit). Each phase has weight, ratio and time once, and flow twice (one ≥ and one ≤).
 - To change the order of the phases, drag a phase by its handle. You can also use the arrow keys or the up and down buttons.
 - To open a phase, tap it in the preview. Tap it again to close it.
 - The card shows each problem at its field. While a problem remains, the card does not save.

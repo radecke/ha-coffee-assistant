@@ -187,6 +187,7 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - The import does not accept other values (a profile from a newer version).
 - **`transition`:** `{"type": "instant" | "linear" | "ease-in" | "ease-out" | "ease-in-out", "duration": s}` over time (`target` `time` or absent). The integration ignores `adaptive`. It runs from the power commanded at the phase start to the power of the phase, in profile % (see below).
 - **`targets`:** up to 8 of `{"type", "operator": "gte" | "lte" (default gte), "value"}` with
+  - The import and a stored profile take a repeated exit. The profile editor does not save one. It has *Weight*, *Ratio* and *Time* once, and *Flow* twice (one `gte`, one `lte`) in each phase.
   - `volumetric`: cup weight in g (1 to 500), as the scale shows it: net since tare. The profile editor, the import and the value of a recipe do not accept less than 1 g. A stored value below 1 g continues to load and runs as 1 g.
   - `flow`: scale flow in g/s. It counts only after the first drops. Before them, the scale flow is approximately 0, and an `lte` exit would fire immediately.
   - `ratio`: × the dose of the brew (at most 20), that is, a weight. The parser of GaggiMate also knows it (`TARGET_TYPE_RATIO`). If the dose is not known, the integration ignores the target and logs it.
