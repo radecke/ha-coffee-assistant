@@ -1,5 +1,9 @@
 #include "psm_pump.h"
 #include "esphome/core/log.h"
+#include "esphome/core/defines.h"
+#ifdef USE_API
+#include "esphome/components/api/api_server.h"
+#endif
 
 #include <cmath>
 
@@ -11,39 +15,14 @@ static const uint64_t WATCHDOG_PERIOD_US = 5000;
 
 void IRAM_ATTR PSMStore::gpio_intr(PSMStore *store) {
   const int64_t now = esp_timer_get_time();
-  // Entprellung wie banoz/PSM.Library interruptMinTimeDiff (GaggiMate: 4 ms)
-  if (store->min_interval_us > 0 && (now - store->last_zc_us) < (int64_t) store->min_interval_us)
-    return;
-
   portENTER_CRITICAL_ISR(&store->mux);
-  store->last_zc_us = now;
-  store->zc_count++;
-
-  // Teiler wie PSM.Library: nur jeder divider-te Nulldurchgang entscheidet.
-  if (++store->div_cnt >= store->divider) {
-    store->div_cnt = 0;
-
-    // Akkumulator wie banoz/PSM calculateSkip()
-    bool pass;
-    store->acc += store->value;
-    if (store->acc >= PSM_RANGE) {
-      store->acc -= PSM_RANGE;
-      pass = true;
-    } else {
-      pass = false;
-    }
-    if (store->acc > PSM_RANGE) {
-      store->acc = 0;
-      pass = true;
-    }
-
-    store->decision_count++;
-    if (pass)
-      store->pass_count++;
-    // Pegel wird bis zur naechsten Entscheidung gehalten (updateControl()).
-    store->out.digital_write(pass);
-    store->failsafe = false;
-  }
+  // The decision itself (debounce, divider, accumulator) lives in pump_logic.h.
+  const PsmCore::Result r = store->core.on_zero_cross(now);
+  if (r == PsmCore::PASS)
+    store->out.digital_write(true);
+  else if (r == PsmCore::SKIP)
+    store->out.digital_write(false);
+  // The level is held until the next counted zero crossing (updateControl()).
   portEXIT_CRITICAL_ISR(&store->mux);
 }
 
@@ -51,25 +30,61 @@ void PSMStore::timer_cb(void *arg) {
   auto *store = static_cast<PSMStore *>(arg);
   const int64_t now = esp_timer_get_time();
   portENTER_CRITICAL(&store->mux);
-  if (!store->failsafe && (now - store->last_zc_us) > (int64_t) store->timeout_us) {
-    // Backstop: keine Nulldurchgaenge mehr -> Ausgang dauerhaft HIGH (100 %).
+  // Backstop: no more zero crossings -> output permanently HIGH (100 %).
+  if (store->core.on_watchdog(now))
     store->out.digital_write(true);
-    store->failsafe = true;
-  }
   portEXIT_CRITICAL(&store->mux);
 }
 
-void PSMPump::set_level(float percent) {
-  if (std::isnan(percent))
-    percent = PSM_RANGE;
-  if (percent < 0)
-    percent = 0;
-  if (percent > PSM_RANGE)
-    percent = PSM_RANGE;
-  const uint32_t v = (uint32_t) lroundf(percent);
-  if (v != this->store_.value)
+void PSMPump::apply_level_(float percent) {
+  // The pump level, quantised exactly as the original set_level() did.
+  const uint32_t v = psm_quantise(percent);
+  if (v != this->store_.core.value)
     ESP_LOGD(TAG, "Leistung: %u %%", (unsigned) v);
-  this->store_.value = v;
+  this->store_.core.value = v;
+}
+
+void PSMPump::set_level(float percent) {
+  this->ctrl_.set_wanted_power(percent);
+  // Mode power: the wanted power is the pump level, at once as before. In the
+  // other modes the controller sets the level on its next step.
+  if (this->ctrl_.mode() == PumpMode::POWER)
+    this->apply_level_(this->ctrl_.wanted());
+}
+
+bool PSMPump::request_mode(PumpMode mode) {
+  if (!this->ctrl_.request_mode(mode)) {
+    ESP_LOGW(TAG, "Modus %u abgelehnt: kein gueltiger Drucksensor", (unsigned) mode);
+    return false;
+  }
+  if (mode == PumpMode::POWER)
+    this->apply_level_(this->ctrl_.wanted());
+  return true;
+}
+
+void PumpModeSelect::control(size_t index) {
+  // Options: 0 power, 1 pressure, 2 cap (see __init__.py).
+  if (index > 2)
+    return;
+  if (this->parent_->request_mode(static_cast<PumpMode>(index)))
+    this->publish_state(index);
+  else
+    this->publish_state(this->active_index_);  // refused: show the mode that still holds
+}
+
+void PumpNumber::control(float value) {
+  if (this->is_cap_)
+    this->parent_->set_pressure_cap(value);
+  else
+    this->parent_->set_target_pressure(value);
+  this->publish_state(value);
+}
+
+void PSMPump::publish_pressure_() {
+  if (this->pressure_sensor_ != nullptr)
+    this->pressure_sensor_->publish_state(this->sensor_.bar());  // NaN while not valid
+  if (this->controller_power_sensor_ != nullptr)
+    this->controller_power_sensor_->publish_state(this->store_.core.value);
 }
 
 void PSMPump::setup() {
@@ -77,7 +92,7 @@ void PSMPump::setup() {
   this->out_pin_->setup();
   this->out_pin_->digital_write(true);
   this->store_.out = this->out_pin_->to_isr();
-  this->store_.failsafe = true;
+  this->store_.core.failsafe = true;
 
   this->zc_pin_->setup();
   this->zc_pin_->attach_interrupt(&PSMStore::gpio_intr, &this->store_, this->interrupt_type_);
@@ -94,16 +109,69 @@ void PSMPump::setup() {
     return;
   }
   this->last_update_ms_ = millis();
+
+  this->ctrl_.configure(this->params_, this->adc_ != nullptr);
+  this->ctrl_.set_wanted_power(this->store_.core.value);
+  if (this->adc_ != nullptr) {
+    this->last_sample_us_ = micros();
+    this->high_freq_.start();  // sample at 50-100 Hz, not at the 60 Hz main loop
+    if (this->target_number_ != nullptr)
+      this->target_number_->publish_state(0.0f);
+    if (this->cap_number_ != nullptr)
+      this->cap_number_->publish_state(0.0f);
+    if (this->mode_select_ != nullptr)
+      this->mode_select_->publish_state((size_t) 0);
+  }
+}
+
+void PSMPump::control_tick_(uint32_t now_us) {
+  const uint32_t elapsed = now_us - this->last_sample_us_;
+  if (elapsed < this->sample_period_us_)
+    return;
+  this->last_sample_us_ = now_us;
+  const float dt = elapsed * 1e-6f;
+  // A failed read is NaN: implausible, never a pressure.
+  this->sensor_.feed(this->adc_->sample(), dt);
+  const float level = this->ctrl_.step(dt, this->sensor_.bar());
+  if (this->ctrl_.mode() != PumpMode::POWER)
+    this->apply_level_(level);
+  const bool valid = this->sensor_.valid();
+  if (valid != this->had_valid_) {
+    this->had_valid_ = valid;
+    if (valid)
+      ESP_LOGI(TAG, "Drucksensor gueltig: %.2f bar", this->sensor_.bar());
+    else
+      ESP_LOGW(TAG, "Drucksensor ungueltig (Spannung ausserhalb der Kennlinie) - Modi pressure/cap: 100 %%");
+  }
 }
 
 void PSMPump::loop() {
-  const int8_t present = this->store_.failsafe ? 0 : 1;
+#ifdef USE_API
+  // Failsafe: API connection lost -> power mode: 100 % at once (the controller
+  // keeps its last target / cap in the other modes). Independent of HA.
+  const bool connected = api::global_api_server != nullptr && api::global_api_server->is_connected();
+  if (connected != this->api_connected_) {
+    this->api_connected_ = connected;
+    this->ctrl_.set_api_connected(connected);
+    if (this->ctrl_.mode() == PumpMode::POWER)
+      this->apply_level_(this->ctrl_.wanted());
+  }
+#endif
+  if (this->adc_ != nullptr) {
+    this->control_tick_(micros());
+    const uint32_t now_ms = millis();
+    if (now_ms - this->last_publish_ms_ >= this->publish_period_ms_) {
+      this->last_publish_ms_ = now_ms;
+      this->publish_pressure_();
+    }
+  }
+  const int8_t present = this->store_.core.failsafe ? 0 : 1;
   if (present != this->last_present_) {
     if (present) {
-      ESP_LOGI(TAG, "Nulldurchgang erkannt – PSM aktiv (Leistung %u %%)", (unsigned) this->store_.value);
+      ESP_LOGI(TAG, "Nulldurchgang erkannt – PSM aktiv (Leistung %u %%)", (unsigned) this->store_.core.value);
     } else {
       ESP_LOGW(TAG, "Kein Nulldurchgang (> %u us) – Failsafe: Ausgang dauerhaft HIGH (100 %%)",
-               (unsigned) this->store_.timeout_us);
+               (unsigned) this->store_.core.timeout_us);
     }
     this->last_present_ = present;
     if (this->zc_present_sensor_ != nullptr)
@@ -115,13 +183,13 @@ void PSMPump::update() {
   uint32_t zc, dec, pass;
   bool failsafe;
   portENTER_CRITICAL(&this->store_.mux);
-  zc = this->store_.zc_count;
-  dec = this->store_.decision_count;
-  pass = this->store_.pass_count;
-  failsafe = this->store_.failsafe;
-  this->store_.zc_count = 0;
-  this->store_.decision_count = 0;
-  this->store_.pass_count = 0;
+  zc = this->store_.core.zc_count;
+  dec = this->store_.core.decision_count;
+  pass = this->store_.core.pass_count;
+  failsafe = this->store_.core.failsafe;
+  this->store_.core.zc_count = 0;
+  this->store_.core.decision_count = 0;
+  this->store_.core.pass_count = 0;
   portEXIT_CRITICAL(&this->store_.mux);
 
   const uint32_t now = millis();
@@ -132,7 +200,7 @@ void PSMPump::update() {
 
   const float freq = zc / dt;
   // Pro durchgelassener Entscheidung bleibt der Ausgang divider Halbwellen HIGH.
-  const float halfwaves = (float) pass * this->store_.divider / dt;
+  const float halfwaves = (float) pass * this->store_.core.divider / dt;
   float share;
   if (dec > 0) {
     share = 100.0f * pass / dec;
@@ -162,13 +230,24 @@ void PSMPump::dump_config() {
                 "  ZC-Timeout (Failsafe HIGH): %u us\n"
                 "  Leistung: %u %%",
                 this->interrupt_type_ == gpio::INTERRUPT_RISING_EDGE ? "RISING" : "FALLING",
-                (unsigned) this->store_.divider, (unsigned) this->store_.min_interval_us,
-                (unsigned) this->store_.timeout_us, (unsigned) this->store_.value);
+                (unsigned) this->store_.core.divider, (unsigned) this->store_.core.min_interval_us,
+                (unsigned) this->store_.core.timeout_us, (unsigned) this->store_.core.value);
   LOG_UPDATE_INTERVAL(this);
   LOG_SENSOR("  ", "ZC-Frequenz", this->zc_frequency_sensor_);
   LOG_SENSOR("  ", "Halbwellen/s", this->passed_halfwaves_sensor_);
   LOG_SENSOR("  ", "Anteil", this->actual_share_sensor_);
   LOG_BINARY_SENSOR("  ", "Nulldurchgang", this->zc_present_sensor_);
+  if (this->adc_ != nullptr) {
+    ESP_LOGCONFIG(TAG,
+                  "  Drucksensor: Abtastung %u us, Veroeffentlichung %u ms\n"
+                  "  Regler: kp %.2f, ki %.2f, Toleranz %.2f bar, max. Druck %.1f bar",
+                  (unsigned) this->sample_period_us_, (unsigned) this->publish_period_ms_, this->params_.kp,
+                  this->params_.ki, this->params_.tolerance, this->params_.max_pressure);
+    LOG_SENSOR("  ", "Druck", this->pressure_sensor_);
+    LOG_SENSOR("  ", "Reglerleistung", this->controller_power_sensor_);
+  } else {
+    ESP_LOGCONFIG(TAG, "  Drucksensor: keiner (nur Modus power)");
+  }
 }
 
 }  // namespace psm_pump

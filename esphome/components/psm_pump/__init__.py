@@ -7,12 +7,14 @@ und GaggiMate DimmedPump (PSM(sense, ssr, 100, FALLING, 1, 4)).
 
 import esphome.codegen as cg
 from esphome import pins
-from esphome.components import binary_sensor, sensor
+from esphome.components import binary_sensor, number, select, sensor, voltage_sampler
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
+    CONF_NAME,
     DEVICE_CLASS_CONNECTIVITY,
     DEVICE_CLASS_FREQUENCY,
+    DEVICE_CLASS_PRESSURE,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     UNIT_HERTZ,
@@ -20,7 +22,7 @@ from esphome.const import (
 )
 
 CODEOWNERS = []
-AUTO_LOAD = ["sensor", "binary_sensor"]
+AUTO_LOAD = ["sensor", "binary_sensor", "number", "select", "voltage_sampler"]
 MULTI_CONF = False
 
 CONF_ZERO_CROSS_PIN = "zero_cross_pin"
@@ -35,8 +37,145 @@ CONF_PASSED_HALFWAVES = "passed_halfwaves"
 CONF_ACTUAL_SHARE = "actual_share"
 CONF_ZC_PRESENT = "zero_cross_present"
 
+CONF_PRESSURE_SENSOR = "pressure_sensor"
+CONF_ADC = "adc"
+CONF_FULL_SCALE = "full_scale"
+CONF_MIN_VOLTAGE = "min_voltage"
+CONF_MAX_VOLTAGE = "max_voltage"
+CONF_VOLTAGE_TOLERANCE = "voltage_tolerance"
+CONF_VOLTAGE_FACTOR = "voltage_factor"
+CONF_SAMPLE_RATE = "sample_rate"
+CONF_PUBLISH_RATE = "publish_rate"
+CONF_FILTER_TIME_CONSTANT = "filter_time_constant"
+CONF_VALID_AFTER_SAMPLES = "valid_after_samples"
+CONF_MAX_JUMP = "max_jump"
+CONF_CONTROLLER = "controller"
+CONF_KP = "kp"
+CONF_KI = "ki"
+CONF_TOLERANCE = "tolerance"
+CONF_MAX_PRESSURE = "max_pressure"
+CONF_FILL_FRACTION = "fill_fraction"
+CONF_FILL_BOOST = "fill_boost"
+CONF_CAP_KP = "cap_kp"
+CONF_CAP_KI = "cap_ki"
+CONF_CAP_KI_OVER = "cap_ki_over"
+CONF_CAP_LEAD = "cap_lead"
+CONF_ENTITIES = "_entities"  # internal: the five fixed entities, filled by validation
+
+# The device mode contract with the Coffee Assistant integration (ADR 0072, D31/D32).
+# ESPHome derives an entity's object ID from its name - sanitize(snake_case(name)),
+# esphome/core/entity_helpers.py get_base_entity_object_id() in 2026.11.2 - and there is
+# no way to set it apart from the name. So the name is the contract: these five names
+# are fixed and not configurable, and the object IDs are the first column. The list is
+# defined here once; tests/test_esphome_pump_ids.py compares it with
+# custom_components/coffee_assistant/const.py PRESSURE_DEVICE_OBJECT_IDS (same order).
+# (object_id, name)
+PRESSURE_DEVICE_ENTITIES = (
+    ("pump_mode", "Pump mode"),
+    ("target_pressure", "Target pressure"),
+    ("pressure_cap", "Pressure cap"),
+    ("pressure", "Pressure"),
+    ("controller_power", "Controller power"),
+)
+PUMP_MODE_OPTIONS = ["power", "pressure", "cap"]  # index = PumpMode in pump_logic.h
+PRESSURE_MAX_TARGET = 16.0  # bar, also the most the cap number takes
+
 psm_pump_ns = cg.esphome_ns.namespace("psm_pump")
 PSMPump = psm_pump_ns.class_("PSMPump", cg.PollingComponent)
+PumpModeSelect = psm_pump_ns.class_(
+    "PumpModeSelect", select.Select, cg.Parented.template(PSMPump)
+)
+PumpNumber = psm_pump_ns.class_(
+    "PumpNumber", number.Number, cg.Parented.template(PSMPump)
+)
+
+_ENTITY_SCHEMAS = {
+    "pump_mode": select.select_schema(PumpModeSelect, icon="mdi:cog-transfer"),
+    "target_pressure": number.number_schema(
+        PumpNumber, icon="mdi:gauge", unit_of_measurement="bar"
+    ),
+    "pressure_cap": number.number_schema(
+        PumpNumber, icon="mdi:gauge-full", unit_of_measurement="bar"
+    ),
+    "pressure": sensor.sensor_schema(
+        unit_of_measurement="bar",
+        accuracy_decimals=2,
+        device_class=DEVICE_CLASS_PRESSURE,
+        state_class=STATE_CLASS_MEASUREMENT,
+    ),
+    "controller_power": sensor.sensor_schema(
+        unit_of_measurement=UNIT_PERCENT,
+        accuracy_decimals=0,
+        state_class=STATE_CLASS_MEASUREMENT,
+        icon="mdi:pump",
+    ),
+}
+
+
+def _fixed_entities(config):
+    """Validate the five fixed entities with their fixed names (no user input)."""
+    names = dict(PRESSURE_DEVICE_ENTITIES)
+    config = dict(config)
+    config[CONF_ENTITIES] = {
+        key: schema({CONF_NAME: names[key]}) for key, schema in _ENTITY_SCHEMAS.items()
+    }
+    return config
+
+
+def _check_voltages(config):
+    if config[CONF_MIN_VOLTAGE] >= config[CONF_MAX_VOLTAGE]:
+        raise cv.Invalid(f"{CONF_MIN_VOLTAGE} must be below {CONF_MAX_VOLTAGE}")
+    return config
+
+
+PRESSURE_SENSOR_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            # An ADC (or any voltage sampler): the pin and attenuation are set there.
+            # Use update_interval: never; this component reads it at 50-100 Hz.
+            cv.Required(CONF_ADC): cv.use_id(voltage_sampler.VoltageSampler),
+            # Pressure at the sensor's upper voltage, e.g. 12 for a 0-12 bar sensor.
+            cv.Required(CONF_FULL_SCALE): cv.float_range(min=1.0, max=100.0),
+            cv.Optional(CONF_MIN_VOLTAGE, default=0.5): cv.float_range(min=0.0, max=5.0),
+            cv.Optional(CONF_MAX_VOLTAGE, default=4.5): cv.float_range(min=0.1, max=10.0),
+            # Voltages this far outside the curve are faults (open pin, short, cable break).
+            cv.Optional(CONF_VOLTAGE_TOLERANCE, default=0.2): cv.float_range(min=0.0, max=1.0),
+            # Sensor volts per ADC volt: a resistor divider in front of the pin, e.g. 1.5 for 2:1.
+            cv.Optional(CONF_VOLTAGE_FACTOR, default=1.0): cv.float_range(min=0.1, max=10.0),
+            cv.Optional(CONF_SAMPLE_RATE, default="100Hz"): cv.All(
+                cv.frequency, cv.Range(min=50.0, max=100.0)
+            ),
+            cv.Optional(CONF_PUBLISH_RATE, default="10Hz"): cv.All(
+                cv.frequency, cv.Range(min=0.1, max=20.0)
+            ),
+            cv.Optional(
+                CONF_FILTER_TIME_CONSTANT, default="150ms"
+            ): cv.positive_time_period_milliseconds,
+            # Plausible samples in a row before the value counts again.
+            cv.Optional(CONF_VALID_AFTER_SAMPLES, default=20): cv.int_range(min=1, max=1000),
+            # A jump between two samples above this share of the full scale is
+            # not a pressure (floating pin, loose contact).
+            cv.Optional(CONF_MAX_JUMP, default=0.25): cv.float_range(min=0.01, max=1.0),
+            # Start values of the integration's controller (pressure_model.py), untuned.
+            cv.Optional(CONF_CONTROLLER, default={}): cv.Schema(
+                {
+                    cv.Optional(CONF_KP, default=1.0): cv.float_range(min=0.0, max=20.0),
+                    cv.Optional(CONF_KI, default=1.5): cv.float_range(min=0.0, max=20.0),
+                    cv.Optional(CONF_TOLERANCE, default=0.1): cv.float_range(min=0.0, max=2.0),
+                    cv.Optional(CONF_MAX_PRESSURE, default=9.0): cv.float_range(min=1.0, max=PRESSURE_MAX_TARGET),
+                    cv.Optional(CONF_FILL_FRACTION, default=0.25): cv.float_range(min=0.0, max=1.0),
+                    cv.Optional(CONF_FILL_BOOST, default=2.0): cv.float_range(min=1.0, max=10.0),
+                    cv.Optional(CONF_CAP_KP, default=1.5): cv.float_range(min=0.0, max=20.0),
+                    cv.Optional(CONF_CAP_KI, default=1.5): cv.float_range(min=0.0, max=20.0),
+                    cv.Optional(CONF_CAP_KI_OVER, default=3.0): cv.float_range(min=0.0, max=20.0),
+                    cv.Optional(CONF_CAP_LEAD, default="500ms"): cv.positive_time_period_milliseconds,
+                }
+            ),
+        }
+    ),
+    _check_voltages,
+    _fixed_entities,
+)
 
 gpio_ns = cg.esphome_ns.namespace("gpio")
 ZC_INTERRUPT_TYPES = {
@@ -88,6 +227,9 @@ CONFIG_SCHEMA = cv.Schema(
             device_class=DEVICE_CLASS_CONNECTIVITY,
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         ),
+        # Optional pressure controller. Without it nothing below exists and the
+        # pump stays in mode power, exactly as before.
+        cv.Optional(CONF_PRESSURE_SENSOR): PRESSURE_SENSOR_SCHEMA,
     }
 ).extend(cv.polling_component_schema("1s"))
 
@@ -118,3 +260,64 @@ async def to_code(config):
     if CONF_ZC_PRESENT in config:
         b = await binary_sensor.new_binary_sensor(config[CONF_ZC_PRESENT])
         cg.add(var.set_zc_present_sensor(b))
+
+    if CONF_PRESSURE_SENSOR in config:
+        await _pressure_to_code(var, config[CONF_PRESSURE_SENSOR])
+
+
+async def _pressure_to_code(var, conf):
+    adc = await cg.get_variable(conf[CONF_ADC])
+    cg.add(var.set_pressure_adc(adc))
+    cg.add(
+        var.set_sensor_calibration(
+            conf[CONF_MIN_VOLTAGE],
+            conf[CONF_MAX_VOLTAGE],
+            conf[CONF_FULL_SCALE],
+            conf[CONF_VOLTAGE_TOLERANCE],
+            conf[CONF_VOLTAGE_FACTOR],
+            conf[CONF_VALID_AFTER_SAMPLES],
+            conf[CONF_FILTER_TIME_CONSTANT].total_seconds,
+            conf[CONF_MAX_JUMP],
+        )
+    )
+    ctl = conf[CONF_CONTROLLER]
+    cg.add(
+        var.set_pressure_gains(
+            ctl[CONF_KP],
+            ctl[CONF_KI],
+            ctl[CONF_TOLERANCE],
+            ctl[CONF_MAX_PRESSURE],
+            ctl[CONF_FILL_FRACTION],
+            ctl[CONF_FILL_BOOST],
+        )
+    )
+    cg.add(
+        var.set_cap_gains(
+            ctl[CONF_CAP_KP],
+            ctl[CONF_CAP_KI],
+            ctl[CONF_CAP_KI_OVER],
+            ctl[CONF_CAP_LEAD].total_seconds,
+        )
+    )
+    cg.add(var.set_sample_period_us(round(1e6 / conf[CONF_SAMPLE_RATE])))
+    cg.add(var.set_publish_period_ms(round(1e3 / conf[CONF_PUBLISH_RATE])))
+
+    ents = conf[CONF_ENTITIES]
+    sel = await select.new_select(ents["pump_mode"], options=PUMP_MODE_OPTIONS)
+    await cg.register_parented(sel, var)
+    cg.add(var.set_mode_select(sel))
+    tgt = await number.new_number(
+        ents["target_pressure"], min_value=0.0, max_value=PRESSURE_MAX_TARGET, step=0.1
+    )
+    await cg.register_parented(tgt, var)
+    cg.add(var.set_target_number(tgt))
+    cap = await number.new_number(
+        ents["pressure_cap"], min_value=0.0, max_value=PRESSURE_MAX_TARGET, step=0.1
+    )
+    await cg.register_parented(cap, var)
+    cg.add(cap.set_is_cap(True))
+    cg.add(var.set_cap_number(cap))
+    ps = await sensor.new_sensor(ents["pressure"])
+    cg.add(var.set_pressure_sensor(ps))
+    cp = await sensor.new_sensor(ents["controller_power"])
+    cg.add(var.set_controller_power_sensor(cp))
