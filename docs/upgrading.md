@@ -335,6 +335,12 @@ The data format did not change. Install 1.1.4 over 1.1.5. Stored profiles, recip
 - **Without a sensor:** a profile with a pressure phase or a pressure exit is unavailable (select attribute `unavailable_profiles`). The import and the editor refuse such a profile. The two new built-in profiles are not in the list.
 - **Colours in the profile preview and the profile editor.** The pump line stays petrol as in 1.1.5. The pressure line and the pressure phases are raspberry. The theme variable `coffee-assistant-pressure-color` (fallback `color-36`) sets the raspberry. You do not need to change anything.
 - **Websocket keys.** The new keys for your own frontends are in [Websocket API](brews.md#websocket-api).
+- **Live messages changed (only for your own frontends).** The brew card of this version reads the new format. A frontend of your own that reads `throttle.power` from `live_start` or `live_points` must read `power_points` and `power_reset` instead. It must also keep the last value of a key that is absent. See [Websocket API](brews.md#websocket-api). The brew card and the card resource need no change.
+- **Pressure control on the pump device (optional).** If the pump runs the new ESPHome component `psm_pump` ([`esphome/README.md`](../esphome/README.md)) and has a working pressure sensor in the options, pressure phases and caps run on the ESP32. The integration finds the device itself. A new option **Pressure control on the pump device** is in **Configure → Pressure sensor**. It is on by default. It does nothing when the device does not have the five entities of the component. Turn it off to run the control in Home Assistant again. See [Device mode](pressure.md#device-mode-pressure-control-on-the-esp32). The component is new: your ESP32 keeps its firmware until you change its configuration and flash it. Nothing changes on a device that you do not update.
+- **Flow control and flow exits are faster.** This applies to pump profiles. Flow phases wait about 2.75 s between corrections (before: 3.5 s) and learn the lag of your pump. A `flow` exit fires after 0.5 s (before: 1 s). The first shots can differ from 1.1.5. The pump throttle with a target time starts a shot with the dead time that it measured in the shot before. See [Flow phases](pump-control.md#flow-phases). The new learned values (flow lag, dead time, and with a pressure sensor the pair of power and pressure) are additive keys in the learning store. *Reset pump throttle learning* deletes them.
+- **Pressure control in Home Assistant.** It reads every new sensor value and looks ahead about 0.2 s. A sensor value that is older than 2.5 report intervals (at least 0.5 s) no longer steers. See [Report rate of the sensor](pressure.md#report-rate-of-the-sensor).
+- **Brew button on the card.** The button changes its label and state when you tap it, not when the answer comes. If the call fails, it goes back. It is not greyed any more while the call runs. A second tap during the call does nothing.
+- **Brew card load.** The card redraws less often, and it stops when you cannot see it (other tab, other view, scrolled away). It draws again at once when you come back. You do not need to change anything.
 - **Version.** The card version and the integration version are both 1.2.0a3. For a dashboard in YAML mode, change `?v=` in the resource URL.
 
 ### Going back from 1.2.0a3
@@ -344,6 +350,8 @@ Make a backup before you return to 1.1.5.
 - Delete the pump profiles with pressure phases, pressure caps or pressure exits first. 1.1.5 does not know them. Nobody tested what 1.1.5 does with such a profile.
 - A recipe that uses such a profile also needs a change. Choose another profile for it.
 - The new brew fields (`pressure`, `pressure_lost`, `peak_pressure`, `mean_pressure`) are additional keys in the brew store. Nobody tested how 1.1.5 handles them.
-- The option *Pressure sensor* stays in the options of the entry. Nobody tested what 1.1.5 does with it.
+- The option *Pressure sensor* stays in the options of the entry. This includes the new option for the pump device. Nobody tested what 1.1.5 does with it.
+- The learning store has new keys (`flow_delays`, `dead_time`, `pressure_pair`, `pressure_exp`). Nobody tested what 1.1.5 does with them.
+- Set a pump device that runs `psm_pump` back to the mode `power` first (the integration does this at the end of each shot). 1.1.5 does not use the mode.
 
 Not tested on an installation.

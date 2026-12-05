@@ -77,7 +77,7 @@ The dashed weight curve, the hover readout and the live flow and weight figures 
 If the station has a **Brew** switch, the header of the card shows a button *Start brew* / *Stop brew*.
 
 - The button shows the state of the switch. On = a brew runs, also if something else started it.
-- The button turns the switch on or off. This starts or ends a brew, as when you turn the switch on or off manually (see [Brew switch](brews.md#brew-switch)).
+- The button turns the switch on or off. This starts or ends a brew, as when you turn the switch on or off manually (see [Brew switch](brews.md#brew-switch)). The label and the state change when you tap. If the call fails, the button goes back. A second tap while the call runs does nothing.
 - While the switch is unavailable, you cannot use the button.
 - With more stations, set `device_id` (or `entry_id`). Then the card knows which switch to use. Without a target, the card does not show the button.
 

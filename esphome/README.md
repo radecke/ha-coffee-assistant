@@ -8,7 +8,9 @@ the device itself, without Home Assistant in the loop.
 The component works on its own. It is also the device half of the
 [Coffee Assistant](../README.md) pressure control ("device mode"): when Coffee
 Assistant finds the five fixed entities below on the pump's device, it hands
-pressure phases and caps to the device.
+pressure phases and caps to the device. How the integration finds the device,
+what it sends and how it behaves if something fails:
+[Device mode](../docs/pressure.md#device-mode-pressure-control-on-the-esp32).
 
 ## Install
 

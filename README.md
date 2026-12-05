@@ -709,7 +709,7 @@ Requirements, safety rules, the profile format, the maths of the throttle and th
 
 ## Pressure sensor
 
-**Status: pre-release (1.2.0a2), not tuned.** An optional pressure sensor on the brew line adds pressure to the brew card and to the pump profiles. Without the sensor, nothing changes.
+**Status: pre-release (1.2.0a3), not tuned.** An optional pressure sensor on the brew line adds pressure to the brew card and to the pump profiles. Without the sensor, nothing changes.
 
 **Set up:** Go to **Settings → Devices & services → Coffee Assistant → Configure → Pressure sensor**.
 
@@ -726,6 +726,8 @@ Requirements, safety rules, the profile format, the maths of the throttle and th
 - **Built-in profiles:** *Classic 9 bar* and *Lever 9→6 bar*. They are in the list only with a working sensor.
 
 If the sensor fails during a brew, the line ends, a pressure phase keeps its last power, and caps and pressure exits stop. Weight, ratio and time exits work as before. Without a sensor, a profile with a pressure phase or a pressure exit cannot start and the select lists it as unavailable.
+
+**Device mode (optional):** If your pump runs the ESPHome component `psm_pump` from [`esphome/`](esphome/README.md) with a pressure sensor, the pressure loop runs on the ESP32 and reacts faster. The integration finds the device by itself. You can turn it off in the same option step. See [Device mode](docs/pressure.md#device-mode-pressure-control-on-the-esp32).
 
 Details: [Pressure sensor](docs/pressure.md).
 

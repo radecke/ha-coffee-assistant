@@ -193,7 +193,7 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - `ratio`: × the dose of the brew (at most 20), that is, a weight. The parser of GaggiMate also knows it (`TARGET_TYPE_RATIO`). If the dose is not known, the integration ignores the target and logs it.
 - **Phase end:** a phase ends when its time exit (`duration`) is over **or** when the first of its targets is true.
   - A `volumetric` or `ratio` target is true when **two fresh scale frames in a row** meet it. A repeated frame (a clock tick without a new scale value) does not count. A frame that does not meet the target starts the count again. Thus the phase ends at the second frame at or above the target, and one single frame never ends a phase.
-  - A `flow` target is true when it is met **for 1 s** without interruption. The scale flow is noisy and late.
+  - A `flow` target is true when it is met **for 0.5 s** without interruption (2–3 scale frames). It uses a fast flow estimate over 1.25 s (at least 6 frames) that ignores single wrong frames. Before 1.2.0a3 it needed 1 s on the slower estimate over 2 s. A weight jump in the window (the timer key, a touched cup) stops the exit until the jump has left the window.
   - First drops use the rule of the brew metrics: at least 1.5 g for 1 s.
   - Without scale data (no brew detected, cup not tared, no data from the scale), the integration skips weight and flow targets. Only time exits end phases. The integration logs this one time per shot.
   - After the last phase, the shot ends (see [End of the profile](auto-stop.md#end-of-the-profile)). A profile run starts only with a machine switch.
@@ -319,17 +319,19 @@ Both issues close automatically when the cause no longer exists (other profile, 
 
 **Controller.** Then a slow controller corrects the power:
 
-- It corrects at most one time every 3.5 s.
-- It corrects only when the flow window of 2 s of the scale has no data from before the last change plus 1.5 s of pump and puck lag. The throttle uses the same principle.
+- It corrects at most one time in each waiting time. The waiting time is the **lag of pump and puck** plus the 1.25 s window of the fast flow estimate. At first the lag is 1.5 s, so the wait is 2.75 s (it was 3.5 s). The controller learns the lag on your machine, see below.
+- It corrects only when the window of the scale flow has no data from before the last change, plus the lag. A weight jump in the window stops the decision until the jump has left it. The throttle uses the same principle.
+- **Learned lag.** The integration measures the lag when the pump power changes in a flow phase after the flow stood still for at least 3 s: the flow is at least 0.8 g/s and the change is at least 0.5 g/s, with no pressure cap in the phase. It takes the median of the last 7 measurements plus 0.3 s, within 0.6–4 s. After a change, the controller also waits until at least half of the expected change of the flow is visible. It keeps the lag with the pump model. *Reset pump throttle learning* deletes it. Older stores load as before.
 - After a pause, it does not raise the power until the flow of the scale is flat. The flow is flat when the last 3 s of frames cover at least 2.5 s, the flow changes by at most 0.6 g/s over them, and its slope is 0.3 g/s² or less over the 3 s and over each half of them. A flow that stands still for a moment after a run-up, or that slowly runs out, is not flat. The 3 s must also hold at least 8 values of the scale (about 2.3 values per second). A scale that sends fewer never gives a flat flow: after a pause, the controller then raises the power only 9 s after the start of the phase. The controller raises at the latest 9 s after the start of the phase, also if the flow is not flat. It lowers the power as usual. A flow phase without a pause before it is not held. After a pause, the first raise of a flow phase is at most 4 profile % points when the flow is below 60 % of the target flow of the phase (for example the small trickle before the water reaches the scale). On a pump entity with a coarse step, this first raise is at least one step of the entity, so that it always changes the power. Each later raise uses the normal step limit.
-- It corrects by 85 % of the relative error through the pump model, at most 15 points per step in profile %.
+- It corrects by up to 85 % of the relative error through the pump model, at most 15 points per step in profile %. When the error is as small as the noise of the flow estimate, the correction is much smaller. A real jump of the flow gets the full 85 %.
 - The power stays within 0–100 % (= [pump minimum, 100 %] physical).
-- It ignores errors up to 0.1 g/s (scale noise).
+- It ignores errors up to 0.1 g/s, or up to the noise of the flow estimate if this is larger (scale noise).
 - Below 0.2 g/s, no relative correction is possible. The controller then increases the power by one step.
 
 These gains are **not tuned**. They come from a simulation only (`tests/throttle_sim.py`):
 
 - With a total lag of 1–1.5 s and pump exponents 1–2.2, the flow becomes stable at the target (mean within 0.15 g/s). The power moves up and down by up to 8 % points.
+- Compared with 1.2.0a2, a flow jump settles about 19 % faster in the simulation, with the same calm behaviour. A flow exit fires about 0.7 s earlier. A faster setting that settles about 30 % faster made the pump power swing, and was not used.
 - On a short, coarse shot of 20 s, the controller reacts late. The flow goes above the target only late in the shot.
 - After a bloom without *Flow at 100 %*, the flow phase starts at 100 %. It then goes down in steps of at most 15 points every 3.5 s. Expect that the flow goes above the target in the first seconds.
 
@@ -389,7 +391,7 @@ The cautious check is a compromise. The throttle can possibly not throttle a fla
 - **Then** a target weight curve goes linearly from the current weight to the cut weight at the target shot time.
   - A PI controller on the weight error asks for a flow.
   - A pump model with one parameter (`flow ∝ power^γ`) converts the ratio *wanted / current flow* into a new power. The new power is always relative to the current power.
-- **Wait after a change.** After a change, the throttle waits at least 3 s (2 s flow window + 1 s for pump and puck to become stable). It also waits the dead time that it measured at the first step (counted up to 2.5 s).
+- **Wait after a change.** After a change, the throttle waits at least 3 s (2 s flow window + 1 s for pump and puck to become stable). It also waits the dead time that it measured at the first step (counted up to 2.5 s). The next shot starts with the last dead time that it measured, and replaces it with its own measurement at its first step. Without a measured value, 2.5 s apply. *Reset pump throttle learning* deletes the stored value.
 - **Limits.** One correction changes the power by at most ×0.7 to ×1.2 of the physical power. The first step (pump model not learned) goes at most to half the power. Powers never go below the pump minimum.
 - A shot that is much too fast can still end a few seconds early. The card and the brew record mark it **unreachable** with the reason:
   - `trigger_cap` (the throttle held back the first step): turn on learning.
