@@ -14,7 +14,7 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 - **Brew detection and history:** The station saves each brew automatically. It saves the dose, yield, ratio, brew time, the full flow profile and the shot metrics (first drop, peak flow, mean flow and its variation). Sensors show the latest brew, the totals and the dose of the next brew. An event lets you start your own automations.
 - **Brew switch:** Each station has a switch that starts and ends a brew from Home Assistant. It operates with or without a timer on the scale.
 - **Auto-stop:** The auto-stop turns off the espresso machine through the *machine switch*. The machine switch can be any switch, for example the smart plug of the machine. The auto-stop turns it off early. Then the cup stops at a target ratio (× the dose) at the *weight ≥* exit of the last phase of the pump profile, or when the last phase ends. It learns its timing from each shot and measures the delay of the machine switch. If a switch-off does not operate correctly, it tries again. It reports each attempt on an event entity and in repair issues.
-- **Pump profiles and pump throttle (experimental):** These features are for machines whose pump power Home Assistant can set. This is a number entity, for example a dimmer in the pump circuit. Pump profiles shape the shot: gentle preinfusion, blooming, allongé, a lever-like decline, or your own profiles in a subset of the GaggiMate format. A flow phase holds a target flow. It starts at a power that a pump model predicts, and it gets more exact with two measured flows of your pump. A weight or ratio exit ends a phase at the second fresh scale frame. Time is an exit too. The last phase ends the shot. The pump throttle makes a shot slower if the shot would end too early (profile *Target time*).
+- **Pump profiles and pump throttle:** These features are for machines whose pump power Home Assistant can set. This is a number entity, for example a dimmer in the pump circuit. Pump profiles shape the shot: gentle preinfusion, blooming, allongé, a lever-like decline, or your own profiles in a subset of the GaggiMate format. A flow phase holds a target flow. It starts at a power that a pump model predicts, and it gets more exact with two measured flows of your pump. A weight or ratio exit ends a phase at the second fresh scale frame. Time is an exit too. The last phase ends the shot. The pump throttle makes a shot slower if the shot would end too early (profile *Target time*).
 - **Beans, recipes and grind setting:** A bean is a name, a note and optionally a target shot time. A recipe saves these values under a name: a bean, a brew profile (pump or pour-over), a ratio, a grind setting, a dose and the settings of the profile. One choice sets all of them again.
 - **Pour-over:** The station guides a hand pour on the scale. You choose a pour-over profile or a recipe that uses one. The pour-over profiles are the built-in *One and Done* and *Two and Done*, or your own. The card gives a 5-second countdown. Then it shows the poured weight against the target of each pour and the time to the next pour. The chart moves smoothly with the clock. The station stores the brew like each other brew, and the card replays it in the same view. Pour-over does not control the machine.
 - **Profile editor:** A dashboard card lets you create and change your own profiles. Each profile has a live preview.
@@ -28,6 +28,18 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 
 > Not affiliated with or endorsed by DiFluid or any other scale or machine maker.
 
+## Quick start
+
+1. Install Coffee Assistant with HACS and restart Home Assistant. See [Installation](#installation).
+2. Go to **Settings → Devices & services → Add integration → Coffee Assistant**. Type a name for the station. See [Setup](#setup).
+3. Choose the scale: a scale integration, or the weight sensor of your scale (basic mode). See [Requirements](#requirements).
+4. Optional, for the auto-stop: in **Machine control**, choose the **machine switch** of your espresso machine. You can set it later in the options.
+5. Read the last page, **Station ready**, and finish the setup.
+6. Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**. The card name in the list is exactly this text. See [Brew card](#brew-card).
+7. Weigh the dose: tare the portafilter or dosing cup and add the beans. See [Brew recording](#brew-recording).
+8. Start a brew with the timer of the scale. Without a timer, turn on the **Brew** switch of the station. See [Brew switch](#brew-switch).
+9. Let the auto-stop learn. It needs the machine switch and gets more exact in the first brews. See [Auto-stop](#auto-stop).
+
 **Do you use DiFluid Microbalance 0.7.0 or 1.0.0b?** See [Upgrading from DiFluid](docs/upgrading.md) (names that changed, how to import, how to return to the old version).
 
 **Reference documentation:** [Brew detection, brew switch and websocket API](docs/brews.md) · [Brew card](docs/card.md) · [Auto-stop](docs/auto-stop.md) · [Pump control](docs/pump-control.md) · [Pressure sensor](docs/pressure.md) · [Services](docs/services.md) · [Upgrading from DiFluid](docs/upgrading.md) · [Scale interface for scale integrations](docs/scale_provider.md) (for developers of scale integrations)
@@ -37,6 +49,7 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Setup](#setup)
+- [Quick start](#quick-start)
 - [Entities](#entities)
 - [Brew recording](#brew-recording)
 - [Brew switch](#brew-switch)
@@ -45,7 +58,7 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 - [Bean profiles](#bean-profiles)
 - [Recipes](#recipes)
 - [Pour-over](#pour-over)
-- [Pump profiles and pump throttle (experimental)](#pump-profiles-and-pump-throttle-experimental)
+- [Pump profiles and pump throttle](#pump-profiles-and-pump-throttle)
 - [Pressure sensor](#pressure-sensor)
 - [Services](#services)
 - [Events](#events)
@@ -96,8 +109,9 @@ To make a new station:
    - **Scale integration:** Select the scale. The setup shows this choice only while a scale integration with the scale interface is loaded.
    - **Entities (basic mode):** Choose the weight sensor. Optionally, choose the flow sensor, the tare button and the timer.
 4. Optional: In **Machine control**, choose the **machine switch** for the [auto-stop](#auto-stop). You can also set it later in the options.
-5. Optional: In **Machine control**, choose the **pump power** entity for [pump control](#pump-profiles-and-pump-throttle-experimental). You can also set it later in the options.
-6. Add the [brew card](#brew-card) to a dashboard.
+5. Optional: In **Machine control**, choose the **pump power** entity for [pump control](#pump-profiles-and-pump-throttle). You can also set it later in the options.
+6. Read the last page, **Station ready**. It lists the next steps: add the card, start a brew and, if you set a machine switch, that the auto-stop learns. Without a machine switch, it tells you to set one in **Configure** for the auto-stop. A new station shows this page. An import from DiFluid does not.
+7. Add the [brew card](#brew-card) to a dashboard.
 
 To import from DiFluid: if you used the brew features of DiFluid Microbalance 0.7.0 or 1.0.0b, choose **Import data from DiFluid** instead of a new station. The station takes the brews, the learned stop model, the beans, the recipes and the options. It uses that DiFluid scale. See [Upgrading from DiFluid](docs/upgrading.md).
 
@@ -120,7 +134,7 @@ The entity IDs in the examples are for a station with the name "Kitchen". The en
 | Brews | **Next dose** (sensor: the dose of the next brew, with the attribute `dose_source`), **Last dose**, **Last yield**, **Brew ratio**, **Brew duration**, **Brew count**, **Coffee ground total**, **Dose correction** (number: sets the dose of the latest brew), **Brew** (switch: on while a brew runs. Turn it on to start a brew. Turn it off to end the brew.), **Prepare brew** (switch) — [details](docs/brews.md#brew-entities) |
 | Auto-stop | **Target ratio**, **Learned stop latency**, **Stop drip**, **Last switch latency**, **Stop learning samples**, **Stop deviation**, **Auto-stop** (event), **Reset stop learning** — [details](docs/auto-stop.md#entities) |
 | Beans and recipes | **Bean**, **Recipe** (selects. The *Brew profile* select also lists the [pour-over profiles](#pour-over-profiles)), **Grind setting** (number), **Dose** (number: the station uses it when it did not weigh a dose) — [recipes](#recipes) |
-| Pump control | **Brew profile**, **Pump throttle** (mode select), **Target shot time**, **Pump minimum**, **Standard pump power**, **Allongé flow target**, **Flow at 100 %**, **Flow at pump minimum**, **Pump throttle learning**, **Predicted shot time**, **Last pump power**, **Pump power exponent**, **Pump throttle learning samples**, **Reset pump throttle learning**, **Pump throttle** (event) — [details](docs/pump-control.md#entities) |
+| Pump control | **Brew profile** (select; each station has it), and only with a [machine switch](#auto-stop): **Pump throttle** (mode select), **Target shot time**, **Pump minimum**, **Standard pump power**, **Allongé flow target**, **Flow at 100 %**, **Flow at pump minimum**, **Pump throttle learning**, **Predicted shot time**, **Last pump power**, **Pump power exponent**, **Pump throttle learning samples**, **Reset pump throttle learning**, **Pump throttle** (event) — [details](docs/pump-control.md#entities) |
 
 The brew entities keep their values while the scale is off.
 
@@ -626,9 +640,9 @@ Version 1.0.x does not know pour-over profiles. A recipe that uses one appears a
 
 Stored pour-over brews stay in the brew list. Details, and the effect on your beans: [Upgrading](docs/upgrading.md#going-back-from-110).
 
-## Pump profiles and pump throttle (experimental)
+## Pump profiles and pump throttle
 
-**Status: experimental, not tuned.** These features must have hardware that most machines do not have. Nobody ran a profile on a real machine yet. All built-in values are only start values. Try each function in `observe` first.
+These features need hardware that most machines do not have. All built-in values are start values. Try each function in `observe` first.
 
 **Necessary hardware:**
 

@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.2.0a3";
+const CARD_VERSION = "1.2.0a4";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -9172,8 +9172,11 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
         + `<input type="text" maxlength="60" autocomplete="off" value="${escapeHtml(d.name || "")}"${d.loading ? " disabled" : ""}></label>`;
       if (d.kind === "save_new" && d.current) {
         body += this._valuesHtml(d.current, d.paramEntities, d.paramInfo, d.grindConfig, d.doseConfig, d.pour || null);
-        // Only when a target shot time is taken over (profile Target time).
+        // Only when a target shot time is taken over (profile Target time)
+        // and its number exists (a station without a machine switch has
+        // none: the hint would name a setting that is not there).
         const timeHint = d.current.params && d.current.params.target_shot_time != null
+          && d.paramEntities && d.paramEntities.target_shot_time
           ? ` ${this._t("recipe_target_time_hint")}` : "";
         body += `<p class="hint">${escapeHtml(this._t("recipe_values_hint") + timeHint)}</p>`;
       }

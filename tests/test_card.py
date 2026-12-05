@@ -423,6 +423,21 @@ def test_card_live_delta() -> None:
     assert "9 scenarios OK" in out.stdout
 
 
+@pytest.mark.usefixtures("_need_node")
+def test_card_onboarding_without_pump_entities() -> None:
+    """1.2.0a4 (onboarding, ADR 0073): a station without a machine switch has no
+    pump entities; the card runs without them (preview hidden without a
+    placeholder, no hint about the Target shot time setting, no console error)."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_onboarding_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "3 scenarios OK" in out.stdout
+
+
 def _browser_test(name: str) -> str:
     out = subprocess.run(
         [NODE, str(HERE / name)],

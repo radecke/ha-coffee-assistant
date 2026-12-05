@@ -1,8 +1,8 @@
-# Pump control: pump profiles and the pump throttle (experimental)
+# Pump control: pump profiles and the pump throttle
 
-Reference for [Coffee Assistant for Home Assistant](../README.md#pump-profiles-and-pump-throttle-experimental). The README gives the overview. This page gives the requirements, the safety rules, the profile format, the maths of the throttle and each stored field.
+Reference for [Coffee Assistant for Home Assistant](../README.md#pump-profiles-and-pump-throttle). The README gives the overview. This page gives the requirements, the safety rules, the profile format, the maths of the throttle and each stored field.
 
-**Status: experimental, not tuned.** Nobody ran a pump profile on a real machine yet. All built-in values are only start values. The prediction and the controller of the throttle come from a simulation only. Try each function in `observe` first.
+All built-in values are start values. The prediction and the controller of the throttle come from a simulation only. Try each function in `observe` first.
 
 - [What you need](#what-you-need)
 - [Modes](#modes)

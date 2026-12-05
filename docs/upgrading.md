@@ -355,3 +355,38 @@ Make a backup before you return to 1.1.5.
 - Set a pump device that runs `psm_pump` back to the mode `power` first (the integration does this at the end of each shot). 1.1.5 does not use the mode.
 
 Not tested on an installation.
+
+## From 1.2.0a3 to 1.2.0a4
+
+1.2.0a4 is a **pre-release**. It makes the first steps easier and removes a group of entities that did nothing on some stations. One change can break your automations.
+
+### Breaking change: pump entities only with a machine switch
+
+A station without a **machine switch** no longer has the 14 pump entities. At the first start with 1.2.0a4, the integration removes them from the entity registry:
+
+- Select: *Pump throttle*.
+- Numbers: *Target shot time*, *Pump minimum*, *Standard pump power*, *Allongé flow target*, *Flow at 100 %*, *Flow at pump minimum*.
+- Sensors: *Predicted shot time*, *Last pump power*, *Pump power exponent*, *Pump throttle learning samples*.
+- Switch: *Pump throttle learning*.
+- Button: *Reset pump throttle learning*.
+- Event: *Pump throttle*.
+
+What this means for you:
+
+- An automation, script or dashboard card that uses one of these entities runs into nothing. It finds no entity. Remove the entity from it, or set a machine switch (see below).
+- The select *Brew profile* stays on every station. It also lists the pour-over profiles.
+- The learned data stay stored. Nothing is deleted from the stores (the learning store, the brews and the recipes). The data are in use again when the entities come back.
+- A station that already has a machine switch does not change.
+
+To get the entities back, go to **Settings → Devices & services → Coffee Assistant → Configure** and choose a **machine switch** in **Brew detection and machine switch**. The station reloads, and it makes the entities again. They get their default entity IDs. A custom name, an icon or an area that you set on a removed entity is lost. Set it again.
+
+### Other changes
+
+- **New last page in the setup.** A new station shows the page **Station ready** before it is created. The page lists the next steps. The import from DiFluid does not show it.
+- **No more *experimental* label** on the pump profiles and the pump throttle (README, documentation and the text of the pump power option).
+- **Brew card.** The dialog *Save as new recipe* names the *Target shot time* setting only when the station has this setting.
+- **Version.** The card version and the integration version are both 1.2.0a4. For a dashboard in YAML mode, change `?v=` in the resource URL.
+
+### Going back from 1.2.0a4
+
+Make a backup before you return to 1.2.0a3. The stores do not change their format. Nobody tested a return on an installation.
