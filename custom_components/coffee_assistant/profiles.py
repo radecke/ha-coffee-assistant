@@ -3381,6 +3381,20 @@ class ProfileRun:
             seed = learned
         return self._clamp(pump_power(seed, self.pump_min))
 
+    def device_seed(self) -> float | None:
+        """Device mode, a pressure phase starts the device's loop from power
+        mode: the start power the loop of Home Assistant would use (previous
+        power, learned map or share of the target: ``_enter_pressure``), in
+        physical %, for the caller to write to the pump power number before it
+        switches the mode (the device takes it as its seed). It becomes this
+        run's command, so a later phase compares with what the number holds."""
+        phase = self.phase
+        if not self.device_mode or self.device_held or phase is None or phase.pressure is None:
+            return None
+        seed = self._clamp(pump_power(self._ploop.power, self.pump_min))
+        self.command = seed
+        return seed
+
     def device_refused(self, t: float) -> float | None:
         """The device refused mode pressure or cap (it has no valid sensor and
         keeps its old mode): nothing regulates the pressure. In a pressure

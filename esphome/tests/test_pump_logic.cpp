@@ -646,6 +646,32 @@ static void test_rise_estimator() {
 // 4. Failsafe
 // ============================================================================
 
+// D58: mode pressure entered from power at a low pressure starts from the pump
+// power that was set (the learned start of Home Assistant); not otherwise.
+static float first_level(float wanted, bool via_cap, float pressure) {
+  PumpController c;
+  c.configure(ControlParams(), true);
+  c.set_wanted_power(wanted);
+  c.step(0.01f, pressure);  // the sensor is valid
+  if (via_cap)
+    c.request_mode(PumpMode::CAP);
+  c.request_mode(PumpMode::PRESSURE);
+  c.set_target(6.0f);
+  return c.step(0.01f, pressure);
+}
+
+static void test_seed_from_power() {
+  const float formula = first_level(0.0f, false, 0.3f);  // 20 % x 6 / 9 bar, wanted not in range
+  CHECK(std::fabs(formula - 13.3f) < 2.0f, "seed formula %.2f", formula);
+  const float taken = first_level(30.0f, false, 0.3f);
+  CHECK(std::fabs(taken - 30.0f) < 2.0f, "seed from the pump power: %.2f", taken);
+  CHECK(std::fabs(first_level(100.0f, false, 0.3f) - formula) < 0.01f, "100 %% is no start value");
+  CHECK(std::fabs(first_level(30.0f, true, 0.3f) - formula) < 0.01f, "from cap the power is no seed");
+  // Above 1 bar the linear guess from the power so far stays as it was.
+  const float guess = first_level(30.0f, false, 2.0f);  // 30 x 6 / 2 bar = 90 %
+  CHECK(std::fabs(guess - 90.0f) < 5.0f, "linear guess above 1 bar: %.2f", guess);
+}
+
 static void test_failsafe() {
   // (a) No sensor: pressure and cap locked, power stays.
   {
@@ -866,6 +892,7 @@ int main() {
   test_pressure_loop_closed();
   test_cap_closed();
   test_failsafe();
+  test_seed_from_power();
   test_open_pin();
   std::printf("\n%d checks, %d failed\n", g_checks, g_fail);
   std::printf(g_fail == 0 ? "ALL PASSED\n" : "FAILED\n");

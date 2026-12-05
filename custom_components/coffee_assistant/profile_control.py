@@ -567,7 +567,17 @@ class ProfileControl:
             # before logging and the notifications below (1.2.0a3).
             self._set(run, new)
         if setpoint is not None and not leaving:
-            self._device_apply(run, setpoint, t)  # after the power (cap: its maximum)
+            after = None
+            if (
+                setpoint[0] == MODE_PRESSURE and run.apply and run.device is not None
+                and run.device.mode in (None, MODE_POWER)
+            ):
+                # The device starts its loop from the pump power number: the
+                # learned start power goes there first, then the mode.
+                seed = prun.device_seed()
+                if seed is not None:
+                    after = self._set(run, seed)
+            self._device_apply(run, setpoint, t, after)  # after the power (cap: its maximum)
         phase_changed = len(prun.phases) != phases
         if new is None and phase_changed:
             self.throttle.notify()  # a phase change (select attributes)
@@ -601,7 +611,9 @@ class ProfileControl:
         except Exception:  # noqa: BLE001 - the shot must never fail on it
             _LOGGER.exception("%s: handling a refused device mode failed", self.throttle.station.address)
 
-    def _device_apply(self, run: _Run, setpoint: Any, t: float) -> None:
+    def _device_apply(
+        self, run: _Run, setpoint: Any, t: float, after: asyncio.Task | None = None
+    ) -> None:
         """Send the device setpoint (mode, target pressure, cap) of this
         update; never raises."""
         link = run.device
@@ -611,7 +623,7 @@ class ProfileControl:
         if mode != MODE_POWER and not run.device_dirty:
             run.device_dirty = True
             self.throttle.device_dirty(link.entities)  # stored until it is set back
-        link.apply(Setpoint(mode, target, cap), t)
+        link.apply(Setpoint(mode, target, cap), t, after)
 
     def _pressure_age(self) -> float | None:
         """How old the newest pressure value is (s, on the station's clock);
@@ -707,22 +719,24 @@ class ProfileControl:
             return POWER_MAX
         return min(POWER_MAX, max(0.0, run.grid.percent(value)))
 
-    def _set(self, run: _Run, percent: float) -> None:
+    def _set(self, run: _Run, percent: float) -> asyncio.Task | None:
+        """Command the pump power (a task of the pump queue, None when nothing
+        is sent)."""
         pump = run.pump
         if pump is None:
-            return
+            return None
         value = run.grid.value(percent)
         current = run.command_value
         if current is None:
             state = self.hass.states.get(pump)
             current = _number(state.state) if state is not None else None
         if current is not None and abs(current - value) < 1e-6:
-            return
+            return None
         if self.throttle.restore_held:
-            return  # held back after a cut: not sent, so not in effect
+            return None  # held back after a cut: not sent, so not in effect
         run.touched = True
         run.command_value = value
-        self.throttle.request(pump, value)
+        return self.throttle.request(pump, value)
 
     @callback
     def command_failed(self, pump: str, value: float) -> None:

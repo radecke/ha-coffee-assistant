@@ -526,8 +526,12 @@ class PumpController {
     if (mode != PumpMode::POWER && !(this->has_sensor_ && this->sensor_valid_))
       return false;
     if (mode != this->mode_) {
+      const bool from_power = this->mode_ == PumpMode::POWER && mode == PumpMode::PRESSURE;
       this->mode_ = mode;
       this->reset_loops_();
+      // The pump power number was the start power Home Assistant chose (its
+      // learned value): the pressure loop takes it as its seed (see step()).
+      this->seed_from_power_ = from_power;
     }
     return true;
   }
@@ -579,6 +583,8 @@ class PumpController {
         float seed;
         if (pressure_bar >= this->prm_.seed_min_pressure) {
           seed = this->level_ * this->target_ / pressure_bar;  // linear guess from the power so far
+        } else if (this->seed_from_power_ && this->wanted_ >= this->prm_.p_min && this->wanted_ < 100.0f) {
+          seed = this->wanted_;  // entered from power at a low pressure: the power Home Assistant set
         } else {
           seed = this->prm_.seed_share * 100.0f * this->target_ / std::max(this->prm_.max_pressure, 1.0f);
         }
@@ -610,6 +616,7 @@ class PumpController {
                                true, this->prm_.int_max, this->prm_.filter_tau, this->prm_.sp_weight,
                                this->prm_.sp_exp);
     this->started_ = false;
+    this->seed_from_power_ = false;
     this->cap_loop_.reset();
   }
 
@@ -622,6 +629,7 @@ class PumpController {
   float level_{100.0f};
   bool sensor_valid_{false};
   bool started_{false};
+  bool seed_from_power_{false};  // mode pressure was entered from power (wanted_ is the seed)
   bool api_ok_{false};
   bool api_known_{false};
   double time_{0.0};

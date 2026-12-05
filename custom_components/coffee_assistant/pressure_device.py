@@ -160,6 +160,7 @@ class DeviceLink:
     ) -> None:
         self.hass = hass
         self._on_refused = on_refused  # (mode) -> None, called once per refusal
+        self._after: Any = None  # a task the next mode command waits for
         self._confirm: Any = None  # cancel of the pending mode check
         self._refused: str | None = None  # the mode the device refused
         self.entities = entities
@@ -216,14 +217,18 @@ class DeviceLink:
         return commands
 
     @callback
-    def apply(self, setpoint: Setpoint, now: float) -> None:
-        """Send what changed. Never raises."""
+    def apply(self, setpoint: Setpoint, now: float, after: Any = None) -> None:
+        """Send what changed. Never raises. ``after``: a task (the pump power
+        write) the mode command waits for, so the device sees the power before
+        the mode (it takes the power as its loop's start)."""
         try:
             commands = self.desired(setpoint, now)
         except Exception:  # noqa: BLE001 - the shot must never fail on it
             _LOGGER.exception("%s: device mode setpoint failed", self.address)
             return
         if commands:
+            if after is not None and any(c[1] == self.entities.mode for c in commands):
+                self._after = after
             self._queue.extend(commands)
             # Newest wins per entity: keep the last command of each, in order.
             seen: set[str] = set()
@@ -242,6 +247,13 @@ class DeviceLink:
     async def _run(self) -> None:
         while self._queue:
             domain, entity, value = self._queue.pop(0)
+            if entity == self.entities.mode and self._after is not None:
+                after, self._after = self._after, None
+                try:
+                    async with asyncio.timeout(DEVICE_CALL_TIMEOUT):
+                        await asyncio.shield(after)
+                except Exception:  # noqa: BLE001 - the mode goes out anyway
+                    _LOGGER.debug("%s: the pump power write did not finish in time", self.address)
             if await self._call(domain, entity, value):
                 self.sent_any = True
                 if entity == self.entities.mode:

@@ -129,6 +129,7 @@ class Device:
         self.fail = False
         self.refuse = False  # no valid sensor on the device: it keeps its mode
         self.mode = "power"
+        self.pump_when_mode_set: list[tuple[str, str]] = []  # (mode, pump power state)
         hass.states.async_set("select.pump_mode", "power")
         pump_handler = hass.services.async_services()["number"]["set_value"].job.target
 
@@ -145,6 +146,8 @@ class Device:
             if self.fail:
                 raise RuntimeError("device unavailable")
             self.calls.append(("select", call.data["entity_id"], call.data["option"]))
+            state = hass.states.get(PUMP)
+            self.pump_when_mode_set.append((call.data["option"], state.state if state else "?"))
             if self.refuse and call.data["option"] != "power":
                 return  # the select shows the mode that still holds (no state change)
             self.mode = call.data["option"]
@@ -394,6 +397,32 @@ async def test_a_device_that_fails_in_the_shot_is_not_replaced_by_home_assistant
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=40))
         await hass.async_block_till_done(wait_background_tasks=True)
     assert device.mode == "power" and station.autostop.throttle.device_restore is None
+
+
+async def test_the_learned_start_power_reaches_the_device_before_the_mode(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """D58: the start power the loop of Home Assistant would use goes to the
+    pump power number first; the device takes it as its seed on the switch."""
+    station = await _station(hass, entry, HOLD)
+    _register(hass, entry)
+    pump = Pump(hass, step=1.0)
+    device = Device(hass)
+    profiles = station.autostop.throttle.profiles
+    scale = Scale(station, tclock)
+    _tare(scale)
+    _relay(hass, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    run = profiles.current
+    assert run is not None and run.device is not None
+    seed = run.run.command  # the start power (physical %), the run's command
+    assert seed is not None and 10.0 <= seed < 100.0
+    assert device.pump_when_mode_set[0][0] == "pressure"
+    assert float(device.pump_when_mode_set[0][1]) == pytest.approx(seed, abs=1.0)
+    assert pump.calls[0] == pytest.approx(seed, abs=1.0)
+    # The first pressure phase does not touch the number again.
+    await _drive(hass, scale, tclock, pump, seconds=2.0, pressure=lambda s, p: 3.0)
+    assert len(pump.calls) == 1
 
 
 async def test_a_refused_mode_is_noticed_and_the_power_is_held(
