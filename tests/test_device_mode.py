@@ -413,6 +413,47 @@ async def test_the_reset_survives_a_reload(
     assert entry.runtime_data.autostop.throttle.device_restore is None
 
 
+FILL_HOLD_FLOW = {
+    "label": "FillHoldFlow", "type": "pro",
+    "phases": [
+        {"name": "Fill", "duration": 2, "pump": 100},
+        {"name": "Hold", "duration": 4, "pump": {"target": "pressure", "pressure": 6}},
+        {"name": "Flow", "duration": 20, "pump": {"target": "flow", "flow": 2.0}},
+    ],
+}
+
+
+async def test_the_device_power_is_the_power_in_effect_and_the_next_phase_starts_from_it(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """B2: while the device regulates the pressure, ``Controller power`` is the
+    power in effect (as the loop's output is in Home Assistant mode): the
+    recorded power trace shows it and the next phase starts from it."""
+    station = await _station(hass, entry, FILL_HOLD_FLOW)
+    _register(hass, entry)
+    pump = Pump(hass, step=1.0)
+    Device(hass)
+    profiles = station.autostop.throttle.profiles
+    scale = Scale(station, tclock)
+    _tare(scale)
+    hass.states.async_set("sensor.controller_power", "100", {"unit_of_measurement": "%"})
+    _relay(hass, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    run = profiles.current
+    assert run is not None and run.device is not None
+    await _drive(hass, scale, tclock, pump, seconds=2.5, pressure=lambda s, p: 4.0 if s > 1.0 else 0.5)
+    assert run.run.index == 1  # the pressure phase
+    for value in ("80", "62", "45"):  # the device regulates the power down
+        hass.states.async_set("sensor.controller_power", value, {"unit_of_measurement": "%"})
+        await _drive(hass, scale, tclock, pump, seconds=0.9, pressure=lambda s, p: 5.9)
+    assert run.run.index == 1
+    await _drive(hass, scale, tclock, pump, seconds=1.0, pressure=lambda s, p: 6.0)
+    assert run.run.index == 2, run.run.phases
+    flow = run.run.flow_phases[0]
+    assert (flow["start_power"], flow["source"]) == (45.0, "previous")
+    assert {80.0, 62.0, 45.0} <= {p for _, p in run.run.trace}, run.run.trace
+
+
 # ------------------------------------------------- run and link without HA
 
 

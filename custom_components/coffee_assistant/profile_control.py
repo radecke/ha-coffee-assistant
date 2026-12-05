@@ -59,7 +59,14 @@ from homeassistant.helpers.event import async_track_time_interval
 from .const import BREW_TICK_INTERVAL, CONF_DEVICE_MODE, DEFAULT_DEVICE_MODE
 from .issues import async_update_profile_issues
 from .pressure import PRESSURE_LOST_AFTER
-from .pressure_device import MODE_POWER, DeviceLink, Setpoint, detect
+from .pressure_device import (
+    MODE_CAP,
+    MODE_POWER,
+    MODE_PRESSURE,
+    DeviceLink,
+    Setpoint,
+    detect,
+)
 from .recipes import chosen_recipe_pair
 from .profiles import (
     PROFILE_STANDARD,
@@ -533,13 +540,14 @@ class ProfileControl:
                 "hold their power",
                 self.throttle.station.address, run.profile.label,
             )
-        power = self._power_in_effect(run)
+        device_power = self._device_power(run)
+        power = device_power if device_power is not None else self._power_in_effect(run)
         phases = len(prun.phases)
         pressure, lost = self._pressure_reading(run, t)
         new = prun.update(
             t, weight, flow, power, fresh, pressure=pressure, pressure_lost=lost,
             flow_fast=run.fast.flow, flow_span=run.fast.span, flow_noise=run.fast.noise,
-            pressure_age=self._pressure_age(),
+            pressure_age=self._pressure_age(), device_power=device_power,
         )
         if prun.shot_over and run.apply:
             self._profile_end(run)
@@ -647,6 +655,21 @@ class ProfileControl:
                     self.throttle.station.address,
                 )
         self.end(REASON_PROFILE_END)  # no-op when the throttle ended it already
+
+    def _device_power(self, run: _Run) -> float | None:
+        """Device mode, the device regulates (mode pressure or cap): the pump
+        power really in effect, the device's ``Controller power`` (physical %).
+        The pump power number is then only the wish (cap mode) or not used
+        (pressure mode). None when the device does not regulate or its sensor
+        shows no number: the command counts (``_power_in_effect``)."""
+        link = run.device
+        if link is None or link.mode not in (MODE_PRESSURE, MODE_CAP):
+            return None
+        state = self.hass.states.get(link.entities.power)
+        value = _number(state.state) if state is not None else None
+        if value is None:
+            return None
+        return min(POWER_MAX, max(0.0, value))
 
     def _power_in_effect(self, run: _Run) -> float:
         """Apply: the last command (it counts until the entity shows

@@ -2452,6 +2452,11 @@ class ProfileRun:
         # (``device_setpoint``) and holds the pump power in those phases.
         self.device_mode = device_mode
         self._dev_last: Any = None
+        # The device's real power (``Controller power``, physical %) while it
+        # regulates (mode pressure or cap), None otherwise: it is the power in
+        # effect there, as the loop's output is in Home Assistant mode.
+        self._dev_power: float | None = None
+        self._dev_traced: float | None = None
         self._cflow: float | None = None
         self._cspan = FAST_FLOW_WINDOW
         self._cnoise: float | None = None
@@ -2500,6 +2505,8 @@ class ProfileRun:
         command (100 % before any)."""
         if not self.device_mode:
             return self._ploop.power
+        if self._dev_power is not None:
+            return profile_percent(self._dev_power, self.pump_min)
         command = self.command if self.command is not None else self.from_power
         return profile_percent(command, self.pump_min)
 
@@ -2640,6 +2647,8 @@ class ProfileRun:
         self, index: int, t: float, reason: str | None, flow: float | None, power: float | None
     ) -> None:
         self.from_power = self.command if self.command is not None else self.start_power
+        if self._dev_power is not None:
+            self.from_power = self._dev_power  # the device regulated: its power was in effect
         if index >= len(self.profile.phases):
             self.done = True
             self.index = len(self.profile.phases)
@@ -3278,8 +3287,12 @@ class ProfileRun:
         flow_span: float = FAST_FLOW_WINDOW,
         flow_noise: float | None = None,
         pressure_age: float | None = None,
+        device_power: float | None = None,
     ) -> float | None:
         """Advance to shot time ``t``; the new power or None (unchanged).
+        ``device_power`` (device mode): the real power of the regulating
+        device; it also arrives as ``power``, here it drives the recorded
+        trace, the loop power and the start of the next phase.
         ``fresh``: ``weight`` is a new scale frame (not the last one repeated
         on a clock tick); only those count for the flow's reliability.
         ``pressure`` (1.2.0a1): the pressure in bar, None while the sensor
@@ -3288,6 +3301,7 @@ class ProfileRun:
         with ``fast_flow``): the fast flow estimate (None until it has its
         frames) and the window it spans, in s."""
         self._pressure = pressure
+        self._dev_power = device_power if self.device_mode else None
         self._note_pressure(t, pressure, pressure_age)
         self._cflow = flow_fast
         self._cspan = flow_span
@@ -3333,6 +3347,7 @@ class ProfileRun:
         if fresh and flow is not None:
             self._observe_pair(t, flow, power)
         new = self.quantize(self._want(t, weight, flow, power))
+        self._trace_device(t)
         if self.command is not None and abs(new - self.command) < 1e-6:
             return None
         before, self.command = self.command, new
@@ -3345,6 +3360,21 @@ class ProfileRun:
         self._trace(t, new)
         self._probe_command(t, before, new, quiet)
         return new
+
+    def _trace_device(self, t: float) -> None:
+        """A pressure phase the device regulates sends no command; the power
+        trace follows the device's real power (a point per change of a point)."""
+        power = self._dev_power
+        if power is None:
+            self._dev_traced = None
+            return
+        setpoint = self.device_setpoint()
+        if setpoint is None or setpoint[0] != "pressure":
+            self._dev_traced = None
+            return
+        if self._dev_traced is None or abs(power - self._dev_traced) >= 1.0 - 1e-9:
+            self._dev_traced = power
+            self._trace(t, power)
 
     def _trace(self, t: float, value: float) -> None:
         self.trace.append([round(t, 2), round(value, 2)])
