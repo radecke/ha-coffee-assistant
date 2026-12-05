@@ -60,6 +60,7 @@ stays in mode power.
 | `publish_rate` | `10Hz` | Rate of the `Pressure` and `Controller power` values to Home Assistant |
 | `filter_time_constant` | `150ms` | Low pass on the reading |
 | `valid_after_samples` | `20` | Plausible samples in a row before a value counts |
+| `max_jump` | `0.25` | A jump between two samples above this share of the scale is not a pressure (floating pin, loose contact) |
 | `controller:` | see below | Controller start values |
 
 A 0.5-4.5 V sensor needs a divider to stay below the ESP32 ADC's input range
