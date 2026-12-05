@@ -569,9 +569,9 @@ From top to bottom:
 
     The editor saves profiles in the current format (`x_format: 2`, see [Profile format](pump-control.md#profile-format)).
   - **Transition:** *instant*, *linear*, *ease-in*, *ease-out* or *ease-in-out*, with its duration (s).
-  - **Exit conditions** (up to 8 targets and one time exit): *Weight* (g), *Flow* (g/s), *Ratio* (× the dose) or *Time* (s), then *≥* or *≤*, and a value. The first condition that is true ends the phase.
+  - **Exit conditions** (*Weight*, *Ratio* and *Time* once each, *Flow* twice as one *≥* and one *≤*): *Weight* (g), *Flow* (g/s), *Ratio* (× the dose) or *Time* (s), then *≥* or *≤*, and a value. The first condition that is true ends the phase.
     - *Time* is an exit like the others. It has only *≥*, 0.5–600 s, in steps of 0.5 s. A phase has at most one *Time* exit. A new phase starts with *Time ≥ 30 s*.
-    - Each *Weight*, *Ratio* and *Time* exit can appear once in a phase, and *Flow* twice (one *≥*, one *≤*). The editor turns off what the phase already has and refuses to save a repeated exit, and a new exit is the last row. Earlier profiles with repeated exits still load and run.
+    - The editor turns off a type that the phase already has, does not save a repeated exit, and adds a new exit as the last row, but earlier profiles with repeated exits still load and run.
     - A phase needs at least one exit. The button that removes the last exit is off, and a note tells why ("A phase needs at least one exit").
     - A phase without a *Time* exit ends at one of its other exits, and at 600 s at the latest.
     - In the **last** phase, a *Weight ≥* or *Ratio ≥* exit ends the shot instead.

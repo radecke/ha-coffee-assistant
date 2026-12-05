@@ -622,6 +622,15 @@ async def test_duplicate_exits_are_refused_by_the_editor_only(
         ("phases[0].targets[1]", "duplicate"), ("phases[0].targets[2]", "duplicate"),
     ]
     assert await errors([f("gte", 1), f("lte", 2), f("lte", 3)]) == [("phases[0].targets[2]", "duplicate")]
+    # A type or operator that is not a string is not counted as a duplicate:
+    # the normal field error of validate_profile comes, and nothing raises.
+    for bad in ({"type": ["x"], "operator": "gte", "value": 1}, {"type": {"a": 1}, "operator": "gte", "value": 1}):
+        assert await errors([bad, dict(bad)]) == [
+            ("phases[0].targets[0].type", "choice"), ("phases[0].targets[1].type", "choice"),
+        ]
+    assert await errors([f("gte", 1), {"type": "flow", "operator": ["gte"], "value": 2}]) == [
+        ("phases[0].targets[1].operator", "choice"),
+    ]
     # The save is refused the same way.
     res = await ws("save", profile=draft([w(36), w(20)]), profile_id=OWN_ID, revision=parse_profile(OWN).revision)
     assert res["success"], res

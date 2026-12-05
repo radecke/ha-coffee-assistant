@@ -211,8 +211,9 @@ function makeHass(be, language = "en") {
   };
 }
 
-async function makeEditor({ language = "en", width = 900, profile } = {}) {
+async function makeEditor({ language = "en", width = 900, profile, prepare } = {}) {
   const be = makeBackend();
+  if (prepare) prepare(be);
   const el = new Editor();
   el._debounceMs = 0;
   el._width = width;
@@ -239,7 +240,8 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
 {
   const { el, be, html } = await makeEditor();
   // 1.1.0b2: the pour-over profiles and the recipes (which use a profile) come with the list.
-  assert.deepEqual(types(be), ["profile/list", "pourover_profile/list", "recipes", "profile/get"]);
+  // An own profile is checked right after it opens (stored problems show).
+  assert.deepEqual(types(be), ["profile/list", "pourover_profile/list", "recipes", "profile/get", "profile/validate"]);
   assert.equal(lastOf(be, "profile/get").profile, "u1");
   const h = html();
   assert.match(h, /<option value="blooming">Blooming<\/option>/);
@@ -1574,12 +1576,15 @@ function opButtons(h) {
 // 34. Read-only built-in: the time exit shows without edit controls; no
 // remove, no lock hint.
 {
-  const { el, html } = await makeEditor({ profile: "blooming" });
+  const { el, be, html } = await makeEditor({ profile: "blooming" });
   openPhase(el, 0);
   const h = html();
   assert.deepEqual(exitRows(h), ["target", "time"]);
   assert.doesNotMatch(h, /data-action="remove-time"|data-action="remove-exit"|exit-lock/);
   assert.match(h, /data-action="time-type"[^>]*disabled/);
+  // F9: the time row's "≥" is off as well.
+  assert.match(h, /<button disabled data-action="op" data-value="gte" data-uid="[^"]+" aria-pressed="true"/);
+  assert.equal(be.calls.filter((c) => c.type.endsWith("profile/validate")).length, 0, "a built-in is not validated on open");
   scenarios++;
 }
 
@@ -1643,7 +1648,7 @@ function opButtons(h) {
   assert.equal(def.duration, 8);
   assert.deepEqual(def.targets.map((t) => t.type), ["volumetric", "ratio"]);
   // Weight (row 1) -> Time is taken: the time row stays where it is.
-  // Time -> ratio frees "time": the row keeps its (middle) place.
+  // Time -> flow: the row keeps its (middle) place.
   el._act("time-type", { uid: a.uid, value: "flow" });
   assert.equal(a.time, false);
   assert.deepEqual(exitRows(html()), ["target", "target", "target"]);
@@ -1729,8 +1734,9 @@ function opButtons(h) {
   el._act("op", { uid: a.uid, tuid: f1.tuid, value: "lte" });
   assert.equal(f1.raw.operator, "lte");
   // Time -> flow next to a flow: the opposite operator.
+  const known = a.targets.map((t) => t.tuid);
   el._act("time-type", { uid: a.uid, value: "flow" });
-  assert.equal(a.targets.at(-1).raw.operator, "gte");
+  assert.equal(a.targets.find((t) => !known.includes(t.tuid)).raw.operator, "gte");
   scenarios++;
 }
 
@@ -1766,6 +1772,95 @@ function opButtons(h) {
   await flush();
   await flush();
   assert.match(html(), /Dieser Ausstieg ist doppelt/);
+  scenarios++;
+}
+
+// 41. F1/F2: a stored duplicate (weight, weight, time) shows its error at the
+// row right after the profile opens, with no edit, and the draft is clean.
+{
+  const { el, be, html } = await makeEditor({
+    prepare: (b) => {
+      b.store.u1.draft = JSON.parse(JSON.stringify(b.store.u1.draft));
+      b.store.u1.draft.phases[0].targets = [
+        { type: "volumetric", operator: "gte", value: 36 },
+        { type: "volumetric", operator: "gte", value: 1 },
+      ];
+      b.validateErrors = [{ path: "phases[0].targets[1]", code: "duplicate", message: "x" }];
+    },
+  });
+  await flush();
+  assert.match(html(), /data-role="error" data-path="phases\[0\]\.targets\[1\]"/);
+  assert.match(html(), /This exit is a duplicate/);
+  assert.equal(el._dirty, false, "opening does not make the draft dirty");
+  assert.match(html(), /data-action="save" disabled/);
+  scenarios++;
+}
+
+// 42. F3: time -> ratio keeps the row's place also in the stored order:
+// after save and reload the target rows are as before.
+{
+  for (const timeAt of [0, 1, 3]) {
+    const { el, html } = await makeEditor();
+    const a = el._draft.phases[0];
+    openPhase(el, 0);
+    const f1 = { tuid: "f1", raw: { type: "flow", operator: "gte", value: 4 } };
+    const f2 = { tuid: "f2", raw: { type: "flow", operator: "lte", value: 6 } };
+    const w = { tuid: "w", raw: { type: "volumetric", operator: "gte", value: 30 } };
+    a.targets = [f1, f2, w];
+    a.order = ["f1", "f2", "w"];
+    a.order.splice(timeAt, 0, "time");
+    el._changed();
+    assert.equal(a.time, true);
+    el._act("time-type", { uid: a.uid, value: "ratio" });
+    const shown = rowTypes(html());
+    const expected = ["flow", "flow", "volumetric"];
+    expected.splice(timeAt, 0, "ratio");
+    assert.deepEqual(shown, expected, `time at ${timeAt}: row stays`);
+    assert.deepEqual(a.targets.map((t) => t.raw.type), expected, "stored order = display order");
+    el._act("save");
+    await flush();
+    await flush();
+    assert.equal(el._draft.phases[0].targets.length, 4);
+    assert.deepEqual(rowTypes(html()), expected, `time at ${timeAt}: same after save and reload`);
+  }
+  scenarios++;
+}
+
+// 43. F6: a second flow starts as a band with the first one.
+{
+  const { el } = await makeEditor();
+  const a = el._draft.phases[0];
+  openPhase(el, 0);
+  const flows = () => a.targets.filter((t) => t.raw.type === "flow").map((t) => [t.raw.operator, t.raw.value]);
+  // Add: flow "≥" 4 exists -> the new "≤" is half.
+  a.targets = [{ tuid: "w", raw: { type: "volumetric", operator: "gte", value: 30 } }, { tuid: "f1", raw: { type: "flow", operator: "gte", value: 4 } }];
+  el._act("add-exit", { uid: a.uid }); // ratio first
+  el._act("add-exit", { uid: a.uid }); // then flow
+  assert.deepEqual(flows(), [["gte", 4], ["lte", 2]]);
+  // The new "≥" doubles the "≤", at most flow_max; the "≤" is 0.1 at least.
+  for (const [have, op, want] of [[3.3, "lte", 6.6], [8, "lte", 10], [0.1, "gte", 0.1], [1, "gte", 0.5]]) {
+    const o = op === "lte" ? "gte" : "lte";
+    a.targets = [{ tuid: "f1", raw: { type: "flow", operator: o === "gte" ? "lte" : "gte", value: have } }];
+    a.order = ["f1"];
+    a.time = true;
+    el._act("add-exit", { uid: a.uid }); // weight
+    el._act("add-exit", { uid: a.uid }); // ratio
+    el._act("add-exit", { uid: a.uid }); // flow
+    const nf = a.targets.find((t) => t.raw.type === "flow" && t.tuid !== "f1");
+    if (op === "lte") assert.deepEqual([nf.raw.operator, nf.raw.value], ["gte", want], `existing ≤ ${have}`);
+    else assert.deepEqual([nf.raw.operator, nf.raw.value], ["lte", Math.max(0.1, Math.round(have / 2 * 10) / 10)], `existing ≥ ${have}`);
+  }
+  // Time -> flow and a row switched to flow follow the same rule.
+  a.targets = [{ tuid: "f1", raw: { type: "flow", operator: "gte", value: 5 } }, { tuid: "w", raw: { type: "volumetric", operator: "gte", value: 30 } }];
+  a.order = ["f1", "w", "time"];
+  a.time = true;
+  el._act("time-type", { uid: a.uid, value: "flow" });
+  assert.deepEqual(flows(), [["gte", 5], ["lte", 2.5]]);
+  a.targets = [{ tuid: "f1", raw: { type: "flow", operator: "lte", value: 3 } }, { tuid: "w", raw: { type: "volumetric", operator: "gte", value: 30 } }];
+  a.order = ["f1", "w"];
+  a.time = false;
+  el._act("target-type", { uid: a.uid, tuid: "w", value: "flow" });
+  assert.deepEqual(flows(), [["lte", 3], ["gte", 6]]);
   scenarios++;
 }
 

@@ -202,7 +202,11 @@ def _duplicate_exits(draft: Any) -> list[ProfileError]:
             if not isinstance(t, dict):
                 continue
             kind = t.get("type")
-            key = (kind, t.get("operator", "gte")) if kind == "flow" else (kind,)
+            op = t.get("operator", "gte")
+            # A type or operator that is not a string is for validate_profile.
+            if not isinstance(kind, str) or (kind == "flow" and not isinstance(op, str)):
+                continue
+            key = (kind, op) if kind == "flow" else (kind,)
             if key in seen:
                 errors.append(ProfileError(
                     f"phase {i + 1}: exit {j + 1} repeats an earlier {kind} exit",

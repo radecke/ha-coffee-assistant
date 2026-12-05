@@ -10037,6 +10037,24 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     this._open = first ? first.uid : null;
     this._render();
     if (carry) this._schedule();
+    else this._checkOpen();
+  }
+
+  // An own profile that was just opened is checked at once, so that a stored
+  // problem (a repeated exit) shows at its row. The draft stays clean.
+  async _checkOpen() {
+    if (!this._draft || !this._loaded || this._loaded.builtin) return;
+    const token = this._token;
+    const id = this._loaded.id;
+    let res;
+    try {
+      res = await this._ws("profile/validate", { profile: definitionFromDraft(this._draft), profile_id: id });
+    } catch (_err) {
+      return; // connection lost: the first change checks again
+    }
+    if (token !== this._token || !this._loaded || this._loaded.id !== id) return;
+    this._errors = (res && res.errors) || [];
+    this._render();
   }
 
   // ------------------------------------------------- validate + preview
@@ -10269,6 +10287,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         const v = Number(t.raw.value);
         const max = d.value === "volumetric" ? lim.weight_max : d.value === "flow" ? lim.flow_max : lim.ratio_max;
         if (!Number.isFinite(v) || v > max || (d.value === "volumetric" && v < (lim.weight_min ?? 1))) t.raw.value = d.value === "volumetric" ? 36 : d.value === "flow" ? 1 : 2;
+        if (d.value === "flow") this._flowBand(ph, t);
         break;
       }
       case "add-exit": {
@@ -10282,7 +10301,9 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           ph.order = [...order, "time"];
         } else {
           const tuid = editorId("t");
-          ph.targets.push({ tuid, raw: { type: next.type, operator: next.operator, value: EDITOR_DEFAULT_VALUE[next.type] } });
+          const nt = { tuid, raw: { type: next.type, operator: next.operator, value: EDITOR_DEFAULT_VALUE[next.type] } };
+          ph.targets.push(nt);
+          if (next.type === "flow") this._flowBand(ph, nt);
           ph.order = [...order, tuid];
         }
         break;
@@ -10308,8 +10329,13 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         ph.time = false;
         delete ph.raw.duration;
         const nt = { tuid, raw: { type: d.value, operator: "gte", value: EDITOR_DEFAULT_VALUE[d.value] } };
-        ph.targets.push(nt);
-        if (d.value === "flow") this._flowOperator(ph, nt);
+        // Stored targets keep the display order: the new one goes after the
+        // targets shown before the time row.
+        ph.targets.splice(this._targetsBefore(ph, order, "time"), 0, nt);
+        if (d.value === "flow") {
+          this._flowOperator(ph, nt);
+          this._flowBand(ph, nt);
+        }
         ph.order = order.map((k) => (k === "time" ? tuid : k));
         this._dropUnfit();
         break;
@@ -11094,6 +11120,23 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     return order;
   }
 
+  // A flow exit next to another one starts as a band with it: "≤" gets half
+  // of the "≥" value (0.1 at least), "≥" gets double the "≤" value (the flow
+  // maximum at most). Both at the same value would end the phase at once.
+  _flowBand(ph, t) {
+    const other = this._otherFlows(ph, t.tuid)[0];
+    if (!other) return;
+    const ov = Number(other.raw.value);
+    if (!Number.isFinite(ov)) return;
+    const r = (x) => Math.round(x * 10) / 10;
+    t.raw.value = (t.raw.operator || "gte") === "lte" ? Math.max(0.1, r(ov / 2)) : Math.min(this._limits.flow_max, r(ov * 2));
+  }
+
+  // How many targets are shown before the row ``key`` (time excluded).
+  _targetsBefore(ph, order, key) {
+    return order.slice(0, order.indexOf(key)).filter((k) => k !== "time").length;
+  }
+
   // The other flow exits of a phase (not the one with ``tuid``).
   _otherFlows(ph, tuid) {
     return ph.targets.filter((t) => t.tuid !== tuid && t.raw.type === "flow");
@@ -11139,8 +11182,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   }
 
   _summary(ph) {
-    const list = ph.targets.map((t) => this._exitText(t));
-    if (ph.time) list.push(this._timeText(ph));
+    const list = this._exitOrder(ph).map((k) => (k === "time" ? this._timeText(ph) : this._exitText(ph.targets.find((t) => t.tuid === k))));
     return `${this._t("pump")} ${this._pumpText(ph.raw)} · ${list.length ? list.join(", ") : this._t("no_exits")}`;
   }
 
@@ -11267,7 +11309,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const timeRow = () => {
       const tu = ` data-uid="${ph.uid}"`;
       const typeSeg = this._seg("time-type", EDITOR_TARGETS.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), "time", tu, ro, ph.targets.length >= lim.targets_max ? EDITOR_TARGETS.slice() : EDITOR_TARGETS.filter((k) => this._typeTaken(ph, k, null)));
-      const opSeg = `<div class="seg op" role="group">${["gte", "lte"].map((op) => `<button${op === "gte" ? "" : " disabled"} data-action="op" data-value="${op}"${tu} aria-pressed="${op === "gte"}" aria-label="${escapeHtml(this._t(op))}" class="${op === "gte" ? "on" : ""}">${op === "gte" ? "≥" : "≤"}</button>`).join("")}</div>`;
+      const opSeg = `<div class="seg op" role="group">${["gte", "lte"].map((op) => `<button${ro || op !== "gte" ? " disabled" : ""} data-action="op" data-value="${op}"${tu} aria-pressed="${op === "gte"}" aria-label="${escapeHtml(this._t(op))}" class="${op === "gte" ? "on" : ""}">${op === "gte" ? "≥" : "≤"}</button>`).join("")}</div>`;
       const remove = ro ? "" : `<button class="btn icon" data-action="remove-time"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}"${total <= 1 ? ` disabled title="${escapeHtml(this._t("last_exit"))}"` : ""}>${this._icon(ICON_CLOSE)}</button>`;
       return `<div class="exit" data-role="exit" data-kind="time">
           ${typeSeg}${opSeg}
