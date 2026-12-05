@@ -120,7 +120,9 @@ function definition(def) {
   return {
     label: def.label, name: def.label, revision: "x", builtin: false, standard: false, throttle: null,
     phases: def.phases.map((p) => ({
-      name: p.name, key: p.name, duration: p.duration,
+      name: p.name, key: p.name,
+      // As the server (1.1.4b4): no time exit -> time_exit false, the hidden 600 s.
+      duration: p.duration != null ? p.duration : 600, time_exit: p.duration != null,
       power: typeof p.pump === "number" ? p.pump : p.pump && p.pump.target === "pause" ? 0 : null,
       pause: !!(p.pump && p.pump.target === "pause"),
       flow: p.pump && typeof p.pump === "object" && p.pump.target !== "pause" ? p.pump.flow : null,
@@ -248,10 +250,10 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.match(h, /data-action="save" disabled/); // nothing to save yet
   assert.equal((h.match(/data-role="phase"/g) || []).length, 3);
   assert.equal(el._open, el._draft.phases[0].uid);
-  // Collapsed rows: one-line summary (pump, max. duration, exits; 1.0.0b8
-  // without the phase kind).
-  assert.match(h, /data-role="summary">Pump Pause · max. 3 s · no exits</);
-  assert.match(h, /data-role="summary">Pump 2 g\/s · max. 40 s · Ratio ≥ 3 ×</);
+  // Collapsed rows: one-line summary (pump, exits with the time exit last;
+  // 1.0.0b8 without the phase kind; 1.1.4b4 time is an exit).
+  assert.match(h, /data-role="summary">Pump Pause · Time ≥ 3 s</);
+  assert.match(h, /data-role="summary">Pump 2 g\/s · Ratio ≥ 3 ×, Time ≥ 40 s</);
   assert.doesNotMatch(h, /Preinfusion|data-action="kind"/);
   // Recipe switches as stored: phase 1's power on, its duration off.
   assert.match(h, /data-action="param" data-uid="[^"]+" data-field="power" role="switch" aria-checked="true"/);
@@ -583,8 +585,8 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.match(h, />Speichern</);
   assert.match(h, />Duplizieren</);
   assert.match(h, /im Rezept einstellbar/);
-  assert.match(h, /data-role="summary">Pumpe Pause · max. 3 s · keine Ausstiege</);
-  assert.match(h, /data-role="summary">Pumpe 2 g\/s · max. 40 s · Ratio ≥ 3 ×</);
+  assert.match(h, /data-role="summary">Pumpe Pause · Zeit ≥ 3 s</);
+  assert.match(h, /data-role="summary">Pumpe 2 g\/s · Ratio ≥ 3 ×, Zeit ≥ 40 s</);
   el._act("step", { uid: el._draft.phases[0].uid, field: "duration", dir: 1 });
   assert.match(html(), /data-role="modified">geändert</);
   el._act("delete");
@@ -1381,6 +1383,174 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.match(h, /stroke="var\(--coffee-assistant-pump-color, var\(--color-42\)\)"/);
   assert.doesNotMatch(h, /yellow-color|pump-area/);
   assert.doesNotMatch(h.slice(h.indexOf("<svg")), /color-mix\(in srgb, var\(--coffee-assistant-pump-color/);
+  scenarios++;
+}
+
+// ---- 1.1.4b4: time is an exit (decision 0053, 2026-12-05) -------------
+
+const openPhase = (el, i) => { el._open = el._draft.phases[i].uid; el._render(); };
+const exitRows = (h) => [...h.matchAll(/<div class="exit" data-role="exit"( data-kind="time")?>/g)].map((m) => (m[1] ? "time" : "target"));
+
+// 30. No "max. duration" field any more: the time exit is a row of the
+// exits list (type, "≥" only, value in s, recipe switch, remove), last.
+{
+  const { el, html } = await makeEditor();
+  const h = html();
+  assert.doesNotMatch(h, /max\. duration|Max\. duration/i);
+  assert.doesNotMatch(h, /<span class="lbl">max/);
+  assert.deepEqual(exitRows(h), ["target", "time"], "phase 1: its weight exit, then its time exit");
+  const time = h.slice(h.indexOf('data-kind="time"'));
+  assert.match(time, /data-action="time-type"[^>]*data-value="time"[^>]*aria-pressed="true"/);
+  // "≥" only: "≤" is off.
+  assert.match(time, /<button disabled data-action="op" data-value="lte"/);
+  assert.match(time, /data-role="step-duration"[^]*?value="8"[^]*?<span class="unit">s<\/span>/);
+  assert.match(time, /data-action="param" data-uid="[^"]+" data-field="duration" role="switch" aria-checked="false"/);
+  assert.match(h, /data-role="step-duration"/);
+  // The time exit counts in "n of max".
+  assert.match(h, /2 of 8/);
+  // The weight row offers Time too, but not twice in a phase.
+  assert.match(h, /data-action="target-type" data-value="time"[^>]*aria-pressed="false" class="" disabled/);
+  scenarios++;
+}
+
+// 31. An existing profile: its duration is the time exit and is saved back
+// as the duration; add and remove a time exit; the type list converts.
+{
+  const { el, be, html } = await makeEditor();
+  const [a, b, c] = el._draft.phases;
+  assert.equal(a.time, true);
+  assert.equal(b.time, true);
+  assert.equal(M.definitionFromDraft(el._draft).phases[0].duration, 8);
+  // A weight exit turned into the time exit: the exit leaves the targets.
+  openPhase(el, 0);
+  const wt = a.targets[0];
+  el._act("remove-time", { uid: a.uid });
+  assert.equal(a.time, false, "the phase has a weight exit besides: its time exit can go");
+  assert.equal("duration" in M.definitionFromDraft(el._draft).phases[0], false, "no time exit: no duration");
+  assert.deepEqual(exitRows(html()), ["target"]);
+  // The weight exit is the last one now: locked.
+  assert.match(html(), /data-action="remove-exit"[^>]*disabled title="A phase needs at least one exit"/);
+  assert.match(html(), /data-role="exit-lock">A phase needs at least one exit</);
+  el._act("remove-exit", { uid: a.uid, tuid: wt.tuid });
+  assert.equal(a.targets.length, 1, "the last exit stays");
+  // Weight -> Time: one row, time, 30 s.
+  el._act("target-type", { uid: a.uid, tuid: wt.tuid, value: "time" });
+  assert.equal(a.time, true);
+  assert.equal(a.targets.length, 0);
+  assert.equal(a.raw.duration, 30);
+  assert.equal(M.definitionFromDraft(el._draft).phases[0].duration, 30);
+  assert.match(html(), /data-role="exit-lock"/, "the time exit is the only one: locked");
+  assert.match(html(), /data-action="remove-time"[^>]*disabled title="A phase needs at least one exit"/);
+  el._act("remove-time", { uid: a.uid });
+  assert.equal(a.time, true, "the last exit stays (time)");
+  // Add an exit, then the time exit can go; one time exit at most.
+  el._act("add-exit", { uid: a.uid });
+  assert.equal(a.targets.length, 1);
+  assert.deepEqual(exitRows(html()), ["target", "time"]);
+  el._act("target-type", { uid: a.uid, tuid: a.targets[0].tuid, value: "time" });
+  assert.equal(a.targets.length, 1, "a second time exit is refused");
+  el._act("remove-time", { uid: a.uid });
+  assert.equal(a.time, false);
+  assert.equal(a.raw.duration, undefined);
+  // Time -> weight: the time exit becomes a weight exit after the others.
+  el._act("target-type", { uid: a.uid, tuid: a.targets[0].tuid, value: "time" });
+  el._act("time-type", { uid: a.uid, value: "ratio" });
+  assert.equal(a.time, false);
+  assert.deepEqual(a.targets.map((t) => t.raw.type), ["ratio"]);
+  assert.equal(a.targets[0].raw.operator, "gte");
+  // The time exit's recipe switch: on keeps the duration as an adjustable value.
+  const bph = el._draft.phases[1];
+  openPhase(el, 1);
+  el._act("param", { uid: bph.uid, field: "duration" });
+  assert.deepEqual(M.definitionFromDraft(el._draft).x_params.find((x) => x.field === "duration"), { phase: 1, field: "duration" });
+  // Without the time exit the switch goes with it.
+  el._act("add-exit", { uid: bph.uid });
+  el._act("remove-time", { uid: bph.uid });
+  assert.equal(M.definitionFromDraft(el._draft).x_params.some((x) => x.field === "duration" && x.phase === 1), false);
+  // The duration stepper and 0.5-600 s as before.
+  const cph = c;
+  const spec = el._numberSpec(cph, { field: "duration" });
+  assert.deepEqual([spec.min, spec.max, spec.step], [0.5, 600, 0.5]);
+  // Saving: a phase without a time exit goes without ``duration``.
+  el._act("save");
+  await flush();
+  const sent = lastOf(be, "profile/save").profile;
+  assert.equal("duration" in sent.phases[0], false);
+  assert.equal("duration" in sent.phases[1], false);
+  assert.equal(sent.phases[2].duration, 40);
+  scenarios++;
+}
+
+// 32. A profile whose phase has no duration (stored by 1.1.4b4): no time
+// exit row, saved back without a duration; its preview is open.
+{
+  const { el, be, html } = await makeEditor();
+  be.store.u1.draft = { ...MINE, phases: [
+    { name: "A", duration: 10, pump: 100 },
+    { name: "B", pump: 80, targets: [{ type: "volumetric", operator: "gte", value: 30 }] },
+  ], x_params: [] };
+  el._selected = null;
+  await el._load("u1");
+  await flush();
+  const [a, b] = el._draft.phases;
+  assert.equal(a.time, true);
+  assert.equal(b.time, false);
+  assert.match(html(), /Pump 80 % · Weight ≥ 30 g</);
+  openPhase(el, 1);
+  assert.deepEqual(exitRows(html()), ["target"]);
+  const def = M.definitionFromDraft(el._draft);
+  assert.equal("duration" in def.phases[1], false);
+  assert.equal(def.phases[0].duration, 10);
+  // The preview ends open (no time exit): not a 100 % rise after it.
+  const pv = customElements.get("coffee-assistant-brew-card").math.profilePreview(definition(be.store.u1.draft));
+  assert.equal(pv.phases[1].open, true);
+  assert.equal(pv.phases[1].duration, null);
+  assert.equal(pv.phases[0].duration, 10);
+  scenarios++;
+}
+
+// 33. A new phase starts with "Time ≥ 30 s"; a field emptied while typing
+// keeps its row (the server names the field), the server's no_exit error
+// shows in both languages.
+{
+  const { el, html } = await makeEditor();
+  const n = el._draft.phases.length;
+  el._act("add-phase");
+  const p = el._draft.phases[n];
+  assert.equal(p.time, true);
+  assert.equal(p.raw.duration, 30);
+  el._open = null;
+  el._render();
+  assert.match(html(), /Pump 100 % · Time ≥ 30 s</);
+  assert.equal(M.definitionFromDraft(el._draft).phases[n].duration, 30);
+  el._act("set", { uid: p.uid, field: "duration" }, "");
+  assert.equal(p.time, true, "emptied: the row stays");
+  assert.equal(M.definitionFromDraft(el._draft).phases[n].duration, "", "sent empty: the server asks for a number");
+  el._open = p.uid;
+  el._render();
+  assert.match(html(), /data-kind="time"/);
+  el._errors = [{ path: `phases[${n}].targets`, code: "no_exit", message: "a phase needs at least one exit (a duration or a target)" }];
+  el._open = p.uid;
+  el._render(true);
+  assert.match(html(), /data-path="phases\[\d+\]\.targets">[^]*?<\/svg>A phase needs at least one exit</);
+  const de = await makeEditor({ language: "de" });
+  de.el._errors = [{ path: "phases[0].targets", code: "no_exit", message: "x" }];
+  de.el._render(true);
+  assert.match(de.html(), /Eine Phase braucht mindestens einen Ausgang</);
+  assert.match(de.html(), /data-kind="time"[^]*?>Zeit</);
+  assert.match(de.html(), /Pumpe Pause · Zeit ≥ 3 s</);
+  scenarios++;
+}
+
+// 34. Read-only built-in: the time exit shows without edit controls; no
+// remove, no lock hint.
+{
+  const { el, html } = await makeEditor({ profile: "blooming" });
+  openPhase(el, 0);
+  const h = html();
+  assert.deepEqual(exitRows(h), ["target", "time"]);
+  assert.doesNotMatch(h, /data-action="remove-time"|data-action="remove-exit"|exit-lock/);
+  assert.match(h, /data-action="time-type"[^>]*disabled/);
   scenarios++;
 }
 

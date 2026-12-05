@@ -275,7 +275,7 @@ Example: `Kenya · Grind setting 14 · Allongé · first drop 8.8 s · peak flow
 - The pump profile is the profile at the start of the brew. The card shows it when a machine switch or a pump power entity is configured. With the scale only, there is no pump profile. Older brews possibly have no pump profile.
 - During a live brew, the line shows the profile of the current brew.
 
-**Target.** Below the yield of a stored brew, the card shows the stored target of the brew (`target`, see [Stored brew](brews.md#stored-brew)). If the target came from the exit of the last phase of the pump profile, the card adds "(profile)" (`target_source: profile`, see [Target from the pump profile](auto-stop.md#target-from-the-pump-profile)). Example: "target 48.6 g (profile)". For brews without a stored target, the card shows nothing (auto-stop off, or saved with an earlier version).
+**Target.** Below the yield of a stored brew, the card shows the stored target of the brew (`target`, see [Stored brew](brews.md#stored-brew)). If the target came from the exit of the last phase of the pump profile, the card adds "(profile)" (`target_source: profile`, see [Target from the pump profile](auto-stop.md#target-from-the-pump-profile)). Example: "target 48.6 g (profile)". If the last phase of the profile ended before a target was reached, the card shows "profile end" instead of a target (`target_source: profile_end`, see [End of the profile](auto-stop.md#end-of-the-profile)). For brews without a stored target, the card shows nothing (auto-stop off, or saved with an earlier version).
 
 **Ratio.** Stored brews show the ratio with two decimals (`1:2.43`), as saved.
 
@@ -344,12 +344,12 @@ In a sections view, the grid calculates the size of a tile card from the number 
 
 From top to bottom:
 
-- **Chips:** At each phase end, a chip shows what ends that phase. The chip is centred on the border. It shows the exits of the phase in their order, then its duration, separated by " / ":
+- **Chips:** At each phase end, a chip shows what ends that phase. The chip is centred on the border. It shows the exits of the phase in their order, then its time exit, separated by " / ":
   - "1.5 g / 12 s": the cup weight that the scale shows, after the tare
   - "≥ 1.5 g/s" or "≤ 0.8 g/s": the scale flow, counted after the first drops
   - "1 : 2": × the dose of the brew
   - "≤" before a weight or ratio exit: the exit ends the phase when the value decreases to it
-  - only a duration: "30 s"
+  - only a time exit: "30 s"
   - flow values have their own decimals ("2.25 g/s")
 
   At the right end, the preview shows these chips:
@@ -365,7 +365,9 @@ From top to bottom:
   - The graph draws a **pause** (pump off) separately from 0 %: a dotted line on the axis below an unfilled, dashed frame, never a solid line.
   - A pause that can end early (exits) has a stronger dashed frame. A very short pause keeps a visible width.
   - A pause directly after a pause stays off. There is no ramp between them.
-  - A phase with a set pump power is always a solid line to its maximum duration. This also applies when a weight, flow or ratio exit can end it earlier. Each phase has an exit, at minimum its duration. The ramps of the phase are also solid lines.
+  - A phase with a set pump power is always a solid line to its time exit. This also applies when a weight, flow or ratio exit can end it earlier. Each phase has at least one exit. The ramps of the phase are also solid lines.
+  - **The drawing ends with the last phase.** When the last phase ends, the shot ends (the machine switch goes off, see [End of the profile](auto-stop.md#end-of-the-profile)). The graph shows no return to 100 % after it.
+  - A phase without a time exit ends at a weight, flow or ratio exit. If it is the last phase, the graph draws it open, like a long last phase: it runs until the shot ends. If another phase follows it, the graph draws it with a schematic length of 10 s. This length is not a time.
   - The graph hatches these items over the full height: a flow phase (the controller sets the power live) with its target flow in the middle, and a transition that starts from a flow phase. If the area is too narrow, the graph omits the target flow.
   - A flow phase with an exit (weight, flow or ratio) gets a dashed outline.
   - With the **Flow at 100 %** setting (see [Pump control](pump-control.md#how-to-measure-the-flow-at-100-)), the graph hatches a flow phase only up to the height of its flow on the profile % axis. This is flow ÷ flow at 100 % × 100, at most 100 %. The pump model also uses profile %, with no flow at 0 % = the pump minimum. With a measured *Flow at pump minimum*, the graph places the flow phase with the pump model of the integration. The graph draws the transitions into and out of the flow phase as curves, the same as other transitions.
@@ -436,7 +438,7 @@ A recipe is a bean, a pump profile with its settings, a brew ratio, a grind sett
   - The bean select marks its dropdown.
   - The pump profile dropdown has no mark. Only the badge shows a different profile.
 - **Grind setting:** a feature of its own, `custom:coffee-assistant-grind-select`, see [Grind setting](#grind-setting-tile-feature) below.
-- **Adjustable values in the recipe tile:** In the [profile editor](#profile-editor-card), you can mark values of your own profile as *adjustable in recipe*: the pump power or flow of a phase, its maximum duration, an exit value. Each such value gets a row "Phase · Value" (for example "Bloom · Pump power") with − and +. The rows are below the profile preview, in the order of the phases.
+- **Adjustable values in the recipe tile:** In the [profile editor](#profile-editor-card), you can mark values of your own profile as *adjustable in recipe*: the pump power or flow of a phase, its time exit, an exit value. Each such value gets a row "Phase · Value" (for example "Bloom · Pump power") with − and +. The rows are below the profile preview, in the order of the phases.
   - The exit that ends the shot is the **Target** row.
   - If a recipe of the active profile is chosen, you can set the rows. The step buttons operate as in the grind row: taps show immediately and the card sends them when you pause. A value from a different source has priority.
   - The limits are the same as in the profile editor (flow at minimum 0.1, duration at minimum 0.5 s). The buttons stop at the limit.
@@ -558,7 +560,7 @@ From top to bottom:
   - You cannot duplicate *Target time*. It is an adaptive throttle, not a course of phases.
   - If you duplicate your own profile while it has unsaved changes, the copy opens with those changes. You must still save the copy. The original stays as stored.
 - **Preview:** The pump power course of the profile while you edit it. The card draws it as the [profile preview](#profile-preview-tile-feature) and draws it again a moment after each change. The phase that is open below is highlighted. **Tap a phase in the preview** to open it in the list. The open phase closes, and the list scrolls to the new phase. Tap the phase that is already open to close it. Then no phase is open or highlighted. You can also tap very short phases.
-- **Phases** (1–20) as cards. A closed card shows one line: pump, maximum duration and exits. One card is open with the full form:
+- **Phases** (1–20) as cards. A closed card shows one line: pump and exits (the time exit last). One card is open with the full form:
   - **Name** of the phase (at most 40 characters).
   - **Pump:** one of these types:
     - *Power* (0–100 %, profile %). A hint below the field shows "0 % = pump minimum (F %)". Without a measured pump minimum, it shows "Pump minimum not measured: 0 % = pump at 0 %; use Pause for a bloom".
@@ -567,8 +569,10 @@ From top to bottom:
 
     The editor saves profiles in the current format (`x_format: 2`, see [Profile format](pump-control.md#profile-format)).
   - **Transition:** *instant*, *linear*, *ease-in*, *ease-out* or *ease-in-out*, with its duration (s).
-  - **max. duration** (s, mandatory): the phase ends after this time at the latest.
-  - **Exit conditions** (0–8): *Weight* (g), *Flow* (g/s) or *Ratio* (× the dose), *≥* or *≤*, a value. The first condition that is true ends the phase.
+  - **Exit conditions** (1–8): *Weight* (g), *Flow* (g/s), *Ratio* (× the dose) or *Time* (s), then *≥* or *≤*, and a value. The first condition that is true ends the phase.
+    - *Time* is an exit like the others. It has only *≥*, 0.5–600 s, in steps of 0.5 s. A phase has at most one *Time* exit. A new phase starts with *Time ≥ 30 s*.
+    - A phase needs at least one exit. The button that removes the last exit is off, and a note tells why ("A phase needs at least one exit").
+    - A phase without a *Time* exit ends at one of its other exits, and at 600 s at the latest.
     - In the **last** phase, a *Weight ≥* or *Ratio ≥* exit ends the shot instead.
     - If a machine switch is configured, a note below the exit tells this ("Ends the shot. Without a target in the last phase the shot is stopped by hand."). The end chip of the preview shows the exit as the target.
     - If the last phase of an own profile has no such exit, the card shows the line "Stopped by hand: the last phase has no target (Weight ≥ or Ratio ≥)." below the name of the profile.
@@ -579,7 +583,7 @@ From top to bottom:
 
   **Add phase** adds a phase at the end. The bin removes the open phase.
 - **Recipe values:** This applies while a recipe is chosen whose values run instead of the values of the profile (see below). Each such field shows the value of the recipe below it, for example "Recipe Morning: 70 %". The field itself keeps the stored value of the profile.
-- **Adjustable in recipe** (own profiles only): a switch next to these values of a phase: the pump power or flow, the maximum duration and each exit value. If you turn on the switch, the value becomes one of the settings of the profile that a [recipe](../README.md#recipes) stores. When that recipe is chosen, you can set the value in the [recipe tile](#recipe-select-tile-feature) (−/+ below the profile preview). See [Recipes with your own profiles](../README.md#recipes-with-your-own-profiles).
+- **Adjustable in recipe** (own profiles only): a switch next to these values of a phase: the pump power or flow, the time exit and each exit value. If you turn on the switch, the value becomes one of the settings of the profile that a [recipe](../README.md#recipes) stores. When that recipe is chosen, you can set the value in the [recipe tile](#recipe-select-tile-feature) (−/+ below the profile preview). See [Recipes with your own profiles](../README.md#recipes-with-your-own-profiles).
 
 You can type values (comma or point as the decimal sign) or change them with − and +.
 

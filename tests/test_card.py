@@ -117,7 +117,7 @@ def test_card_profile_preview() -> None:
         text=True,
         timeout=60,
     )
-    assert "31 scenarios OK" in out.stdout
+    assert "32 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -196,7 +196,7 @@ def test_card_profile_editor() -> None:
         text=True,
         timeout=60,
     )
-    assert "32 scenarios OK" in out.stdout
+    assert "37 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")

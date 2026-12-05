@@ -310,6 +310,20 @@ function makeCard(config = {}) {
   assert.equal(card._targetText(48.6, "profile"), "target 48.6 g (profile)");
   assert.equal(card._targetText(50.4, "ratio"), "target 50.4 g");
   assert.equal(card._targetText(30, "yield"), "target 30.0 g");
+  // 1.1.4b4: the pump profile's last phase ended the shot: named, no target.
+  assert.equal(card._targetText(0, "profile_end"), "profile end");
+  card._hass = { language: "de" };
+  assert.equal(card._targetText(0, "profile_end"), "Profilende");
+  card._hass = null;
+  // Stored brews: the cut's source or the profile run's own end reason;
+  // an older brew (100 % end point in its trace, no reason) and a cut at
+  // the target stay what they were.
+  assert.equal(card._endedByProfile({ target: 0, target_source: "profile_end" }), true);
+  assert.equal(card._endedByProfile({ target: 40, target_source: "ratio", throttle: { profile_end_reason: "profile_end" } }), true);
+  assert.equal(card._endedByProfile({ target: 40, target_source: "ratio", throttle: { profile_end_reason: null, power: [[0, 100], [30, 100]] } }), false);
+  assert.equal(card._endedByProfile({ target: 40, target_source: "profile" }), false);
+  assert.equal(card._endedByProfile({ target: 40, target_source: "ratio", throttle: { profile_end_reason: "target" } }), false);
+  assert.equal(card._endedByProfile(null), false);
   // Replay ticks carry no target: the stored brew's one stays.
   const replay = makeCard();
   replay._setLive({ replay: true, source: [[0, 0, 0]], target: 38, points: [] });
@@ -320,7 +334,7 @@ function makeCard(config = {}) {
   const src = await import("node:fs").then((fs) =>
     fs.readFileSync(path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js"), "utf8")
   );
-  assert.match(src, /stat\(this\._t\("yield"\)[^\n]*this\._targetText\(summary\.target, summary\.target_source\)/);
+  assert.match(src, /stat\(this\._t\("yield"\)[^\n]*this\._targetText\(summary\.target, this\._endedByProfile\(summary\) \? "profile_end" : summary\.target_source\)/);
   assert.match(src, /\.stat-note \{[^}]*min-height: 1\.3em/);
   scenarios++;
 }

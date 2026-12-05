@@ -172,7 +172,7 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
 - **Phase:**
   - `name`.
   - `valve`: 1 or absent (the normal brew position). The import does not accept 0, because the integration cannot control the valve.
-  - `duration`: mandatory. The maximum of the phase in s, at most 600.
+  - `duration`: optional. The time exit of the phase in s, more than 0 and at most 600. Without `duration`, the phase has no time exit. It then ends at one of its targets, and at 600 s at the latest (a hidden limit that works without scale data). A phase needs at least one exit, a `duration` or a target. If not, the integration refuses it (`no_exit`). The export writes `duration: 600` for a phase without a time exit.
   - `temperature`: ignored.
   - `pump`, `transition`, `targets`.
 - **`pump`:**
@@ -190,12 +190,12 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - `volumetric`: cup weight in g (1 to 500), as the scale shows it: net since tare. The profile editor, the import and the value of a recipe do not accept less than 1 g. A stored value below 1 g continues to load and runs as 1 g.
   - `flow`: scale flow in g/s. It counts only after the first drops. Before them, the scale flow is approximately 0, and an `lte` exit would fire immediately.
   - `ratio`: × the dose of the brew (at most 20), that is, a weight. The parser of GaggiMate also knows it (`TARGET_TYPE_RATIO`). If the dose is not known, the integration ignores the target and logs it.
-- **Phase end:** a phase ends when its duration is over **or** when the first of its targets is true.
+- **Phase end:** a phase ends when its time exit (`duration`) is over **or** when the first of its targets is true.
   - A `volumetric` or `ratio` target is true when **two fresh scale frames in a row** meet it. A repeated frame (a clock tick without a new scale value) does not count. A frame that does not meet the target starts the count again. Thus the phase ends at the second frame at or above the target, and one single frame never ends a phase.
   - A `flow` target is true when it is met **for 1 s** without interruption. The scale flow is noisy and late.
   - First drops use the rule of the brew metrics: at least 1.5 g for 1 s.
-  - Without scale data (no brew detected, cup not tared, no data from the scale), the integration skips weight and flow targets. Only durations end phases. The integration logs this one time per shot.
-  - After the last phase, the pump returns to 100 %.
+  - Without scale data (no brew detected, cup not tared, no data from the scale), the integration skips weight and flow targets. Only time exits end phases. The integration logs this one time per shot.
+  - After the last phase, the shot ends if a machine switch is set (see [End of the profile](auto-stop.md#end-of-the-profile)). Without a machine switch, the pump returns to 100 %.
   - A `gte` weight or ratio exit of the **last** phase does not end the phase. It is the target of the shot ([below](#last-phase-the-shots-target)).
 - **Not accepted**, with a clear error, because they must have a pressure sensor: `pump` `{"target": "pressure"}`, the target types `pressure` and `pumped`, and transitions over `volumetric` or `pumped`.
 - **`x_params`** (own profiles): the values that a [recipe](../README.md#recipes-with-your-own-profiles) can store. It is a list of `{"key", "phase", "field"}`.
@@ -231,7 +231,7 @@ A `volumetric` or `ratio` exit with `gte` in the **last** phase ends the shot, n
 - If the exit is *adjustable in recipe*, the value of the recipe for the exit counts.
 - The Brew Ratio does not apply to such a profile. The recipe tile shows the target of the profile instead. A recipe stores the current ratio as a number, but ignores it.
 
-`lte` exits and `flow` exits in the last phase still end only the phase (then 100 %). Exits of earlier phases also end only their phase. Without a machine switch, nothing stops the shot, and the exit ends the last phase as before. No built-in profile has such an exit.
+`lte` exits and `flow` exits in the last phase still end only the phase (then the shot ends, see [End of the profile](auto-stop.md#end-of-the-profile)). Exits of earlier phases also end only their phase. Without a machine switch, nothing stops the shot, and the exit ends the last phase as before. No built-in profile has such an exit.
 
 Example: a copy of *Blooming* with `{"type": "ratio", "operator": "gte", "value": 2.7}` in its flow phase stops at 1 : 2.7 (48.6 g at an 18 g dose). The Brew Ratio has no effect.
 

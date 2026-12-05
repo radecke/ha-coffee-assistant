@@ -56,6 +56,15 @@ The **last phase** of the active pump profile can have an exit *weight ≥* or *
 - Until the stop, the pump keeps the power of the last phase. The exit does not end the phase.
 - Without a machine switch, there is no auto-stop. Then the exit ends the phase and the pump returns to 100 %.
 
+## End of the profile
+
+With a machine switch, the end of the **last** phase of the pump profile also ends the shot. The last phase can end at its time exit, or at an exit that ends only the phase. This also applies to a profile that you [stop by hand](#own-profiles-without-a-target-stop-by-hand).
+
+- The integration turns off the machine switch in the same way as at a cut (same call, timeout, retries and repair issue). The pump does not return to 100 %, and the power trace of the brew has no 100 % end point.
+- The `cut` event has `target_source: profile_end`. The stored brew has `target_source: profile_end`, and the profile record of the brew has `profile_end_reason: profile_end`. The brew card shows "profile end" instead of a target.
+- The auto-stop learns nothing from such a shot.
+- Without a machine switch, nothing turns off the machine. The pump returns to 100 %, and you stop the shot.
+
 - This applies in each [pump control mode](pump-control.md#modes) (`off`, `observe`, `throttle`). The profile is the source of the target, also if it does not control the pump. With a machine switch, a target ratio of 0 does not turn off the auto-stop for such a profile. To turn it off, select a different profile or remove the machine switch.
 
 The profile of the running shot counts. If you select a profile during a brew, it applies to the next brew. The stored brew keeps the target of the profile that it ran with. No built-in profile has such an exit.
@@ -69,7 +78,7 @@ An **own** profile is an imported profile, a profile that you made in the editor
 - While the profile is active, the attribute `auto_stop_target` of the *Brew profile* select is `false`. In the [diagnostics](../README.md#troubleshooting), `auto_stop` shows `enabled: false` and `stop_by_hand: true`.
 - A recipe for such a profile stores the current target ratio as a number, but ignores it.
 - The recipe tile shows a read-only row **Manual** instead of the Brew Ratio row. The previews show no *Target weight*.
-- The pump does what the profile tells it. When the last phase ends at its maximum duration, the pump returns to **100 %**, as for each profile. The pump continues to run until you stop the machine. The integration adds no time limit.
+- The pump does what the profile tells it. With a machine switch, the shot ends when the last phase ends, see [End of the profile](#end-of-the-profile). Without a machine switch, the pump returns to **100 %** after the last phase and continues to run until you stop the machine.
 
 **Built-in profiles** do not change: they stop at the target ratio as before.
 

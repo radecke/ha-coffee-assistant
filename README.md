@@ -262,8 +262,7 @@ A pour-over profile has its own form: name, ratio, temperature, target time, and
 - Open a phase card to set its values:
   - the pump: *Power* in %, *Flow* in g/s or *Pause*
   - the transition
-  - the maximum duration
-  - the exit conditions: weight, flow or ratio
+  - the exit conditions: weight, flow, ratio or time (a phase needs at least one exit)
 - To change the order of the phases, drag a phase by its handle. You can also use the arrow keys or the up and down buttons.
 - To open a phase, tap it in the preview. Tap it again to close it.
 - The card shows each problem at its field. While a problem remains, the card does not save.
@@ -306,6 +305,8 @@ The target is ratio × dose. The dose is the weighed dose. If the station did no
 **No target.** A brew can have no target: no dose for the ratio (or ratio 0) and no *weight ≥* exit. If a machine switch is set, the auto-stop does **not stop** such a brew. The card shows "no target" and the brew stores `target_source: none`. The event entity **Auto-stop** fires `no_target` one time for that brew. The auto-stop does not report a profile that you stop manually on purpose (an own profile without an exit in its last phase).
 
 **Target from the pump profile.** The last phase of the active pump profile can have an exit *weight ≥* or *ratio ≥* (for example *ratio ≥ 2.7*). If it has one, that exit is the target instead of the target ratio. The auto-stop stops the shot there, with a prediction as always. If the phase has both exits, the exit that the shot reaches first is the target. A ratio exit must have the dose. Without a dose, there is no target. The target ratio and the ratio of a recipe do not apply to such a profile. Details: [Auto-stop → Target from the pump profile](docs/auto-stop.md#target-from-the-pump-profile).
+
+**End of the profile.** With a machine switch, the end of the last phase of the pump profile also ends the shot: the integration turns off the machine switch like at a cut, and the pump does not go back to 100 %. The brew card shows "profile end" instead of a target. Time is an exit like weight, flow and ratio, so a last phase with a time exit ends the shot when that time is over. A phase without a time exit ends at its other exits, and after 600 s at the latest (an export writes 600 then). Details: [Auto-stop → End of the profile](docs/auto-stop.md#end-of-the-profile).
 
 **How it works, briefly.** After the switch turns off, the weight continues to increase (switch latency, pump, drips). The model for this overshoot is `c + tau × flow at the cut`. The auto-stop learns the model from each saved shot (recursive least squares). Approximately the last 14 shots count. After the cut, the timer of the scale continues to run until the weight is stable, plus `tail_seconds`. Thus the saved yield includes the drips. The brew time ends at the cut. The auto-stop does not learn from bad weight samples, lifted cups and unclear shots. If you delete a brew, the auto-stop removes its sample from the learning data.
 
@@ -464,7 +465,7 @@ A recipe can also use a [pour-over profile](#pour-over-profiles) instead of a pu
 
 ### Recipes with your own profiles
 
-In the [profile editor](#profile-editor), turn on **adjustable in recipe** next to a value of your own profile. This can be the pump power or flow of a phase, its maximum duration or an exit value. Such a value has no entity of its own. The definition of the profile holds it.
+In the [profile editor](#profile-editor), turn on **adjustable in recipe** next to a value of your own profile. This can be the pump power or flow of a phase, its time exit or an exit value. Such a value has no entity of its own. The definition of the profile holds it.
 
 - **Save** and **Save as new recipe…** store the value that the profile uses now. This is the value of the definition or of the chosen recipe (see the next point). The dialog lists it as "phase · value".
 - **Recipe choice.** If you choose the recipe, the profile runs with the values of the recipe instead of the values of the definition. The profile preview shows them. The definition does not change. The profile editor shows the value of the recipe below the field. Several recipes can use the same profile with different values. If you import the profile again over itself, this counts like a save in the editor.

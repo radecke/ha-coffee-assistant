@@ -252,6 +252,7 @@ const STRINGS = {
     preview_or: "or",
     target_from_profile: "profile",
     no_target: "no target",
+    profile_end: "profile end",
     preview_label_time: "Target time",
     preview_label_power: "Pump power",
     preview_label_ratio: "Brew Ratio",
@@ -446,6 +447,7 @@ const STRINGS = {
     preview_or: "oder",
     target_from_profile: "Profil",
     no_target: "kein Ziel",
+    profile_end: "Profilende",
     preview_label_time: "Zielzeit",
     preview_label_power: "Pumpenleistung",
     preview_label_ratio: "Brew Ratio",
@@ -4317,7 +4319,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       ) +
       (pourBrew
         ? stat(this._t("pv_water"), this._fmt(summary.yield, 1), summary.yield == null ? "" : "g", this._pourWaterNote(summary))
-        : stat(this._t("yield"), this._fmt(summary.yield, 1), "g", this._targetText(summary.target, summary.target_source))) +
+        : stat(this._t("yield"), this._fmt(summary.yield, 1), "g", this._targetText(summary.target, this._endedByProfile(summary) ? "profile_end" : summary.target_source))) +
       stat(this._t(pourBrew ? "pv_ratio" : "ratio"), ratio, "") +
       timeStat;
     // (1.1.0b3, decision 0063: no target-time chip under a stored pour-over brew; the chart carries it.)
@@ -4401,12 +4403,22 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return throttleView(summary.throttle, summary.relay_offset);
   }
 
+  // A stored brew that the pump profile ended (its last phase ran out): the
+  // cut's source, or the profile run's own end reason in the throttle record.
+  _endedByProfile(summary) {
+    const th = summary && summary.throttle;
+    return !!summary && (summary.target_source === "profile_end" || (!!th && th.profile_end_reason === "profile_end"));
+  }
+
   // "target 40.0 g" for a target in grams; "" without one. 1.0.0b3: a
   // target from the profile's last phase exit (``target_source``
   // "profile") says so: "target 40.0 g (profile)". 1.0.0b9: a machine switch
   // but no target (``target_source`` "none": no dose for the ratio, no
   // weight exit) shows "no target": the machine is not stopped.
+  // 1.1.4b4 (``target_source`` "profile_end"): the last phase ended before a
+  // target was reached and ended the shot: "profile end", not a target.
   _targetText(target, source) {
+    if (source === "profile_end") return this._t("profile_end");
     if (source === "none") return this._t("no_target");
     if (target === null || target === undefined) return "";
     const from = source === "profile" ? ` (${this._t("target_from_profile")})` : "";
@@ -5078,6 +5090,9 @@ class CoffeeAssistantBrewCardEditor extends HTMLElement {
 // A last phase whose cap is longer than this runs "until the shot ends"
 // (built-ins: 120 s, longer than any espresso; the auto-stop ends it).
 const PREVIEW_OPEN_PHASE = 60; // s
+// A phase before the last one without a time exit ends at a target, not at
+// a time: drawn this long (schematic, not a time).
+const PREVIEW_UNTIMED_PHASE = 10; // s
 const PREVIEW_SAMPLES = 12; // points per eased transition
 const PREVIEW_TAIL_MIN = 4; // s, open end drawn after the defined part
 const PREVIEW_TAIL_SHARE = 0.25; // of the defined part
@@ -5217,13 +5232,16 @@ function previewCriteria(ph, num) {
 // - the last phase with a cap over PREVIEW_OPEN_PHASE runs until the shot
 //   ends: drawn to the end of its transition, then an open end that fades
 //   out (schematic length, not a time); after a shorter last phase the
-//   pump goes back to 100 %, also as an open end.
+//   shot ends (1.1.4b4: no return to 100 %, the drawing stops there);
+// - 1.1.4b4: time is an exit; a phase without one (``time_exit`` false, or
+//   no ``duration``) ends at a target: the last one is open, an earlier one
+//   is drawn PREVIEW_UNTIMED_PHASE long (schematic);
 // ``defined``: where the defined part ends (s; the open end follows);
 // ``phases``: [{name, t0, t1}] per profile phase, for the labels on the
 // x axis. A phase includes its own transition (the engine runs a phase's
 // transition from the phase start: ProfileRun._transition); the open last
-// phase runs to the end of the drawing; the return to 100 % after a short
-// last phase is no phase (not in the list). ``targets`` (exit targets)
+// phase runs to the end of the drawing; after a short last phase the shot
+// ends (the drawing stops). ``targets`` (exit targets)
 // and ``duration`` (s; null for the open last phase): its end criteria;
 // ``open``: the last phase runs until the shot ends. Open segments of a
 // flow phase carry its target ``flow`` (g/s).
@@ -5254,8 +5272,12 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
     const last = i === phases.length - 1;
     const isFlow = ph.flow != null;
     const hasTargets = Array.isArray(ph.targets) && ph.targets.length > 0;
-    const open = last && ph.duration > PREVIEW_OPEN_PHASE;
-    const span = open ? null : Number(ph.duration);
+    // 1.1.4b4: time is an exit; ``time_exit`` false (or no duration, the
+    // editor's draft): the phase has none. The last such phase runs until
+    // the shot ends (open); an earlier one gets a schematic length.
+    const timed = ph.time_exit !== false && ph.duration != null;
+    const open = last && (!timed || ph.duration > PREVIEW_OPEN_PHASE);
+    const span = open ? null : timed ? Number(ph.duration) : PREVIEW_UNTIMED_PHASE;
     labels.push({
       name: typeof ph.name === "string" && ph.name.trim() ? ph.name.trim() : `Phase ${i + 1}`,
       t0: t,
@@ -5264,7 +5286,7 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
       // met first, and the duration, a maximum beside targets. The open
       // last phase's cap is no criterion (it runs until the shot ends).
       targets: hasTargets ? ph.targets.map((tg) => ({ ...tg })) : [],
-      duration: open ? null : Number(ph.duration),
+      duration: open || !timed ? null : Number(ph.duration),
       open, // runs until the shot ends (at the target weight)
       flow: isFlow ? Number(ph.flow) : null, // a flow phase's target (g/s)
     });
@@ -5294,7 +5316,7 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
           segments.push({ type: "open", t0: start, t1: t + span, fade: false, dashed: hasTargets, flow: ph.flow, level });
         }
         t += span;
-        if (last) tail = { type: "line", value: 100 };
+        if (last) tail = { type: "end" };
       }
       prev = level;
       prevPause = false;
@@ -5306,7 +5328,7 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
       } else {
         segments.push({ type: "open", t0: t, t1: t + span, fade: false, dashed: hasTargets, flow: ph.flow });
         t += span;
-        if (last) tail = { type: "line", value: 100 };
+        if (last) tail = { type: "end" };
       }
       prev = null;
       prevPause = false;
@@ -5342,7 +5364,7 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
       } else {
         t += span;
         if (t > start) segments.push({ type: "pause", t0: start, t1: t, fade: false, dashed: hasTargets });
-        if (last) tail = { type: "line", value: 100 };
+        if (last) tail = { type: "end" };
       }
       prev = 0; // out of a pause: from 0 % (the pump minimum)
       prevPause = true;
@@ -5378,7 +5400,7 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
       // (Without pts the transition from an unknown power fills the
       // whole phase: already open.)
       if (pts) pts.push([t, value]);
-      if (last) tail = { type: "line", value: 100 };
+      if (last) tail = { type: "end" };
     }
     if (pts && (pts[pts.length - 1][0] > pts[0][0] || pts.some((p) => p[1] !== pts[0][1]))) {
       // 1.0.0b5 (decision 2026-11-28): a power phase is always solid, also
@@ -5389,8 +5411,11 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null) 
     prev = value;
   }
   const defined = t;
-  const len = Math.max(PREVIEW_TAIL_MIN, defined * PREVIEW_TAIL_SHARE);
-  if (tail.type === "open") {
+  // 1.1.4b4: a closed last phase ends the shot: no return to 100 %, no tail.
+  const len = tail.type === "end" ? 0 : Math.max(PREVIEW_TAIL_MIN, defined * PREVIEW_TAIL_SHARE);
+  if (tail.type === "end") {
+    // The drawing ends with the last phase.
+  } else if (tail.type === "open") {
     segments.push({ type: "open", t0: defined, t1: defined + len, fade: true, dashed: false, flow: tail.flow ?? null, level: tail.level ?? null });
   } else if (tail.type === "pause") {
     segments.push({ type: "pause", t0: defined, t1: defined + len, fade: true, dashed: false });
@@ -5906,6 +5931,11 @@ function previewChipItems(preview, x, o) {
     if (ph.open) last.push(...o.criteria(own));
     else if (isLast) {
       items.push({ x: x(ph.t1), parts: [o.stopText(stop), ...o.criteria(own)] });
+      merged = true;
+    } else if (i === n - 1 && o.target && !stop.length) {
+      // 1.1.4b4: a closed last phase ends the shot (nothing follows it): the
+      // generic target weight shares its chip.
+      items.push({ x: x(ph.t1), parts: [o.targetWeight, ...o.criteria(own)] });
       merged = true;
     } else items.push({ x: x(ph.t1), parts: o.criteria(own) });
   });
@@ -6978,8 +7008,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     const x = (t) => 4 + (t / preview.tMax) * plotW;
     const y = (p) => bottom - (Math.max(0, Math.min(100, p)) / 100) * (bottom - top);
     const art = previewArt(preview, { x, y, top, bottom, H, num: (v) => this._num(v) });
-    // Phase borders: fine ticks (also where the unnamed return to 100 %
-    // starts); not at the drawing's ends.
+    // Phase borders: fine ticks, not at the drawing's ends.
     const ticks = preview.phases
       .filter((ph) => ph.t1 < preview.tMax - 1e-9)
       .map((ph) => {
@@ -8754,7 +8783,8 @@ const EDITOR_STRINGS = {
     "ease-in": "ease-in",
     "ease-out": "ease-out",
     "ease-in-out": "ease-in-out",
-    max_duration: "max. duration",
+    time: "Time",
+    last_exit: "A phase needs at least one exit",
     exits: "Exit conditions – the first one met ends the phase",
     exits_short: "Exit conditions",
     no_exits: "no exits",
@@ -8781,6 +8811,7 @@ const EDITOR_STRINGS = {
     err_taken: "Another profile has this name",
     err_stage2: "Needs a pressure sensor (not supported)",
     err_param: "Not an adjustable value",
+    err_no_exit: "A phase needs at least one exit",
     err_invalid: "Invalid value",
     err_in_recipe: "Used by the recipes {names}: not deleted.",
     err_in_recipe_one: "Used by the recipe {names}: not deleted.",
@@ -8926,7 +8957,8 @@ const EDITOR_STRINGS = {
     "ease-in": "ease-in",
     "ease-out": "ease-out",
     "ease-in-out": "ease-in-out",
-    max_duration: "max. Dauer",
+    time: "Zeit",
+    last_exit: "Eine Phase braucht mindestens einen Ausgang",
     exits: "Ausstiegsbedingungen – die erste erfüllte beendet die Phase",
     exits_short: "Ausstiegsbedingungen",
     no_exits: "keine Ausstiege",
@@ -8953,6 +8985,7 @@ const EDITOR_STRINGS = {
     err_taken: "So heißt schon ein anderes Profil",
     err_stage2: "Braucht einen Drucksensor (nicht unterstützt)",
     err_param: "Kein einstellbarer Wert",
+    err_no_exit: "Eine Phase braucht mindestens einen Ausgang",
     err_invalid: "Ungültiger Wert",
     err_in_recipe: "Verwendet von den Rezepten {names}: nicht gelöscht.",
     err_in_recipe_one: "Verwendet vom Rezept {names}: nicht gelöscht.",
@@ -9113,7 +9146,9 @@ function draftFromDefinition(def) {
     const targets = Array.isArray(raw.targets) ? raw.targets.map((t) => ({ tuid: editorId("t"), raw: { ...(t || {}) } })) : [];
     const hadTargets = Object.prototype.hasOwnProperty.call(raw, "targets");
     delete raw.targets;
-    return { uid: editorId("p"), raw, targets, hadTargets };
+    // 1.1.4b4: time is an exit like the others: a phase has one when it
+    // has a duration (``time``); one without runs on its other exits.
+    return { uid: editorId("p"), raw, targets, hadTargets, time: raw.duration != null };
   });
   const params = [];
   for (const p of rawParams || []) {
@@ -9138,7 +9173,7 @@ function editorParamFits(draft, param) {
   const mode = editorPumpMode(ph.raw);
   if (param.field === "power") return mode === "power";
   if (param.field === "flow") return mode === "flow";
-  if (param.field === "duration") return true;
+  if (param.field === "duration") return !!ph.time;
   return ph.targets.some((t) => t.tuid === param.tuid);
 }
 
@@ -9148,6 +9183,10 @@ function definitionFromDraft(draft) {
   out.phases = draft.phases.map((ph) => {
     const raw = { ...ph.raw };
     if (ph.targets.length || ph.hadTargets) raw.targets = ph.targets.map((t) => ({ ...t.raw }));
+    // No time exit: no duration (the integration limits the phase to 600 s).
+    // An emptied field stays "" so the server names the field.
+    if (!ph.time) delete raw.duration;
+    else if (raw.duration == null) raw.duration = "";
     return raw;
   });
   const params = [];
@@ -10205,6 +10244,15 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       case "target-type": {
         const t = ph && ph.targets.find((x) => x.tuid === d.tuid);
         if (!t || t.raw.type === d.value) return;
+        if (d.value === "time") {
+          // The exit becomes the phase's time exit (one at most; "≥" only).
+          if (ph.time) return;
+          ph.targets = ph.targets.filter((x) => x.tuid !== d.tuid);
+          ph.time = true;
+          ph.raw.duration = 30;
+          this._dropUnfit();
+          break;
+        }
         t.raw.type = d.value;
         const v = Number(t.raw.value);
         const max = d.value === "volumetric" ? lim.weight_max : d.value === "flow" ? lim.flow_max : lim.ratio_max;
@@ -10212,18 +10260,34 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         break;
       }
       case "add-exit":
-        if (!ph || ph.targets.length >= lim.targets_max) return;
+        if (!ph || this._exitCount(ph) >= lim.targets_max) return;
         ph.targets.push({ tuid: editorId("t"), raw: { type: "volumetric", operator: "gte", value: 36 } });
         break;
       case "remove-exit":
-        if (!ph) return;
+        // A phase keeps at least one exit.
+        if (!ph || this._exitCount(ph) <= 1) return;
         ph.targets = ph.targets.filter((t) => t.tuid !== d.tuid);
         this._dropUnfit();
         break;
+      case "remove-time":
+        if (!ph || !ph.time || this._exitCount(ph) <= 1) return;
+        ph.time = false;
+        delete ph.raw.duration;
+        this._dropUnfit();
+        break;
+      case "time-type": {
+        // The time exit becomes a weight, flow or ratio exit.
+        if (!ph || !ph.time || d.value === "time" || !EDITOR_TARGETS.includes(d.value)) return;
+        ph.time = false;
+        delete ph.raw.duration;
+        ph.targets.push({ tuid: editorId("t"), raw: { type: d.value, operator: "gte", value: d.value === "volumetric" ? 36 : d.value === "flow" ? 1 : 2 } });
+        this._dropUnfit();
+        break;
+      }
       case "add-phase": {
         if (this._draft.phases.length >= lim.phases_max) return;
         const n = this._draft.phases.length + 1;
-        const p = { uid: editorId("p"), raw: { name: this._t("phase_default", { n }), duration: 30, pump: 100 }, targets: [], hadTargets: false };
+        const p = { uid: editorId("p"), raw: { name: this._t("phase_default", { n }), duration: 30, pump: 100 }, targets: [], hadTargets: false, time: true };
         this._draft.phases.push(p);
         this._open = p.uid;
         break;
@@ -10618,6 +10682,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       case "taken": return this._t("err_taken");
       case "stage2": return this._t("err_stage2");
       case "param": return this._t("err_param");
+      case "no_exit": return this._t("err_no_exit");
       default: return this._t("err_invalid");
     }
   }
@@ -10983,6 +11048,15 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     return raw.pump == null ? "–" : `${this._num(raw.pump, 0)} %`;
   }
 
+  // Exits of a phase: its targets and its time exit.
+  _exitCount(ph) {
+    return ph.targets.length + (ph.time ? 1 : 0);
+  }
+
+  _timeText(ph) {
+    return `${this._t("time")} ≥ ${this._num(ph.raw.duration, 1)} s`;
+  }
+
   _exitText(t) {
     const type = t.raw.type;
     const name = type === "flow" ? this._t("flow") : type === "ratio" ? this._t("ratio") : this._t("weight");
@@ -10991,9 +11065,9 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   }
 
   _summary(ph) {
-    const exits = ph.targets.length ? ph.targets.map((t) => this._exitText(t)).join(", ") : this._t("no_exits");
-    const dur = ph.raw.duration == null ? "–" : `${this._num(ph.raw.duration, 1)} s`;
-    return `${this._t("pump")} ${this._pumpText(ph.raw)} · max. ${dur} · ${exits}`;
+    const list = ph.targets.map((t) => this._exitText(t));
+    if (ph.time) list.push(this._timeText(ph));
+    return `${this._t("pump")} ${this._pumpText(ph.raw)} · ${list.length ? list.join(", ") : this._t("no_exits")}`;
   }
 
   _handleHtml(ph) {
@@ -11016,10 +11090,11 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       </div>`;
   }
 
-  _seg(action, options, current, extra, disabled) {
+  // ``disabled``: all buttons off (read-only); ``off``: values that are off.
+  _seg(action, options, current, extra, disabled, off = []) {
     return `<div class="seg" role="group">${options.map(([value, label]) => {
       const on = value === current;
-      return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} aria-pressed="${on}" class="${on ? "on" : ""}"${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>`;
+      return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} aria-pressed="${on}" class="${on ? "on" : ""}"${disabled || off.includes(value) ? " disabled" : ""}>${escapeHtml(label)}</button>`;
     }).join("")}</div>`;
   }
 
@@ -11084,6 +11159,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       : this._seg("transition", EDITOR_TRANSITIONS.map((t) => [t, this._t(t)]), trType, uid, ro);
     const trDur = trType === "instant" ? "" : this._stepper(ph, "tduration", tr.duration, "s", { digits: 1, invalid: !!this._errorAt(`${b}.transition.duration`), label: this._t("transition") });
     const durErr = this._errorAt(`${b}.duration`);
+    const total = this._exitCount(ph);
     const exitsErr = this._errorAt(`${b}.targets`);
     const lastPhase = !!this._draft && i === this._draft.phases.length - 1;
     const exits = ph.targets.map((t, j) => {
@@ -11091,12 +11167,13 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       const tErr = this._errorAt(tb, true);
       const tu = ` data-uid="${ph.uid}" data-tuid="${t.tuid}"`;
       const unit = t.raw.type === "flow" ? "g/s" : t.raw.type === "ratio" ? "×" : "g";
-      const typeSeg = this._seg("target-type", EDITOR_TARGETS.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]), t.raw.type, tu, ro);
+      // The type list: weight, flow, ratio, time (one time exit per phase).
+      const typeSeg = this._seg("target-type", EDITOR_TARGETS.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), t.raw.type, tu, ro, ph.time ? ["time"] : []);
       const opSeg = `<div class="seg op" role="group">${["gte", "lte"].map((op) => {
         const on = (t.raw.operator || "gte") === op;
         return `<button data-action="op" data-value="${op}"${tu} aria-pressed="${on}" aria-label="${escapeHtml(this._t(op))}" class="${on ? "on" : ""}"${dis}>${op === "gte" ? "≥" : "≤"}</button>`;
       }).join("")}</div>`;
-      const remove = ro ? "" : `<button class="btn icon" data-action="remove-exit"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}">${this._icon(ICON_CLOSE)}</button>`;
+      const remove = ro ? "" : `<button class="btn icon" data-action="remove-exit"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}"${total <= 1 ? ` disabled title="${escapeHtml(this._t("last_exit"))}"` : ""}>${this._icon(ICON_CLOSE)}</button>`;
       return `<div class="exit" data-role="exit">
           ${typeSeg}${opSeg}
           ${this._stepper(ph, "target", t.raw.value, unit, { tuid: t.tuid, digits: 1, invalid: !!tErr, label: this._t("add_exit") })}
@@ -11107,7 +11184,24 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           ${this._errHtml(tErr, unit, `${ph.uid}-t-${t.tuid}`)}
         </div>`;
     }).join("");
-    const addExit = ro ? "" : `<button class="btn" data-action="add-exit"${uid} aria-label="${escapeHtml(this._t("add_exit_label"))}"${ph.targets.length >= lim.targets_max ? " disabled" : ""}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_exit"))}</span></button>`;
+    // The time exit: a row like the others (type, "≥" only, value in s,
+    // recipe switch, remove), last in the list (as the integration reads it).
+    let timeExit = "";
+    if (ph.time) {
+      const tu = ` data-uid="${ph.uid}"`;
+      const typeSeg = this._seg("time-type", EDITOR_TARGETS.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), "time", tu, ro);
+      const opSeg = `<div class="seg op" role="group">${["gte", "lte"].map((op) => `<button${op === "gte" ? "" : " disabled"} data-action="op" data-value="${op}"${tu} aria-pressed="${op === "gte"}" aria-label="${escapeHtml(this._t(op))}" class="${op === "gte" ? "on" : ""}">${op === "gte" ? "≥" : "≤"}</button>`).join("")}</div>`;
+      const remove = ro ? "" : `<button class="btn icon" data-action="remove-time"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}"${total <= 1 ? ` disabled title="${escapeHtml(this._t("last_exit"))}"` : ""}>${this._icon(ICON_CLOSE)}</button>`;
+      timeExit = `<div class="exit" data-role="exit" data-kind="time">
+          ${typeSeg}${opSeg}
+          ${this._stepper(ph, "duration", raw.duration, "s", { digits: 1, invalid: !!durErr, label: this._t("time") })}
+          ${this._switch(ph, "duration", null, true)}${remove}
+          ${this._hintHtml(ph.uid, "duration", null, "s")}
+          ${this._errHtml(durErr, "s", `${ph.uid}-dur`)}
+        </div>`;
+    }
+    const lockHint = !ro && total <= 1 ? `<span class="hint" data-role="exit-lock">${escapeHtml(this._t("last_exit"))}</span>` : "";
+    const addExit = ro ? "" : `<button class="btn" data-action="add-exit"${uid} aria-label="${escapeHtml(this._t("add_exit_label"))}"${total >= lim.targets_max ? " disabled" : ""}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_exit"))}</span></button>`;
     return `
       <div class="phase open" data-uid="${ph.uid}" data-role="phase">
         <div class="ohead">
@@ -11127,13 +11221,12 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           <div class="ctl">${pumpSeg}${pumpValue}${this._hintHtml(ph.uid, mode, null, mode === "flow" ? "g/s" : "%")}${this._errHtml(pumpErr, mode === "flow" ? "g/s" : "%", `${ph.uid}-pump`)}${this._errHtml(this._errorAt(`${b}.valve`), "", `${ph.uid}-valve`)}</div>
           <span class="lbl">${escapeHtml(this._t("transition"))}</span>
           <div class="ctl">${trChoice}${trDur}${this._errHtml(trErr, "s", `${ph.uid}-tr`)}</div>
-          <span class="lbl">${escapeHtml(this._t("max_duration"))}</span>
-          <div class="ctl">${this._stepper(ph, "duration", raw.duration, "s", { digits: 1, invalid: !!durErr, label: this._t("max_duration") })}${this._switch(ph, "duration")}${this._hintHtml(ph.uid, "duration", null, "s")}${this._errHtml(durErr, "s", `${ph.uid}-dur`)}</div>
         </div>
         <div class="exits">
-          <div class="exits-head"><span class="lbl">${escapeHtml(this._narrow ? this._t("exits_short") : this._t("exits"))}</span><span class="lbl">${escapeHtml(this._t("of", { n: ph.targets.length, max: lim.targets_max }))}</span></div>
+          <div class="exits-head"><span class="lbl">${escapeHtml(this._narrow ? this._t("exits_short") : this._t("exits"))}</span><span class="lbl">${escapeHtml(this._t("of", { n: total, max: lim.targets_max }))}</span></div>
           ${this._errHtml(exitsErr, "", `${ph.uid}-exits`)}
-          ${exits}
+          ${exits}${timeExit}
+          ${lockHint}
           ${addExit}
         </div>
         </div>
