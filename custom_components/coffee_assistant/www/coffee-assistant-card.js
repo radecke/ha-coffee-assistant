@@ -638,6 +638,7 @@ const RETRY_MS = [2000, 5000, 10000, 30000];
 // time, faster when behind) instead of jumping with every 0.25 s batch.
 const REVEAL_LAG = 0.3; // s behind the newest point before catching up
 const REVEAL_MAX_LAG = 1.5; // never further behind than this
+const BREW_SWITCH_SETTLE_MS = 2500; // after the call: the entity has this long to show the tapped state
 // The pour-over curve's end follows the clock this far behind the newest point
 // (seen: how late the newest point was when the next one came, plus this).
 const POUR_LAG_MARGIN = 0.1;
@@ -682,8 +683,18 @@ const SWIPE_SLIDE_PX = 24; // the new brew slides in from this far
 const SWIPE_ANIM_MS = 180;
 const SWIPE_BOUNCE_PX = 10; // end of the list: a small spring, no change
 
-const reducedMotion = () =>
-  typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+// The media query is made once per matchMedia function (``matches`` stays
+// live in a browser: the setting can change while the card runs).
+let REDUCED_FN = null;
+let REDUCED_QUERY = null;
+const reducedMotion = () => {
+  if (typeof matchMedia !== "function") return false;
+  if (matchMedia !== REDUCED_FN) {
+    REDUCED_FN = matchMedia;
+    REDUCED_QUERY = matchMedia("(prefers-reduced-motion: reduce)");
+  }
+  return !!REDUCED_QUERY.matches;
+};
 
 function lang(hass) {
   const l = (hass && (hass.locale?.language || hass.language)) || "en";
@@ -902,6 +913,88 @@ function displayProfile(points, smoothing) {
   return points.map((p, i) => [p[0], weights[i], flow[i]]);
 }
 
+// The displayed points of a growing live curve, one point at a time: the
+// same values displayProfile gives for the whole array (the smoothing only
+// looks back, so a point never changes once it is computed), without
+// recomputing the whole array at every message. ``sync`` takes the live
+// points array (append only; ``reset`` after anything else) and, optionally,
+// one provisional point after them, which is shown but not kept.
+class LiveDisplay {
+  constructor(smoothing) {
+    this.smoothing = smoothing;
+    this.reset();
+  }
+
+  reset() {
+    this.out = [];
+    this.times = [];
+    this.weights = []; // the monotone weights
+    this.n = 0; // points taken from the source
+    this.first = -1; // index where the flow starts (-1: not yet)
+    this.lo = 0;
+  }
+
+  // The flow at index i of (times, weights) as smoothedFlow gives it.
+  _flowAt(i, times, weights, first, lo) {
+    const t = times[i];
+    const window = this.smoothing;
+    while (lo < i && times[lo] < t - window - 1e-9) lo++;
+    const count = i - lo + 1;
+    if (i < first || count < FLOW_MIN_POINTS) return { flow: 0, lo };
+    let st = 0;
+    let sw = 0;
+    for (let j = lo; j <= i; j++) {
+      st += times[j];
+      sw += weights[j];
+    }
+    const mt = st / count;
+    const mw = sw / count;
+    let num = 0;
+    let den = 0;
+    for (let j = lo; j <= i; j++) {
+      const d = times[j] - mt;
+      num += d * (weights[j] - mw);
+      den += d * d;
+    }
+    return { flow: den > 0 ? Math.max(0, num / den) : 0, lo };
+  }
+
+  // The point after the last taken one, computed; ``keep`` false: not stored.
+  _next(p, keep) {
+    const i = this.n;
+    const prevMax = i ? this.weights[i - 1] : -Infinity;
+    const w = p[1] > prevMax ? p[1] : prevMax;
+    this.times[i] = p[0];
+    this.weights[i] = w;
+    let first = this.first;
+    if (first < 0 && i > 0 && w > this.weights[0] + FLOW_START_DELTA) first = i;
+    const { flow, lo } = this._flowAt(i, this.times, this.weights, first < 0 ? Infinity : first, this.lo);
+    const out = [p[0], w, flow];
+    if (keep) {
+      this.first = first;
+      this.lo = lo;
+      this.out.push(out);
+      this.n = i + 1;
+    } else {
+      this.times.length = i;
+      this.weights.length = i;
+    }
+    return out;
+  }
+
+  // The displayed array for ``points`` (+ ``extra``): the array itself with
+  // smoothing 0 (as displayProfile), else the incrementally built one. The
+  // provisional point is the last element of a copy, never part of ``out``.
+  sync(points, extra) {
+    if (!this.smoothing) {
+      return extra ? points.concat([extra]) : points;
+    }
+    if (points.length < this.n) this.reset();
+    while (this.n < points.length) this._next(points[this.n], true);
+    return extra ? this.out.concat([this._next(extra, false)]) : this.out;
+  }
+}
+
 // flow_smoothing option: absent -> default, else seconds 0..max.
 function parseFlowSmoothing(value) {
   if (value === undefined || value === null || value === "") return FLOW_SMOOTHING_DEFAULT;
@@ -1064,16 +1157,37 @@ const mmssOf = (sec) => {
   return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
 };
 
-// The chart as SVG markup. spec: {steps: [{start, target, band}], zeit: [min,
-// max] | null, pts: [[t, g, g/s]], mode: "live" | "ready" | "history", cur
-// (live: the running pour, 0-based), now ([t, g, g/s] the live line), end
-// (history: the brew's end, s)}; labels: {zone, end, aria}; fmt(n, digits).
-function pourChartSvg(spec, W, H, labels, fmt) {
-  const target = pourAxes(spec);
+// An element's attributes as markup; the same lists make the DOM elements of
+// the persistent chart (``d: null`` marks where the path data goes).
+const attrStr = (attrs) => Object.entries(attrs).map(([k, v]) => `${k}="${v}"`).join(" ");
+const POUR_PATHS = {
+  area: { d: null, fill: "var(--primary-color)", "fill-opacity": "0.12", stroke: "none" },
+  ramp: { "data-role": "ramp", d: null, fill: "none", stroke: "var(--primary-text-color)", "stroke-opacity": "0.85", "stroke-width": "1.5", "stroke-dasharray": "7 3", "stroke-linejoin": "round" },
+  flow: { d: null, fill: "none", stroke: "var(--primary-color)", "stroke-width": "1.5", "stroke-linejoin": "round", "stroke-linecap": "round" },
+  weight: { "data-role": "weight", d: null, fill: "none", stroke: "var(--primary-text-color)", "stroke-width": "3", "stroke-linejoin": "round", "stroke-linecap": "round" },
+};
+const pourPathEl = (name, d) => `<path ${attrStr({ ...POUR_PATHS[name], d })}/>`;
+const POUR_HALO = "paint-order:stroke;stroke:var(--card-background-color, var(--ha-card-background));stroke-width:4px;stroke-linejoin:round";
+// The "now" marker's own elements (the line stands at the running clock, the
+// two markers on the curve's end).
+const POUR_NOW = {
+  line: { "data-role": "now", stroke: "var(--primary-text-color)", "stroke-width": "2", opacity: "0.85" },
+  wDot: { r: "4.5", fill: "var(--primary-text-color)" },
+  fDot: { r: "4", fill: "var(--primary-color)", stroke: "var(--card-background-color, var(--ha-card-background))", "stroke-width": "2" },
+};
+
+// The pour-over chart in parts: the frame (axes, grid), the fixed part of the
+// plot (countdown, target time, bands, pour marks), the data of the curves,
+// the target labels and the end mark as markup, and a function for the "now"
+// marker. pourChartSvg puts them together; the card's persistent chart
+// (PourChart) writes each part only when it changed. ``axes``
+// ({target, ax, glide}) is for a caller that already has the ranges.
+function pourChartParts(spec, W, H, labels, fmt, axes) {
+  const target = axes ? axes.target : pourAxes(spec);
   // spec.axes: the range drawn while an axis still glides to its target
   // ({tMax, wMax, fMax}); the ticks stay those of the target.
-  const glide = !!spec.axes;
-  const ax = glide ? { ...target, ...spec.axes } : target;
+  const glide = axes ? axes.glide : !!spec.axes;
+  const ax = axes ? axes.ax : glide ? { ...target, ...spec.axes } : target;
   const P = POUR_PAD;
   const plotW = Math.max(10, W - P.left - P.right);
   const plotH = Math.max(10, H - P.top - P.bottom);
@@ -1083,11 +1197,15 @@ function pourChartSvg(spec, W, H, labels, fmt) {
   const base = P.top + plotH;
   const n1 = (v) => Number(v).toFixed(1);
   const mode = spec.mode;
-  const halo = `style="paint-order:stroke;stroke:var(--card-background-color, var(--ha-card-background));stroke-width:4px;stroke-linejoin:round"`;
+  const halo = `style="${POUR_HALO}"`;
   const text = (X, Y, anchor, label, size, fill, weight, extra) =>
     `<text x="${n1(X)}" y="${n1(Y)}" text-anchor="${anchor}" font-size="${size || 11}" fill="${fill || "var(--secondary-text-color)"}"${weight ? ` font-weight="${weight}"` : ""}${extra ? ` ${extra}` : ""}>${label}</text>`;
-  let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${labels.aria}">`;
-  s += `<defs>${glide ? `<clipPath id="pv-clip"><rect x="${P.left - 2}" y="0" width="${plotW + 4}" height="${H}"/></clipPath>` : ""}<pattern id="pv-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--primary-color)" stroke-opacity="0.5" stroke-width="1.5"/></pattern></defs>`;
+  const head = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${labels.aria}">`;
+  const hatch = `<pattern id="pv-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--primary-color)" stroke-opacity="0.5" stroke-width="1.5"/></pattern>`;
+  const clip = `<clipPath id="pv-clip"><rect x="${P.left - 2}" y="0" width="${plotW + 4}" height="${H}"/></clipPath>`;
+  const defs = `<defs>${glide ? clip : ""}${hatch}</defs>`;
+  const defsAll = clip + hatch;
+  let s = "";
   // Axis heads in the colour of their line.
   s += text(P.left - 6, 12, "end", "g/s", 12, "var(--primary-color)", 700, 'data-role="axis-flow"');
   s += text(P.left + plotW + 6, 12, "start", "g", 12, "var(--primary-text-color)", 700, 'data-role="axis-weight"');
@@ -1106,8 +1224,8 @@ function pourChartSvg(spec, W, H, labels, fmt) {
   // Time axis in m:ss, every 30 s (every minute when that would crowd).
   const tStep = pourTimeStep(plotW, target.tMax - target.tMin);
   for (let v = 0; v <= ax.tMax + 1e-6; v += tStep) s += text(x(v), H - 8, "middle", mmssOf(v));
-  // While an axis glides, the plot's content stays inside the plot.
-  if (glide) s += `<g clip-path="url(#pv-clip)">`;
+  const frame = s;
+  s = "";
   // Countdown (live, before 0:00): an empty phase, tinted from the Theme's
   // text colour, with the seconds left beside it (the zone itself is narrow:
   // its width follows the axis, 5 s of a brew's minutes).
@@ -1152,20 +1270,23 @@ function pourChartSvg(spec, W, H, labels, fmt) {
     s += `<line x1="${n1(x(st.start))}" x2="${n1(x(st.start))}" y1="${P.top - 14}" y2="${n1(base)}" stroke="var(--secondary-text-color)" stroke-opacity="0.22" stroke-width="1"/>`;
     s += text(x(st.start) + 4, P.top - 6, "start", String(i + 1), 14, "var(--secondary-text-color)", 600);
   });
+  const plot = s;
+  s = "";
   const pts = mode === "ready" ? [] : spec.pts || [];
   let flowPath = "";
+  let areaD = "";
   if (pts.length > 1) {
     const lastP = pts[pts.length - 1];
     flowPath = monotonePath(pts.map((p) => [x(p[0]), yF(p[2])]));
-    s += `<path d="${flowPath}L${n1(x(lastP[0]))},${n1(base)}L${n1(x(pts[0][0]))},${n1(base)}Z" fill="var(--primary-color)" fill-opacity="0.12" stroke="none"/>`;
+    areaD = `${flowPath}L${n1(x(lastP[0]))},${n1(base)}L${n1(x(pts[0][0]))},${n1(base)}Z`;
   }
   const rp = ramps.pts.concat([[Math.max(ax.tMax, ramps.pts[ramps.pts.length - 1][0]), ramps.pts[ramps.pts.length - 1][1]]]);
-  s += `<path data-role="ramp" d="${rp.map((p, i) => `${i ? "L" : "M"}${n1(x(p[0]))},${n1(yW(p[1]))}`).join("")}" fill="none" stroke="var(--primary-text-color)" stroke-opacity="0.85" stroke-width="1.5" stroke-dasharray="7 3" stroke-linejoin="round"/>`;
+  const rampD = rp.map((p, i) => `${i ? "L" : "M"}${n1(x(p[0]))},${n1(yW(p[1]))}`).join("");
   let wPath = null;
+  let weightD = "";
   if (pts.length > 1) {
     wPath = pts.map((p) => [x(p[0]), yW(p[1])]);
-    s += `<path d="${flowPath}" fill="none" stroke="var(--primary-color)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`;
-    s += `<path data-role="weight" d="${monotonePath(wPath)}" fill="none" stroke="var(--primary-text-color)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`;
+    weightD = monotonePath(wPath);
   }
   // The target of every pour that is reached, above its plateau (below when
   // the weight curve is in the way).
@@ -1184,31 +1305,274 @@ function pourChartSvg(spec, W, H, labels, fmt) {
     if (yy < P.top + 12) yy = yb;
     s += text(X, yy, flip ? "end" : "start", label, 12, "var(--primary-text-color)", 600, halo);
   });
+  const targets = s;
+  s = "";
   if (mode === "history" && finiteNum(spec.end)) {
     const xe = x(spec.end);
     s += `<polygon data-role="end-mark" points="${n1(xe - 6)},${n1(base + 10)} ${n1(xe + 6)},${n1(base + 10)} ${n1(xe)},${n1(base + 2)}" fill="var(--primary-text-color)"/>`;
     s += text(xe, base - 7, "middle", `${labels.end} ${mmssOf(spec.end)}`, 12, "var(--primary-text-color)", 600, halo);
   }
-  if (mode === "live" && spec.now) {
-    const [tn, wn, fn, tp, lw] = spec.now;
+  const endMark = s;
+  // The "now" marker for [t of the line, weight, pace, t of the markers, weight beside the line].
+  const nowOf = (now) => {
+    const [tn, wn, fn, tp, lw] = now;
     // The weight beside the line (default: that of the marker); the pace is that of its marker.
     const labelW = finiteNum(lw) ? lw : wn;
     const xl = x(tn);
     // The markers sit on the curve's end, the line on the running clock.
     const xc = x(finiteNum(tp) ? tp : tn);
-    s += `<line data-role="now" x1="${n1(xl)}" x2="${n1(xl)}" y1="${P.top}" y2="${n1(base)}" stroke="var(--primary-text-color)" stroke-width="2" opacity="0.85"/>`;
-    s += `<circle cx="${n1(xc)}" cy="${n1(yW(wn))}" r="4.5" fill="var(--primary-text-color)"/><circle cx="${n1(xc)}" cy="${n1(yF(fn))}" r="4" fill="var(--primary-color)" stroke="var(--card-background-color, var(--ha-card-background))" stroke-width="2"/>`;
     const wy = yW(wn) + 4;
     let fy = yF(fn) + 4;
-    if (fn > POUR_FLOW_ACTIVE && Math.abs(fy - wy) < 16) fy = wy - 16;
+    const showF = fn > POUR_FLOW_ACTIVE;
+    if (showF && Math.abs(fy - wy) < 16) fy = wy - 16;
     // Near the right edge the values go to the left of the line.
     const left = xl + 70 > W - 4;
-    const tx = left ? xl - 10 : xl + 10;
-    const anchor = left ? "end" : "start";
-    s += text(tx, wy, anchor, `${fmt(Math.round(labelW), 0)} g`, 13, "var(--primary-text-color)", 700, `data-role="now-weight" ${halo}`);
-    if (fn > POUR_FLOW_ACTIVE) s += text(tx, fy, anchor, `${fmt(fn, 1)} g/s`, 13, "var(--primary-color)", 700, `data-role="now-flow" ${halo}`);
+    return {
+      xl, xc, cyW: yW(wn), cyF: yF(fn), wy, fy, tx: left ? xl - 10 : xl + 10, anchor: left ? "end" : "start",
+      wLabel: `${fmt(Math.round(labelW), 0)} g`, fLabel: showF ? `${fmt(fn, 1)} g/s` : null,
+    };
+  };
+  const nowHtml = (m) => {
+    let t = `<line ${attrStr({ "data-role": "now", x1: n1(m.xl), x2: n1(m.xl), y1: P.top, y2: n1(base), stroke: POUR_NOW.line.stroke, "stroke-width": POUR_NOW.line["stroke-width"], opacity: POUR_NOW.line.opacity })}/>`;
+    t += `<circle cx="${n1(m.xc)}" cy="${n1(m.cyW)}" r="4.5" fill="var(--primary-text-color)"/><circle cx="${n1(m.xc)}" cy="${n1(m.cyF)}" r="4" fill="var(--primary-color)" stroke="var(--card-background-color, var(--ha-card-background))" stroke-width="2"/>`;
+    t += text(m.tx, m.wy, m.anchor, m.wLabel, 13, "var(--primary-text-color)", 700, `data-role="now-weight" ${halo}`);
+    if (m.fLabel != null) t += text(m.tx, m.fy, m.anchor, m.fLabel, 13, "var(--primary-color)", 700, `data-role="now-flow" ${halo}`);
+    return t;
+  };
+  return { head, defs, defsAll, glide, frame, plot, areaD, rampD, flowD: flowPath, weightD, targets, endMark, nowOf, nowHtml, P, plotW, plotH, base, n1, x, yF, yW, ax, target };
+}
+
+// The chart as SVG markup. spec: {steps: [{start, target, band}], zeit: [min,
+// max] | null, pts: [[t, g, g/s]], mode: "live" | "ready" | "history", cur
+// (live: the running pour, 0-based), now ([t, g, g/s] the live line), end
+// (history: the brew's end, s)}; labels: {zone, end, aria}; fmt(n, digits).
+function pourChartSvg(spec, W, H, labels, fmt) {
+  const c = pourChartParts(spec, W, H, labels, fmt);
+  let s = c.head + c.defs + c.frame;
+  // While an axis glides, the plot's content stays inside the plot.
+  if (c.glide) s += `<g clip-path="url(#pv-clip)">`;
+  s += c.plot;
+  if (c.areaD) s += pourPathEl("area", c.areaD);
+  s += pourPathEl("ramp", c.rampD);
+  if (c.flowD) s += pourPathEl("flow", c.flowD);
+  if (c.weightD) s += pourPathEl("weight", c.weightD);
+  s += c.targets + c.endMark;
+  if (spec.mode === "live" && spec.now) s += c.nowHtml(c.nowOf(spec.now));
+  return `${s}${c.glide ? "</g>" : ""}</svg>`;
+}
+
+// The pour-over chart as one SVG that stays (the espresso chart's technique):
+// the frame, the fixed part of the plot and the target labels are markup
+// written when their inputs change; the curves are persistent paths whose
+// ``d`` follows the data, and what moves at every frame - the shown end of the
+// curve (a clip) and the "now" marker - changes by attribute only.
+class PourChart {
+  constructor(box) {
+    this.box = box;
+    this.svg = null;
+    this.key = "";
+    this.parts = null;
+    this.sig = "";
+    this.revealing = null;
   }
-  return `${s}${glide ? "</g>" : ""}</svg>`;
+
+  // spec: as pourChartSvg, with ``pts`` the points up to the shown end; for a
+  // live curve ``spec.curve`` = {pts (all known points), rev, end (the shown
+  // end, s)}: the paths take all of them and the clip shows up to ``end``.
+  update(spec, W, H, labels, fmt) {
+    const put = setAttr;
+    const target = pourAxes(spec);
+    const glide = !!spec.axes;
+    const ax = glide ? { ...target, ...spec.axes } : target;
+    const curve = spec.curve || null;
+    const full = curve ? curve.pts : spec.pts || [];
+    const key = [
+      W, H, labels.zone, labels.end, labels.aria, glide, ax.tMin, ax.tMax, ax.fMax, ax.wMax, ax.wStep, ax.fStep,
+      target.tMin, target.tMax, spec.mode, spec.cur, spec.pre, finiteNum(spec.preLeft) ? Math.max(0, Math.ceil(spec.preLeft - 1e-6)) : "",
+      spec.zeit ? spec.zeit.join(",") : "", spec.steps.map((s) => `${s.start}:${s.target}:${s.band ? s.band.join("-") : ""}`).join(","),
+      refId(full), full.length, curve ? curve.rev : 0, spec.end,
+    ].join("|");
+    if (key !== this.key || !this.svg) {
+      this.key = key;
+      this.parts = pourChartParts({ ...spec, pts: full }, W, H, labels, fmt, { target, ax, glide });
+      this._write(spec, W, H, labels, glide);
+    }
+    const c = this.parts;
+    const E = this.els;
+    // The shown end of the curve.
+    if (E.reveal.length) {
+      const lastT = full.length ? full[full.length - 1][0] : 0;
+      const end = curve && curve.end != null ? curve.end : lastT;
+      const revealing = end < lastT - 1e-9;
+      if (revealing) {
+        put(E.clipRect, "width", Math.max(0, c.x(end)));
+        put(E.clipRect, "height", H);
+        if (this.revealing !== true) for (const n of E.reveal) put(n, "clip-path", "url(#pv-reveal)");
+      } else if (this.revealing !== false) {
+        for (const n of E.reveal) dropAttr(n, "clip-path");
+      }
+      this.revealing = revealing;
+    }
+    // The "now" marker.
+    if (spec.mode === "live" && spec.now) {
+      const m = c.nowOf(spec.now);
+      const n1 = c.n1;
+      const sig = `${m.fLabel != null}`;
+      if (sig !== this.sig) {
+        this.sig = sig;
+        this._now(m.fLabel != null);
+      }
+      put(E.nowLine, "x1", n1(m.xl));
+      put(E.nowLine, "x2", n1(m.xl));
+      put(E.nowW, "cx", n1(m.xc));
+      put(E.nowW, "cy", n1(m.cyW));
+      put(E.nowF, "cx", n1(m.xc));
+      put(E.nowF, "cy", n1(m.cyF));
+      this._text(E.nowWText, m.tx, m.wy, m.anchor, m.wLabel, n1);
+      if (m.fLabel != null) this._text(E.nowFText, m.tx, m.fy, m.anchor, m.fLabel, n1);
+    }
+  }
+
+  _text(node, x, y, anchor, label, n1) {
+    const put = setAttr;
+    put(node, "x", n1(x));
+    put(node, "y", n1(y));
+    put(node, "text-anchor", anchor);
+    const c = node._cv;
+    if (c.text !== label) {
+      c.text = label;
+      node.textContent = label;
+    }
+  }
+
+  // The marker's elements; the pace text only while water flows.
+  _now(withFlow) {
+    const E = this.els;
+    const P = this.parts.P;
+    E.now.replaceChildren();
+    E.nowLine = svgEl("line", { "data-role": "now", x1: 0, x2: 0, y1: P.top, y2: this.parts.n1(this.parts.base), stroke: POUR_NOW.line.stroke, "stroke-width": POUR_NOW.line["stroke-width"], opacity: POUR_NOW.line.opacity });
+    E.nowW = svgEl("circle", { cx: 0, cy: 0, ...POUR_NOW.wDot });
+    E.nowF = svgEl("circle", { cx: 0, cy: 0, ...POUR_NOW.fDot });
+    const text = (role, fill) =>
+      svgEl("text", { x: 0, y: 0, "text-anchor": "start", "font-size": 13, fill, "font-weight": 700, "data-role": role, style: POUR_HALO });
+    E.nowWText = text("now-weight", "var(--primary-text-color)");
+    for (const n of [E.nowLine, E.nowW, E.nowF, E.nowWText]) E.now.appendChild(n);
+    if (withFlow) {
+      E.nowFText = text("now-flow", "var(--primary-color)");
+      E.now.appendChild(E.nowFText);
+    }
+  }
+
+  // The elements and the markup of the parts (written when the key changed).
+  _write(spec, W, H, labels, glide) {
+    const put = setAttr;
+    const c = this.parts;
+    const mk = (name, attrs) => svgEl(name, attrs);
+    if (!this.svg) {
+      this.svg = mk("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": labels.aria });
+      this.box.textContent = "";
+      this.box.appendChild(this.svg);
+      const E = (this.els = {});
+      E.defs = mk("defs");
+      E.frame = mk("g", { "data-layer": "frame" });
+      E.content = mk("g", { "data-layer": "plot" });
+      E.plot = mk("g", { "data-layer": "fixed" });
+      E.area = mk("path", { ...POUR_PATHS.area, d: "" });
+      E.ramp = mk("path", { ...POUR_PATHS.ramp, d: "" });
+      E.flow = mk("path", { ...POUR_PATHS.flow, d: "" });
+      E.weight = mk("path", { ...POUR_PATHS.weight, d: "" });
+      E.targets = mk("g", { "data-layer": "targets" });
+      E.end = mk("g", { "data-layer": "end" });
+      E.now = mk("g", { "data-layer": "now" });
+      E.clipPath = mk("clipPath", { id: "pv-reveal" });
+      E.clipRect = mk("rect", { x: 0, y: 0 });
+      E.clipPath.appendChild(E.clipRect);
+      E.reveal = [];
+      for (const n of [E.defs, E.frame, E.content]) this.svg.appendChild(n);
+      this.sig = "";
+      this.revealing = null;
+    }
+    const E = this.els;
+    put(this.svg, "width", W);
+    put(this.svg, "height", H);
+    put(this.svg, "viewBox", `0 0 ${W} ${H}`);
+    put(this.svg, "aria-label", labels.aria);
+    // (The glide's clip is always defined; only a gliding axis uses it.)
+    if (E.defsHtml !== c.defsAll) {
+      E.defsHtml = c.defsAll;
+      E.defs.innerHTML = c.defsAll;
+      E.defs.appendChild(E.clipPath);
+    }
+    if (E.frameHtml !== c.frame) {
+      E.frameHtml = c.frame;
+      E.frame.innerHTML = c.frame;
+    }
+    if (glide) put(E.content, "clip-path", "url(#pv-clip)");
+    else dropAttr(E.content, "clip-path");
+    if (E.plotHtml !== c.plot) {
+      E.plotHtml = c.plot;
+      E.plot.innerHTML = c.plot;
+    }
+    put(E.ramp, "d", c.rampD);
+    put(E.area, "d", c.areaD);
+    put(E.flow, "d", c.flowD);
+    put(E.weight, "d", c.weightD);
+    if (E.targetsHtml !== c.targets) {
+      E.targetsHtml = c.targets;
+      E.targets.innerHTML = c.targets;
+    }
+    if (E.endHtml !== c.endMark) {
+      E.endHtml = c.endMark;
+      E.end.innerHTML = c.endMark;
+    }
+    // The curves exist only with something to draw (like the markup).
+    const live = spec.mode === "live" && !!spec.now;
+    const layout = `${!!c.areaD}${!!c.flowD}${!!c.weightD}${live}`;
+    if (layout !== E.layout) {
+      E.layout = layout;
+      E.content.replaceChildren();
+      E.reveal = [];
+      E.content.appendChild(E.plot);
+      if (c.areaD) E.reveal.push(E.content.appendChild(E.area));
+      E.content.appendChild(E.ramp);
+      if (c.flowD) E.reveal.push(E.content.appendChild(E.flow));
+      if (c.weightD) E.reveal.push(E.content.appendChild(E.weight));
+      E.content.appendChild(E.targets);
+      E.content.appendChild(E.end);
+      if (live) E.content.appendChild(E.now);
+      this.revealing = null;
+      this.sig = "";
+    }
+  }
+}
+
+// Writes only what differs (a DOM write that changes nothing still costs
+// style work): the text of an element; an attribute, remembered per element
+// (``setAttr`` for attributes only this code sets); dropping one again.
+function setText(el, value) {
+  if (el.textContent !== value) el.textContent = value;
+}
+function setAttr(el, name, value) {
+  const c = el._cv || (el._cv = {});
+  if (c[name] !== value) {
+    c[name] = value;
+    el.setAttribute(name, value);
+  }
+}
+function dropAttr(el, name) {
+  el.removeAttribute(name);
+  if (el._cv) el._cv[name] = undefined;
+}
+
+// A small number for an object (to tell in a string key whether it is the
+// same one as before).
+const REF_IDS = new WeakMap();
+let REF_COUNT = 0;
+function refId(obj) {
+  if (!obj) return 0;
+  let id = REF_IDS.get(obj);
+  if (!id) REF_IDS.set(obj, (id = ++REF_COUNT));
+  return id;
 }
 
 function svgEl(name, attrs) {
@@ -1393,7 +1757,7 @@ function scaleOf(config) {
 class CoffeeAssistantBrewCard extends HTMLElement {
   // The pour-over chart's pure functions (for the tests).
   static get pourChart() {
-    return { ramps: pourRamps, targetAt: pourTargetAt, axes: pourAxes, svg: pourChartSvg, stepAt: pourStepAt };
+    return { ramps: pourRamps, targetAt: pourTargetAt, axes: pourAxes, svg: pourChartSvg, parts: pourChartParts, Chart: PourChart, stepAt: pourStepAt };
   }
 
   constructor() {
@@ -1439,6 +1803,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._preplayTimer = null;
     this._pourBusy = false; // the finish call is in flight
     this._brewSwitchBusy = false; // a turn_on/turn_off call is in flight
+    this._brewSwitchWant = null; // the state a tap asked for, shown until the entity has it
+    this._brewSwitchTimer = null;
+    this._brewSwitchSig = "";
     this._brewSwitchId = null;
     this._readyConn = null;
     this._onReady = () => {
@@ -1458,6 +1825,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._clock = null;
     this._raf = 0;
     this._pending = { stats: false, chart: false };
+    this._inView = true; // the card is on screen (IntersectionObserver; true until it says otherwise)
+    this._wasVisible = true;
+    this._onVisibility = () => this._syncVisible();
+    this._chartKind = null; // what the chart box holds: "esp" (persistent SVG, this._es) | "pour" (this._pc) | null
+    this._es = null;
+    this._pc = null;
     this._heightMode = null; // null (default) | "fill" | pixels
     this._chartH = CHART_HEIGHT; // current chart height in px
     this._fitRaf = 0;
@@ -1716,6 +2089,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       }
     });
     this._resize.observe(this._chartBox);
+    this._watchVisible();
     if (this._heightMode === "fill") {
       this._watchViewport();
       this._scheduleFit();
@@ -1733,6 +2107,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._unsubscribe();
     this._cancelRetry();
     if (this._resize) this._resize.disconnect();
+    this._unwatchVisible();
     this._unwatchViewport();
     this._setLive(null);
     this._endPourReplay();
@@ -1756,6 +2131,68 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._pending = { stats: false, chart: false };
     clearTimeout(this._noteTimer);
     this._note = null;
+    this._settleBrewSwitch();
+  }
+
+  // ---- visibility: no loops, clocks or frames for a card nobody sees (a
+  // hidden tab, a view that is not shown, a card scrolled away); once it is
+  // there again it is drawn at once.
+  _visible() {
+    return this._inView && !(typeof document !== "undefined" && document.hidden);
+  }
+
+  _watchVisible() {
+    this._inView = true;
+    this._wasVisible = true;
+    if (typeof IntersectionObserver === "function" && !this._io) {
+      this._io = new IntersectionObserver((entries) => {
+        const last = entries[entries.length - 1];
+        this._inView = !!last.isIntersecting;
+        this._syncVisible();
+      });
+      this._io.observe(this);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", this._onVisibility);
+    }
+  }
+
+  _unwatchVisible() {
+    if (this._io) this._io.disconnect();
+    this._io = null;
+    if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", this._onVisibility);
+    }
+  }
+
+  _syncVisible() {
+    const visible = this._visible();
+    if (visible === this._wasVisible) return;
+    this._wasVisible = visible;
+    if (!visible) {
+      if (this._raf) cancelAnimationFrame(this._raf);
+      this._raf = 0;
+      if (this._pourRaf) cancelAnimationFrame(this._pourRaf);
+      this._pourRaf = 0;
+      if (this._clock) clearInterval(this._clock);
+      this._clock = null;
+      if (this._pourClock) clearInterval(this._pourClock);
+      this._pourClock = null;
+      this._pending = { stats: false, chart: false };
+      return;
+    }
+    // Back: the clocks again, and the picture once at the state it has now.
+    if (this._live && !this._clock) this._clock = setInterval(() => this._schedule(true, false), 100);
+    this._syncPourClock();
+    if (this._live) {
+      this._schedule(true, true);
+    } else if (this._pourView()) {
+      this._renderPourView(true);
+      this._pourKick();
+    } else if (this._built && this._readyView()) {
+      this._renderLiveStats();
+      this._renderChart();
+    }
   }
 
   _t(key) {
@@ -1880,12 +2317,23 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         // 1.2.0a1: pressure keys exist only with a working sensor.
         pressureOn: "pressure_points" in msg || "max_pressure" in msg || "pressure" in msg,
         pressurePts: (msg.pressure_points || []).slice(),
+        pressurePeak: null,
         maxPressure: msg.max_pressure != null ? Number(msg.max_pressure) : null,
+        rev: 0, // counts what changes the drawn curves (points, open point, pump power, pressure)
+        openPt: null, // the still open bucket (provisional last point)
+        power: [], // pump power points [t, %] (the deltas' sum)
+        powerRev: 0,
+        throttleRaw: null,
+        throttle: null,
+        flowPhases: [],
+        pressurePhases: [],
+        display: new LiveDisplay(this._smoothing),
       });
+      this._livePressurePeak(this._live.pressurePts);
+      // (The first message carries ``power_reset``: the whole power list.)
       this._applyLiveValues(msg);
       this._growAxes(true);
-      const pts = this._live.points;
-      this._live.drawT = pts.length ? pts[pts.length - 1][0] : 0;
+      this._live.drawT = this._live.points.length ? this._live.points[this._live.points.length - 1][0] : 0;
       this._hover = null;
       this._render();
     } else if (msg.type === "live_points") {
@@ -1901,16 +2349,25 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         let cut = live.length;
         while (cut > 0 && live[cut - 1][0] >= msg.replace_from) cut--;
         live.splice(cut);
+        this._live.rev++;
+        // Displayed points before the cut stay; the rest is computed anew.
+        this._live.display.reset();
+        this._live.axScan = 0;
       }
       for (const p of pts) this._live.points.push(p);
       if (msg.pressure_points) {
         this._live.pressureOn = true;
         for (const p of msg.pressure_points) this._live.pressurePts.push(p);
+        this._livePressurePeak(msg.pressure_points);
       }
-      const phaseChanged = msg.phase !== this._live.phase;
+      // A compact stream leaves out what did not change (absent: unchanged).
+      const phaseChanged = "phase" in msg && msg.phase !== this._live.phase;
+      if (pts.length || msg.pressure_points) this._live.rev++;
       this._applyLiveValues(msg);
       this._growAxes(false);
-      this._schedule(true, pts.length > 0 || phaseChanged);
+      const redraw = pts.length > 0 || phaseChanged || this._live.chartDirty || !!(msg.pressure_points && msg.pressure_points.length);
+      this._live.chartDirty = false;
+      this._schedule(true, redraw);
     } else if (msg.type === "live_end") {
       const live = this._live;
       const wasLive = !!live;
@@ -2012,12 +2469,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const e = this._els;
     const replaying = !!((this._live && this._live.replay) || this._preplay);
     const replayLabel = this._t(replaying ? "replay_stop" : "replay_start");
-    e.replay.title = replayLabel;
-    e.replay.setAttribute("aria-label", replayLabel);
-    e.replayIcon.setAttribute("d", replaying ? ICON_STOP : ICON_PLAY);
+    if (e.replay.title !== replayLabel) e.replay.title = replayLabel;
+    setAttr(e.replay, "aria-label", replayLabel);
+    setAttr(e.replayIcon, "d", replaying ? ICON_STOP : ICON_PLAY);
     e.nav.classList.toggle("replaying", replaying);
-    e.del.title = this._t("delete");
-    e.del.setAttribute("aria-label", this._t("delete"));
+    const del = this._t("delete");
+    if (e.del.title !== del) e.del.title = del;
+    setAttr(e.del, "aria-label", del);
   }
 
   _syncBasicHint() {
@@ -2082,7 +2540,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       this._load(null);
       return;
     }
-    this._render();
+    // The whole content only when what the card shows changed (another
+    // phase or view); a state update of the same view is the figures and the
+    // chart (the clock texts and the frames do the rest).
+    const sameView =
+      !!was && was.phase === msg.phase && (was.countdown === true) === (msg.countdown === true) && this._pourViewShown === this._pourView() && this._pourView();
+    if (sameView) this._renderPourView(true);
+    else this._render();
   }
 
   // A pour-over recipe is chosen (live_pour in any phase but idle).
@@ -2148,7 +2612,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   _syncPourClock() {
-    const want = this._pourView() && (this._pourSrc().phase === "running" || !!this._pourCountdown());
+    const want = this._pourView() && this._visible() && (this._pourSrc().phase === "running" || !!this._pourCountdown());
     if (want && !this._pourClock) {
       // The texts follow the clock every 100 ms. The chart follows it every
       // frame (_pourFrame: the now-line stands at the running clock, also when
@@ -2176,7 +2640,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // Asks for one frame; none with reduced motion (the chart then moves at
   // the messages and once a second) or without a pour-over view.
   _pourKick() {
-    if (this._pourRaf || reducedMotion() || typeof requestAnimationFrame !== "function" || !this._pourView()) return;
+    if (this._pourRaf || reducedMotion() || typeof requestAnimationFrame !== "function" || !this._pourView() || !this._visible()) return;
     this._pourRaf = requestAnimationFrame(() => this._pourFrame());
   }
 
@@ -2353,6 +2817,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const last = pts.length ? pts[pts.length - 1] : null;
     const point = [pt[0], pt[1], pt[2]];
     if (last && point[0] < last[0] - 1e-6) return; // older than the curve
+    tr._pourN = (tr._pourN || 0) + 1; // (what the chart's paths are made from changed)
     if (last && Math.floor(point[0] / step) === Math.floor(last[0] / step)) pts[pts.length - 1] = point;
     else pts.push(point);
     if (point[2] >= POUR_FLOW_ACTIVE && p) {
@@ -2409,13 +2874,19 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _pourStartText() {
     const ms = this._preplay ? this._preplay.startMs : this._pourStartMs;
     if (!ms) return "";
-    return new Date(ms).toLocaleString(lang(this._hass), {
+    // (Formatting a date is slow: the text of a start is made once.)
+    const language = lang(this._hass);
+    const c = this._startText;
+    if (c && c.ms === ms && c.language === language) return c.text;
+    const text = new Date(ms).toLocaleString(language, {
       weekday: "short",
       day: "numeric",
       month: "short",
       hour: "2-digit",
       minute: "2-digit",
     });
+    this._startText = { ms, language, text };
+    return text;
   }
 
   // "Bean · Grind" (names give way) and the figures that follow, like the
@@ -2488,6 +2959,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           : this._visiblePts(tr._pourPts, tr._pourRev ? tr._pourRev.drawT : null)
         : [];
       const last = pts.length ? pts[pts.length - 1] : null;
+      // All known points and the shown end: the chart's paths take them whole, a clip shows up to the end.
+      const curve = running
+        ? this._preplay
+          ? { pts: this._preplay.src, rev: 0, end: this._pourReplayEnd() }
+          : { pts: tr._pourPts, rev: tr._pourN || 0, end: tr._pourRev ? tr._pourRev.drawT : null }
+        : null;
       // The line stands at the running clock (elapsed + the local clock since
       // the message), the markers at the curve's end (T2-6). It never goes
       // back behind a place it has shown: a message with an older clock waits.
@@ -2502,7 +2979,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const now = last
         ? [lineAt(Math.max(clock, last[0])), last[1], last[2], last[0], water]
         : [lineAt(clock), water, flow, null, water];
-      return { mode: "live", steps, zeit, pts, now, cur: running && p.pour ? p.pour - 1 : 0 };
+      return { mode: "live", steps, zeit, pts, curve, now, cur: running && p.pour ? p.pour - 1 : 0 };
     }
     this._pourNowMax = null;
     if (this._live || this._readyView()) return null;
@@ -2551,16 +3028,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (this._confirm && !this._confirm.busy) this._confirm = null;
     // Header: recipe chip, LIVE while the brew time runs (from the end of the countdown, with or without water), Done while a run goes on.
     this._renderRecipeChip({ recipe: p.recipe, profile_name: p.profile_name, profile: p.profile, method: "pourover" });
-    e.badgeText.textContent = t(replay ? "replay" : "live");
+    setText(e.badgeText, t(replay ? "replay" : "live"));
     e.badge.classList.remove("parked", "tail");
     e.badge.classList.toggle("hidden", !running);
     // "Done" ends a real run; a replay has nothing to end.
     e.pourFinish.classList.toggle("hidden", !running || replay);
     e.pourFinish.disabled = this._pourBusy;
-    e.pourFinishText.textContent = t("pv_finish");
+    setText(e.pourFinishText, t("pv_finish"));
     // Countdown: the state text of the espresso ready view, no hint (the tare is done).
     const noDose = this._pourNoDose(p);
-    e.when.textContent = running ? this._pourStartText() : noDose ? t("pv_dose_missing_when") : p.countdown === true ? t("ready") : this._pourHint();
+    setText(e.when, running ? this._pourStartText() : noDose ? t("pv_dose_missing_when") : p.countdown === true ? t("ready") : this._pourHint());
     const plan = noDose ? [] : this._pourPlan(p.steps);
     // Detail line: bean, grind, dose, ratio, temperature.
     // No dose: the reference dose is only the middle of the range, no dose to show.
@@ -2580,8 +3057,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       this._grindText({ grind: p.grind, grind_step: p.grind_step }),
       [doseText, ratio ? `${t("pv_ratio")} ${ratio}` : "", p.temperature != null ? `${this._fmt(p.temperature, p.temperature % 1 ? 1 : 0)} °C` : ""]
     );
-    e.detail.innerHTML = detail;
-    e.detail.title = "";
+    if (detail !== this._pvDetail) {
+      this._pvDetail = detail;
+      e.detail.innerHTML = detail;
+      if (this._expanded) this._scheduleFit();
+    }
+    if (e.detail.title !== "") e.detail.title = "";
     e.detail.classList.toggle("invisible", !detail);
     // Calm notes: a failed finish, a discarded run, no scale signal, no dose.
     const notes = [];
@@ -2591,7 +3072,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (!replay && p.signal === false) notes.push(t("pv_no_signal"));
     if (noDose) notes.push(t("pv_dose_missing"));
     const noteText = notes.filter(Boolean).join(" · ");
-    e.note.textContent = noteText;
+    if (e.note.textContent !== noteText) {
+      e.note.textContent = noteText;
+      if (this._expanded) this._scheduleFit();
+    }
     e.note.classList.toggle("hidden", !noteText);
     if (noDose) {
       // No plan, no figures, no table, no chart: the hint (note) is the content.
@@ -2619,6 +3103,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _setHtml(el, key, html) {
     if (this[key] === html) return;
     this[key] = html;
+    if (el === this._els.stats) this._tileEls = null;
     el.innerHTML = html;
   }
 
@@ -2815,33 +3300,60 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const id = this._hass ? findBrewSwitch(this._hass, this._config) : null;
     const st = id && this._hass.states ? this._hass.states[id] : null;
     this._brewSwitchId = id;
-    const on = !!st && st.state === "on";
+    // A tap shows its result at once; the entity's state takes over when it
+    // has caught up (see _toggleBrewSwitch).
+    if (this._brewSwitchWant != null && st && (st.state === "on") === this._brewSwitchWant) this._settleBrewSwitch();
+    const on = this._brewSwitchWant != null ? this._brewSwitchWant : !!st && st.state === "on";
     const usable = !!st && st.state !== "unavailable" && st.state !== "unknown";
     // While a pour-over run goes on "Done" takes the switch's place.
-    e.brewSwitch.classList.toggle("hidden", !id || (this._pourView() && this._pourSrc().phase === "running" && !this._preplay));
+    const hidden = !id || (this._pourView() && this._pourSrc().phase === "running" && !this._preplay);
+    // Nothing changed: nothing is written (this runs at every Home Assistant update).
+    const sig = `${hidden}|${on}|${usable}|${lang(this._hass)}`;
+    if (sig === this._brewSwitchSig) return;
+    this._brewSwitchSig = sig;
+    e.brewSwitch.classList.toggle("hidden", hidden);
     e.brewSwitch.classList.toggle("on", on);
-    e.brewSwitch.setAttribute("aria-pressed", on ? "true" : "false");
-    e.brewSwitch.disabled = !usable || this._brewSwitchBusy;
+    setAttr(e.brewSwitch, "aria-pressed", on ? "true" : "false");
+    // (A tap under way does not grey the button: its label already shows the result.)
+    if (e.brewSwitch.disabled !== !usable) e.brewSwitch.disabled = !usable;
     const label = this._t(on ? "brew_stop" : "brew_start");
-    e.brewSwitchText.textContent = label;
+    setText(e.brewSwitchText, label);
     // Narrow cards show the short word; the full text stays for assistive tech and the tooltip.
-    e.brewSwitchShort.textContent = this._t(on ? "brew_stop_short" : "brew_start_short");
+    setText(e.brewSwitchShort, this._t(on ? "brew_stop_short" : "brew_start_short"));
     // Very narrow cards show a play / stop symbol instead (same label).
-    if (e.brewSwitchIcon) e.brewSwitchIcon.setAttribute("d", on ? ICON_STOP : ICON_PLAY);
-    e.brewSwitch.title = label;
-    e.brewSwitch.setAttribute("aria-label", label);
+    if (e.brewSwitchIcon) setAttr(e.brewSwitchIcon, "d", on ? ICON_STOP : ICON_PLAY);
+    if (e.brewSwitch.title !== label) e.brewSwitch.title = label;
+    setAttr(e.brewSwitch, "aria-label", label);
+  }
+
+  // The tap's expected state is dropped: the entity shows it, or the call
+  // failed, or it did not arrive in time (then the entity's state shows).
+  _settleBrewSwitch() {
+    clearTimeout(this._brewSwitchTimer);
+    this._brewSwitchTimer = null;
+    this._brewSwitchWant = null;
   }
 
   async _toggleBrewSwitch() {
     const id = this._brewSwitchId;
     const st = id && this._hass && this._hass.states ? this._hass.states[id] : null;
     if (!id || !st || this._brewSwitchBusy) return;
+    const want = st.state !== "on";
     this._brewSwitchBusy = true;
+    // Label and state change with the tap, not with the answer (no confirmation).
+    this._brewSwitchWant = want;
     this._syncBrewSwitch();
     try {
-      await this._hass.callService("switch", st.state === "on" ? "turn_off" : "turn_on", { entity_id: id });
+      await this._hass.callService("switch", want ? "turn_on" : "turn_off", { entity_id: id });
+      // Called: the entity's state is on its way; if it stays away the real state shows again.
+      clearTimeout(this._brewSwitchTimer);
+      this._brewSwitchTimer = setTimeout(() => {
+        this._settleBrewSwitch();
+        this._syncBrewSwitch();
+      }, BREW_SWITCH_SETTLE_MS);
     } catch (err) {
-      // Home Assistant shows the error (e.g. the machine switch failed).
+      // Home Assistant shows the error (e.g. the machine switch failed); the button goes back.
+      this._settleBrewSwitch();
     } finally {
       this._brewSwitchBusy = false;
       this._syncBrewSwitch();
@@ -2864,24 +3376,67 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     });
   }
 
+  // Takes the current values of a live message. A compact stream (1.2.0a3,
+  // ``LIVE_LEGACY_TRACES`` off) sends ``throttle``, ``target``,
+  // ``target_source``, ``timer``, ``phase``, ``stop``, ``cut`` and
+  // ``pressure_lost`` only when they changed: an absent key keeps the value.
   _applyLiveValues(msg) {
     const l = this._live;
     l.weight = msg.weight;
     l.flow = msg.flow;
-    l.timer = msg.timer;
+    if ("timer" in msg) l.timer = msg.timer;
     l.elapsed = msg.elapsed || 0;
-    l.phase = msg.phase || "brewing";
-    l.stop = msg.stop;
-    l.cut = msg.cut != null ? msg.cut : null;
+    if ("phase" in msg) l.phase = msg.phase || "brewing";
+    else if (l.phase == null) l.phase = "brewing";
+    if ("stop" in msg) l.stop = msg.stop;
+    if ("cut" in msg) l.cut = msg.cut != null ? msg.cut : null;
     // Replay ticks carry no target: the stored brew's one stays.
     if ("target" in msg) {
       l.target = msg.target;
       l.targetSource = msg.target_source != null ? msg.target_source : null;
+    } else if ("target_source" in msg) {
+      l.targetSource = msg.target_source != null ? msg.target_source : null;
     }
-    if ("throttle" in msg) l.throttle = msg.throttle || null;
+    // Delta format (D33): the pump power as new points, whole after a
+    // reset; the other throttle fields as they come (a copy carries the list).
+    let throttleChanged = false;
+    if ("throttle" in msg) {
+      l.throttleRaw = msg.throttle || null;
+      throttleChanged = true;
+    }
+    if (Array.isArray(msg.power_points)) {
+      if (msg.power_reset === true) l.power = msg.power_points.slice();
+      else for (const p of msg.power_points) l.power.push(p);
+      if (msg.power_points.length || msg.power_reset === true) {
+        l.powerRev++;
+        l.rev++;
+        throttleChanged = true;
+      }
+    }
+    if (throttleChanged) {
+      l.throttle = l.throttleRaw ? { ...l.throttleRaw, power: l.power } : null;
+      l.chartDirty = true;
+    }
+    if (Array.isArray(msg.flow_phases)) l.flowPhases = msg.flow_phases;
+    if (Array.isArray(msg.pressure_phases)) l.pressurePhases = msg.pressure_phases;
+    // The open bucket, replaced by every message.
+    if ("open_point" in msg) {
+      const open = Array.isArray(msg.open_point) && msg.open_point.length >= 3 ? msg.open_point : null;
+      if (open !== null || l.openPt !== null) {
+        l.openPt = open;
+        l.rev++;
+        l.chartDirty = true;
+      }
+    }
     if ("pressure" in msg) l.pressureNow = msg.pressure != null ? Number(msg.pressure) : null;
     if ("pressure_lost" in msg) l.pressureLost = msg.pressure_lost != null ? Number(msg.pressure_lost) : null;
     l.recvAt = performance.now();
+  }
+
+  // The highest pressure of the points so far (the tile's "max so far").
+  _livePressurePeak(points) {
+    const l = this._live;
+    for (const q of points) if (l.pressurePeak == null || q[1] > l.pressurePeak) l.pressurePeak = q[1];
   }
 
   _setLive(live) {
@@ -2890,9 +3445,17 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._replayTimer = null;
     // A real brew taking over ends the replay of a pour-over brew too.
     if (live) this._endPourReplay();
+    if (live) {
+      // (A replay builds its own state: the fields of the delta format.)
+      if (live.rev == null) live.rev = 0;
+      if (live.openPt === undefined) live.openPt = null;
+      if (!Array.isArray(live.power)) live.power = [];
+      if (live.powerRev == null) live.powerRev = 0;
+      if (!live.display) live.display = new LiveDisplay(this._smoothing);
+    }
     this._live = live;
     if (!live) this._liveAxes = null;
-    if (live && !this._clock) {
+    if (live && !this._clock && this._visible()) {
       // Elapsed time runs on locally between messages (text only).
       this._clock = setInterval(() => this._schedule(true, false), 100);
     } else if (!live && this._clock) {
@@ -2913,19 +3476,31 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return l.elapsed + Math.max(0, ahead);
   }
 
-  // Grow-only targets; the drawn range eases towards them (see _frame).
+  // Grow-only targets; the drawn range eases towards them (see _frame). The
+  // highest flow and weight are running maxima over the closed points (their
+  // displayed values never change); the open bucket and the current values
+  // only count once they are above them.
   _growAxes(snap) {
     const l = this._live;
-    const pts = this._display(l.points); // the displayed (smoothed) values
-    let fMax = 0;
-    let wMax = 0;
+    const pts = this._liveSeries(); // the displayed (smoothed) values
+    const closed = pts.length - (l.openPt ? 1 : 0);
+    let fMax = l.axF || 0;
+    let wMax = l.axW || 0;
+    for (let i = l.axScan || 0; i < closed; i++) {
+      if (pts[i][2] > fMax) fMax = pts[i][2];
+      if (pts[i][1] > wMax) wMax = pts[i][1];
+    }
+    l.axScan = closed;
+    l.axF = fMax;
+    l.axW = wMax;
     let tLast = pts.length ? pts[pts.length - 1][0] : 0;
+    if (l.openPt) {
+      const o = pts[pts.length - 1];
+      if (o[2] > fMax) fMax = o[2];
+      if (o[1] > wMax) wMax = o[1];
+    }
     // The pressure line may run ahead of the flow points: the time axis follows it.
     if (l.pressureOn && l.pressurePts.length) tLast = Math.max(tLast, l.pressurePts[l.pressurePts.length - 1][0]);
-    for (const p of pts) {
-      if (p[2] > fMax) fMax = p[2];
-      if (p[1] > wMax) wMax = p[1];
-    }
     const now = this._liveNow();
     if (now.weight > wMax) wMax = now.weight;
     if (now.flow > fMax) fMax = now.flow;
@@ -2947,7 +3522,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _schedule(stats, chart) {
     this._pending.stats = this._pending.stats || stats;
     this._pending.chart = this._pending.chart || chart;
-    if (this._raf) return;
+    if (this._raf || !this._visible()) return;
     this._raf = requestAnimationFrame(() => this._frame());
   }
 
@@ -2973,7 +3548,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _advanceReveal() {
     const l = this._live;
     const pts = l.points;
-    const target = pts.length ? pts[pts.length - 1][0] : 0;
+    // The curve's end: the open bucket's time, else the newest closed point.
+    const target = l.openPt ? l.openPt[0] : pts.length ? pts[pts.length - 1][0] : 0;
     const now = performance.now();
     if (l.drawT == null || reducedMotion()) l.drawT = target;
     if (l.drawT >= target) {
@@ -3000,13 +3576,28 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return out;
   }
 
+  // The displayed points of the live brew (see displayProfile) with the open
+  // bucket as the provisional last point; cached per change of the curves.
+  _liveSeries() {
+    const l = this._live;
+    if (l._series && l._seriesRev === l.rev && l._seriesLen === l.points.length && l.display && l.display.smoothing === this._smoothing) {
+      return l._series;
+    }
+    if (!l.display || l.display.smoothing !== this._smoothing) l.display = new LiveDisplay(this._smoothing);
+    l._series = l.display.sync(l.points, l.openPt);
+    l._seriesRev = l.rev;
+    l._seriesLen = l.points.length;
+    l._seriesClosed = l.points.length;
+    return l._series;
+  }
+
   // Current live flow and weight as displayed: the smoothed values at the
   // newest point (the scale's values with smoothing 0 or before any point).
   _liveNow() {
     const l = this._live;
     if (!l) return { weight: 0, flow: 0 };
     if (this._smoothing && l.points.length) {
-      const pts = this._display(l.points);
+      const pts = this._liveSeries();
       const last = pts[pts.length - 1];
       return { weight: last[1], flow: last[2] };
     }
@@ -3198,7 +3789,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   _pourReplayTick() {
     const r = this._preplay;
-    if (!r) return;
+    if (!r || !this._visible()) return;
     const t = this._pourReplayStep();
     // Done once the whole brew has played and its end is drawn: back to the stored brew.
     const drawn = !r._pourRev || r._pourRev.drawT == null || r._pourRev.drawT >= r.src[r.src.length - 1][0];
@@ -3227,7 +3818,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   _replayTick() {
     const l = this._live;
-    if (!l || !l.replay) return;
+    if (!l || !l.replay || !this._visible()) return;
     const t = (performance.now() - l.startedAt) / 1000;
     const src = l.source;
     let added = 0;
@@ -3239,12 +3830,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const ps = l.pressureSource;
       while (l.pressureCursor < ps.length && ps[l.pressureCursor][0] <= t) {
         l.pressurePts.push(ps[l.pressureCursor++]);
+        this._livePressurePeak([l.pressurePts[l.pressurePts.length - 1]]);
         added++;
       }
       const pl = l.pressurePts[l.pressurePts.length - 1];
       l.pressureNow = pl ? pl[1] : null;
       l.pressureLost = l.pressureLostAt != null && t >= l.pressureLostAt ? l.pressureLostAt : null;
     }
+    if (added) l.rev++;
     const last = l.points[l.points.length - 1];
     const inTail = l.duration != null && t >= l.duration;
     const phaseBefore = l.phase;
@@ -4324,9 +4917,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     e.legend.classList.remove("wrap");
     if (e.pourNo) e.pourNo.classList.add("hidden");
     if (e.pourFinish) e.pourFinish.classList.add("hidden");
-    if (!pourView) this._pvStats = this._pvLegend = this._pvTable = this._pvNo = null;
+    if (!pourView) this._pvStats = this._pvLegend = this._pvTable = this._pvNo = this._pvDetail = null;
+    this._pourViewShown = pourView;
     if (pourView) {
       this._lastStatsHtml = null;
+    this._tileEls = null;
       this._renderPourView();
       return;
     }
@@ -4357,6 +4952,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       return;
     }
     this._lastStatsHtml = null;
+    this._tileEls = null;
 
     let message = null;
     if (this._error) message = this._error;
@@ -4424,6 +5020,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // 1.2.0a1: the pressure tile only for a brew with pressure data (else the 1.1.3 tiles).
     const pressureStat = !pourBrew && this._pressureStored(summary) ? this._pressureStat(summary) : "";
     this._syncPressureLayout(!!pressureStat);
+    this._tileEls = null;
     e.stats.innerHTML =
       stat(
         this._t("dose"),
@@ -4479,13 +5076,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       }
     }
     e.recipeChip.classList.toggle("hidden", !name);
-    e.recipeChipText.textContent = name;
-    if (e.recipeChipPath && e.recipeChipPath.setAttribute) e.recipeChipPath.setAttribute("d", profileOnly ? ICON_PROFILE : ICON_RECIPE);
+    setText(e.recipeChipText, name);
+    if (e.recipeChipPath && e.recipeChipPath.setAttribute) setAttr(e.recipeChipPath, "d", profileOnly ? ICON_PROFILE : ICON_RECIPE);
     const base = this._t(profileOnly ? "profile_chip_hint" : "recipe_chip_hint");
     const hint = summary && summary.recipe_modified && !profileOnly
       ? `${base}: ${name} (${this._t("recipe_chip_modified")})`
       : `${base}: ${name}`;
-    e.recipeChip.title = name ? hint : "";
+    const title = name ? hint : "";
+    if (e.recipeChip.title !== title) e.recipeChip.title = title;
   }
 
   // Under the time: "grind finer" for a shot the throttle found too fast.
@@ -4506,16 +5104,29 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return why ? `${this._t("grind_finer")} · ${why}` : this._t("grind_finer");
   }
 
-  // Throttle view of what the chart shows (live or stored), or null.
+  // Throttle view of what the chart shows (live or stored), or null. Kept
+  // while its source (and the live power list) is the same.
   _chartThrottle() {
     if (this._readyView()) return null;
+    let src = null;
+    let offset = null;
+    let rev = 0;
     if (this._live) {
-      const th = this._live.throttle;
-      return th ? throttleView(th, th.relay_offset) : null;
+      src = this._live.throttle;
+      offset = src ? src.relay_offset : null;
+      rev = this._live.powerRev;
+    } else {
+      const summary = this._brews && this._brews[this._index];
+      if (!summary) return null;
+      src = summary.throttle;
+      offset = summary.relay_offset;
     }
-    const summary = this._brews && this._brews[this._index];
-    if (!summary) return null;
-    return throttleView(summary.throttle, summary.relay_offset);
+    if (!src) return this._live ? null : throttleView(src, offset);
+    const c = this._thView;
+    if (c && c.src === src && c.offset === offset && c.rev === rev && c.power === src.power) return c.view;
+    const view = throttleView(src, offset);
+    this._thView = { src, offset, rev, power: src.power, view };
+    return view;
   }
 
   // A stored brew that the pump profile ended (its last phase ran out): the
@@ -4674,24 +5285,17 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       target = this._readyTarget;
       targetSource = this._readyTargetSource;
     }
-    const stat = (cls, label, value, unit, note) => `
-      <div class="stat ${cls}">
-        <div class="label">${label}</div>
-        <div class="value">${value}${unit ? `<span class="unit">${unit}</span>` : ""}</div>
-        <div class="stat-note">${note || ""}</div>
-      </div>`;
+    const tile = (cls, label, value, unit, note) => ({ cls, label, value, unit, note: note || "" });
     // Shot time (from the pump relay) once the relay start is known.
     const th = l ? l.throttle : null;
     const offset = th && th.relay_offset != null ? th.relay_offset : 0;
     // 1.2.0a1: with a pressure sensor the current pressure and the maximum so far.
-    let pressureStat = "";
+    let pressureTile = null;
     if (l ? l.pressureOn : this._pressureMax != null) {
-      const pts = l ? l.pressurePts : [];
-      let peak = null;
-      for (const q of pts) if (peak == null || q[1] > peak) peak = q[1];
+      let peak = l ? l.pressurePeak : null;
       const nowP = l && l.pressureNow != null ? l.pressureNow : null;
       if (nowP != null && (peak == null || nowP > peak)) peak = nowP;
-      pressureStat = stat(
+      pressureTile = tile(
         "big pressure",
         this._t("pressure"),
         nowP == null ? "–" : this._fmt(nowP, 1),
@@ -4699,17 +5303,67 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         peak == null ? "" : this._t("pressure_so_far").replace("{max}", this._fmt(peak, 1))
       );
     }
-    const html =
-      stat("big", this._t("time"), this._fmt(elapsed + offset, 1), "s", this._lostNote(this._timeNote(th), l ? l.pressureLost : null)) +
-      stat("big flow", this._t("flow_rate"), this._fmt(now.flow, 1), "g/s") +
-      stat("big", this._t("weight"), this._fmt(now.weight, 1), "g", this._targetText(target, targetSource)) +
-      stat("", this._t("dose"), this._fmt(dose, 1), dose == null ? "" : "g") +
-      pressureStat;
-    this._syncPressureLayout(!!pressureStat);
-    if (html !== this._lastStatsHtml) {
-      e.stats.innerHTML = html;
+    const tiles = [
+      tile("big", this._t("time"), this._fmt(elapsed + offset, 1), "s", this._lostNote(this._timeNote(th), l ? l.pressureLost : null)),
+      tile("big flow", this._t("flow_rate"), this._fmt(now.flow, 1), "g/s"),
+      tile("big", this._t("weight"), this._fmt(now.weight, 1), "g", this._targetText(target, targetSource)),
+      tile("", this._t("dose"), this._fmt(dose, 1), dose == null ? "" : "g"),
+    ];
+    if (pressureTile) tiles.push(pressureTile);
+    this._syncPressureLayout(!!pressureTile);
+    this._setTiles(e.stats, tiles);
+  }
+
+  // The figure tiles of the live view: built once, then only the texts that
+  // changed are written (the markup is the same as writing them all anew).
+  _setTiles(el, tiles) {
+    const shape = tiles.map((t) => `${t.cls}\u0000${t.label}\u0000${t.unit ? 1 : 0}`).join("\u0001");
+    if (shape !== this._tileShape || !this._tileEls) {
+      const html = tiles
+        .map(
+          (t) => `
+      <div class="stat ${t.cls}">
+        <div class="label">${t.label}</div>
+        <div class="value">${t.value}${t.unit ? `<span class="unit">${t.unit}</span>` : ""}</div>
+        <div class="stat-note">${t.note}</div>
+      </div>`
+        )
+        .join("");
+      if (!this._tileEls && shape === this._tileShape && html === this._lastStatsHtml) return;
+      el.innerHTML = html;
+      this._tileShape = shape;
+      const kids = el.children;
+      this._tileEls =
+        kids && kids.length === tiles.length
+          ? Array.from(kids).map((k, i) => ({
+              text: k.children[1] && k.children[1].firstChild,
+              unit: k.children[1] && k.children[1].children[0],
+              note: k.children[2],
+              value: tiles[i].value,
+              unitText: tiles[i].unit,
+              noteHtml: tiles[i].note,
+            }))
+          : null;
+      // (Without child nodes to patch - a stand-in element - every change is written whole.)
+      if (this._tileEls && this._tileEls.some((r) => !r.text || !r.note)) this._tileEls = null;
       this._lastStatsHtml = html;
+      return;
     }
+    tiles.forEach((t, i) => {
+      const r = this._tileEls[i];
+      if (t.value !== r.value) {
+        r.value = t.value;
+        r.text.nodeValue = t.value;
+      }
+      if (t.unit !== r.unitText && r.unit) {
+        r.unitText = t.unit;
+        r.unit.textContent = t.unit;
+      }
+      if (t.note !== r.noteHtml) {
+        r.noteHtml = t.note;
+        r.note.innerHTML = t.note;
+      }
+    });
   }
 
   _renderLegend() {
@@ -4824,8 +5478,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
     const brew = this._currentBrew();
     if (!brew) return null;
+    if (brew.live) return { ...brew, profile: this._liveVisible(this._liveSeries()) };
     const pts = this._display(brew.profile || []);
-    if (brew.live) return { ...brew, profile: this._liveVisible(pts) };
     let trend = this._trendCache.get(brew);
     if (!trend) {
       trend = trendFlow(brew.profile || [], brew.duration);
@@ -4925,7 +5579,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (!pour && this._pourView()) {
       // Guidance without a plan (no dose): no chart, never the espresso one.
       box.textContent = "";
-      this._pourSvg = null;
+      this._pc = null;
+      this._chartKind = null;
+      this._es = null;
       return;
     }
     if (pour) {
@@ -4936,52 +5592,352 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const tr = this._pourTrack();
       const curve = this._preplay ? this._preplay.src : tr._pourPts;
       if (axes || (pour.mode === "live" && tr._pourRev && tr._pourRev.drawT != null && curve.length && tr._pourRev.drawT < curve[curve.length - 1][0])) this._pourKick();
-      // Only a changed picture is put in (a frame that moved nothing leaves the DOM alone).
-      const svg = pourChartSvg(pour, width, this._chartH, this._pourChartLabels(), (v, d) => this._fmt(v, d));
-      if (svg !== this._pourSvg || box !== this._pourSvgBox) {
-        box.innerHTML = svg;
-        this._pourSvg = svg;
-        this._pourSvgBox = box;
+      // The chart stays; each part is written when its inputs changed (see PourChart).
+      if (this._chartKind !== "pour" || !this._pc || this._pc.box !== box) {
+        this._chartKind = "pour";
+        this._es = null;
+        this._pc = new PourChart(box);
+      }
+      this._pc.update(pour, width, this._chartH, this._pourChartLabels(), (v, d) => this._fmt(v, d));
+      return;
+    }
+    this._pc = null;
+    this._renderEspresso(box);
+  }
+
+  // What the espresso chart draws (see _renderEspresso): live and replay: the
+  // displayed points whole (the line is shown up to ``drawT`` by a clip), the
+  // ready view an empty live chart, a stored brew its displayed points.
+  _espBrew() {
+    if (this._readyView()) {
+      return {
+        profile: [],
+        duration: null,
+        live: true,
+        rev: 0,
+        ...(this._pressureMax != null ? { pressure: [], max_pressure: this._pressureMax } : {}),
+      };
+    }
+    const l = this._live;
+    if (l) {
+      return {
+        profile: this._liveSeries(),
+        duration: l.phase === "tail" ? l.stop : null,
+        live: true,
+        rev: l.rev,
+        drawT: l.drawT,
+        ...(l.pressureOn ? { pressure: l.pressurePts, pressure_lost: l.pressureLost, max_pressure: l.maxPressure } : {}),
+      };
+    }
+    return this._chartBrew();
+  }
+
+  // The espresso chart is one SVG that stays: the frame (grid, axes, labels)
+  // is redone when an axis, the size or the labels change, the lines when
+  // their data or the geometry change (``d`` of persistent paths), and what
+  // moves from frame to frame - the shown end of the live line (a clip) and
+  // the "now" marker - only by attribute. The elements themselves are made
+  // again only when one kind of them comes or goes (first point, pressure
+  // line, pump band ...).
+  _renderEspresso(box) {
+    if (this._chartKind !== "esp" || !this._es || this._es.box !== box) {
+      box.textContent = "";
+      this._chartKind = "esp";
+      this._es = { box, svg: null, layout: "", frame: "", data: "", hoverKey: "", els: {}, revealing: null };
+    }
+    const es = this._es;
+    const brew = this._espBrew();
+    // Live: draw the empty axes right away, the lines grow into them.
+    if (!brew || (!(brew.profile || []).length && !brew.live)) {
+      if (es.svg) {
+        box.textContent = "";
+        es.svg = null;
+        es.layout = "";
       }
       return;
     }
-    this._pourSvg = null;
-    box.textContent = "";
-    const brew = this._chartBrew();
-    // Live: draw the empty axes right away, the lines grow into them.
-    if (!brew || (!(brew.profile || []).length && !brew.live)) return;
     const g = this._geometry(brew);
-    const svg = svgEl("svg", {
-      width: g.width,
-      height: this._chartH,
-      viewBox: `0 0 ${g.width} ${this._chartH}`,
-      role: "img",
-      "aria-label": `${this._t("flow")} / ${this._t("weight")}${g.pAxis ? ` / ${this._t("pressure")}` : ""}`,
-    });
-    const text = (x, y, anchor, label) => {
-      const el = svgEl("text", {
-        x,
-        y,
-        "text-anchor": anchor,
-        "font-size": 11,
-        fill: "var(--secondary-text-color)",
-      });
-      el.textContent = label;
-      svg.appendChild(el);
-    };
+    const view = this._chartThrottle();
+    const pts = g.pts;
+    const hasPts = pts.length > 0;
+    const first = hasPts ? pts[0] : null;
+    const last = hasPts ? pts[pts.length - 1] : null;
+    const lost = brew.pressure_lost != null ? Number(brew.pressure_lost) : null;
+    const press = g.pAxis ? brew.pressure : null;
+    const hasPress = !!press && press.length > 0 && (lost == null || press[0][0] <= lost + 1e-6);
+    // The "now" dot of the pressure line: the newest value, inside the axis.
+    let pressDot = false;
+    if (hasPress && brew.live && lost == null) {
+      const q = press[press.length - 1];
+      pressDot = q[1] <= g.pAxis.top && q[0] >= 0;
+    }
+    const hasTrend = !!(brew.trend && brew.trend.length);
+    const band = g.band > 0;
+    const pump = band && !!view && view.pump && view.power.length > 0;
+    const target = !!view && view.targetT != null && view.targetT > 0 && view.targetT <= g.tMax;
+    const layout = [hasPts, !!g.pAxis, hasPress, pressDot, hasTrend, band, pump, target, !!brew.live, !!(brew.live && hasPts)].map(Number).join("");
+    const aria = `${this._t("flow")} / ${this._t("weight")}${g.pAxis ? ` / ${this._t("pressure")}` : ""}`;
+    const el = es.els;
+    const put = setAttr;
 
+    // ---- the elements (made again only when the set of them changes)
+    if (!es.svg || es.layout !== layout) {
+      if (!es.svg) {
+        es.svg = svgEl("svg", { role: "img" });
+        box.appendChild(es.svg);
+      }
+      const svg = es.svg;
+      svg.replaceChildren();
+      es.frame = es.data = "";
+      es.els = {};
+      const E = es.els;
+      const add = (key, name, attrs) => {
+        E[key] = svgEl(name, attrs);
+        svg.appendChild(E[key]);
+        return E[key];
+      };
+      if (brew.live || hasPress) {
+        const defs = svgEl("defs");
+        svg.appendChild(defs);
+        if (brew.live) {
+          E.revealClip = svgEl("clipPath", { id: "ca-reveal" });
+          E.revealRect = svgEl("rect", { x: 0, y: 0 });
+          E.revealClip.appendChild(E.revealRect);
+          defs.appendChild(E.revealClip);
+        }
+        if (hasPress) {
+          E.pressClip = svgEl("clipPath", { id: "ca-pressure-clip" });
+          E.pressRect = svgEl("rect");
+          E.pressClip.appendChild(E.pressRect);
+          defs.appendChild(E.pressClip);
+        }
+      }
+      add("frame", "g", { "data-layer": "frame" });
+      E.reveal = [];
+      const shown = (key, name, attrs) => {
+        const node = add(key, name, attrs);
+        E.reveal.push(node);
+        return node;
+      };
+      if (hasPts) {
+        shown("area", "path", { fill: "var(--primary-color)", "fill-opacity": 0.12, stroke: "none" });
+        shown("weight", "path", {
+          fill: "none",
+          stroke: "var(--secondary-text-color)",
+          "stroke-width": 1.5,
+          "stroke-dasharray": "4 3",
+          "stroke-linejoin": "round",
+        });
+        shown("flow", "path", {
+          fill: "none",
+          stroke: "var(--primary-color)",
+          "stroke-width": 2.25,
+          "stroke-linejoin": "round",
+          "stroke-linecap": "round",
+        });
+      }
+      if (hasPress) {
+        add("press", "path", {
+          fill: "none",
+          stroke: PRESSURE_COLOR,
+          "stroke-width": 2,
+          "stroke-linejoin": "round",
+          "stroke-linecap": "round",
+          "clip-path": "url(#ca-pressure-clip)",
+          "data-role": "pressure-line",
+        });
+        if (pressDot) {
+          add("pressDot", "circle", {
+            r: 3.5,
+            fill: PRESSURE_COLOR,
+            stroke: "var(--card-background-color, var(--ha-card-background))",
+            "stroke-width": 2,
+          });
+        }
+      }
+      if (hasTrend) {
+        add("trend", "path", {
+          fill: "none",
+          stroke: "var(--primary-color)",
+          "stroke-width": 1.5,
+          "stroke-dasharray": "1 4",
+          "stroke-linejoin": "round",
+          "stroke-linecap": "round",
+        });
+      }
+      if (band) {
+        add("bandLine", "line", { stroke: "var(--divider-color)", "stroke-width": 1 });
+        add("bandLabel", "text", { "text-anchor": "start", "font-size": 9, fill: "var(--secondary-text-color)" }).textContent = "100%";
+      }
+      if (pump) shown("pumpArea", "path", { fill: PUMP_AREA, stroke: "none", "data-role": "pump-area" });
+      if (target) {
+        add("target", "line", {
+          "stroke-width": 1,
+          "stroke-dasharray": "6 3",
+          opacity: 0.8,
+          stroke: "var(--accent-color, var(--primary-text-color))",
+          "data-role": "target-time",
+        });
+      }
+      if (pump) shown("pumpLine", "path", { fill: "none", stroke: PUMP_COLOR, "stroke-width": 1.5, "stroke-linejoin": "round", "data-role": "pump-power" });
+      if (brew.live && hasPts) {
+        add("dot", "circle", {
+          r: 4,
+          fill: "var(--primary-color)",
+          stroke: "var(--card-background-color, var(--ha-card-background))",
+          "stroke-width": 2,
+        });
+      }
+      add("hover", "g", { "data-layer": "hover" });
+      es.layout = layout;
+      es.revealing = null;
+      es.hoverKey = "";
+    }
+    const E = es.els;
+    const svg = es.svg;
+    put(svg, "width", g.width);
+    put(svg, "height", this._chartH);
+    put(svg, "viewBox", `0 0 ${g.width} ${this._chartH}`);
+    put(svg, "aria-label", aria);
+
+    // ---- the frame: grid, axes, labels, the timer stop
+    const frame = [
+      g.width, this._chartH, aria, lang(this._hass), g.band, g.plotW, g.plotH,
+      g.tMax, g.tAxis.ticks.join(","), g.fMax, g.fAxis.step, g.fAxis.ticks.join(","),
+      g.wMax, g.wAxis.ticks.join(","),
+      g.pAxis ? `${g.pAxis.top}/${g.pAxis.step}/${g.pAxis.ticks.join(",")}` : "",
+      brew.duration && brew.duration < g.tMax ? brew.duration : "",
+    ].join("|");
+    if (frame !== es.frame) {
+      es.frame = frame;
+      this._espFrame(E.frame, g, brew);
+    }
+
+    // ---- the lines: their data (and the geometry they sit in)
+    const data = [
+      frame, refId(pts), pts.length, brew.rev || 0, refId(press), press ? press.length : 0, lost,
+      refId(brew.trend), brew.duration, refId(view), view ? view.power.length : 0, view ? view.targetT : "", view && view.observe ? 1 : 0,
+    ].join("|");
+    const base = PAD.top + g.plotH;
+    if (data !== es.data) {
+      es.data = data;
+      const f1 = (v) => v.toFixed(1);
+      if (hasPts) {
+        const line = (yFn, idx) => monotonePath(pts.map((p) => [g.x(p[0]), yFn(p[idx])]));
+        const flowPath = line(g.yF, 2);
+        put(E.area, "d", `${flowPath}L${f1(g.x(last[0]))},${base}L${f1(g.x(first[0]))},${base}Z`);
+        put(E.weight, "d", line(g.yW, 1));
+        put(E.flow, "d", flowPath);
+      }
+      if (hasPress) {
+        put(E.pressRect, "x", PAD.left);
+        put(E.pressRect, "y", PAD.top);
+        put(E.pressRect, "width", g.plotW);
+        put(E.pressRect, "height", g.plotH);
+        const pp = lost == null ? press : press.filter((p) => p[0] <= lost + 1e-6);
+        put(E.press, "d", monotonePath(pp.map((p) => [g.x(p[0]), g.yP(p[1])])));
+        if (pressDot) {
+          const q = pp[pp.length - 1];
+          put(E.pressDot, "cx", g.x(q[0]));
+          put(E.pressDot, "cy", g.yP(q[1]));
+        }
+      }
+      if (hasTrend) put(E.trend, "d", monotonePath(brew.trend.map((p) => [g.x(p[0]), g.yF(p[1])])));
+      if (band) {
+        const top = PAD.top + g.plotH + BAND_GAP;
+        const h = g.band - BAND_GAP - 2;
+        put(E.bandLine, "x1", PAD.left);
+        put(E.bandLine, "x2", PAD.left + g.plotW);
+        put(E.bandLine, "y1", top + h);
+        put(E.bandLine, "y2", top + h);
+        put(E.bandLabel, "x", PAD.left + g.plotW + 6);
+        put(E.bandLabel, "y", top + 8);
+      }
+      if (target) {
+        const xt = g.x(view.targetT);
+        put(E.target, "x1", xt);
+        put(E.target, "x2", xt);
+        put(E.target, "y1", PAD.top);
+        put(E.target, "y2", PAD.top + g.plotH + (g.band ? g.band - 2 : 0));
+      }
+      if (pump) {
+        const top = PAD.top + g.plotH + BAND_GAP;
+        const h = g.band - BAND_GAP - 2;
+        const yP = this._bandY(g);
+        // The step line runs to the newest point (a stored brew: to its timer stop).
+        const steps = this._pumpSteps(view, brew, g, hasPts ? last[0] : null);
+        if (steps.length) {
+          const d = steps
+            .map((p, i) => `${i ? "L" : "M"}${g.x(Math.max(0, p[0])).toFixed(1)},${yP(p[1]).toFixed(1)}`)
+            .join("");
+          const x0 = g.x(Math.max(0, steps[0][0])).toFixed(1);
+          const x1 = g.x(Math.max(0, steps[steps.length - 1][0])).toFixed(1);
+          put(E.pumpArea, "d", `${d}L${x1},${(top + h).toFixed(1)}L${x0},${(top + h).toFixed(1)}Z`);
+          put(E.pumpLine, "d", d);
+        } else {
+          put(E.pumpArea, "d", "");
+          put(E.pumpLine, "d", "");
+        }
+        put(E.pumpLine, "stroke-dasharray", view.observe ? "3 3" : "none");
+      }
+    }
+
+    // ---- what moves at every frame: the shown end of the live line
+    if (brew.live && hasPts) {
+      const drawT = brew.drawT == null ? last[0] : brew.drawT;
+      const revealing = drawT < last[0] - 1e-9;
+      if (revealing) {
+        const xr = g.x(Math.max(0, drawT));
+        put(E.revealRect, "width", Math.max(0, xr));
+        put(E.revealRect, "height", this._chartH);
+        if (es.revealing !== true) for (const n of E.reveal) put(n, "clip-path", "url(#ca-reveal)");
+      } else if (es.revealing !== false) {
+        for (const n of E.reveal) dropAttr(n, "clip-path");
+      }
+      es.revealing = revealing;
+      // The marker sits on the curve at its shown end (between the two points around it).
+      let q = last;
+      if (revealing) {
+        let k = pts.length;
+        while (k > 0 && pts[k - 1][0] > drawT) k--;
+        if (k === 0) q = null;
+        else if (k < pts.length) {
+          const a = pts[k - 1];
+          const b = pts[k];
+          const r = (drawT - a[0]) / (b[0] - a[0] || 1);
+          q = [drawT, a[1] + (b[1] - a[1]) * r, a[2] + (b[2] - a[2]) * r];
+        }
+      }
+      if (q) {
+        put(E.dot, "cx", g.x(q[0]));
+        put(E.dot, "cy", g.yF(q[2]));
+        put(E.dot, "display", "inline");
+      } else put(E.dot, "display", "none");
+    }
+
+    // ---- the picked point of a stored brew
+    const hover = this._hover && !brew.live ? this._hover : null;
+    const hoverKey = hover ? `${frame}|${refId(hover)}|${data}` : "";
+    if (hoverKey !== es.hoverKey) {
+      es.hoverKey = hoverKey;
+      E.hover.replaceChildren();
+      if (hover) this._espHover(E.hover, g, brew, hover, base);
+    }
+  }
+
+  // Grid, the axes' labels and the timer stop of the espresso chart.
+  _espFrame(frame, g, brew) {
+    frame.replaceChildren();
+    const text = (x, y, anchor, label) => {
+      const el = svgEl("text", { x, y, "text-anchor": anchor, "font-size": 11, fill: "var(--secondary-text-color)" });
+      el.textContent = label;
+      frame.appendChild(el);
+    };
     // Grid + left (flow) axis
     for (const f of g.fAxis.ticks) {
       const y = g.yF(f);
-      svg.appendChild(
-        svgEl("line", {
-          x1: PAD.left,
-          x2: PAD.left + g.plotW,
-          y1: y,
-          y2: y,
-          stroke: "var(--divider-color)",
-          "stroke-width": 1,
-        })
+      frame.appendChild(
+        svgEl("line", { x1: PAD.left, x2: PAD.left + g.plotW, y1: y, y2: y, stroke: "var(--divider-color)", "stroke-width": 1 })
       );
       text(PAD.left - 6, y + 4, "end", this._fmt(f, g.fAxis.step < 1 ? 1 : 0));
     }
@@ -5003,7 +5959,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           "data-role": "pressure-tick",
         });
         el.textContent = this._fmt(v, g.pAxis.step < 1 ? 1 : 0);
-        svg.appendChild(el);
+        frame.appendChild(el);
       }
       const cap = svgEl("text", {
         x: px,
@@ -5014,7 +5970,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         "data-role": "pressure-unit",
       });
       cap.textContent = "bar";
-      svg.appendChild(cap);
+      frame.appendChild(cap);
     }
     // Time axis
     for (const t of g.tAxis.ticks) {
@@ -5023,7 +5979,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // Timer stop marker (the rest is the capture tail)
     if (brew.duration && brew.duration < g.tMax) {
       const xs = g.x(brew.duration);
-      svg.appendChild(
+      frame.appendChild(
         svgEl("line", {
           x1: xs,
           x2: xs,
@@ -5036,256 +5992,39 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         })
       );
     }
-
-    const base = PAD.top + g.plotH;
-    // The pressure line: cut at the plot (the axis ends 10 % above the
-    // maximum), ends at a sensor loss; the live one gets a "now" dot.
-    const drawPressure = () => {
-      if (!g.pAxis) return;
-      const lost = brew.pressure_lost != null ? Number(brew.pressure_lost) : null;
-      const pp = brew.pressure.filter((p) => lost == null || p[0] <= lost + 1e-6);
-      if (!pp.length) return;
-      const clip = svgEl("clipPath", { id: "ca-pressure-clip" });
-      clip.appendChild(svgEl("rect", { x: PAD.left, y: PAD.top, width: g.plotW, height: g.plotH }));
-      svg.appendChild(clip);
-      const pl = svgEl("path", {
-        d: monotonePath(pp.map((p) => [g.x(p[0]), g.yP(p[1])])),
-        fill: "none",
-        stroke: PRESSURE_COLOR,
-        "stroke-width": 2,
-        "stroke-linejoin": "round",
-        "stroke-linecap": "round",
-        "clip-path": "url(#ca-pressure-clip)",
-        "data-role": "pressure-line",
-      });
-      svg.appendChild(pl);
-      if (brew.live && lost == null) {
-        const q = pp[pp.length - 1];
-        if (q[1] <= g.pAxis.top && q[0] >= 0) {
-          svg.appendChild(
-            svgEl("circle", {
-              cx: g.x(q[0]),
-              cy: g.yP(q[1]),
-              r: 3.5,
-              fill: PRESSURE_COLOR,
-              stroke: "var(--card-background-color, var(--ha-card-background))",
-              "stroke-width": 2,
-            })
-          );
-        }
-      }
-    };
-    if (!g.pts.length) {
-      drawPressure();
-      this._renderThrottle(svg, g, brew, null);
-      box.appendChild(svg);
-      return;
-    }
-    // Same smoothing in the live and the stored view, so the curve does not
-    // change shape when a live brew turns into the stored one.
-    const line = (yFn, idx) => monotonePath(g.pts.map((p) => [g.x(p[0]), yFn(p[idx])]));
-    const flowPath = line(g.yF, 2);
-    const first = g.pts[0];
-    const last = g.pts[g.pts.length - 1];
-    svg.appendChild(
-      svgEl("path", {
-        d: `${flowPath}L${g.x(last[0]).toFixed(1)},${base}L${g.x(first[0]).toFixed(1)},${base}Z`,
-        fill: "var(--primary-color)",
-        "fill-opacity": 0.12,
-        stroke: "none",
-      })
-    );
-    svg.appendChild(
-      svgEl("path", {
-        d: line(g.yW, 1),
-        fill: "none",
-        stroke: "var(--secondary-text-color)",
-        "stroke-width": 1.5,
-        "stroke-dasharray": "4 3",
-        "stroke-linejoin": "round",
-      })
-    );
-    svg.appendChild(
-      svgEl("path", {
-        d: flowPath,
-        fill: "none",
-        stroke: "var(--primary-color)",
-        "stroke-width": 2.25,
-        "stroke-linejoin": "round",
-        "stroke-linecap": "round",
-      })
-    );
-    drawPressure();
-    if (brew.trend && brew.trend.length) {
-      svg.appendChild(
-        svgEl("path", {
-          d: monotonePath(brew.trend.map((p) => [g.x(p[0]), g.yF(p[1])])),
-          fill: "none",
-          stroke: "var(--primary-color)",
-          "stroke-width": 1.5,
-          "stroke-dasharray": "1 4",
-          "stroke-linejoin": "round",
-          "stroke-linecap": "round",
-        })
-      );
-    }
-
-    this._renderThrottle(svg, g, brew, last[0]);
-    if (brew.live) {
-      // "Now" marker at the newest flow point.
-      svg.appendChild(
-        svgEl("circle", {
-          cx: g.x(last[0]),
-          cy: g.yF(last[2]),
-          r: 4,
-          fill: "var(--primary-color)",
-          stroke: "var(--card-background-color, var(--ha-card-background))",
-          "stroke-width": 2,
-        })
-      );
-    }
-    if (this._hover && !brew.live) {
-      const [t, w, f] = this._hover;
-      const xh = g.x(t);
-      svg.appendChild(
-        svgEl("line", {
-          x1: xh,
-          x2: xh,
-          y1: PAD.top,
-          y2: base,
-          stroke: "var(--primary-text-color)",
-          "stroke-width": 1,
-          opacity: 0.35,
-        })
-      );
-      svg.appendChild(
-        svgEl("circle", {
-          cx: xh,
-          cy: g.yF(f),
-          r: 4,
-          fill: "var(--primary-color)",
-          stroke: "var(--card-background-color, var(--ha-card-background))",
-          "stroke-width": 2,
-        })
-      );
-      svg.appendChild(
-        svgEl("circle", {
-          cx: xh,
-          cy: g.yW(w),
-          r: 3,
-          fill: "var(--secondary-text-color)",
-        })
-      );
-      const tp = trendAt(brew.trend, t);
-      if (tp) {
-        svg.appendChild(
-          svgEl("circle", { cx: xh, cy: g.yF(tp[1]), r: 3, fill: "var(--primary-color)" })
-        );
-      }
-      const hp = g.pAxis ? pressureAt(brew.pressure, t, brew.pressure_lost) : null;
-      if (hp != null && hp <= g.pAxis.top) {
-        svg.appendChild(
-          svgEl("circle", { cx: xh, cy: g.yP(hp), r: 3, fill: PRESSURE_COLOR, "data-role": "pressure-hover" })
-        );
-      }
-      const pump = this._pumpAt(t);
-      if (pump != null) {
-        svg.appendChild(
-          svgEl("circle", {
-            cx: xh,
-            cy: this._bandY(g)(pump),
-            r: 3,
-            fill: PUMP_COLOR,
-            "data-role": "pump-hover",
-          })
-        );
-      }
-    }
-    box.appendChild(svg);
   }
 
-  // Pump power band (step line, 0-100 %) under the plot and the target
-  // shot time marker. Colours from theme variables only.
-  _renderThrottle(svg, g, brew, tLast) {
-    const view = this._chartThrottle();
-    if (!view) return;
-    const accent = "var(--accent-color, var(--primary-text-color))";
-    // Drawn after the pump area (above it) and before the pump line.
-    const drawTarget = () => {
-      if (view.targetT != null && view.targetT > 0 && view.targetT <= g.tMax) {
-        const xt = g.x(view.targetT);
-        svg.appendChild(
-          svgEl("line", {
-            x1: xt,
-            x2: xt,
-            y1: PAD.top,
-            y2: PAD.top + g.plotH + (g.band ? g.band - 2 : 0),
-            stroke: accent,
-            "stroke-width": 1,
-            "stroke-dasharray": "6 3",
-            opacity: 0.8,
-            "data-role": "target-time",
-          })
-        );
-      }
-    };
-    if (!g.band) {
-      drawTarget();
-      return;
+  // The picked point of a stored brew: line, flow, weight, trend, pressure
+  // and pump markers.
+  _espHover(layer, g, brew, hover, base) {
+    const [t, w, f] = hover;
+    const xh = g.x(t);
+    layer.appendChild(
+      svgEl("line", { x1: xh, x2: xh, y1: PAD.top, y2: base, stroke: "var(--primary-text-color)", "stroke-width": 1, opacity: 0.35 })
+    );
+    layer.appendChild(
+      svgEl("circle", {
+        cx: xh,
+        cy: g.yF(f),
+        r: 4,
+        fill: "var(--primary-color)",
+        stroke: "var(--card-background-color, var(--ha-card-background))",
+        "stroke-width": 2,
+      })
+    );
+    layer.appendChild(svgEl("circle", { cx: xh, cy: g.yW(w), r: 3, fill: "var(--secondary-text-color)" }));
+    const tp = trendAt(brew.trend, t);
+    if (tp) layer.appendChild(svgEl("circle", { cx: xh, cy: g.yF(tp[1]), r: 3, fill: "var(--primary-color)" }));
+    const hp = g.pAxis ? pressureAt(brew.pressure, t, brew.pressure_lost) : null;
+    if (hp != null && hp <= g.pAxis.top) {
+      layer.appendChild(svgEl("circle", { cx: xh, cy: g.yP(hp), r: 3, fill: PRESSURE_COLOR, "data-role": "pressure-hover" }));
     }
-    const top = PAD.top + g.plotH + BAND_GAP;
-    const h = g.band - BAND_GAP - 2;
-    const yP = this._bandY(g);
-    svg.appendChild(
-      svgEl("line", {
-        x1: PAD.left,
-        x2: PAD.left + g.plotW,
-        y1: top + h,
-        y2: top + h,
-        stroke: "var(--divider-color)",
-        "stroke-width": 1,
-      })
-    );
-    const label = svgEl("text", {
-      x: PAD.left + g.plotW + 6,
-      y: top + 8,
-      "text-anchor": "start",
-      "font-size": 9,
-      fill: "var(--secondary-text-color)",
-    });
-    label.textContent = "100%";
-    svg.appendChild(label);
-    const pts = this._pumpSteps(view, brew, g, tLast);
-    if (!pts.length) {
-      drawTarget();
-      return;
+    const pump = this._pumpAt(t);
+    if (pump != null) {
+      layer.appendChild(
+        svgEl("circle", { cx: xh, cy: this._bandY(g)(pump), r: 3, fill: PUMP_COLOR, "data-role": "pump-hover" })
+      );
     }
-    const d = pts
-      .map((p, i) => `${i ? "L" : "M"}${g.x(Math.max(0, p[0])).toFixed(1)},${yP(p[1]).toFixed(1)}`)
-      .join("");
-    // The area under the step line, also for an observed (dashed) power.
-    const x0 = g.x(Math.max(0, pts[0][0])).toFixed(1);
-    const x1 = g.x(Math.max(0, pts[pts.length - 1][0])).toFixed(1);
-    svg.appendChild(
-      svgEl("path", {
-        d: `${d}L${x1},${(top + h).toFixed(1)}L${x0},${(top + h).toFixed(1)}Z`,
-        fill: PUMP_AREA,
-        stroke: "none",
-        "data-role": "pump-area",
-      })
-    );
-    drawTarget();
-    svg.appendChild(
-      svgEl("path", {
-        d,
-        fill: "none",
-        stroke: PUMP_COLOR,
-        "stroke-width": 1.5,
-        "stroke-dasharray": view.observe ? "3 3" : "none",
-        "stroke-linejoin": "round",
-        "data-role": "pump-power",
-      })
-    );
   }
 
   // y of a pump power (0-100 %) in the band.
@@ -5872,6 +6611,45 @@ function isProfileSelect(hass, context) {
   return !!(st && st.attributes && "profile_revision" in st.attributes);
 }
 
+// Whether a new ``hass`` changes anything a companion element reads: the
+// entity registry, the language, and the state objects of this
+// integration's entities (and the extra ids given). Home Assistant replaces
+// a state object when the entity changes and sends a new ``hass`` at every
+// change anywhere, so an element that is not affected skips its update.
+const OWN_IDS = new WeakMap();
+function ownEntityIds(hass) {
+  let ids = OWN_IDS.get(hass.entities);
+  if (!ids) {
+    ids = Object.keys(hass.entities).filter((eid) => {
+      const e = hass.entities[eid];
+      return e && e.platform === DOMAIN;
+    });
+    OWN_IDS.set(hass.entities, ids);
+  }
+  return ids;
+}
+
+function hassMoved(el, hass, extra = []) {
+  if (!hass || !hass.entities) {
+    el._hassSig = null;
+    return true;
+  }
+  const own = ownEntityIds(hass);
+  const sig = el._hassSig;
+  const states = hass.states || {};
+  const n = own.length + extra.length;
+  let moved =
+    !sig || sig.entities !== hass.entities || sig.language !== hass.language || sig.locale !== hass.locale || sig.states.length !== n;
+  const next = moved ? new Array(n) : sig.states;
+  for (let i = 0; i < n; i++) {
+    const st = states[i < own.length ? own[i] : extra[i - own.length]];
+    if (next[i] !== st) moved = true;
+    next[i] = st;
+  }
+  el._hassSig = { entities: hass.entities, language: hass.language, locale: hass.locale, states: next };
+  return moved;
+}
+
 // Candidates for the bean select of the scale a card context belongs to,
 // from the entity registry only (no states; ``findBeanSelect`` picks from
 // them): an explicit ``entity`` from the feature config (a select or
@@ -5883,16 +6661,8 @@ function beanCandidates(hass, context, config) {
     const id = String(config.entity);
     return id.startsWith("select.") || id.startsWith("input_select.") ? [id] : [];
   }
-  const id = context && context.entity_id;
-  const own = id && hass.entities && hass.entities[id];
-  if (!own || !own.device_id) return [];
-  return Object.keys(hass.entities)
-    .filter((eid) => {
-      const e = hass.entities[eid];
-      return eid.startsWith("select.") && e && e.platform === DOMAIN && e.translation_key === "bean"
-        && e.device_id === own.device_id;
-    })
-    .sort();
+  // (Cached per registry object, like the other sibling lookups.)
+  return siblingSelects(hass, context, "bean");
 }
 
 // This integration's selects with translation key ``key`` on the device of
@@ -5925,13 +6695,30 @@ function siblingSelects(hass, context, key, domain = "select") {
 // the translation key "brew". The station is the card config's device_id or
 // entry_id; without either, the only station's (more than one: none, the
 // card would have to guess). Registry only.
+// Cached per registry object and config (it changes only when the registry
+// does; this runs at every Home Assistant update).
+const BREW_SWITCH_CACHE = new WeakMap();
 function findBrewSwitch(hass, config) {
   if (!hass || !hass.entities) return null;
+  const c = config || {};
+  let byConfig = BREW_SWITCH_CACHE.get(hass.entities);
+  if (!byConfig) {
+    byConfig = new Map();
+    BREW_SWITCH_CACHE.set(hass.entities, byConfig);
+  }
+  const key = `${c.device_id || ""}\u0000${c.entry_id || ""}\u0000${c.entity || ""}`;
+  const hit = byConfig.get(key);
+  if (hit && hit.devices === hass.devices) return hit.id;
+  const id = searchBrewSwitch(hass, c);
+  byConfig.set(key, { devices: hass.devices, id });
+  return id;
+}
+
+function searchBrewSwitch(hass, c) {
   const ids = Object.keys(hass.entities).filter((eid) => {
     const e = hass.entities[eid];
     return eid.startsWith("switch.") && e && e.platform === DOMAIN && e.translation_key === "brew";
   }).sort();
-  const c = config || {};
   const entity = c.entity && hass.entities[c.entity] ? hass.entities[c.entity] : null;
   const device = c.device_id || (entity && entity.device_id) || null;
   if (device) return ids.find((id) => hass.entities[id].device_id === device) || null;
@@ -6573,7 +7360,19 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    // Not affected by this update (no state of ours changed): nothing to do.
+    // (A failed fetch waiting for its retry goes on at any update.)
+    if (this._retryAt == null && (!this._rl || this._rl.retryAt == null) && !hassMoved(this, hass, this._hassExtra())) return;
     this._update();
+  }
+
+  // The entities of the definition that are no entities of this integration's registry list.
+  _hassExtra() {
+    const d = this._def;
+    const ids = [];
+    if (this._pumpMinEntity) ids.push(this._pumpMinEntity);
+    if (d) for (const k of ["ratio_entity", "target_time_entity", "standard_power_entity"]) if (typeof d[k] === "string") ids.push(d[k]);
+    return ids;
   }
 
   get hass() {
@@ -7581,6 +8380,8 @@ class CoffeeAssistantBeanSelect extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    // (An explicit entity of the config may be no entity of this integration.)
+    if (!hassMoved(this, hass, this._config && this._config.entity ? [String(this._config.entity)] : [])) return;
     this._update();
   }
 
@@ -7834,6 +8635,8 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    // Nothing of ours changed: no update (a recipe list waiting for its retry goes on).
+    if ((!this._rl || this._rl.retryAt == null) && !hassMoved(this, hass)) return;
     this._update();
   }
 
@@ -8792,6 +9595,7 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    if (!hassMoved(this, hass)) return;
     this._render();
   }
 
@@ -12624,7 +13428,7 @@ class CoffeeAssistantPouroverEditor extends HTMLElement {
 }
 
 // Pure helpers, for tests (tests/card_flow_test.mjs).
-CoffeeAssistantBrewCard.math = { StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems, pressureAxis, pressureAt };
+CoffeeAssistantBrewCard.math = { LiveDisplay, StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems, pressureAxis, pressureAt };
 
 if (!customElements.get("coffee-assistant-brew-card")) {
   customElements.define("coffee-assistant-brew-card", CoffeeAssistantBrewCard);

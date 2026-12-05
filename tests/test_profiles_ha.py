@@ -448,6 +448,8 @@ async def test_relay_off_mid_bloom_restores_and_unload(
     assert pump.percent == 100.0
 
 
+# (The whole-message live stream; the compact one is tested in test_live_delta.py.)
+@patch("custom_components.coffee_assistant.const.LIVE_LEGACY_TRACES", True)
 async def test_live_carries_profile(
     hass: HomeAssistant, entry, tclock
 ) -> None:

@@ -1433,6 +1433,8 @@ async def test_active_bean_deleted_during_brew(
 # ------------------------------------------- 0.5.0b3 target in the card
 
 
+# (The whole-message live stream; the compact one is tested in test_live_delta.py.)
+@patch("custom_components.coffee_assistant.const.LIVE_LEGACY_TRACES", True)
 async def test_live_and_ready_messages_carry_the_target(
     hass: HomeAssistant, entry, clock
 ) -> None:
@@ -1591,6 +1593,8 @@ async def test_manual_stop_keeps_timer_duration(
     assert station.autostop.cut_offset(scale.shot_start) is None  # no cut
 
 
+# (The whole-message live stream; the compact one is tested in test_live_delta.py.)
+@patch("custom_components.coffee_assistant.const.LIVE_LEGACY_TRACES", True)
 async def test_live_time_freezes_at_the_cut(
     hass: HomeAssistant, entry, clock
 ) -> None:

@@ -97,8 +97,10 @@ async def test_deltas_rebuild_the_legacy_stream(
 ) -> None:
     """Legacy (full ``throttle.power`` next to the deltas) and the deltas
     agree on every message of a throttled shot."""
-    assert const.LIVE_LEGACY_TRACES is True  # the default until the card reads deltas
-    live = await _brew_target_time(hass, entry, tclock)
+    # (The default is off since the card reads the deltas: the legacy stream is asked for here.)
+    assert const.LIVE_LEGACY_TRACES is False
+    with patch.object(const, "LIVE_LEGACY_TRACES", True):
+        live = await _brew_target_time(hass, entry, tclock)
     client = Client()
     seen = 0
     for msg in live:

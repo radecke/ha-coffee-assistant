@@ -955,6 +955,8 @@ async def test_learning_switch_learns_from_throttled_shot(
         pytest.fail(f"no learning sample: {record['sample_reason']}")
 
 
+# (The whole-message live stream; the compact one is tested in test_live_delta.py.)
+@patch("custom_components.coffee_assistant.const.LIVE_LEGACY_TRACES", True)
 async def test_live_carries_throttle(
     hass: HomeAssistant, entry, tclock
 ) -> None:
