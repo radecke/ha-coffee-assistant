@@ -18,6 +18,7 @@ the station's first setup (``importer.py``).
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
@@ -31,6 +32,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import (
     CONF_NAME,
+    PERCENTAGE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     UnitOfMass,
@@ -74,6 +76,7 @@ from .const import (
     CONF_DOSE_MAX,
     CONF_DOSE_MIN,
     CONF_FLOW_ENTITY,
+    CONF_FULL_FLOW_START,
     CONF_IMPORT_FROM,
     CONF_GRIND_MAX,
     CONF_GRIND_MIN,
@@ -83,11 +86,14 @@ from .const import (
     CONF_MIN_YIELD,
     CONF_PRESSURE_SENSOR,
     CONF_PROVIDER_DEVICE,
+    CONF_PUMP_MIN_START,
     CONF_PUMP_POWER,
+    CONF_REST_FLOW_START,
     CONF_SCALE_MODE,
     CONF_STABILITY_SECONDS,
     CONF_STABILITY_TOLERANCE,
     CONF_STOP_SWITCH,
+    CONF_STOP_SWITCH_TYPE,
     CONF_TAIL_SECONDS,
     CONF_TARE_ENTITY,
     CONF_TIMER_ENTITY,
@@ -102,6 +108,18 @@ from .const import (
     SCALE_MODE_BASIC,
     SCALE_MODE_PROVIDER,
     SCALE_SOURCE_KEYS,
+    SWITCH_TYPE_RELAY,
+    SWITCH_TYPE_SOCKET,
+    SWITCH_TYPES,
+    machine_switch_kind,
+)
+from .throttle import (
+    FULL_FLOW_MAX,
+    FULL_FLOW_MIN,
+    PUMP_MIN_MAX,
+    PUMP_MIN_MIN,
+    REST_FLOW_MAX,
+    REST_FLOW_MIN,
 )
 from .importer import (
     ImportFailed,
@@ -265,7 +283,15 @@ def _number(
     )
 
 
+_PUMP_START_KEYS = (CONF_PUMP_MIN_START, CONF_FULL_FLOW_START, CONF_REST_FLOW_START)
 _STOP_SWITCH_SELECTOR = EntitySelector(EntitySelectorConfig(domain="switch"))
+_STOP_SWITCH_TYPE_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=list(SWITCH_TYPES),
+        mode=SelectSelectorMode.DROPDOWN,
+        translation_key="stop_switch_type",
+    )
+)
 _PUMP_POWER_SELECTOR = EntitySelector(EntitySelectorConfig(domain="number"))
 _SECONDS = UnitOfTime.SECONDS
 _GRAMS = UnitOfMass.GRAMS
@@ -281,6 +307,8 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Required(CONF_DOSE_LOOKBACK): _number(1, 240, 1, UnitOfTime.MINUTES),
         # Adaptive stop: turned off at the target; empty = feature off.
         vol.Optional(CONF_STOP_SWITCH): _STOP_SWITCH_SELECTOR,
+        # Kind of that switch: required with a switch (``machine_errors``).
+        vol.Optional(CONF_STOP_SWITCH_TYPE): _STOP_SWITCH_TYPE_SELECTOR,
         # Pump throttle: the pump power (0-100 %); empty = observe only.
         vol.Optional(CONF_PUMP_POWER): _PUMP_POWER_SELECTOR,
     }
@@ -321,6 +349,28 @@ GRIND_SCHEMA = vol.Schema(
 
 # Keys the detection form owns; everything else in the options (bean
 # profiles) is kept when it is saved.
+def machine_errors(values: Mapping[str, Any]) -> dict[str, str]:
+    """Errors at the fields of the machine switch and the pump power: a
+    switch needs its kind (no default), and a plug cannot run pump profiles,
+    so it has no pump power. Without a switch the kind is ignored."""
+    errors: dict[str, str] = {}
+    if not values.get(CONF_STOP_SWITCH):
+        return errors
+    kind = values.get(CONF_STOP_SWITCH_TYPE)
+    if kind not in SWITCH_TYPES:
+        errors[CONF_STOP_SWITCH_TYPE] = "stop_switch_type_required"
+    elif kind == SWITCH_TYPE_SOCKET and values.get(CONF_PUMP_POWER):
+        errors[CONF_PUMP_POWER] = "pump_power_needs_relay"
+    return errors
+
+
+def drop_unused_kind(values: dict[str, Any]) -> dict[str, Any]:
+    """Without a machine switch its kind is not stored."""
+    if not values.get(CONF_STOP_SWITCH):
+        values.pop(CONF_STOP_SWITCH_TYPE, None)
+    return values
+
+
 DETECTION_KEYS = {str(key) for key in OPTIONS_SCHEMA.schema}
 
 # Pressure sensor (1.2.0a1): a pressure sensor entity (empty = no pressure
@@ -635,25 +685,80 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_extras(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Optional machine switch and pump power, then create the station."""
+        """Optional machine switch (with its kind) and pump power, then the
+        pump values (a relay with pump power) or the last page."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return await self._finish(user_input)
+            errors = machine_errors(user_input)
+            if not errors:
+                return await self._finish(drop_unused_kind(dict(user_input)))
         return self.async_show_form(
             step_id="extras",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional(CONF_STOP_SWITCH): _STOP_SWITCH_SELECTOR,
-                    vol.Optional(CONF_PUMP_POWER): _PUMP_POWER_SELECTOR,
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Optional(CONF_STOP_SWITCH): _STOP_SWITCH_SELECTOR,
+                        vol.Optional(CONF_STOP_SWITCH_TYPE): _STOP_SWITCH_TYPE_SELECTOR,
+                        vol.Optional(CONF_PUMP_POWER): _PUMP_POWER_SELECTOR,
+                    }
+                ),
+                user_input or {},
             ),
+            errors=errors,
         )
 
     async def _finish(self, extras: dict[str, Any]) -> ConfigFlowResult:
-        """The station is complete: show the last page, then create it."""
+        """The machine control is complete: the pump values for a relay with
+        pump power, else the last page (one of four, by what was set up)."""
         self._extras = extras
-        if extras.get(CONF_STOP_SWITCH):
-            return await self.async_step_done()
-        return await self.async_step_done_no_switch()
+        kind = machine_switch_kind(extras)
+        if kind == SWITCH_TYPE_RELAY and extras.get(CONF_PUMP_POWER):
+            return await self.async_step_pump()
+        return await self._async_last_page()
+
+    async def _async_last_page(self) -> ConfigFlowResult:
+        """The last page: no switch, plug, relay, or relay with pump power
+        and a pump value still empty."""
+        kind = machine_switch_kind(self._extras)
+        if kind is None:
+            return await self.async_step_done_no_switch()
+        if kind == SWITCH_TYPE_SOCKET:
+            return await self.async_step_done_socket()
+        if self._extras.get(CONF_PUMP_POWER) and not all(
+            self._extras.get(key) for key in _PUMP_START_KEYS
+        ):
+            return await self.async_step_done_pump()
+        return await self.async_step_done()
+
+    async def async_step_pump(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The measured pump values of a relay with pump power. All optional;
+        empty (or 0) = not measured yet. They become the start values of the
+        entities Pump minimum, Flow at 100 % and Flow at pump minimum (taken
+        over into the store at the first setup)."""
+        if user_input is not None:
+            self._extras = {
+                **self._extras,
+                **{k: v for k, v in user_input.items() if v and v > 0},
+            }
+            return await self._async_last_page()
+        return self.async_show_form(
+            step_id="pump",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(CONF_PUMP_MIN_START): _number(
+                        PUMP_MIN_MIN, PUMP_MIN_MAX, 1, PERCENTAGE
+                    ),
+                    vol.Optional(CONF_FULL_FLOW_START): _number(
+                        FULL_FLOW_MIN, FULL_FLOW_MAX, 0.1, "g/s"
+                    ),
+                    vol.Optional(CONF_REST_FLOW_START): _number(
+                        REST_FLOW_MIN, REST_FLOW_MAX, 0.01, "g/s"
+                    ),
+                }
+            ),
+        )
 
     async def async_step_done(
         self, user_input: dict[str, Any] | None = None
@@ -663,6 +768,24 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             return await self._create_station()
         return self.async_show_form(step_id="done", data_schema=vol.Schema({}))
+
+    async def async_step_done_socket(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The last page for a plug: the brew starts at the machine; the
+        auto-stop turns the plug off at the target."""
+        if user_input is not None:
+            return await self._create_station()
+        return self.async_show_form(step_id="done_socket", data_schema=vol.Schema({}))
+
+    async def async_step_done_pump(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The last page for a relay with pump power and a pump value still
+        empty: it says how to measure them."""
+        if user_input is not None:
+            return await self._create_station()
+        return self.async_show_form(step_id="done_pump", data_schema=vol.Schema({}))
 
     async def async_step_done_no_switch(
         self, user_input: dict[str, Any] | None = None
@@ -843,18 +966,26 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
         if user_input is not None:
             if user_input[CONF_DOSE_MIN] >= user_input[CONF_DOSE_MAX]:
                 errors["base"] = "dose_range"
-            else:
+            errors.update(machine_errors(user_input))
+            if not errors:
                 kept = {
                     k: v
                     for k, v in self.config_entry.options.items()
                     if k not in DETECTION_KEYS
                 }
-                return self.async_create_entry(data={**kept, **user_input})
+                return self.async_create_entry(
+                    data=drop_unused_kind({**kept, **user_input})
+                )
         values = {
             **DEFAULT_OPTIONS,
             **self.config_entry.options,
             **(user_input or {}),
         }
+        if user_input is None and CONF_STOP_SWITCH_TYPE not in values:
+            # A station from before the option existed: its switch is a relay
+            # (shown, so saving the page does not ask for it).
+            if kind := machine_switch_kind(self.config_entry.options):
+                values[CONF_STOP_SWITCH_TYPE] = kind
         return self.async_show_form(
             step_id="detection",
             data_schema=self.add_suggested_values_to_schema(OPTIONS_SCHEMA, values),

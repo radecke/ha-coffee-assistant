@@ -949,7 +949,7 @@ async def test_autostop_option_applies_live(
     calls = await _setup_autostop(hass, entry, None, 38.0)
     result = await _options_step(hass, entry, "detection")
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {**DETECTION, "stop_switch": PLUG}
+        result["flow_id"], {**DETECTION, "stop_switch": PLUG, "stop_switch_type": "relay"}
     )
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()

@@ -136,7 +136,12 @@ from .brew import (
 )
 from .const import (
     CONF_BEANS,
+    CONF_FULL_FLOW_START,
+    CONF_PUMP_MIN_START,
+    CONF_REST_FLOW_START,
     CONF_STOP_SWITCH,
+    SWITCH_TYPE_RELAY,
+    machine_switch_kind,
     DOMAIN,
     SIGNAL_BREWS_UPDATED,
     BEANS_STORAGE_KEY,
@@ -163,7 +168,13 @@ from .issues import (
 from .profiles import migrate_phase_kinds, migrate_profile_ids
 from .pourover_profile_store import PourProfileStore
 from .recipes import RECIPE_PROFILE, RECIPE_RATIO, RecipeManager, grind_config
-from .throttle import ThrottleControl, default_store
+from .throttle import (
+    SETTING_FULL_FLOW,
+    SETTING_PUMP_MIN,
+    SETTING_REST_FLOW,
+    ThrottleControl,
+    default_store,
+)
 from .throttle_model import MODE_THROTTLE
 from .stop_model import (
     CUT_RESIDUAL_MAX,
@@ -720,6 +731,21 @@ class AutoStop:
         return self.station.config_entry.options.get(CONF_STOP_SWITCH) or None
 
     @property
+    def switch_is_relay(self) -> bool:
+        """The machine switch is a relay in the brew circuit (it starts and
+        stops the brew). A smart plug (kind ``socket``) can only stop: the
+        Brew switch never switches it and no pump profile follows it. A
+        station stored before the option existed has a relay."""
+        return machine_switch_kind(self.station.config_entry.options) == SWITCH_TYPE_RELAY
+
+    @property
+    def relay_entity(self) -> str | None:
+        """The machine switch as the pump relay (what the Brew switch turns
+        on and the pump throttle and profiles follow); None without a
+        machine switch and for a plug."""
+        return self.switch_entity if self.switch_is_relay else None
+
+    @property
     def enabled(self) -> bool:
         """A switch is configured and a target can be set: a ratio, or the
         shot's profile ends it (stop exits, 1.0.0b3). Never for a profile
@@ -1219,7 +1245,7 @@ class AutoStop:
         # Before the throttle follows the relay: a resumed retry holds the
         # pump restores its setup would send.
         self._resume_cut_retry(switch)
-        self.throttle.async_watch(switch)
+        self.throttle.async_watch(self.relay_entity)
         if switch is None:
             return
 
@@ -2106,7 +2132,8 @@ class AutoStop:
 
     async def async_machine_switch_on(self) -> bool:
         """Turn the machine switch on (Brew switch on). True when it was
-        switched or none is configured; False on any failure.
+        switched, or none is configured or it is a plug (kind ``socket``: the
+        Brew switch never switches a plug); False on any failure.
 
         Safety path, one attempt, no retry of the *on* (a retry loop could
         switch a machine on again and again): every exception except a
@@ -2122,8 +2149,10 @@ class AutoStop:
         switched off. Starting a brew ends a cut retry of an earlier brew
         (it would switch the machine off again), like a new cut does.
         """
-        switch = self.switch_entity
+        switch = self.relay_entity
         if switch is None:
+            # No machine switch, or a plug: it can only stop, the brew only
+            # starts the recording.
             return True
         if self._retry is not None:
             self._cancel_retry("machine switch on")
@@ -2243,7 +2272,7 @@ class AutoStop:
         cut, no hand stop): turn it off now, or the machine would run on with
         nothing watching it. Nothing to do when it was told already, or none
         is configured."""
-        switch = self.switch_entity
+        switch = self.relay_entity
         if switch is None or self._off_issued_for == start or self.station.unloading:
             return
         sample = self.station.brew_tracker.last_sample
@@ -2268,7 +2297,8 @@ class AutoStop:
             return
         sample = tracker.last_sample
         t, weight, flow = (sample[0], sample[1], sample[2]) if sample else (start, 0.0, 0.0)
-        switch = self.switch_entity
+        # A plug is not switched by the Brew switch, also not off.
+        switch = self.relay_entity
         if switch is not None:
             self._hand_switch_off(switch, start, t, weight, flow, self.brew_bean(start))
         try:
@@ -2861,7 +2891,15 @@ class AutoStop:
                 self._bean_states_changed()
         self.bean_definitions = definitions
         self._prune_bean_states()
-        self.throttle.load(data.get("throttle"))
+        options = self.station.config_entry.options
+        self.throttle.load(
+            data.get("throttle"),
+            {
+                SETTING_PUMP_MIN: options.get(CONF_PUMP_MIN_START),
+                SETTING_FULL_FLOW: options.get(CONF_FULL_FLOW_START),
+                SETTING_REST_FLOW: options.get(CONF_REST_FLOW_START),
+            },
+        )
         library = self.throttle.profiles.library
         if library.ids_added or library.params_dropped or library.format_migrated or (
             self.throttle.pump_min_reset

@@ -64,7 +64,7 @@ queue and restore rules (``request``/``restore_value``): one writer.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import partial
 import logging
@@ -812,7 +812,7 @@ class ThrottleControl:
             brew.pump = self.pump_entity
             # Only where pump profiles matter at all: a machine switch or a
             # pump power entity (a scale-only setup shows no profile).
-            if self.autostop.switch_entity or self.pump_entity:
+            if self.autostop.relay_entity or self.pump_entity:
                 brew.start_profile = self.profiles.active.label
         if brew.ended:
             return
@@ -1891,9 +1891,16 @@ class ThrottleControl:
 
     # ------------------------------------------------------- persistence
 
-    def load(self, data: Any) -> None:
-        """Restore from the stop store's ``throttle`` part."""
-        if not isinstance(data, dict):
+    def load(self, data: Any, start: Mapping[str, Any] | None = None) -> None:
+        """Restore from the stop store's ``throttle`` part.
+
+        ``start``: the pump settings entered in the setup step ``pump``
+        (``pump_min``, ``full_flow``, ``rest_flow``, g/s and physical %).
+        They are taken over only when the store has no throttle part yet (a
+        station's first setup); from then on the store decides, an entered
+        value is never read again."""
+        fresh = not isinstance(data, dict)
+        if fresh:
             data = default_store()
         settings = data.get("settings")
         if isinstance(settings, dict):
@@ -1939,6 +1946,8 @@ class ThrottleControl:
                 None if value is None or value <= 0
                 else round(min(REST_FLOW_MAX, value), 2)
             )
+        if fresh and start:
+            self._adopt_start_values(start)
         model = ThrottleModel.parse(data.get("model"))
         journal = parse_throttle_journal(data.get("journal"), self.model_min)
         if journal is None:
@@ -1975,6 +1984,19 @@ class ThrottleControl:
             data.get("profiles"),
             PROFILE_TARGET_TIME if "profiles" not in data else PROFILE_STANDARD,
         )
+
+    def _adopt_start_values(self, start: Mapping[str, Any]) -> None:
+        """The setup step's pump values become the settings (first setup
+        only, see ``load``); a missing or zero value stays "not measured"."""
+        value = _number(start.get(SETTING_PUMP_MIN))
+        if value is not None and value > 0:
+            self.pump_min = round(min(PUMP_MIN_MAX, max(PUMP_MIN_MIN, value)), 1)
+        value = _number(start.get(SETTING_FULL_FLOW))
+        if value is not None and value > 0:
+            self.full_flow = round(min(FULL_FLOW_MAX, value), 2)
+        value = _number(start.get(SETTING_REST_FLOW))
+        if value is not None and value > 0:
+            self.rest_flow = round(min(REST_FLOW_MAX, value), 2)
 
     def to_store(self) -> dict[str, Any]:
         """The ``throttle`` part of the stop store."""

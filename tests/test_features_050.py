@@ -451,7 +451,7 @@ async def test_repair_issue_for_missing_or_unavailable_stop_switch(
     # Another missing switch chosen: raised again; unload clears it.
     result = await _options_step(hass, entry, "detection")
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {**DETECTION, "stop_switch": "switch.nope"}
+        result["flow_id"], {**DETECTION, "stop_switch": "switch.nope", "stop_switch_type": "relay"}
     )
     await hass.async_block_till_done()
     assert _issue(hass, entry).translation_placeholders["entity_id"] == "switch.nope"
@@ -929,7 +929,7 @@ async def test_runtime_issue_survives_option_save_and_reload(
     assert _issue(hass, entry) is not None
     result = await _options_step(hass, entry, "detection")
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {**DETECTION, "stop_switch": PLUG}
+        result["flow_id"], {**DETECTION, "stop_switch": PLUG, "stop_switch_type": "relay"}
     )
     await hass.async_block_till_done()
     assert _issue(hass, entry) is not None
@@ -954,7 +954,7 @@ async def test_runtime_issue_survives_option_save_and_reload(
     hass.states.async_set("switch.other", "unavailable", PLUG_ATTRS)
     result = await _options_step(hass, entry, "detection")
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {**DETECTION, "stop_switch": "switch.other"}
+        result["flow_id"], {**DETECTION, "stop_switch": "switch.other", "stop_switch_type": "relay"}
     )
     await hass.async_block_till_done()
     assert _issue(hass, entry) is None

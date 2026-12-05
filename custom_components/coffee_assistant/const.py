@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Final
+from typing import Any, Final
 
 DOMAIN: Final = "coffee_assistant"
 
@@ -22,6 +22,38 @@ CONF_STOP_SWITCH: Final = "stop_switch"
 # Pump throttle (0.6.0): number entity (0-100 %) that sets the pump power
 # (e.g. an ESPHome PSM dimmer); none = the throttle can only observe.
 CONF_PUMP_POWER: Final = "pump_power"
+# Kind of the machine switch (onboarding): ``relay`` = a relay in the brew
+# circuit that starts and stops the brew (the Brew switch turns it on, the
+# auto-stop and pump profiles use it); ``socket`` = a smart plug that can only
+# stop (the Brew switch never switches it, no pump profile, no pump power).
+# A station with a switch and no stored kind is a relay (stations from before
+# the option existed); the kind is read through ``machine_switch_kind``.
+CONF_STOP_SWITCH_TYPE: Final = "stop_switch_type"
+SWITCH_TYPE_RELAY: Final = "relay"
+SWITCH_TYPE_SOCKET: Final = "socket"
+SWITCH_TYPES: Final = (SWITCH_TYPE_RELAY, SWITCH_TYPE_SOCKET)
+# Start values of the pump settings, entered in the setup step ``pump``. Taken
+# over once into the store when a station is set up; from then on the number
+# entities (the store) decide, never these options.
+CONF_PUMP_MIN_START: Final = "pump_min_start"
+CONF_FULL_FLOW_START: Final = "full_flow_start"
+CONF_REST_FLOW_START: Final = "rest_flow_start"
+
+
+def machine_switch_kind(options: Any) -> str | None:
+    """``relay`` or ``socket`` for a station with a machine switch, None
+    without one. No (or an unknown) stored kind: relay, the behavior before
+    the option existed."""
+    if not options.get(CONF_STOP_SWITCH):
+        return None
+    kind = options.get(CONF_STOP_SWITCH_TYPE)
+    return kind if kind in SWITCH_TYPES else SWITCH_TYPE_RELAY
+
+
+def wants_pump_entities(options: Any) -> bool:
+    """The pump entities exist only with a relay (a plug cannot start the
+    pump or follow a profile)."""
+    return machine_switch_kind(options) == SWITCH_TYPE_RELAY
 # Pump entities (onboarding): only a station with a machine switch gets them
 # (the switch is the pump relay, so without it they have no effect). Keys of
 # the entities by platform; the ``unique_id`` is ``<entry_id>_<key>``.

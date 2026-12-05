@@ -102,7 +102,7 @@ async def _new_station(hass: HomeAssistant, extras: dict[str, Any]):
 
 
 async def test_new_station_shows_the_last_page_then_creates(hass: HomeAssistant) -> None:
-    result = await _new_station(hass, {CONF_STOP_SWITCH: PLUG})
+    result = await _new_station(hass, {CONF_STOP_SWITCH: PLUG, "stop_switch_type": "relay"})
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "done"
     assert result["data_schema"].schema == {}
     assert hass.config_entries.async_entries(DOMAIN) == []  # nothing yet

@@ -39,19 +39,43 @@
       },
       "extras": {
         "title": "Machine control",
-        "description": "Both are optional and can be changed later in the options.",
+        "description": "All fields are optional and you can change them later in the options. If you set a machine switch, also choose its type.",
         "data": {
           "stop_switch": "Machine switch",
+          "stop_switch_type": "Switch type",
           "pump_power": "Pump power"
         },
         "data_description": {
-          "stop_switch": "A switch that powers the espresso machine or its pump, usually the machine's smart plug. The auto-stop turns it off at the target (the machine or pump stops; the brew itself ends once the drips are captured), and the 'Brew' switch turns it on to start a brew. Leave empty to disable the auto-stop.",
-          "pump_power": "Optional. A number entity that sets the pump power (0-100 % of its range). Only if your machine can regulate it, e.g. with a dimmer in the pump circuit. Needs the machine switch. Leave empty otherwise."
+          "stop_switch": "A switch that powers the espresso machine or its pump. The auto-stop turns it off at the target (the machine or pump stops; the brew itself ends once the drips are captured). Choose its type below. Leave empty to disable the auto-stop.",
+          "stop_switch_type": "Relay: a relay in the brew circuit that starts and stops the brew. The 'Brew' switch turns it on, and pump profiles and the pump throttle work with it. Socket: a smart socket that can only stop. The 'Brew' switch never switches it, and there are no pump profiles. Required with a machine switch.",
+          "pump_power": "Optional. A number entity that sets the pump power (0-100 % of its range). Only if your machine can regulate it, e.g. with a dimmer in the pump circuit. Needs a relay as machine switch. Leave empty otherwise."
+        }
+      },
+      "pump": {
+        "title": "Pump values",
+        "description": "Optional. Enter the values you measured for your pump. They are the start values of the entities **Pump minimum**, **Flow at 100 %** and **Flow at pump minimum**; you can change them there later. Leave a field empty to measure it later.\n\nHow to measure: [pump minimum](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#pump-minimum-and-scaled-powers), [flow at 100 %](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-100-), [flow at pump minimum](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-pump-minimum).",
+        "data": {
+          "pump_min_start": "Pump minimum",
+          "full_flow_start": "Flow at 100 %",
+          "rest_flow_start": "Flow at pump minimum"
+        },
+        "data_description": {
+          "pump_min_start": "The lowest pump power at which water still comes out, in % of the maximum of the pump entity (0-90). Measure it without a portafilter. Empty = not measured.",
+          "full_flow_start": "The flow of your pump at full power in g/s, as the scale measures it (0-15). Empty = not measured.",
+          "rest_flow_start": "The flow of your pump at the pump minimum in g/s, as the scale measures it (0-15). Needs the other two values. Empty = not measured."
         }
       },
       "done": {
         "title": "Station ready",
         "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew with the timer of your scale (or your timer entity). Without a timer, turn on the **Brew** switch of the station. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact.\n\nYou can change all settings later with **Configure**."
+      },
+      "done_socket": {
+        "title": "Station ready",
+        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew at the machine. The station records it with the timer of your scale (or your timer entity). Without a timer, turn on the **Brew** switch of the station; it only starts the recording and does not switch the socket. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact. At the target it turns the socket off.\n\nYou can change all settings later with **Configure**."
+      },
+      "done_pump": {
+        "title": "Station ready",
+        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew with the timer of your scale (or your timer entity). Without a timer, turn on the **Brew** switch of the station. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact.\n- Measure the pump values you left empty (pump minimum, flow at 100 %, flow at pump minimum) and enter them in the entities of the same names of the station. How to measure: [pump minimum](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#pump-minimum-and-scaled-powers), [flow at 100 %](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-100-), [flow at pump minimum](https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md#how-to-measure-the-flow-at-pump-minimum).\n\nYou can change all settings later with **Configure**."
       },
       "done_no_switch": {
         "title": "Station ready",
@@ -98,7 +122,9 @@
       "entity_not_found": "This entity does not exist.",
       "weight_not_weight": "The weight sensor needs the device class weight.",
       "weight_not_mass_unit": "The weight sensor's unit is not a mass Coffee Assistant can convert to grams (g, kg, mg, oz, lb).",
-      "wrong_domain": "Choose an entity of the matching type."
+      "wrong_domain": "Choose an entity of the matching type.",
+      "stop_switch_type_required": "Choose the type of the machine switch.",
+      "pump_power_needs_relay": "Pump power needs a relay as machine switch. A socket cannot start the pump. Remove the pump power or change the switch type."
     },
     "abort": {
       "no_scale": "No scale source is available.",
@@ -349,6 +375,7 @@
           "stability_seconds": "Dose stable for at least",
           "dose_lookback_minutes": "Dose lookback before brew start",
           "stop_switch": "Machine switch",
+          "stop_switch_type": "Switch type",
           "pump_power": "Pump power"
         },
         "data_description": {
@@ -360,8 +387,9 @@
           "stability_tolerance": "How much the weight may wobble and still count as stable when detecting the dose.",
           "stability_seconds": "How long the weight has to stay stable to count as the dose.",
           "dose_lookback_minutes": "Only weight plateaus this recent before the brew can become its dose; older ones are ignored.",
-          "stop_switch": "Optional. The switch that powers the espresso machine or its pump, usually the machine's smart plug (it switches the machine off; the brew ends only after the drip tail is captured). The 'Brew' switch also turns it on to start a brew. During a brew the integration turns it off early enough that the cup ends on the target once the drips have settled, and learns the machine's delay and drip from every shot. The target is the entity 'Target ratio' × the dose, or a 'weight ≥' / 'ratio ≥' exit in the last phase of the pump profile. A brew without a target is not stopped and reported by the 'Auto-stop' event ('No target'). Leave empty to disable the auto-stop.",
-          "pump_power": "Optional. A number entity that sets the pump power. Only if your machine can regulate it, e.g. with a dimmer in the pump circuit. Its range (min to max) is used as 0-100 %. Needs the machine switch: with it, the pump throttle can slow down a shot that would end too early (entity 'Pump throttle': off, observe, throttle). The pump must fall back to full power on its own when Home Assistant is unreachable. Leave empty otherwise."
+          "stop_switch": "Optional. The switch that powers the espresso machine or its pump (it switches the machine off; the brew ends only after the drip tail is captured). Choose its type below: with a relay, the 'Brew' switch also turns it on to start a brew; a socket is never switched by it. During a brew the integration turns it off early enough that the cup ends on the target once the drips have settled, and learns the machine's delay and drip from every shot. The target is the entity 'Target ratio' × the dose, or a 'weight ≥' / 'ratio ≥' exit in the last phase of the pump profile. A brew without a target is not stopped and reported by the 'Auto-stop' event ('No target'). Leave empty to disable the auto-stop.",
+          "stop_switch_type": "Relay: a relay in the brew circuit that starts and stops the brew. The 'Brew' switch turns it on, and pump profiles and the pump throttle work with it. Socket: a smart socket that can only stop. The 'Brew' switch never switches it, and there are no pump profiles. Required with a machine switch.",
+          "pump_power": "Optional. A number entity that sets the pump power. Only if your machine can regulate it, e.g. with a dimmer in the pump circuit. Its range (min to max) is used as 0-100 %. Needs a relay as machine switch: with it, the pump throttle can slow down a shot that would end too early (entity 'Pump throttle': off, observe, throttle). The pump must fall back to full power on its own when Home Assistant is unreachable. Leave empty otherwise."
         }
       },
       "grind": {
@@ -481,7 +509,9 @@
       "entity_not_found": "This entity does not exist.",
       "weight_not_weight": "The weight sensor needs the device class weight.",
       "weight_not_mass_unit": "The weight sensor's unit is not a mass Coffee Assistant can convert to grams (g, kg, mg, oz, lb).",
-      "wrong_domain": "Choose an entity of the matching type."
+      "wrong_domain": "Choose an entity of the matching type.",
+      "stop_switch_type_required": "Choose the type of the machine switch.",
+      "pump_power_needs_relay": "Pump power needs a relay as machine switch. A socket cannot start the pump. Remove the pump power or change the switch type."
     },
     "abort": {
       "unknown_bean": "The bean profile no longer exists.",
@@ -493,6 +523,12 @@
       "options": {
         "provider": "Scale integration",
         "basic": "Entities"
+      }
+    },
+    "stop_switch_type": {
+      "options": {
+        "relay": "Relay in the brew circuit (start and stop)",
+        "socket": "Socket (stop only)"
       }
     }
   },

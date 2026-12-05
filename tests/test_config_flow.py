@@ -141,9 +141,16 @@ async def test_basic_flow_with_all_entities_and_machine(hass: HomeAssistant) -> 
     assert result["step_id"] == "extras"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_STOP_SWITCH: "switch.espresso", CONF_PUMP_POWER: "number.pump"},
+        {
+            CONF_STOP_SWITCH: "switch.espresso",
+            "stop_switch_type": "relay",
+            CONF_PUMP_POWER: "number.pump",
+        },
     )
-    assert result["type"] is FlowResultType.FORM and result["step_id"] == "done"
+    # A relay with pump power: the pump values come first (all left empty).
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "pump"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "done_pump"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["options"] == {
@@ -153,6 +160,7 @@ async def test_basic_flow_with_all_entities_and_machine(hass: HomeAssistant) -> 
         CONF_TARE_ENTITY: TARE,
         CONF_TIMER_ENTITY: TIMER,
         CONF_STOP_SWITCH: "switch.espresso",
+        "stop_switch_type": "relay",
         CONF_PUMP_POWER: "number.pump",
     }
 

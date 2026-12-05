@@ -6,6 +6,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from .const import machine_switch_kind
 from .profiles import manual_stop
 from .recipes import dose_config, grind_config
 from .station import CoffeeConfigEntry
@@ -68,6 +69,7 @@ async def async_get_config_entry_diagnostics(
             # without a stop exit in its last phase): no target at all.
             "stop_by_hand": manual_stop(autostop.stop_profile()),
             "stop_switch": autostop.switch_entity,
+            "stop_switch_type": machine_switch_kind(station.config_entry.options),
             "settings": autostop.settings(),
             "active_bean": autostop.active_bean_name,
             "model": {

@@ -128,7 +128,12 @@ async def test_detection_round_trip_keeps_scale_and_beans(hass: HomeAssistant) -
     result = await _step(
         hass,
         result["flow_id"],
-        {**DETECTION, CONF_STOP_SWITCH: "switch.espresso", CONF_PUMP_POWER: "number.pump"},
+        {
+            **DETECTION,
+            CONF_STOP_SWITCH: "switch.espresso",
+            "stop_switch_type": "relay",
+            CONF_PUMP_POWER: "number.pump",
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
