@@ -74,6 +74,48 @@ def test_a_timer_button_spike_does_not_reach_the_flow_the_run_acts_on() -> None:
     assert flows and max(flows) < 2.9 and min(flows) > 1.2, (min(flows), max(flows))
 
 
+def test_a_two_frame_timer_button_event_of_2_5_to_3_5_g_does_not_move_the_acted_on_flow() -> None:
+    """Operator event, real recorder shape (review S4): the timer button puts
+    2-3.5 g on the weight for TWO frames at 4-5 frames per s. Both frames pass
+    the filters (a rise inside 2 g + 5 g/s x dt) or the first is dropped and
+    the second passes alone after a longer gap; the median slope of six frames
+    (breakdown 29 %) went to 0-5 g/s for 1-2 frames (2.0 g at 3.6 Hz still leaves 2 of 252 runs outside, not claimed). Judged on the flow the run
+    acts on (None counts as holding): within 1.2-2.8 g/s of the pour's 2.0."""
+    bad = []
+    for rate in ("10Hz", "5Hz", "3.6Hz"):
+        for grams in (2.5, 3.0, 3.5):
+            for seed in range(1, 8):
+                for start in (20, 22, 25):
+                    filt = sm.SampleFilter(sm.FAST_FLOW_JUMP, sm.FAST_FLOW_JUMP_FLOW)
+                    est = sm.FastFlowEstimator()
+                    for i, (t, w) in enumerate(
+                        _frames(2.0, 8.0, FRAME_RANGES[rate], seed=seed, noise=0.05)
+                    ):
+                        if start <= i < start + 2:
+                            w = round(w + grams, 1)
+                        for ft, fw, shift in filt.feed(t, w):
+                            value = est.feed(ft, fw, shift)
+                            if i >= 15 and value is not None and not 1.2 <= value <= 2.8:
+                                bad.append((rate, grams, seed, start, round(value, 2)))
+    assert not bad, (len(bad), bad[:5])
+
+
+def test_a_confirmed_level_change_restarts_the_fast_window() -> None:
+    """A cup placed (the first filter confirms the new level): the older frames
+    say nothing about the flow now; the window restarts and reads the pour's
+    flow again after its frames (no step of the level left in it)."""
+    filt = sm.SampleFilter(sm.FAST_FLOW_JUMP, sm.FAST_FLOW_JUMP_FLOW)
+    est = sm.FastFlowEstimator()
+    values = []
+    for i, (t, w) in enumerate(_frames(2.0, 8.0, FRAME_RANGES["5Hz"], noise=0.05)):
+        if i >= 20:
+            w = round(w + 30.0, 1)  # the cup is placed: the level stays
+        for ft, fw, shift in filt.feed(t, w):
+            values.append(est.feed(ft, fw, shift))
+    assert all(v is None or 1.2 <= v <= 2.8 for v in values), values
+    assert values[-1] is not None and abs(values[-1] - 2.0) < 0.5
+
+
 def test_a_vibration_fall_back_is_left_out() -> None:
     filt = sm.SampleFilter(sm.FAST_FLOW_JUMP, sm.FAST_FLOW_JUMP_FLOW)
     est = sm.FastFlowEstimator()

@@ -154,6 +154,27 @@ def test_the_pressure_map_is_stored_additively_and_old_stores_load() -> None:
     assert junk.pressure_pair is None and junk.pressure_exp == tm.PRESSURE_EXP_START
 
 
+def test_a_low_pressure_high_power_pair_does_not_seed_a_much_higher_target_at_full_power() -> None:
+    """Review S6: a coarse puck's plateau (3 bar at 70 %) extrapolated a later
+    9 bar target to 0.6 x 70 x 3^1.6 -> 100 % (the 20 % share before). A target
+    above PRESSURE_PAIR_UP x the pair's pressure has no learned seed; a seed for
+    a higher target never exceeds the pair's power; lower targets are unchanged."""
+    model = tm.ThrottleModel()
+    model.learn_pressure_pair(70.0, 3.0)
+    assert model.pressure_seed(9.0) is None
+    assert model.pressure_seed(6.0) is None
+    near = model.pressure_seed(4.5)
+    assert near is not None and near <= 70.0
+    assert model.pressure_seed(3.0) == 70.0 * tm.PRESSURE_SEED_FACTOR
+    low = model.pressure_seed(1.5)
+    assert low is not None and low < model.pressure_seed(3.0)
+    # A steep exponent cannot push the seed above the pair's power either.
+    steep = tm.ThrottleModel()
+    steep.learn_pressure_pair(70.0, 6.0)
+    steep.pressure_exp = tm.PRESSURE_EXP_MAX
+    assert steep.pressure_seed(9.0) <= 70.0
+
+
 def test_a_steady_pressure_is_learned_and_seeds_the_next_shot() -> None:
     profile = pressure_sim._profile({"pump": {"target": "pressure", "pressure": 9.0}})  # noqa: SLF001
     model = tm.ThrottleModel()

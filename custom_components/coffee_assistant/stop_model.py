@@ -759,6 +759,20 @@ FAST_FLOW_MIN_SCATTER = 0.05  # g
 # of 3 g (the scale's timer button) must not move a flow the controller acts on.
 FAST_FLOW_JUMP = 2.0  # g
 FAST_FLOW_JUMP_FLOW = 5.0  # g/s
+# Two frames in a row 2-3.5 g off (the timer button at 4-5 frames per s) pass
+# that filter as a level and move the median of the pairwise slopes of six
+# frames (breakdown 29 %: two frames are 33 %). The estimate is therefore the
+# Theil-Sen slope (efficient) unless the repeated median (Siegel: median over
+# the frames of each frame's median slope, breakdown 50 %) differs from it by
+# more than FAST_FLOW_DISAGREE; then the repeated median. If then two frames
+# or more are farther than FAST_FLOW_OUTLIER from the line there is no
+# estimate until they have left the window (the controller and the exits hold,
+# as with a jump). A confirmed level change (cup placed or lifted, or the
+# return of a spike that passed as a level on its way up) restarts the window:
+# shifting the older frames by the step left a step in it after a spike.
+FAST_FLOW_DISAGREE = 0.6  # g/s
+FAST_FLOW_OUTLIER = 0.8  # g
+FAST_FLOW_OUTLIER_NEWEST = 1.5  # g
 
 
 class FastFlowEstimator:
@@ -774,14 +788,12 @@ class FastFlowEstimator:
         # The standard deviation of the estimate (g/s), from the scatter of the
         # frames around the line (robust: 1.48 x MAD); None with no estimate.
         self.noise: float | None = None
-        self._last = 0.0
 
     def clear(self) -> None:
         """Forget all samples."""
         self._samples.clear()
         self.flow = None
         self.noise = None
-        self._last = 0.0
 
     @property
     def count(self) -> int:
@@ -804,10 +816,9 @@ class FastFlowEstimator:
         while samples and t < samples[-1][0]:
             samples.pop()  # clock went back: only the newer samples go
         if shift and samples:
-            last_t, last_w = samples[-1]
-            step = weight - (last_w + self._last * (t - last_t))
-            for i, (ts, ws) in enumerate(samples):
-                samples[i] = (ts, ws + step)
+            samples.clear()
+            self.flow = None
+            self.noise = None
         samples.append((t, weight))
         while len(samples) > FAST_FLOW_MAX_FRAMES:
             samples.popleft()
@@ -819,21 +830,43 @@ class FastFlowEstimator:
         while samples[0][0] < edge - 1e-9:
             samples.popleft()
         points = list(samples)
-        slopes = [
+        per_point = [
+            [
+                (w2 - w1) / (t2 - t1)
+                for j, (t2, w2) in enumerate(points)
+                if j != i and abs(t2 - t1) >= FAST_FLOW_MIN_DT
+            ]
+            for i, (t1, w1) in enumerate(points)
+        ]
+        medians = [_median(row) for row in per_point if row]
+        if not medians:
+            self.flow = None
+            return None
+        flow = _median([
             (w2 - w1) / (t2 - t1)
             for i, (t1, w1) in enumerate(points)
             for t2, w2 in points[i + 1 :]
-            if t2 - t1 >= FAST_FLOW_MIN_DT
-        ]
-        if not slopes:
-            self.flow = None
-            return None
-        flow = _median(slopes)
+            if t2 - t1 >= FAST_FLOW_MIN_DT])
+        robust = _median(medians)
+        if abs(flow - robust) > FAST_FLOW_DISAGREE:
+            flow = robust
         self.flow = max(0.0, flow) if math.isfinite(flow) else None
-        self._last = self.flow or 0.0
         self.noise = None
         if math.isfinite(flow):
             base = _median([w - flow * ts for ts, w in points])
+            # Frames closer than FAST_FLOW_MIN_DT to the one before make no pair
+            # (a backlog's frames arrive at one instant): they are not judged.
+            resid = [
+                abs(w - flow * ts - base)
+                for k, (ts, w) in enumerate(points)
+                if k == 0 or ts - points[k - 1][0] >= FAST_FLOW_MIN_DT
+            ]
+            if (
+                sum(1 for r in resid if r > FAST_FLOW_OUTLIER) >= 2
+                or resid[-1] > FAST_FLOW_OUTLIER_NEWEST
+            ):
+                self.flow = None
+                return None
             scatter = 1.4826 * _median([abs(w - flow * ts - base) for ts, w in points])
             mean_t = sum(ts for ts, _ in points) / len(points)
             spread = math.sqrt(sum((ts - mean_t) ** 2 for ts, _ in points))

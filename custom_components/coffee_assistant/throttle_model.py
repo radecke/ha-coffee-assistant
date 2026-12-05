@@ -174,8 +174,16 @@ FLOW_LAG_SAMPLES = 7  # the median of the last responses counts
 # pressure) and the exponent are learned per machine (``ThrottleModel``).
 PRESSURE_EXP_START = 1.6
 PRESSURE_EXP_MIN, PRESSURE_EXP_MAX = 1.0, 2.5
-# A learned pair is a base only for a target within this factor of its pressure.
-PRESSURE_PAIR_RANGE = 4.0
+# A learned pair is a base only for a target down to this fraction of its pressure
+# (upward: PRESSURE_PAIR_UP).
+PRESSURE_PAIR_RANGE = 4.0  # downward factor
+# Upward the map extrapolates less: a pair at a low pressure and a high power
+# (a coarse puck's plateau) would put a later, much higher target at 100 % for
+# a fine puck, whose steady power is far lower, and the fill guard (2 x the
+# seed) would not hold it. A target above this factor of the pair's pressure
+# has no learned seed (the 20 % share of the first shot applies), and a seed
+# for a higher target never exceeds the power that held the pair's pressure.
+PRESSURE_PAIR_UP = 1.5
 PRESSURE_PAIR_MIN = 2.0  # bar: below it a pair says little
 # The seed of a pressure phase is this share of what the map says: a dry puck
 # holds back suddenly, and the pressure then rises faster than the loop can
@@ -389,9 +397,10 @@ class ThrottleModel:
         if pair is None or target <= 0:
             return None
         ratio = target / pair[1]
-        if not (1.0 / PRESSURE_PAIR_RANGE <= ratio <= PRESSURE_PAIR_RANGE):
+        if not (1.0 / PRESSURE_PAIR_RANGE <= ratio <= PRESSURE_PAIR_UP):
             return None
-        return min(100.0, PRESSURE_SEED_FACTOR * pair[0] * ratio ** self.pressure_exp)
+        seed = PRESSURE_SEED_FACTOR * pair[0] * ratio**self.pressure_exp
+        return min(100.0, seed, pair[0]) if ratio > 1.0 else min(100.0, seed)
 
     def learn_dead_time(self, dead: float) -> None:
         """The throttle's dead time measured in a shot (s)."""
