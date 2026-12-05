@@ -19,6 +19,18 @@ fresh frames (scale silent) weight/flow exits are skipped and flow phases
 hold their power (logged once per shot). An error ends the run (pump back
 to full power).
 
+End of the profile (1.1.4b4): when the LAST phase ends (its time exit or an
+exit that only ends the phase) and a machine switch is configured, the shot
+ends there: the machine switch goes off on the auto-stop's way
+(``AutoStop.profile_end``: same call, timeout, retries, repair issue and
+restore hold as a cut) and the run ends with the reason ``profile_end``
+(``profile_end_reason`` of the brew's record). The pump is not set to 100 %
+to run on, and the stored power curve ends at the last profile power (the
+pump's reset value is not a point of it). Only a run that controls the pump
+(mode throttle, usable pump entity) ends the shot. Without a machine switch
+nothing can stop the shot: the pump goes back to 100 % after the last phase
+and the user stops it.
+
 Pending restores (``ThrottleControl.restore_pending``) and the restore
 hold after an auto-stop cut are described in ``throttle``.
 
@@ -75,6 +87,10 @@ REASON_NO_SCALE = "no_scale_data"
 # cleaning program), no profile run. Brews stored by 0.7.0b1 may carry the
 # older reason "no_tare" (its tare rule, removed in 0.7.0b2).
 REASON_NOT_PREPARED = "not_prepared"
+# The profile's last phase ended and the machine switch was turned off
+# (1.1.4b4): ``profile_end_reason`` of the brew's record and the run's end
+# reason; distinct from ``cut`` (the auto-stop's cut at the target).
+REASON_PROFILE_END = "profile_end"
 
 
 class _Run:
@@ -417,6 +433,9 @@ class ProfileControl:
         power = self._power_in_effect(run)
         phases = len(prun.phases)
         new = prun.update(t, weight, flow, power, fresh)
+        if prun.shot_over and run.apply:
+            self._profile_end(run)
+            return
         if new is None and len(prun.phases) != phases:
             self.throttle.notify()  # a phase change (select attributes)
         for item in prun.ignored:
@@ -433,6 +452,26 @@ class ProfileControl:
             self._set(run, new)
         self.throttle.last_power = new
         self.throttle.notify()
+
+    def _profile_end(self, run: _Run) -> None:
+        """The last phase ended with a machine switch configured: the shot
+        ends on the auto-stop's way (``AutoStop.profile_end``: machine
+        switch off, restore hold, retries, event) and the run ends with
+        ``profile_end``. The pump gets no value to run on at 100 %. A failure
+        of the call itself is handled there (timeout, retries, repair
+        issue); any error before it still ends the run."""
+        _LOGGER.debug(
+            "%s: profile %s ended: machine switch off",
+            self.throttle.station.address, run.profile.label,
+        )
+        try:
+            self.throttle.autostop.profile_end()
+        except Exception:
+            _LOGGER.exception(
+                "%s: ending the shot after profile %s failed",
+                self.throttle.station.address, run.profile.label,
+            )
+        self.end(REASON_PROFILE_END)  # no-op when the throttle ended it already
 
     def _power_in_effect(self, run: _Run) -> float:
         """Apply: the last command (it counts until the entity shows
@@ -505,9 +544,6 @@ class ProfileControl:
             if value is not None:
                 run.command_value = value
                 task = self.throttle.request(run.pump, value)
-                if run.touched and run.run is not None and run.run.trace:
-                    if run.run.trace[-1][1] != POWER_MAX:
-                        run.run.trace.append([round(t, 2), POWER_MAX])
         self.last_run = run
         self.current = None
         _LOGGER.debug(

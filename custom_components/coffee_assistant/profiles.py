@@ -14,7 +14,8 @@ Profile: ``label`` (required, the name; unique, case-insensitive),
 ``temperature`` (accepted, ignored: no temperature control), ``phases``
 (required, 1-PHASES_MAX). Phase: ``name``, ``valve`` (must be 1 or absent: the machine's
 three-way valve is not controllable; 0 is rejected), ``duration``
-(required, the phase's maximum in s), ``temperature`` (ignored), ``pump``
+(optional, the phase's time exit in s; absent = no time exit, see Execution),
+``temperature`` (ignored), ``pump``
 (required), ``transition`` ``{type: instant|linear|ease-in|ease-out|
 ease-in-out, duration, target: "time"}``, ``targets`` ``[{type, operator:
 gte|lte (default gte), value}]``.
@@ -45,10 +46,20 @@ kept on export (round trip) but ignored. Custom extensions start with
 throttle, decision 0052).
 
 Execution (``ProfileRun``): t = shot time (s since the pump relay went on,
-monotonic). A phase ends when its duration has elapsed OR the first of its
-targets is met (targets that need the scale are skipped without scale
-data). After the last phase the pump goes back to 100 %: profiles only
-shape a shot, the shot is ended by the auto-stop (or by hand).
+monotonic). A phase ends when its duration (the time exit) has elapsed OR
+the first of its targets is met (targets that need the scale are skipped
+without scale data). Time is an exit like weight, ratio and flow: a phase
+needs at least one exit (a ``duration`` or a target; ``CODE_NO_EXIT``). A
+phase without ``duration`` has no time exit, but it never lasts longer than
+DURATION_MAX (a hidden limit that also works without scale data;
+``Phase.time_exit`` is False, ``Phase.duration`` is DURATION_MAX then).
+When the LAST phase ends and a machine switch is configured
+(``ProfileRun(stop_exits_end_shot=True)``) the shot is over
+(``ProfileRun.shot_over``): the pump is not set to 100 % to run on, the
+profile control turns the machine switch off on the auto-stop's way and the
+run ends with the reason ``profile_end``. Without a machine switch nothing
+can stop the shot: the pump goes back to 100 % and the shot is ended by the
+user (or the pump switch's own limits).
 
 Stop exits (1.0.0b3, ``stop_exits``): the ``gte`` weight and ratio exits
 of the LAST phase are the shot's target, not a phase end: the auto-stop
@@ -59,8 +70,9 @@ needs the dose; without one there is no target (1.0.0b9: no fixed target
 yield any more; the auto-stop reports ``no_target``). While a stop
 switch is configured (``ProfileRun(stop_exits_end_shot=True)``) these
 exits do not end the last phase: the phase keeps its power until the
-auto-stop cuts (or its duration ends it). Without a machine switch nothing
-stops the shot, and they end the phase as before (then 100 %). ``lte``
+auto-stop cuts (or its time exit ends the shot, see above). Without a
+machine switch nothing stops the shot, and they end the phase as before
+(then 100 %). ``lte``
 exits and flow exits of the last phase end only the phase, as any exit.
 Up to 1.0.0b2 a weight/ratio exit of the last phase only ended the phase:
 the pump went on at 100 % to the global Brew Ratio.
@@ -69,9 +81,10 @@ Stop by hand (1.0.0b4, ``manual_stop``): an OWN profile whose last phase
 has no stop exit is stopped by hand. The auto-stop has no target for its
 shots (the Brew Ratio does not apply), the global Brew
 Ratio (and a bean's or recipe's ratio) does not apply to it, and the
-previews draw no target weight. The pump does what the profile says; after
-the last phase's maximum duration it goes back to 100 % as for any profile
-and nothing ends the shot but the user (or the pump switch's own limits).
+previews draw no target weight. The pump does what the profile says; with a
+machine switch the shot ends when the last phase ends (``profile_end``, see
+Execution); without one the pump goes back to 100 % after the last phase and
+nothing ends the shot but the user (or the pump switch's own limits).
 Built-in profiles have no stop exits and keep stopping at the Brew Ratio. A duplicated built-in gets a stop exit (``with_stop_exit``,
 ratio >= the target ratio; none while the ratio is off) so the copy stops
 as the original did. A GaggiMate top-level ``ratio`` target of an own
@@ -248,6 +261,8 @@ CODE_RESERVED = "reserved"
 CODE_TAKEN = "taken"
 CODE_STAGE2 = "stage2"
 CODE_PARAM = "param"
+# A phase has no exit: neither a ``duration`` nor a target (1.1.4b4).
+CODE_NO_EXIT = "no_exit"
 
 RESERVED_LABELS = frozenset({"", "none", "unknown", "unavailable"})
 
@@ -464,6 +479,8 @@ class Phase:
     """One phase: a power (``power``) or a flow target (``flow``)."""
 
     name: str
+    # The time exit in s; DURATION_MAX (the hidden limit) when the phase has
+    # none (``time_exit`` False).
     duration: float
     power: float | None
     flow: float | None
@@ -474,6 +491,9 @@ class Phase:
     # 0.0 then, but only this flag means "off" (a power of 0 % is the pump
     # minimum).
     pause: bool = False
+    # The phase has a time exit (``duration`` given); else it only ends by a
+    # target or by the hidden limit DURATION_MAX (1.1.4b4).
+    time_exit: bool = True
 
 
 def legacy_format(data: Any) -> bool:
@@ -570,6 +590,20 @@ class Profile:
     def to_json(self) -> dict[str, Any]:
         """The profile as GaggiMate-style JSON (unknown fields kept)."""
         return copy.deepcopy(self.raw)
+
+    def to_export_json(self) -> dict[str, Any]:
+        """``to_json`` for the GaggiMate export (1.1.4b4). GaggiMate needs a
+        ``duration`` on every phase: a phase without a time exit gets
+        DURATION_MAX (the limit it runs under here), so an import reads it
+        back as a time exit of that length. The stored definition and the
+        editor keep the phase without ``duration``."""
+        data = self.to_json()
+        phases = data.get("phases")
+        if isinstance(phases, list):
+            for phase in phases:
+                if isinstance(phase, dict) and phase.get("duration") is None:
+                    phase["duration"] = DURATION_MAX
+        return data
 
     @property
     def revision(self) -> str:
@@ -887,10 +921,15 @@ def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
         elif valve not in (1, True):
             chk.fail(f"{base}.valve", f"{where}: valve must be 1", CODE_CHOICE)
             ok = False
-    duration = chk.number(raw.get("duration"), f"{where}: duration", f"{base}.duration")
+    time_exit = raw.get("duration") is not None
+    if not time_exit:
+        # No time exit: the hidden limit still ends the phase.
+        duration: float | None = DURATION_MAX
+    else:
+        duration = chk.number(raw.get("duration"), f"{where}: duration", f"{base}.duration")
     if duration is None:
         ok = False
-    elif not 0.0 < duration <= DURATION_MAX:
+    elif time_exit and not 0.0 < duration <= DURATION_MAX:
         chk.fail(
             f"{base}.duration", f"{where}: duration must be > 0 and <= {DURATION_MAX:g} s",
             CODE_RANGE, min=0.0, max=DURATION_MAX, min_open=True,
@@ -1012,10 +1051,18 @@ def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
                 ok = False
             else:
                 targets.append(parsed)
+    if ok and not time_exit and not targets:
+        chk.fail(
+            f"{base}.targets",
+            f"{where}: a phase needs at least one exit (a duration or a target)",
+            CODE_NO_EXIT,
+        )
+        ok = False
     if not ok:
         return None
     return Phase(
         name=name,
+        time_exit=time_exit,
         duration=duration,
         power=power,
         flow=flow,
@@ -1254,7 +1301,7 @@ def param_field_fits(phase: Phase, fld: str) -> bool:
     if fld == PARAM_FIELD_FLOW:
         return phase.flow is not None
     if fld == PARAM_FIELD_DURATION:
-        return True
+        return phase.time_exit
     match = _TARGET_FIELD_RE.match(fld)
     return bool(match) and int(match.group(1)) < len(phase.targets)
 
@@ -1970,6 +2017,9 @@ class ProfileRun:
         # 1.0.0b3 (module doc): the last phase's stop exits are the
         # auto-stop's target (a machine switch is configured), not a phase end.
         self._stop_exits = stop_exits(profile) if stop_exits_end_shot else ()
+        # 1.1.4b4: with a machine switch the end of the last phase ends the
+        # shot (``shot_over``): nothing sets the pump back to 100 % to run on.
+        self._end_shot = stop_exits_end_shot
         self.grid = grid if grid is not None else PowerGrid(0.0, 100.0, 1.0)
         self.pump_min = min(POWER_MAX, max(0.0, pump_min))
         # The pump model's minimum F_m (1.1.3b7, decision 0068): where the
@@ -2024,6 +2074,13 @@ class ProfileRun:
         # Fresh frames in a row that met a weight/ratio target, per target.
         self._met_frames: dict[int, int] = {}
         self._fresh = True
+
+    @property
+    def shot_over(self) -> bool:
+        """The last phase has ended and a machine switch is configured: the
+        shot is to be ended (module doc). False without a machine switch
+        (the pump goes back to 100 %, the user stops the shot)."""
+        return self.done and self._end_shot
 
     @property
     def phase(self) -> Phase | None:
@@ -2356,6 +2413,10 @@ class ProfileRun:
             # the next phase. After a duration or flow exit it still counts.
             if reason in (TARGET_VOLUMETRIC, TARGET_RATIO):
                 self._fresh = False
+        if self.shot_over:
+            # The shot ends here: no return to 100 % (nothing runs on), no
+            # point on the power trace.
+            return None
         if fresh and flow is not None:
             self._observe_pair(t, flow, power)
         new = self.quantize(self._want(t, weight, flow, power))

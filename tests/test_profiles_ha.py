@@ -61,9 +61,13 @@ async def _setup_profiles(
     hass: HomeAssistant, entry, *, mode: str = "throttle", profile: str | None = None,
     pump: bool = True,
     pump_min: float = 0.0,
+    switch: bool = True,
 ) -> None:
-    """``pump_min`` (1.0.0b2): 0 = not measured, profiles act 1:1."""
-    options = dict(OPTIONS, stop_switch=PLUG)
+    """``pump_min`` (1.0.0b2): 0 = not measured, profiles act 1:1.
+    ``switch`` (1.1.4b4): False = no machine switch configured."""
+    options = dict(OPTIONS)
+    if switch:
+        options["stop_switch"] = PLUG
     if pump:
         options["pump_power"] = PUMP
     hass.states.async_set(PLUG, "off", PLUG_ATTRS)
