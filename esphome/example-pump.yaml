@@ -1,0 +1,100 @@
+# Example: vibration pump with pulse-skip modulation (RobotDyn AC dimmer) and
+# an optional pressure sensor with the controller on the ESP32.
+# Wiring, options and behaviour: esphome/README.md.
+#
+# Copy this file next to your secrets.yaml, adapt pins and names, and run
+#   esphome run example-pump.yaml
+
+esphome:
+  name: espresso-pump
+  friendly_name: Espresso Pump
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+# The component is loaded straight from this repository: the folder
+# esphome/components/psm_pump. Pin `ref` to a release tag for a stable build.
+external_components:
+  - source:
+      type: git
+      url: https://github.com/radecke/ha-coffee-assistant
+      ref: main
+      path: esphome/components
+    components: [psm_pump]
+
+logger:
+
+api:
+  encryption:
+    key: !secret pump_api_key
+  on_client_disconnected:
+    # Keeps the power entity in step with the failsafe the component applies
+    # on its own (power mode: 100 % at once, no HA needed).
+    - number.set:
+        id: pump_power
+        value: 100
+
+ota:
+  - platform: esphome
+    password: !secret pump_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+psm_pump:
+  id: pump
+  zero_cross_pin:
+    number: GPIO27
+    mode:
+      input: true
+      pullup: true
+  output_pin: GPIO25
+  zero_cross_interrupt_type: RISING
+  divider: 2              # 2 at 100 Hz zero cross (bridge rectifier), else 50 % hits one polarity only
+  min_zero_cross_interval: 4ms
+  zero_cross_timeout: 30ms   # backstop: no zero cross for this long -> output permanently on (100 %)
+  initial_level: 100
+  update_interval: 1s
+
+  # Optional. Leave this block out if there is no pressure sensor: the pump
+  # then stays in mode power and none of the five entities below exist.
+  pressure_sensor:
+    adc: pressure_adc
+    full_scale: 12        # bar at the sensor's upper voltage (a 0-12 bar sensor)
+    min_voltage: 0.5      # V at 0 bar
+    max_voltage: 4.5      # V at full scale
+    # voltage_factor: 1.5 # sensor volts per ADC volt, for a resistor divider (2:1 here)
+    # sample_rate: 100Hz  # 50-100 Hz
+    # publish_rate: 10Hz  # what Home Assistant gets
+    # controller:         # start values, see README
+    #   kp: 1.0
+    #   ki: 1.5
+
+number:
+  - platform: template
+    id: pump_power
+    name: "Pump power"
+    icon: mdi:pump
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    step: 1
+    mode: slider
+    optimistic: true
+    restore_value: false
+    initial_value: 100
+    on_value:
+      - lambda: id(pump).set_level(x);
+
+sensor:
+  # The ADC the pressure sensor hangs on. Pin and attenuation are set here;
+  # psm_pump reads it at 50-100 Hz, so no polling (update_interval: never).
+  - platform: adc
+    id: pressure_adc
+    pin: GPIO34
+    attenuation: 12db
+    update_interval: never
+    internal: true

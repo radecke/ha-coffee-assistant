@@ -1,0 +1,126 @@
+# psm_pump - ESPHome component for a vibration pump with an optional pressure controller
+
+Drives the vibration pump of an espresso machine by pulse skip modulation (PSM)
+through an AC dimmer (for example RobotDyn: zero-cross input, triac gate output).
+With a pressure sensor it can also hold a pump pressure or cap the pressure on
+the device itself, without Home Assistant in the loop.
+
+The component works on its own. It is also the device half of the
+[Coffee Assistant](../README.md) pressure control ("device mode"): when Coffee
+Assistant finds the five fixed entities below on the pump's device, it hands
+pressure phases and caps to the device.
+
+## Install
+
+Add the component from this repository:
+
+```yaml
+external_components:
+  - source:
+      type: git
+      url: https://github.com/radecke/ha-coffee-assistant
+      ref: main                      # or a release tag
+      path: esphome/components
+    components: [psm_pump]
+```
+
+`example-pump.yaml` is a complete device configuration. Tested with ESPHome
+2026.11.2, ESP32 and ESP-IDF.
+
+## Power mode (always there)
+
+Behaviour unchanged from the first version:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `zero_cross_pin`, `output_pin` | required | Dimmer Z-C input and triac gate output |
+| `zero_cross_interrupt_type` | `FALLING` | Edge of the zero-cross pulse that counts |
+| `divider` | `1` | `2` = decide every second crossing (use 2 at 100 Hz crossings) |
+| `min_zero_cross_interval` | `4ms` | Debounce of the zero-cross input |
+| `zero_cross_timeout` | `30ms` | No crossing for this long: output permanently on (100 %) |
+| `initial_level` | `100` | Power at boot, in percent |
+
+Call `id(pump).set_level(x)` (for example from a template number) to set the
+power in percent. Diagnostics: `zero_cross_frequency`, `passed_halfwaves`,
+`actual_share`, `zero_cross_present`.
+
+## Pressure controller (optional)
+
+Add a `pressure_sensor:` block. Without it nothing below exists and the device
+stays in mode power.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `adc` | required | ID of an `adc` sensor (pin and attenuation are set there, use `update_interval: never`) |
+| `full_scale` | required | Pressure in bar at `max_voltage` (for example 12) |
+| `min_voltage` / `max_voltage` | `0.5` / `4.5` | Sensor curve in volts at 0 bar / full scale |
+| `voltage_tolerance` | `0.2` | Volts outside the curve that still count as plausible |
+| `voltage_factor` | `1.0` | Sensor volts per ADC volt (a divider in front of the pin) |
+| `sample_rate` | `100Hz` | 50-100 Hz; the controller runs on every sample |
+| `publish_rate` | `10Hz` | Rate of the `Pressure` and `Controller power` values to Home Assistant |
+| `filter_time_constant` | `150ms` | Low pass on the reading |
+| `valid_after_samples` | `20` | Plausible samples in a row before a value counts |
+| `max_jump` | `0.25` | A jump between two samples above this share of the scale is not a pressure (floating pin, loose contact) |
+| `controller:` | see below | Controller start values |
+
+A 0.5-4.5 V sensor needs a divider to stay below the ESP32 ADC's input range
+(about 3.1 V at 12 dB); set `voltage_factor` to the ratio.
+
+### Entities (fixed names)
+
+The component creates five entities. Their **names are fixed and cannot be
+configured**, because ESPHome derives the entity ID from the name and
+Coffee Assistant recognises the device by these IDs:
+
+| Name | Object ID | Type | |
+|---|---|---|---|
+| Pump mode | `pump_mode` | select | `power`, `pressure`, `cap` |
+| Target pressure | `target_pressure` | number | bar, 0-16, step 0.1 |
+| Pressure cap | `pressure_cap` | number | bar, 0-16, 0 = off |
+| Pressure | `pressure` | sensor | bar, filtered, `unknown` while the sensor is not valid |
+| Controller power | `controller_power` | sensor | %, what the pump gets |
+
+Your own power number (the one that calls `set_level`) stays as it is: in mode
+`power` it is the pump power, in mode `cap` it is the start and top value.
+
+### Modes
+
+- `power`: the pump runs at the power you set. Nothing else.
+- `pressure`: a PI controller holds `Target pressure` by changing the pump power.
+  It works in the logarithm of the power on the relative error, with
+  anti-windup and a fill guard for a dry puck that has not yet built up pressure.
+- `cap`: the pump runs at your power, limited so that the pressure stays under
+  `Pressure cap` (0 = no limit).
+
+The controller is the same method and uses the same start values as the Coffee
+Assistant integration (`custom_components/coffee_assistant/pressure_model.py`),
+but it runs on every ADC sample on the device. The start values are untuned;
+change them under `controller:` (`kp`, `ki`, `tolerance`, `max_pressure`,
+`fill_fraction`, `fill_boost`, `cap_kp`, `cap_ki`, `cap_ki_over`, `cap_lead`).
+
+### Failsafe
+
+- No pressure sensor configured, or the reading is not plausible (open pin,
+  short circuit, cable break; a voltage outside the curve): `pressure` and `cap`
+  cannot be selected, the `Pressure` entity is `unknown`, and if one of them is
+  active the pump runs at 100 %. The controller starts again from its seed power
+  when the reading has been plausible for `valid_after_samples` samples.
+- API connection to Home Assistant lost:
+  - mode `power`: 100 % at once;
+  - mode `pressure` or `cap`: the device holds the last target pressure or cap.
+- No zero crossing for `zero_cross_timeout`: output permanently on (100 %), in
+  every mode. This watchdog runs on a hardware timer and does not depend on
+  anything else.
+
+An open ADC pin that floats in the middle of the curve cannot be told from a
+real reading by voltage alone; the component rejects everything outside the
+curve and anything that drops out of it, but wire the sensor ground and signal
+properly.
+
+## Tests
+
+`esphome/tests/run_tests.sh` compiles the controller logic
+(`components/psm_pump/pump_logic.h`, no ESPHome dependency) with `g++` and runs
+the native tests: bit-identical power mode against the original decision code,
+the controller against a simulated pump and puck, the failsafe cases and the
+open-pin cases.

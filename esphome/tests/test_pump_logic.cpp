@@ -1,0 +1,736 @@
+// Native tests of components/psm_pump/pump_logic.h (no ESPHome, no ESP-IDF).
+//
+//   esphome/tests/run_tests.sh
+//
+// 1. Power mode bit-identical to the original decision code (the ISR, the
+//    watchdog and set_level() of the component as imported from the host,
+//    commit 7c33317, included verbatim from tests/reference/*.inc).
+// 2. The plant model (a port of Machine in tests/sim/pressure_sim.py) against
+//    the Python trace in plant_reference.txt.
+// 3. The pressure controller against that plant.
+// 4. Failsafe cases.
+// 5. Open ADC pin and other implausible readings.
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <fstream>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+// ---- mocks for the reference code (ESP-IDF / ESPHome names) -----------------
+#define IRAM_ATTR
+#define ESP_LOGD(...)
+struct ISRInternalGPIOPin {
+  std::vector<int> *log{nullptr};
+  void digital_write(bool v) {
+    if (log != nullptr)
+      log->push_back(v ? 1 : 0);
+  }
+};
+typedef int portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL_ISR(x) \
+  do {                            \
+  } while (0)
+#define portEXIT_CRITICAL_ISR(x) \
+  do {                           \
+  } while (0)
+#define portENTER_CRITICAL(x) \
+  do {                        \
+  } while (0)
+#define portEXIT_CRITICAL(x) \
+  do {                       \
+  } while (0)
+static int64_t g_now_us = 0;
+static int64_t esp_timer_get_time() { return g_now_us; }
+
+#include "../components/psm_pump/pump_logic.h"
+
+namespace ref {  // the original code, verbatim
+static const uint32_t PSM_RANGE = 100;
+#include "reference/old_psm_store.inc"
+#include "reference/old_psm_isr.inc"
+struct RefPump {
+  struct {
+    uint32_t value{100};
+  } store_;
+  void set_level(float percent);
+};
+#define PSMPump RefPump
+#include "reference/old_set_level.inc"
+#undef PSMPump
+}  // namespace ref
+
+using namespace esphome::psm_pump;
+
+static int g_fail = 0;
+static int g_checks = 0;
+#define CHECK(cond, ...)                          \
+  do {                                            \
+    g_checks++;                                   \
+    if (!(cond)) {                                \
+      g_fail++;                                   \
+      std::printf("FAIL %s:%d  %s  ", __FILE__, __LINE__, #cond); \
+      std::printf(__VA_ARGS__);                   \
+      std::printf("\n");                          \
+    }                                             \
+  } while (0)
+
+// ============================================================================
+// 1. Power mode bit-identical
+// ============================================================================
+
+static void test_power_mode_bit_identical() {
+  long steps_total = 0;
+  for (int divider = 1; divider <= 2; divider++) {
+    for (uint32_t min_interval : {0u, 4000u}) {
+      std::mt19937 rng(1234 + divider * 10 + min_interval);
+      ref::PSMStore rs;
+      PsmCore nc;
+      std::vector<int> ref_log;
+      rs.out.log = &ref_log;
+      rs.divider = divider;
+      nc.divider = divider;
+      rs.min_interval_us = min_interval;
+      nc.min_interval_us = min_interval;
+      rs.timeout_us = 30000;
+      nc.timeout_us = 30000;
+      int new_out = -1;
+      int64_t t = 1000;
+      uint32_t value = 100;
+      rs.value = value;
+      nc.value = value;
+      const int N = 10000;  // real zero crossings per configuration
+      int next_wd = 0;
+      for (int k = 0; k < N; k++) {
+        // The level changes now and then (all values, the edges included).
+        if (k % 37 == 0) {
+          const uint32_t pick = rng() % 7;
+          value = pick == 0 ? 0 : pick == 1 ? 100 : rng() % 101;
+          rs.value = value;
+          nc.value = value;
+        }
+        // 100 Hz crossings (10 ms) with jitter; a gap of 100 ms (failsafe) at 3000;
+        // bounce pulses 1-3 ms after a crossing now and then.
+        int64_t period = 10000 + (int64_t) (rng() % 401) - 200;
+        if (k == 3000)
+          period = 100000;
+        const int64_t zc = t + period;
+        // Watchdog ticks every 5 ms in between (as the esp_timer does).
+        for (int64_t w = t + 5000; w < zc; w += 5000) {
+          g_now_us = w;
+          ref::PSMStore::timer_cb(&rs);
+          if (nc.on_watchdog(w))
+            new_out = 1;
+        }
+        t = zc;
+        std::vector<int64_t> events{zc};
+        if (rng() % 9 == 0)
+          events.push_back(zc + 1000 + (int64_t) (rng() % 2000));
+        for (int64_t ev : events) {
+          g_now_us = ev;
+          const size_t before = ref_log.size();
+          ref::PSMStore::gpio_intr(&rs);
+          const PsmCore::Result r = nc.on_zero_cross(ev);
+          if (r == PsmCore::PASS)
+            new_out = 1;
+          else if (r == PsmCore::SKIP)
+            new_out = 0;
+          // The reference wrote the output iff a decision was made.
+          const bool ref_decided = ref_log.size() > before;
+          CHECK(ref_decided == (r == PsmCore::PASS || r == PsmCore::SKIP), "decision k=%d", k);
+          steps_total++;
+        }
+        // State and output identical after every event batch.
+        const int ref_out = ref_log.empty() ? -1 : ref_log.back();
+        CHECK(ref_out == new_out, "output k=%d ref=%d new=%d", k, ref_out, new_out);
+        CHECK(rs.acc == nc.acc, "acc k=%d", k);
+        CHECK(rs.div_cnt == nc.div_cnt, "div_cnt k=%d", k);
+        CHECK(rs.zc_count == nc.zc_count, "zc_count k=%d", k);
+        CHECK(rs.decision_count == nc.decision_count, "decision_count k=%d", k);
+        CHECK(rs.pass_count == nc.pass_count, "pass_count k=%d", k);
+        CHECK(rs.failsafe == nc.failsafe, "failsafe k=%d", k);
+        CHECK(rs.last_zc_us == nc.last_zc_us, "last_zc k=%d", k);
+        (void) next_wd;
+      }
+      // Whole output sequence identical, not only the last value.
+      CHECK(ref_log.size() > 0, "no output");
+    }
+  }
+  // The whole write sequence (run 1 only): replay once more and compare lists.
+  {
+    std::mt19937 rng(99);
+    ref::PSMStore rs;
+    PsmCore nc;
+    std::vector<int> ref_log, new_log;
+    rs.out.log = &ref_log;
+    rs.divider = nc.divider = 2;
+    rs.min_interval_us = nc.min_interval_us = 4000;
+    int64_t t = 0;
+    for (int k = 0; k < 10000; k++) {
+      if (k % 11 == 0) {
+        rs.value = nc.value = rng() % 101;
+      }
+      t += 10000 + (int64_t) (rng() % 301) - 150;
+      g_now_us = t;
+      ref::PSMStore::gpio_intr(&rs);
+      const PsmCore::Result r = nc.on_zero_cross(t);
+      if (r == PsmCore::PASS)
+        new_log.push_back(1);
+      else if (r == PsmCore::SKIP)
+        new_log.push_back(0);
+    }
+    CHECK(ref_log == new_log, "write sequences differ (%zu vs %zu)", ref_log.size(), new_log.size());
+  }
+  // set_level(): quantisation identical to the original.
+  {
+    std::mt19937 rng(7);
+    std::vector<float> xs{NAN, -5.0f, 0.0f, 0.49f, 0.5f, 0.51f, 1.5f, 2.5f, 99.5f, 100.0f, 150.0f, INFINITY, -INFINITY};
+    for (int i = 0; i < 20000; i++)
+      xs.push_back((float) ((int) (rng() % 30000) - 5000) / 100.0f);
+    ref::RefPump rp;
+    for (float x : xs) {
+      rp.set_level(x);
+      CHECK(rp.store_.value == psm_quantise(x), "quantise(%f)", x);
+    }
+  }
+  std::printf("power mode: 4 configurations x 10000 zero crossings, %ld events compared\n", steps_total);
+}
+
+// ============================================================================
+// 2./3. Plant model (port of Machine in tests/sim/pressure_sim.py)
+// ============================================================================
+
+struct Plant {
+  // The Python defaults.
+  double r, dead;
+  double q0 = 8.0, p0 = 15.0, c = 0.25, pump_lag = 0.15;
+  double noise = 0.05, ripple = 0.25;
+  bool has_fill;
+  double fill;
+  double erosion = 0.0;
+  double p = 0.0, drive = 0.0, t = 0.0, u = 0.0, volume = 0.0, q = 0.0;
+  std::deque<std::pair<double, double>> pending;
+  std::mt19937 rng;
+  static constexpr double PUMP_MIN = 10.0;
+
+  Plant(double resistance, double dead_time, int seed, bool has_fill_, double fill_)
+      : r(resistance), dead(dead_time), has_fill(has_fill_), fill(fill_), rng(seed) {}
+
+  void command(double at, double percent) { pending.emplace_back(at + dead, percent); }
+
+  void advance(double to, double dt = 0.005) {
+    while (t < to - 1e-12) {
+      t += dt;
+      while (!pending.empty() && pending.front().first <= t) {
+        u = pending.front().second;
+        pending.pop_front();
+      }
+      const double goal = u <= PUMP_MIN ? 0.0 : (u - PUMP_MIN) / (100.0 - PUMP_MIN);
+      drive += (goal - drive) * dt / pump_lag;
+      const double q_in = q0 * drive * std::max(0.0, 1.0 - p / p0);
+      double rr = r * std::max(0.2, 1.0 - erosion * t);
+      if (has_fill && volume < fill) {
+        rr = 0.25;
+      } else if (has_fill) {
+        rr = 0.25 + (rr - 0.25) * std::min(1.0, (volume - fill) / 1.0 + 0.02);
+      }
+      q = std::max(0.0, p) / rr;
+      volume += q * dt;
+      p = std::max(0.0, p + (q_in - q) * dt / c);
+    }
+  }
+
+  double sensor() {
+    std::normal_distribution<double> g(0.0, noise);
+    std::uniform_real_distribution<double> ph(0.0, 2 * M_PI);
+    return p + g(rng) + ripple * std::sin(ph(rng));
+  }
+};
+
+static void test_plant_matches_python() {
+  std::ifstream f("plant_reference.txt");
+  CHECK(f.good(), "plant_reference.txt not found (run from esphome/tests)");
+  struct Sc {
+    double r, dead;
+    bool has_fill;
+    double fill;
+    std::vector<std::pair<double, double>> cmds;
+  };
+  std::vector<std::pair<std::string, Sc>> scs{
+      {"S1", {6.0, 0.2, true, 15.0, {{0.0, 40.0}, {1.0, 80.0}, {3.0, 30.0}, {5.0, 100.0}}}},
+      {"S2", {9.0, 0.0, false, 0.0, {{0.0, 25.0}, {2.0, 60.0}}}},
+      {"S3", {3.5, 0.1, true, 5.0, {{0.0, 100.0}, {1.5, 10.0}, {2.5, 70.0}}}},
+  };
+  std::string line;
+  size_t rows = 0;
+  double worst = 0.0;
+  for (auto &s : scs) {
+    Plant m(s.second.r, s.second.dead, 1, s.second.has_fill, s.second.fill);
+    for (auto &c : s.second.cmds)
+      m.command(c.first, c.second);
+    // Only the rows of this scenario are consumed, in order.
+    std::streampos pos = f.tellg();
+    while (std::getline(f, line)) {
+      std::istringstream is(line);
+      std::string name;
+      double t, p, v;
+      is >> name >> t >> p >> v;
+      if (name != s.first) {
+        f.seekg(pos);
+        break;
+      }
+      pos = f.tellg();
+      m.advance(t);
+      worst = std::max(worst, std::max(std::fabs(m.p - p), std::fabs(m.volume - v)));
+      rows++;
+    }
+  }
+  CHECK(rows == 300, "rows %zu", rows);
+  CHECK(worst < 1e-6, "plant deviates from the Python model by %g", worst);
+  std::printf("plant: %zu reference rows, worst deviation %.2e\n", rows, worst);
+}
+
+// A device run: the plant, the ADC voltage, the sensor conditioner and the
+// controller at one sample per 10 ms, the level applied in whole percent.
+struct Rig {
+  Plant plant;
+  PressureSensor sensor;
+  PumpController ctl;
+  SensorCal cal;
+  double now = 0.0;
+  double step_t = 0.010;
+  double full_scale = 12.0;
+  uint32_t level = 0;  // applied, whole percent
+  std::vector<std::pair<double, double>> trace;  // t, true pressure
+
+  Rig(double r, double dead, int seed, bool has_fill, double fill, bool with_sensor = true)
+      : plant(r, dead, seed, has_fill, fill) {
+    cal.full_scale = (float) full_scale;
+    sensor.configure(cal);
+    ControlParams prm;
+    ctl.configure(prm, with_sensor);
+    ctl.set_wanted_power(0.0f);
+    level = 0;
+    plant.command(0.0, 0.0);
+  }
+
+  float volts(double bar) const {
+    return (float) (cal.v_min + bar / full_scale * (cal.v_max - cal.v_min));
+  }
+
+  // One 10 ms step. ``adc_override``: NaN = use the plant.
+  void tick(float adc_override = NAN, bool use_override = false) {
+    plant.advance(now + step_t);
+    now += step_t;
+    const float adc = use_override ? adc_override : volts(plant.sensor());
+    sensor.feed(adc, (float) step_t);
+    const float lv = ctl.step((float) step_t, sensor.bar());
+    if (ctl.mode() != PumpMode::POWER)
+      level = psm_quantise(lv);
+    else
+      level = psm_quantise(ctl.wanted());
+    plant.command(now, level);
+    trace.emplace_back(now, plant.p);
+  }
+  void run(double seconds) {
+    const double end = now + seconds;
+    while (now < end - 1e-9)
+      tick();
+  }
+};
+
+struct Metrics {
+  double overshoot, steady_err, swing, settle;
+};
+
+static Metrics measure(const std::vector<std::pair<double, double>> &tr, double t0, double target, double total) {
+  Metrics m{0, 0, 0, -1};
+  double maxp = 0;
+  for (auto &x : tr)
+    if (x.first >= t0)
+      maxp = std::max(maxp, x.second);
+  m.overshoot = std::max(0.0, maxp - target);
+  double lo = 1e9, hi = -1e9, sum = 0;
+  int n = 0;
+  for (auto &x : tr)
+    if (x.first >= t0 + total - 3.0) {
+      lo = std::min(lo, x.second);
+      hi = std::max(hi, x.second);
+      sum += x.second;
+      n++;
+    }
+  m.swing = hi - lo;
+  m.steady_err = std::fabs(sum / n - target);
+  // Settling: the last time the pressure is outside +-0.3 bar.
+  double last_out = t0;
+  for (auto &x : tr)
+    if (x.first >= t0 && std::fabs(x.second - target) > 0.3)
+      last_out = x.first;
+  m.settle = last_out - t0;
+  return m;
+}
+
+static void test_pressure_loop_closed() {
+  const double pucks[3] = {9.0, 6.0, 3.5};
+  const char *pname[3] = {"fine", "medium", "coarse"};
+  const double targets[3] = {3.0, 6.0, 9.0};
+  const double deads[3] = {0.0, 0.1, 0.3};
+  // Wet puck: all rows count. Dry puck (15 mL fill): the fill guard raises the
+  // power slowly on purpose (same constants as the integration); a 3 bar target
+  // from rest on a dry puck needs far longer than the shot, as in the integration,
+  // so its steady error and settling are only listed, not asserted.
+  double worst_over = 0, worst_swing = 0, worst_err = 0, worst_settle = 0;
+  double dry_over = 0, dry_over9 = 0, dry_swing = 0;
+  int rows = 0;
+  std::printf("pressure loop, step from rest (device sample 100 Hz; shot 15 s)\n");
+  std::printf("  puck    target dead  fill  overshoot  steady-err  swing  settle\n");
+  for (int pi = 0; pi < 3; pi++) {
+    for (double target : targets) {
+      for (double dead : deads) {
+        for (int fillmode = 0; fillmode < 2; fillmode++) {
+          double over = 0, swing = 0, err = 0, settle = 0;
+          for (int seed = 1; seed <= 3; seed++) {
+            Rig rig(pucks[pi], dead, seed, fillmode == 1, 15.0);
+            rig.run(0.3);  // pump off, the sensor proves itself at 0 bar
+            CHECK(rig.sensor.valid(), "sensor not valid at rest");
+            CHECK(rig.ctl.request_mode(PumpMode::PRESSURE), "mode refused");
+            rig.ctl.set_target((float) target);
+            const double t0 = rig.now;
+            rig.run(15.0);
+            const Metrics m = measure(rig.trace, t0, target, 15.0);
+            over = std::max(over, m.overshoot);
+            swing = std::max(swing, m.swing);
+            err = std::max(err, m.steady_err);
+            settle = std::max(settle, m.settle);
+          }
+          std::printf("  %-7s %4.1f  %4.1f  %-4s %8.2f  %9.2f  %6.2f  %5.1f\n", pname[pi], target, dead,
+                      fillmode ? "15mL" : "wet", over, err, swing, settle);
+          if (fillmode == 0) {
+            worst_over = std::max(worst_over, over);
+            worst_swing = std::max(worst_swing, swing);
+            worst_err = std::max(worst_err, err);
+            worst_settle = std::max(worst_settle, settle);
+          } else {
+            dry_over = std::max(dry_over, over);
+            if (target >= 9.0)
+              dry_over9 = std::max(dry_over9, over);
+            dry_swing = std::max(dry_swing, swing);
+            if (target >= 6.0) {
+              worst_err = std::max(worst_err, err);
+              worst_settle = std::max(worst_settle, settle);
+            }
+          }
+          rows++;
+        }
+      }
+    }
+  }
+  std::printf("  %d rows, worst wet: overshoot %.2f bar, swing %.2f bar; steady error %.2f bar, settle %.1f s (wet, dry >= 6 bar)\n",
+              rows, worst_over, worst_swing, worst_err, worst_settle);
+  std::printf("  worst dry: overshoot %.2f bar (9 bar: %.2f), swing %.2f bar\n", dry_over, dry_over9, dry_swing);
+  CHECK(worst_over <= 0.5, "overshoot %.2f", worst_over);
+  CHECK(dry_over <= 0.6 && dry_over9 <= 0.5, "dry overshoot %.2f / %.2f", dry_over, dry_over9);
+  CHECK(worst_swing <= 0.6 && dry_swing <= 0.6, "swing %.2f / %.2f (oscillation)", worst_swing, dry_swing);
+  CHECK(worst_err <= 0.3, "steady error %.2f", worst_err);
+  CHECK(worst_settle <= 12.0, "settle %.1f s", worst_settle);
+}
+
+static void test_cap_closed() {
+  // Wanted power 100 %, cap 9 bar; and wanted 40 %, cap 9 (the cap must not limit).
+  std::printf("cap loop (device sample 100 Hz; shot 15 s)\n");
+  const double pucks[3] = {9.0, 6.0, 3.5};
+  const char *pname[3] = {"fine", "medium", "coarse"};
+  double worst_over = 0, worst_swing = 0;
+  for (int pi = 0; pi < 3; pi++) {
+    for (double dead : {0.0, 0.3}) {
+      for (int seed = 1; seed <= 3; seed++) {
+        Rig rig(pucks[pi], dead, seed, true, 15.0);
+        rig.run(0.3);
+        CHECK(rig.ctl.request_mode(PumpMode::CAP), "cap refused");
+        rig.ctl.set_cap(9.0f);
+        rig.ctl.set_wanted_power(100.0f);
+        const double t0 = rig.now;
+        rig.run(15.0);
+        double maxp = 0;
+        for (auto &x : rig.trace)
+          if (x.first >= t0)
+            maxp = std::max(maxp, x.second);
+        const Metrics m = measure(rig.trace, t0, 9.0, 15.0);
+        worst_over = std::max(worst_over, maxp - 9.0);
+        worst_swing = std::max(worst_swing, m.swing);
+        if (seed == 1)
+          std::printf("  %-7s dead %.1f: max %.2f bar, last-3s swing %.2f bar\n", pname[pi], dead, maxp, m.swing);
+      }
+    }
+  }
+  CHECK(worst_over <= 0.5, "cap exceeded by %.2f bar", worst_over);
+  CHECK(worst_swing <= 0.8, "cap swing %.2f", worst_swing);
+  // The cap does not limit a power below it: the level equals the wanted power.
+  {
+    Rig rig(6.0, 0.0, 1, false, 0.0);
+    rig.run(0.3);
+    CHECK(rig.ctl.request_mode(PumpMode::CAP), "cap refused");
+    rig.ctl.set_cap(15.0f);
+    rig.ctl.set_wanted_power(30.0f);
+    rig.run(8.0);
+    CHECK(rig.level == 30, "cap above the reachable pressure limited the power: level %u", rig.level);
+    double p = rig.plant.p;
+    CHECK(p < 15.0, "p %.2f", p);
+  }
+  // Cap 0 = off: level = wanted.
+  {
+    Rig rig(6.0, 0.0, 1, false, 0.0);
+    rig.run(0.3);
+    CHECK(rig.ctl.request_mode(PumpMode::CAP), "cap refused");
+    rig.ctl.set_cap(0.0f);
+    rig.ctl.set_wanted_power(100.0f);
+    rig.run(1.0);
+    CHECK(rig.level == 100, "cap 0 limited the power: %u", rig.level);
+  }
+}
+
+static void test_rise_estimator() {
+  RiseEstimator r;
+  float s = 0;
+  for (int i = 0; i < 100; i++)
+    s = r.update(i * 0.01, 2.0f + 5.0f * (float) (i * 0.01), 0.4f);
+  CHECK(std::fabs(s - 5.0f) < 0.05f, "slope %.3f", s);
+  RiseEstimator f;
+  for (int i = 0; i < 100; i++)
+    s = f.update(i * 0.01, 6.0f - 3.0f * (float) (i * 0.01), 0.4f);
+  CHECK(s == 0.0f, "falling slope must be 0, got %.3f", s);
+}
+
+// ============================================================================
+// 4. Failsafe
+// ============================================================================
+
+static void test_failsafe() {
+  // (a) No sensor: pressure and cap locked, power stays.
+  {
+    PumpController c;
+    c.configure(ControlParams(), false);
+    c.set_wanted_power(42.0f);
+    CHECK(!c.request_mode(PumpMode::PRESSURE), "pressure accepted without sensor");
+    CHECK(!c.request_mode(PumpMode::CAP), "cap accepted without sensor");
+    CHECK(c.mode() == PumpMode::POWER, "mode");
+    CHECK(c.request_mode(PumpMode::POWER), "power refused");
+    for (int i = 0; i < 100; i++) {
+      c.set_target(9.0f);
+      CHECK(c.step(0.01f, 5.0f) == 42.0f, "no-sensor level");  // a value must not matter
+    }
+  }
+  // (b) Power mode: API lost -> 100 % at once, no sensor needed.
+  {
+    PumpController c;
+    c.configure(ControlParams(), false);
+    c.set_api_connected(true);
+    c.set_wanted_power(35.0f);
+    CHECK(c.step(0.01f, NAN) == 35.0f, "power level");
+    c.set_api_connected(false);
+    CHECK(c.step(0.01f, NAN) == 100.0f, "API lost in power mode must give 100 %%");
+    c.set_api_connected(true);
+    CHECK(c.step(0.01f, NAN) == 100.0f, "after reconnect stays at 100 until HA sets a value");
+    c.set_wanted_power(20.0f);
+    CHECK(c.step(0.01f, NAN) == 20.0f, "HA sets a value again");
+  }
+  // (b2) Boot: not connected yet is not a loss; the first connect changes nothing.
+  {
+    PumpController c;
+    c.configure(ControlParams(), false);
+    c.set_wanted_power(55.0f);
+    c.set_api_connected(false);
+    CHECK(c.step(0.01f, NAN) == 55.0f, "boot without API must not force 100");
+  }
+  // (c) Pressure mode: API lost -> holds the last target (the loop goes on).
+  {
+    Rig rig(6.0, 0.0, 1, false, 0.0);
+    rig.run(0.3);
+    rig.ctl.set_api_connected(true);
+    CHECK(rig.ctl.request_mode(PumpMode::PRESSURE), "refused");
+    rig.ctl.set_target(6.0f);
+    rig.run(8.0);
+    rig.ctl.set_api_connected(false);
+    rig.run(8.0);
+    CHECK(rig.ctl.mode() == PumpMode::PRESSURE, "mode changed on API loss");
+    CHECK(rig.ctl.target() == 6.0f, "target changed on API loss");
+    CHECK(std::fabs(rig.plant.p - 6.0) < 0.5, "pressure after API loss %.2f", rig.plant.p);
+    CHECK(rig.level < 100, "level jumped to %u on API loss in pressure mode", rig.level);
+  }
+  // (d) Cap mode: API lost -> holds the last cap and power.
+  {
+    Rig rig(6.0, 0.0, 1, false, 0.0);
+    rig.run(0.3);
+    rig.ctl.set_api_connected(true);
+    CHECK(rig.ctl.request_mode(PumpMode::CAP), "refused");
+    rig.ctl.set_cap(4.0f);
+    rig.ctl.set_wanted_power(100.0f);
+    rig.run(8.0);
+    rig.ctl.set_api_connected(false);
+    rig.run(8.0);
+    CHECK(rig.ctl.cap() == 4.0f, "cap changed on API loss");
+    CHECK(rig.plant.p < 4.6, "cap exceeded after API loss: %.2f", rig.plant.p);
+    CHECK(rig.level < 100, "level jumped to %u on API loss in cap mode", rig.level);
+  }
+  // (e) Invalid sensor in pressure / cap: always 100 %; refused while invalid;
+  //     restart from the seed (not from 100 %) when it recovers.
+  {
+    Rig rig(6.0, 0.0, 1, false, 0.0);
+    rig.run(0.3);
+    CHECK(rig.ctl.request_mode(PumpMode::PRESSURE), "refused");
+    rig.ctl.set_target(6.0f);
+    rig.run(6.0);
+    CHECK(rig.level < 100, "level %u", rig.level);
+    for (int i = 0; i < 50; i++)
+      rig.tick(0.0f, true);  // 0 V: cable break / open pin to ground
+    CHECK(!rig.sensor.valid(), "0 V valid");
+    CHECK(std::isnan(rig.sensor.bar()), "0 V gave a pressure");
+    CHECK(rig.level == 100, "invalid sensor in pressure mode: level %u", rig.level);
+    CHECK(!rig.ctl.request_mode(PumpMode::CAP), "cap accepted with an invalid sensor");
+    CHECK(rig.ctl.request_mode(PumpMode::POWER), "power refused");
+    CHECK(rig.ctl.request_mode(PumpMode::POWER) && !rig.ctl.request_mode(PumpMode::PRESSURE), "pressure accepted while invalid");
+  }
+  {
+    Rig rig(6.0, 0.0, 1, false, 0.0);
+    rig.run(0.3);
+    CHECK(rig.ctl.request_mode(PumpMode::CAP), "refused");
+    rig.ctl.set_cap(5.0f);
+    rig.ctl.set_wanted_power(80.0f);
+    rig.run(4.0);
+    for (int i = 0; i < 50; i++)
+      rig.tick(5.0f, true);  // 5 V at the pin: short to supply
+    CHECK(rig.level == 100, "invalid sensor in cap mode: level %u", rig.level);
+    rig.run(0.05);  // the plant is back; the sensor needs valid_after plausible samples
+    // After recovery the cap loop restarts and bites again.
+    rig.run(8.0);
+    CHECK(rig.sensor.valid(), "sensor did not recover");
+    CHECK(rig.plant.p < 5.6, "cap not held after recovery: %.2f", rig.plant.p);
+  }
+  // (f) Power mode ignores an invalid sensor.
+  {
+    Rig rig(6.0, 0.0, 1, false, 0.0);
+    rig.run(0.3);
+    rig.ctl.set_wanted_power(37.0f);
+    for (int i = 0; i < 50; i++)
+      rig.tick(0.0f, true);
+    CHECK(rig.level == 37, "power mode followed the sensor: %u", rig.level);
+  }
+  // (g) NaN power counts as 100 %.
+  {
+    PumpController c;
+    c.configure(ControlParams(), false);
+    c.set_wanted_power(NAN);
+    CHECK(c.step(0.01f, NAN) == 100.0f, "NaN power");
+  }
+}
+
+// ============================================================================
+// 5. Open ADC pin
+// ============================================================================
+
+static void test_open_pin() {
+  const float volts_list[] = {0.0f, 0.05f, 0.2f, 3.3f, 3.6f, 5.0f, NAN};
+  for (float v : volts_list) {
+    PressureSensor s;
+    SensorCal cal;
+    cal.full_scale = 12.0f;
+    cal.voltage_factor = 1.5f;  // a divider: the pin sees at most 3.0 V of the 4.5 V
+    s.configure(cal);
+    for (int i = 0; i < 1000; i++)
+      s.feed(v, 0.01f);
+    // 0.2 V * 1.5 = 0.3 V is the lower edge of the tolerance (0.5 - 0.2): plausible only
+    // from there on; it must not give a pressure above 0.
+    if (v == 0.2f) {
+      CHECK(!s.valid() || s.bar() <= 0.01f, "0.2 V gave %.2f bar", s.bar());
+    } else {
+      CHECK(!s.valid(), "pin at %.2f V counted as valid", v);
+      CHECK(std::isnan(s.bar()), "pin at %.2f V gave %.2f bar", v, s.bar());
+    }
+  }
+  // A floating pin: random readings over the whole ADC range, or a slow noisy
+  // drift. The range test alone would pass most of them; the jump test must not.
+  {
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<float> u(0.0f, 3.1f);
+    PressureSensor s;
+    SensorCal cal;
+    cal.voltage_factor = 1.5f;
+    s.configure(cal);
+    long valid = 0;
+    const long N = 200000;
+    for (long i = 0; i < N; i++) {
+      s.feed(u(rng), 0.01f);
+      if (s.valid())
+        valid++;
+    }
+    std::printf("open pin, uniform random over 0-3.1 V: valid in %ld of %ld samples\n", valid, N);
+    CHECK(valid * 1000 < N, "random pin counted valid in %ld of %ld samples", valid, N);
+    // With the controller: pressure/cap never get selected and the level in
+    // those modes would be 100 % anyway.
+    PumpController c;
+    c.configure(ControlParams(), true);
+    long accepted = 0;
+    PressureSensor s2;
+    s2.configure(cal);
+    for (long i = 0; i < N; i++) {
+      s2.feed(u(rng), 0.01f);
+      c.step(0.01f, s2.bar());
+      if (c.request_mode(PumpMode::PRESSURE))
+        accepted++;
+      c.request_mode(PumpMode::POWER);
+    }
+    std::printf("open pin: pressure mode accepted in %ld of %ld tries\n", accepted, N);
+    CHECK(accepted * 1000 < N, "pressure mode accepted %ld times on a random pin", accepted);
+  }
+  // A real sensor with the pump's noise and ripple is valid (no false alarm).
+  {
+    Plant pl(6.0, 0.0, 3, false, 0.0);
+    PressureSensor s;
+    SensorCal cal;
+    cal.full_scale = 12.0f;
+    s.configure(cal);
+    long invalid_after_start = 0;
+    pl.command(0.0, 100.0);
+    for (int i = 0; i < 3000; i++) {
+      pl.advance((i + 1) * 0.01);
+      const double bar = pl.sensor();
+      s.feed((float) (cal.v_min + bar / 12.0 * (cal.v_max - cal.v_min)), 0.01f);
+      if (i > 30 && !s.valid())
+        invalid_after_start++;
+    }
+    CHECK(invalid_after_start == 0, "a real sensor dropped out %ld times", invalid_after_start);
+  }
+  // Sensor curve.
+  {
+    PressureSensor s;
+    SensorCal cal;
+    cal.full_scale = 12.0f;
+    cal.filter_tau = 0.0f;
+    s.configure(cal);
+    for (int i = 0; i < 30; i++)
+      s.feed(2.5f, 0.01f);
+    CHECK(s.valid() && std::fabs(s.bar() - 6.0f) < 1e-4f, "mid curve: %.4f", s.bar());
+    for (int i = 0; i < 30; i++)
+      s.feed(4.5f, 0.01f);
+    CHECK(std::fabs(s.bar() - 12.0f) < 1e-3f, "full scale: %.4f", s.bar());
+  }
+}
+
+int main() {
+  test_power_mode_bit_identical();
+  test_plant_matches_python();
+  test_rise_estimator();
+  test_pressure_loop_closed();
+  test_cap_closed();
+  test_failsafe();
+  test_open_pin();
+  std::printf("\n%d checks, %d failed\n", g_checks, g_fail);
+  std::printf(g_fail == 0 ? "ALL PASSED\n" : "FAILED\n");
+  return g_fail == 0 ? 0 : 1;
+}
