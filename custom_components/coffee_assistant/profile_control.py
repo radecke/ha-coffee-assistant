@@ -19,6 +19,17 @@ fresh frames (scale silent) weight/flow exits are skipped and flow phases
 hold their power (logged once per shot). An error ends the run (pump back
 to full power).
 
+End of the profile (1.1.4b4): when the LAST phase ends (its time exit or an
+exit that only ends the phase) and a machine switch is configured, the shot
+ends there: the machine switch goes off on the auto-stop's way
+(``AutoStop.profile_end``: same call, timeout, retries, repair issue and
+restore hold as a cut) and the run ends with the reason ``profile_end``
+(``profile_end_reason`` of the brew's record). The pump is not set to 100 %
+to run on, and the stored power curve ends at the last profile power (the
+pump's reset value is not a point of it). Only a run that controls the pump
+(mode throttle, usable pump entity) ends the shot. Without a machine
+switch no profile run starts (the profile needs the machine switch).
+
 Pending restores (``ThrottleControl.restore_pending``) and the restore
 hold after an auto-stop cut are described in ``throttle``.
 
@@ -38,7 +49,6 @@ the throttle does, decision 0052).
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -83,6 +93,10 @@ REASON_NOT_PREPARED = "not_prepared"
 REASON_NO_PRESSURE = "pressure_unavailable"
 # Why a profile cannot be chosen or run (the select's attribute).
 UNAVAILABLE_NEEDS_PRESSURE = "needs_pressure_sensor"
+# The profile's last phase ended and the machine switch was turned off
+# (1.1.4b4): ``profile_end_reason`` of the brew's record and the run's end
+# reason; distinct from ``cut`` (the auto-stop's cut at the target).
+REASON_PROFILE_END = "profile_end"
 
 
 class _Run:
@@ -480,6 +494,9 @@ class ProfileControl:
         phases = len(prun.phases)
         pressure, lost = self._pressure_reading(run, t)
         new = prun.update(t, weight, flow, power, fresh, pressure=pressure, pressure_lost=lost)
+        if prun.shot_over and run.apply:
+            self._profile_end(run)
+            return
         if new is None and len(prun.phases) != phases:
             self.throttle.notify()  # a phase change (select attributes)
         for item in prun.ignored:
@@ -517,6 +534,38 @@ class ProfileControl:
                 )
         lost = run.pressure_lost_t is not None
         return (None if lost else monitor.reading()), lost
+
+    def _profile_end(self, run: _Run) -> None:
+        """The last phase ended with a machine switch configured: the shot
+        ends on the auto-stop's way (``AutoStop.profile_end``: machine
+        switch off, restore hold, retries, event) and the run ends with
+        ``profile_end``. The pump gets no value to run on at 100 %. A failure
+        of the call itself is handled there (timeout, retries, repair
+        issue); after any error in it the machine switch goes off by the fallback
+        (``AutoStop.profile_end_fallback``), and the run ends."""
+        _LOGGER.debug(
+            "%s: profile %s ended: machine switch off",
+            self.throttle.station.address, run.profile.label,
+        )
+        try:
+            self.throttle.autostop.profile_end()
+        except Exception:
+            _LOGGER.exception(
+                "%s: ending the shot after profile %s failed",
+                self.throttle.station.address, run.profile.label,
+            )
+            # Safety path: the machine switch goes off anyway (the same
+            # call, timeout, retries and repair issue) and the pump stays
+            # held, not set to 100 % while it still runs.
+            try:
+                self.throttle.autostop.profile_end_fallback()
+            except Exception:
+                _LOGGER.exception(
+                    "%s: turning the machine switch off after a failed profile "
+                    "end failed",
+                    self.throttle.station.address,
+                )
+        self.end(REASON_PROFILE_END)  # no-op when the throttle ended it already
 
     def _power_in_effect(self, run: _Run) -> float:
         """Apply: the last command (it counts until the entity shows
@@ -589,9 +638,6 @@ class ProfileControl:
             if value is not None:
                 run.command_value = value
                 task = self.throttle.request(run.pump, value)
-                if run.touched and run.run is not None and run.run.trace:
-                    if run.run.trace[-1][1] != POWER_MAX:
-                        run.run.trace.append([round(t, 2), POWER_MAX])
         self.last_run = run
         self.current = None
         _LOGGER.debug(
@@ -625,13 +671,9 @@ class ProfileControl:
     # ----------------------------------------------------------- results
 
     def attributes(self) -> dict[str, Any]:
-        """Attributes of the profile select: the active profile's first
-        drop deadline, the running shot's (shot time and ISO time) and the
-        last relay start's outcome."""
+        """Attributes of the profile select: the active profile's
+        revision, the running shot and the last relay start's outcome."""
         attrs: dict[str, Any] = {
-            # As it would run (1.0.0: a chosen recipe's values of an own
-            # profile, e.g. a longer first phase).
-            "first_drop_deadline": self.effective(self.active).first_drop_deadline,
             # 0.7.0b3: the active profile's definition revision (the profile
             # preview tile feature refetches when it changes).
             # 0.9.0: with its parameters' values (Allongé's flow target).
@@ -657,8 +699,6 @@ class ProfileControl:
             "auto_stop_target": self.throttle.autostop.enabled,
             "running": None,
             "running_phase": None,
-            "running_first_drop_deadline": None,
-            "running_first_drop_deadline_at": None,
             "last_outcome": None,
             "last_outcome_profile": None,
             "bloom_not_possible": None,
@@ -666,15 +706,10 @@ class ProfileControl:
         run = self.current
         if run is not None and not run.ended and run.run is not None:
             phase = run.run.phase
-            deadline = run.profile.first_drop_deadline
             attrs.update(
                 {
                     "running": run.profile.label,
                     "running_phase": phase.name if phase is not None else None,
-                    "running_first_drop_deadline": deadline,
-                    "running_first_drop_deadline_at": None
-                    if deadline is None or run.started_wall is None
-                    else _iso(run.started_wall + deadline),
                     "bloom_not_possible": run.bloom_not_possible,
                 }
             )
@@ -817,7 +852,6 @@ class ProfileControl:
                 ],
                 "profile_end_reason": run.end_reason,
                 "profile_ignored_targets": [list(i) for i in prun.ignored],
-                "first_drop_deadline": run.profile.first_drop_deadline,
                 "bloom_not_possible": run.bloom_not_possible,
                 "scale_auto_stop_timing": run.scale_auto_stop_timing,
             }
@@ -849,7 +883,6 @@ class ProfileControl:
             data.pop("phases", None)
             data.pop("profile_ignored_targets", None)
             data.pop("profile_end_reason", None)
-            data["first_drop_deadline"] = run.profile.first_drop_deadline
         return data
 
     # ------------------------------------------------------- persistence
@@ -864,10 +897,6 @@ class ProfileControl:
 
     def to_store(self) -> dict[str, Any]:
         return self.library.to_store()
-
-
-def _iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, UTC).isoformat()
 
 
 def _number(value: Any) -> float | None:

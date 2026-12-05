@@ -135,7 +135,7 @@ const setCalls = (h) => h.ws.filter((m) => m.type === "coffee_assistant/recipe/s
   assert.deepEqual(r.map((x) => x.key), ["p_fill_power", "p_flow_flow", "p_main_dur", "p_main_x0", "p_main_x1"]);
   assert.equal(r[0].text, "Fill · Pump power 60 %");
   assert.equal(r[1].text, "Flow · Flow 2 g/s");
-  assert.equal(r[2].text, "Main · Duration 40 s");
+  assert.equal(r[2].text, "Main · Time 40 s");
   assert.equal(r[3].text, "Target 36 g");
   assert.equal(r[4].text, "Target 1 : 2.5");
   assert.doesNotMatch(el.shadowRoot.innerHTML, /data-role="stop-row"|from profile/);
@@ -150,7 +150,7 @@ const setCalls = (h) => h.ws.filter((m) => m.type === "coffee_assistant/recipe/s
   const el = await mount(setup({ lang: "de" }));
   assert.equal(rowOf(el, "p_flow_flow").text.endsWith("2 g/s"), true);
   assert.equal(rowOf(el, "p_main_x1").text, "Ziel 1 : 2,5");
-  assert.match(rowOf(el, "p_main_dur").text, /^Main · Dauer 40 s$/);
+  assert.match(rowOf(el, "p_main_dur").text, /^Main · Zeit 40 s$/);
   assert.match(rowOf(el, "p_fill_power").html, /aria-label="Fill · Pumpenleistung verringern"/);
   scenarios++;
 }

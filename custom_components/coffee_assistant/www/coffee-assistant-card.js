@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.2.0a2";
+const CARD_VERSION = "1.2.0a3";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -242,7 +242,7 @@ const STRINGS = {
     preview_from_profile: "(from profile)",
     param_field_power: "Pump power",
     param_field_flow: "Flow",
-    param_field_duration: "Duration",
+    param_field_duration: "Time",
     param_field_volumetric: "Exit weight",
     param_field_target_flow: "Exit flow",
     param_field_pressure: "Pressure",
@@ -261,6 +261,7 @@ const STRINGS = {
     preview_or: "or",
     target_from_profile: "profile",
     no_target: "no target",
+    profile_end: "profile end",
     preview_label_time: "Target time",
     preview_label_power: "Pump power",
     preview_label_ratio: "Brew Ratio",
@@ -445,7 +446,7 @@ const STRINGS = {
     preview_from_profile: "(aus Profil)",
     param_field_power: "Pumpenleistung",
     param_field_flow: "Fluss",
-    param_field_duration: "Dauer",
+    param_field_duration: "Zeit",
     param_field_volumetric: "Ausstieg Gewicht",
     param_field_target_flow: "Ausstieg Fluss",
     param_field_pressure: "Druck",
@@ -464,6 +465,7 @@ const STRINGS = {
     preview_or: "oder",
     target_from_profile: "Profil",
     no_target: "kein Ziel",
+    profile_end: "Profilende",
     preview_label_time: "Zielzeit",
     preview_label_power: "Pumpenleistung",
     preview_label_ratio: "Brew Ratio",
@@ -573,9 +575,14 @@ const EDITOR_TAGS = new Set([
 ]);
 const PAD = { left: 36, right: 40, top: 10, bottom: 24 };
 const BAND_H = 26; // pump power band under the plot (gap + band)
-// Pump power line, its hover marker and legend key: a theme token, yellow
-// by default.
-const PUMP_COLOR = "var(--coffee-assistant-pump-color, var(--yellow-color, #fdd835))";
+// Pump power line, its hover marker, legend key and the profile editor's
+// curve: the card's theme token first, then the petrol of Home Assistant's
+// chart palette (the same in light and dark).
+const PUMP_COLOR = "var(--coffee-assistant-pump-color, var(--color-42))";
+// The area under the pump step line in the brew chart and its legend key.
+const PUMP_AREA = `color-mix(in srgb, ${PUMP_COLOR} 16%, transparent)`;
+// Warnings and "modified" marks: Home Assistant's readable warning text colour.
+const WARN_COLOR = "var(--ha-color-on-warning-quiet, var(--warning-color))";
 const BAND_GAP = 6;
 // Pressure line, hover marker, hatching and legend key: a theme token,
 // raspberry (--color-36, the chart palette of HA) by default. 1.2.0a1, only
@@ -4070,7 +4077,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .stat .unit { font-size: 0.85rem; color: var(--secondary-text-color); margin-left: 2px; }
         .stat-note { font-size: 0.7rem; line-height: 1.3; min-height: 1.3em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         /* One row that never wraps (the chart height counts it): on a narrow
-           card long keys (a profile name) shrink with an ellipsis instead of
+           card long keys shrink with an ellipsis instead of
            overflowing the card. */
         .legend { display: flex; gap: 16px; font-size: 0.8rem; color: var(--secondary-text-color); align-items: center; min-height: 1.2em; min-width: 0; overflow: hidden; white-space: nowrap; }
         .legend .key { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
@@ -4080,6 +4087,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .legend .trend .swatch { border-color: var(--primary-color); border-top-style: dotted; }
         .legend .weight .swatch { border-color: var(--secondary-text-color); border-top-style: dashed; }
         .legend .pump .swatch { border-color: ${PUMP_COLOR}; }
+        .legend .pump .swatch { height: 6px; background: ${PUMP_AREA}; }
         .legend .pressure .swatch { border-color: ${PRESSURE_COLOR}; }
         .stats.p5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
         .stat.pressure .value { color: ${PRESSURE_TEXT_COLOR}; }
@@ -4115,7 +4123,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .confirm-actions .confirm-ok { color: var(--error-color); }
         .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--primary-color); padding: 1px 8px 1px 6px; border-radius: 999px; border: 1px solid currentColor; line-height: 1.4; }
         .badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
-        .badge.parked { color: var(--warning-color, var(--secondary-text-color)); }
+        .badge.parked { color: ${WARN_COLOR}; }
         .badge.parked .dot, .badge.tail .dot { animation: none; }
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
         @media (prefers-reduced-motion: reduce) { .badge .dot { animation: none; } }
@@ -4138,7 +4146,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .pv-bar { height: 6px; border-radius: 3px; background: var(--divider-color); margin: 4px 0 6px; overflow: hidden; max-width: 220px; }
         .pv-bar i { display: block; height: 100%; border-radius: 3px; background: var(--primary-color); }
         .pv-plan { font-size: 1.2rem; font-size: clamp(0.8rem, 3.2cqw, 1.2rem); line-height: 1.5; min-height: 1.5em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .pv-plan.warn { color: var(--warning-color, var(--primary-text-color)); font-weight: 600; }
+        .pv-plan.warn { color: ${WARN_COLOR}; font-weight: 600; }
         .stats.live .stat.big .value.txt { font-size: 1.4rem; font-size: clamp(0.95rem, 5cqw, 2rem); line-height: 1.3; }
         .stats.live .stat.big .value.pv-hot { color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-color) 24%, transparent); border-radius: 10px; padding: 0 10px; margin-left: -10px; display: inline-block; font-weight: 700; }
         .legend.pv { flex-wrap: wrap; gap: 2px 14px; white-space: normal; overflow: visible; }
@@ -4425,7 +4433,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       ) +
       (pourBrew
         ? stat(this._t("pv_water"), this._fmt(summary.yield, 1), summary.yield == null ? "" : "g", this._pourWaterNote(summary))
-        : stat(this._t("yield"), this._fmt(summary.yield, 1), "g", this._targetText(summary.target, summary.target_source))) +
+        : stat(this._t("yield"), this._fmt(summary.yield, 1), "g", this._targetText(summary.target, this._endedByProfile(summary) ? "profile_end" : summary.target_source))) +
       stat(this._t(pourBrew ? "pv_ratio" : "ratio"), ratio, "") +
       timeStat +
       pressureStat;
@@ -4510,12 +4518,23 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return throttleView(summary.throttle, summary.relay_offset);
   }
 
+  // A stored brew that the pump profile ended (its last phase ran out): the
+  // profile run's end reason in the throttle record. The stored
+  // ``target_source`` keeps the planned target and is never "profile_end".
+  _endedByProfile(summary) {
+    const th = summary && summary.throttle;
+    return !!th && th.profile_end_reason === "profile_end";
+  }
+
   // "target 40.0 g" for a target in grams; "" without one. 1.0.0b3: a
   // target from the profile's last phase exit (``target_source``
   // "profile") says so: "target 40.0 g (profile)". 1.0.0b9: a machine switch
   // but no target (``target_source`` "none": no dose for the ratio, no
   // weight exit) shows "no target": the machine is not stopped.
+  // 1.1.4b4 (``target_source`` "profile_end"): the last phase ended before a
+  // target was reached and ended the shot: "profile end", not a target.
   _targetText(target, source) {
+    if (source === "profile_end") return this._t("profile_end");
     if (source === "none") return this._t("no_target");
     if (target === null || target === undefined) return "";
     const from = source === "profile" ? ` (${this._t("target_from_profile")})` : "";
@@ -4747,16 +4766,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
   }
 
-  // Legend key of the pump band: "Pump (%)", with the profile's name; its
-  // swatch dashed like the line when the power was only observed.
+  // Legend key of the pump band: "Pump (%)"; its swatch shows the line and
+  // the area, the line dashed when the power was only observed.
   _pumpKey() {
     const view = this._chartThrottle();
     if (!view || !view.pump) return "";
-    const name = view.profile
-      ? ` · <span class="profile-name">${escapeHtml(profileName(view.profile, lang(this._hass)))}</span>`
-      : "";
     const cls = view.observe ? "key pump observe" : "key pump";
-    return `<span class="${cls}"><span class="swatch"></span><span class="key-text">${this._t("pump")} (%)${name}</span></span>`;
+    return `<span class="${cls}"><span class="swatch"></span><span class="key-text">${this._t("pump")} (%)</span></span>`;
   }
 
   // Drawn pump power step line of the chart's brew (profile time, like the
@@ -5194,23 +5210,29 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const view = this._chartThrottle();
     if (!view) return;
     const accent = "var(--accent-color, var(--primary-text-color))";
-    if (view.targetT != null && view.targetT > 0 && view.targetT <= g.tMax) {
-      const xt = g.x(view.targetT);
-      svg.appendChild(
-        svgEl("line", {
-          x1: xt,
-          x2: xt,
-          y1: PAD.top,
-          y2: PAD.top + g.plotH + (g.band ? g.band - 2 : 0),
-          stroke: accent,
-          "stroke-width": 1,
-          "stroke-dasharray": "6 3",
-          opacity: 0.8,
-          "data-role": "target-time",
-        })
-      );
+    // Drawn after the pump area (above it) and before the pump line.
+    const drawTarget = () => {
+      if (view.targetT != null && view.targetT > 0 && view.targetT <= g.tMax) {
+        const xt = g.x(view.targetT);
+        svg.appendChild(
+          svgEl("line", {
+            x1: xt,
+            x2: xt,
+            y1: PAD.top,
+            y2: PAD.top + g.plotH + (g.band ? g.band - 2 : 0),
+            stroke: accent,
+            "stroke-width": 1,
+            "stroke-dasharray": "6 3",
+            opacity: 0.8,
+            "data-role": "target-time",
+          })
+        );
+      }
+    };
+    if (!g.band) {
+      drawTarget();
+      return;
     }
-    if (!g.band) return;
     const top = PAD.top + g.plotH + BAND_GAP;
     const h = g.band - BAND_GAP - 2;
     const yP = this._bandY(g);
@@ -5234,10 +5256,25 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     label.textContent = "100%";
     svg.appendChild(label);
     const pts = this._pumpSteps(view, brew, g, tLast);
-    if (!pts.length) return;
+    if (!pts.length) {
+      drawTarget();
+      return;
+    }
     const d = pts
       .map((p, i) => `${i ? "L" : "M"}${g.x(Math.max(0, p[0])).toFixed(1)},${yP(p[1]).toFixed(1)}`)
       .join("");
+    // The area under the step line, also for an observed (dashed) power.
+    const x0 = g.x(Math.max(0, pts[0][0])).toFixed(1);
+    const x1 = g.x(Math.max(0, pts[pts.length - 1][0])).toFixed(1);
+    svg.appendChild(
+      svgEl("path", {
+        d: `${d}L${x1},${(top + h).toFixed(1)}L${x0},${(top + h).toFixed(1)}Z`,
+        fill: PUMP_AREA,
+        stroke: "none",
+        "data-role": "pump-area",
+      })
+    );
+    drawTarget();
     svg.appendChild(
       svgEl("path", {
         d,
@@ -5355,6 +5392,9 @@ class CoffeeAssistantBrewCardEditor extends HTMLElement {
 // A last phase whose cap is longer than this runs "until the shot ends"
 // (built-ins: 120 s, longer than any espresso; the auto-stop ends it).
 const PREVIEW_OPEN_PHASE = 60; // s
+// A phase before the last one without a time exit ends at a target, not at
+// a time: drawn this long (schematic, not a time).
+const PREVIEW_UNTIMED_PHASE = 10; // s
 const PREVIEW_SAMPLES = 12; // points per eased transition
 const PREVIEW_TAIL_MIN = 4; // s, open end drawn after the defined part
 const PREVIEW_TAIL_SHARE = 0.25; // of the defined part
@@ -5498,13 +5538,16 @@ function previewCriteria(ph, num) {
 // - the last phase with a cap over PREVIEW_OPEN_PHASE runs until the shot
 //   ends: drawn to the end of its transition, then an open end that fades
 //   out (schematic length, not a time); after a shorter last phase the
-//   pump goes back to 100 %, also as an open end.
+//   shot ends (1.1.4b4: no return to 100 %, the drawing stops there);
+// - 1.1.4b4: time is an exit; a phase without one (``time_exit`` false, or
+//   no ``duration``) ends at a target: the last one is open, an earlier one
+//   is drawn PREVIEW_UNTIMED_PHASE long (schematic);
 // ``defined``: where the defined part ends (s; the open end follows);
 // ``phases``: [{name, t0, t1}] per profile phase, for the labels on the
 // x axis. A phase includes its own transition (the engine runs a phase's
 // transition from the phase start: ProfileRun._transition); the open last
-// phase runs to the end of the drawing; the return to 100 % after a short
-// last phase is no phase (not in the list). ``targets`` (exit targets)
+// phase runs to the end of the drawing; after a short last phase the shot
+// ends (the drawing stops). ``targets`` (exit targets)
 // and ``duration`` (s; null for the open last phase): its end criteria;
 // ``open``: the last phase runs until the shot ends. Open segments of a
 // flow phase carry its target ``flow`` (g/s).
@@ -5540,8 +5583,12 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null, 
     const isPressure = ph.pressure != null;
     const isFlow = !isPressure && ph.flow != null;
     const hasTargets = Array.isArray(ph.targets) && ph.targets.length > 0;
-    const open = last && ph.duration > PREVIEW_OPEN_PHASE;
-    const span = open ? null : Number(ph.duration);
+    // 1.1.4b4: time is an exit; ``time_exit`` false (or no duration, the
+    // editor's draft): the phase has none. The last such phase runs until
+    // the shot ends (open); an earlier one gets a schematic length.
+    const timed = ph.time_exit !== false && ph.duration != null;
+    const open = last && (!timed || ph.duration > PREVIEW_OPEN_PHASE);
+    const span = open ? null : timed ? Number(ph.duration) : PREVIEW_UNTIMED_PHASE;
     labels.push({
       name: typeof ph.name === "string" && ph.name.trim() ? ph.name.trim() : `Phase ${i + 1}`,
       t0: t,
@@ -5550,7 +5597,7 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null, 
       // met first, and the duration, a maximum beside targets. The open
       // last phase's cap is no criterion (it runs until the shot ends).
       targets: hasTargets ? ph.targets.map((tg) => ({ ...tg })) : [],
-      duration: open ? null : Number(ph.duration),
+      duration: open || !timed ? null : Number(ph.duration),
       open, // runs until the shot ends (at the target weight)
       flow: isFlow ? Number(ph.flow) : null, // a flow phase's target (g/s)
       ...(isPressure ? { pressure: Number(ph.pressure) } : {}), // a pressure phase's target (bar)
@@ -5589,7 +5636,7 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null, 
           segments.push({ type: "open", t0: start, t1: t + span, fade: false, dashed: hasTargets, ...tag, level });
         }
         t += span;
-        if (last) tail = { type: "line", value: 100 };
+        if (last) tail = { type: "end" };
       }
       prev = level;
       prevPause = false;
@@ -5601,7 +5648,7 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null, 
       } else {
         segments.push({ type: "open", t0: t, t1: t + span, fade: false, dashed: hasTargets, ...tag });
         t += span;
-        if (last) tail = { type: "line", value: 100 };
+        if (last) tail = { type: "end" };
       }
       prev = null;
       prevPause = false;
@@ -5637,7 +5684,7 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null, 
       } else {
         t += span;
         if (t > start) segments.push({ type: "pause", t0: start, t1: t, fade: false, dashed: hasTargets });
-        if (last) tail = { type: "line", value: 100 };
+        if (last) tail = { type: "end" };
       }
       prev = 0; // out of a pause: from 0 % (the pump minimum)
       prevPause = true;
@@ -5673,7 +5720,7 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null, 
       // (Without pts the transition from an unknown power fills the
       // whole phase: already open.)
       if (pts) pts.push([t, value]);
-      if (last) tail = { type: "line", value: 100 };
+      if (last) tail = { type: "end" };
     }
     if (pts && (pts[pts.length - 1][0] > pts[0][0] || pts.some((p) => p[1] !== pts[0][1]))) {
       // 1.0.0b5 (decision 2026-11-28): a power phase is always solid, also
@@ -5684,10 +5731,12 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null, 
     prev = value;
   }
   const defined = t;
-  const len = Math.max(PREVIEW_TAIL_MIN, defined * PREVIEW_TAIL_SHARE);
-  if (tail.type === "open") {
-    segments.push({
-      type: "open", t0: defined, t1: defined + len, fade: true, dashed: false, flow: tail.flow ?? null, level: tail.level ?? null,
+  // 1.1.4b4: a closed last phase ends the shot: no return to 100 %, no tail.
+  const len = tail.type === "end" ? 0 : Math.max(PREVIEW_TAIL_MIN, defined * PREVIEW_TAIL_SHARE);
+  if (tail.type === "end") {
+    // The drawing ends with the last phase.
+  } else if (tail.type === "open") {
+    segments.push({ type: "open", t0: defined, t1: defined + len, fade: true, dashed: false, flow: tail.flow ?? null, level: tail.level ?? null,
       ...(tail.kind ? { pressure: tail.pressure, kind: tail.kind } : {}),
     });
   } else if (tail.type === "pause") {
@@ -5820,7 +5869,7 @@ function isProfileSelect(hass, context) {
   // Without the translation key: the select's own attribute (a key, not a
   // display name).
   const st = hass.states && hass.states[id];
-  return !!(st && st.attributes && "first_drop_deadline" in st.attributes);
+  return !!(st && st.attributes && "profile_revision" in st.attributes);
 }
 
 // Candidates for the bean select of the scale a card context belongs to,
@@ -6222,6 +6271,11 @@ function previewChipItems(preview, x, o) {
     if (ph.open) last.push(...o.criteria(own));
     else if (isLast) {
       items.push({ x: x(ph.t1), parts: [o.stopText(stop), ...o.criteria(own)] });
+      merged = true;
+    } else if (i === n - 1 && o.target && !stop.length) {
+      // 1.1.4b4: a closed last phase ends the shot (nothing follows it): the
+      // generic target weight shares its chip.
+      items.push({ x: x(ph.t1), parts: [o.targetWeight, ...o.criteria(own)] });
       merged = true;
     } else items.push({ x: x(ph.t1), parts: o.criteria(own) });
   });
@@ -7294,8 +7348,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     const x = (t) => 4 + (t / preview.tMax) * plotW;
     const y = (p) => bottom - (Math.max(0, Math.min(100, p)) / 100) * (bottom - top);
     const art = previewArt(preview, { x, y, top, bottom, H, num: (v) => this._num(v) });
-    // Phase borders: fine ticks (also where the unnamed return to 100 %
-    // starts); not at the drawing's ends.
+    // Phase borders: fine ticks, not at the drawing's ends.
     const ticks = preview.phases
       .filter((ph) => ph.t1 < preview.tMax - 1e-9)
       .map((ph) => {
@@ -7477,9 +7530,9 @@ CoffeeAssistantProfilePreview.styles = `
   .row.stop { gap: 6px; }
   .stop-value { font-size: 14px; color: var(--primary-text-color); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .stop-from { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; }
-  .row.modified .row-label { color: var(--warning-color); }
+  .row.modified .row-label { color: ${WARN_COLOR}; }
   .row.modified .row-label::after { content: " ●"; }
-  .row.modified .number { outline: 1px solid var(--warning-color); outline-offset: -1px; }
+  .row.modified .number { outline: 1px solid ${WARN_COLOR}; outline-offset: -1px; }
   .params { display: flex; flex-direction: column; gap: ${PREVIEW_PARAM_GAP}px; min-width: 0; }
   .graph + .params, .params + .row { margin-top: ${PREVIEW_BLOCK_GAP}px; }
   .params .row + .row { margin-top: 0; }
@@ -7624,7 +7677,7 @@ class CoffeeAssistantBeanSelect extends HTMLElement {
     // 0.9.0: marked when the bean differs from the chosen recipe.
     const modified = recipeModified(this._hass, this._context).has("bean");
     if (inner.style && (modified || inner.style.outline)) {
-      inner.style.outline = modified ? "1px solid var(--warning-color)" : "";
+      inner.style.outline = modified ? `1px solid ${WARN_COLOR}` : "";
       inner.style.outlineOffset = modified ? "-1px" : "";
       inner.style.borderRadius = modified ? "var(--feature-border-radius, 12px)" : "";
     }
@@ -8395,7 +8448,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
 CoffeeAssistantRecipeSelect.styles = `
   :host { position: relative; gap: 8px; align-items: center; width: 100%; }
   .bar { display: contents; }
-  .badge { position: absolute; right: calc(var(--feature-height, 42px) + 8px + 36px); top: 50%; transform: translateY(-50%); pointer-events: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, var(--warning-color) 22%, transparent); border: 1px solid var(--warning-color); white-space: nowrap; }
+  .badge { position: absolute; right: calc(var(--feature-height, 42px) + 8px + 36px); top: 50%; transform: translateY(-50%); pointer-events: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; white-space: nowrap; }
   .badge.shifted { right: calc(var(--feature-height, 42px) + 8px + 36px + 32px); }
   .mark { flex: none; width: 24px; height: var(--feature-height, 42px); display: flex; align-items: center; justify-content: center; color: var(--primary-color); }
   .mark svg { width: 20px; height: 20px; fill: currentColor; }
@@ -8963,16 +9016,16 @@ CoffeeAssistantGrindSelect.styles = `
   .grind .number::before { content: ""; position: absolute; inset: 0; background-color: var(--control-number-buttons-background-color, var(--disabled-color)); opacity: var(--control-number-buttons-background-opacity, 0.2); pointer-events: none; }
   .grind .number.unavailable { color: var(--disabled-text-color, var(--disabled-color)); }
   .grind .value { position: relative; flex: 1; text-align: center; font-variant-numeric: tabular-nums; }
-  .grind .value.out { color: var(--warning-color); }
+  .grind .value.out { color: ${WARN_COLOR}; }
   .grind .button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; position: relative; width: 35px; height: 100%; padding: 0; border: none; background: none; color: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; }
   .grind .button svg { width: 16px; height: 16px; fill: currentColor; }
   .grind .button[disabled] { opacity: 0.4; cursor: not-allowed; }
   .grind .button:focus-visible { outline: 2px solid var(--control-number-buttons-focus-color, var(--secondary-text-color)); outline-offset: -2px; border-radius: var(--feature-border-radius, 12px); }
   .grind .recipe-hint.reserve { visibility: hidden; }
   .grind .recipe-hint { margin: 0; font-family: var(--ha-font-family-body, inherit); font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-  .grind .row.modified .row-label { color: var(--warning-color); }
+  .grind .row.modified .row-label { color: ${WARN_COLOR}; }
   .grind .row.modified .row-label::after { content: " ●"; }
-  .grind .row.modified .number { outline: 1px solid var(--warning-color); outline-offset: -1px; }
+  .grind .row.modified .number { outline: 1px solid ${WARN_COLOR}; outline-offset: -1px; }
 `;
 CoffeeAssistantGrindSelect.GRIND_DEBOUNCE_MS = 400;
 // A sent value without a confirmation (state change) is given up after this.
@@ -8999,6 +9052,7 @@ const EDITOR_HIT_MIN = 44; // px, the narrowest tap area of a phase in the previ
 const EDITOR_NARROW = 600; // px: below, the phone layout
 const EDITOR_TRANSITIONS = ["instant", "linear", "ease-in", "ease-out", "ease-in-out"];
 const EDITOR_TARGETS = ["volumetric", "flow", "ratio"];
+const EDITOR_DEFAULT_VALUE = { volumetric: 36, flow: 1, ratio: 2 };
 const EDITOR_LIMITS = {
   label_max: 60, phases_max: 20, targets_max: 8, duration_max: 600,
   power_max: 100, flow_max: 10, weight_min: 1, weight_max: 500, ratio_max: 20,
@@ -9077,7 +9131,8 @@ const EDITOR_STRINGS = {
     "ease-in": "ease-in",
     "ease-out": "ease-out",
     "ease-in-out": "ease-in-out",
-    max_duration: "max. duration",
+    time: "Time",
+    last_exit: "A phase needs at least one exit",
     exits: "Exit conditions – the first one met ends the phase",
     exits_short: "Exit conditions",
     no_exits: "no exits",
@@ -9104,6 +9159,8 @@ const EDITOR_STRINGS = {
     err_taken: "Another profile has this name",
     err_stage2: "Needs a pressure sensor (not supported)",
     err_param: "Not an adjustable value",
+    err_no_exit: "A phase needs at least one exit",
+    err_duplicate: "This exit is a duplicate: weight, ratio and time once, flow once as ≥ and once as ≤",
     err_invalid: "Invalid value",
     err_in_recipe: "Used by the recipes {names}: not deleted.",
     err_in_recipe_one: "Used by the recipe {names}: not deleted.",
@@ -9256,7 +9313,8 @@ const EDITOR_STRINGS = {
     "ease-in": "ease-in",
     "ease-out": "ease-out",
     "ease-in-out": "ease-in-out",
-    max_duration: "max. Dauer",
+    time: "Zeit",
+    last_exit: "Eine Phase braucht mindestens einen Ausstieg",
     exits: "Ausstiegsbedingungen – die erste erfüllte beendet die Phase",
     exits_short: "Ausstiegsbedingungen",
     no_exits: "keine Ausstiege",
@@ -9283,6 +9341,8 @@ const EDITOR_STRINGS = {
     err_taken: "So heißt schon ein anderes Profil",
     err_stage2: "Braucht einen Drucksensor (nicht unterstützt)",
     err_param: "Kein einstellbarer Wert",
+    err_no_exit: "Eine Phase braucht mindestens einen Ausstieg",
+    err_duplicate: "Dieser Ausstieg ist doppelt: Gewicht, Ratio und Zeit je einmal, Fluss einmal als ≥ und einmal als ≤",
     err_invalid: "Ungültiger Wert",
     err_in_recipe: "Verwendet von den Rezepten {names}: nicht gelöscht.",
     err_in_recipe_one: "Verwendet vom Rezept {names}: nicht gelöscht.",
@@ -9477,7 +9537,9 @@ function draftFromDefinition(def) {
     const targets = Array.isArray(raw.targets) ? raw.targets.map((t) => ({ tuid: editorId("t"), raw: { ...(t || {}) } })) : [];
     const hadTargets = Object.prototype.hasOwnProperty.call(raw, "targets");
     delete raw.targets;
-    return { uid: editorId("p"), raw, targets, hadTargets };
+    // 1.1.4b4: time is an exit like the others: a phase has one when it
+    // has a duration (``time``); one without runs on its other exits.
+    return { uid: editorId("p"), raw, targets, hadTargets, time: raw.duration != null };
   });
   const params = [];
   for (const p of rawParams || []) {
@@ -9503,7 +9565,7 @@ function editorParamFits(draft, param) {
   if (param.field === "power") return mode === "power";
   if (param.field === "flow") return mode === "flow";
   if (param.field === "pressure") return mode === "pressure";
-  if (param.field === "duration") return true;
+  if (param.field === "duration") return !!ph.time;
   return ph.targets.some((t) => t.tuid === param.tuid);
 }
 
@@ -9513,6 +9575,10 @@ function definitionFromDraft(draft) {
   out.phases = draft.phases.map((ph) => {
     const raw = { ...ph.raw };
     if (ph.targets.length || ph.hadTargets) raw.targets = ph.targets.map((t) => ({ ...t.raw }));
+    // No time exit: no duration (the integration limits the phase to 600 s).
+    // An emptied field stays "" so the server names the field.
+    if (!ph.time) delete raw.duration;
+    else if (raw.duration == null) raw.duration = "";
     return raw;
   });
   const params = [];
@@ -10362,6 +10428,24 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     this._open = first ? first.uid : null;
     this._render();
     if (carry) this._schedule();
+    else this._checkOpen();
+  }
+
+  // An own profile that was just opened is checked at once, so that a stored
+  // problem (a repeated exit) shows at its row. The draft stays clean.
+  async _checkOpen() {
+    if (!this._draft || !this._loaded || this._loaded.builtin) return;
+    const token = this._token;
+    const id = this._loaded.id;
+    let res;
+    try {
+      res = await this._ws("profile/validate", { profile: definitionFromDraft(this._draft), profile_id: id });
+    } catch (_err) {
+      return; // connection lost: the first change checks again
+    }
+    if (token !== this._token || !this._loaded || this._loaded.id !== id) return;
+    this._errors = (res && res.errors) || [];
+    this._render();
   }
 
   // ------------------------------------------------- validate + preview
@@ -10601,33 +10685,92 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       case "op": {
         const t = ph && ph.targets.find((x) => x.tuid === d.tuid);
         if (!t) return;
+        // Two flow exits are one "≥" and one "≤": the other's operator is taken.
+        if (t.raw.type === "flow" && this._otherFlows(ph, t.tuid).some((f) => (f.raw.operator || "gte") === d.value)) return;
         t.raw.operator = d.value;
         break;
       }
       case "target-type": {
         const t = ph && ph.targets.find((x) => x.tuid === d.tuid);
         if (!t || t.raw.type === d.value) return;
+        const order = this._exitOrder(ph);
+        if (d.value === "time") {
+          // The exit becomes the phase's time exit (one at most; "≥" only),
+          // in the same row.
+          if (ph.time) return;
+          ph.targets = ph.targets.filter((x) => x.tuid !== d.tuid);
+          ph.time = true;
+          ph.raw.duration = 30;
+          ph.order = order.map((k) => (k === d.tuid ? "time" : k));
+          this._dropUnfit();
+          break;
+        }
+        // One weight and one ratio exit per phase, two flow exits at most.
+        if (this._typeTaken(ph, d.value, d.tuid)) return;
         t.raw.type = d.value;
+        if (d.value === "flow") this._flowOperator(ph, t);
         const v = Number(t.raw.value);
         const max = d.value === "volumetric" ? lim.weight_max : d.value === "flow" ? lim.flow_max : d.value === "pressure" ? lim.pressure_max : lim.ratio_max;
         if (!Number.isFinite(v) || v > max || (d.value === "volumetric" && v < (lim.weight_min ?? 1)) || (d.value === "pressure" && v < lim.pressure_min)) {
           t.raw.value = d.value === "volumetric" ? 36 : d.value === "flow" ? 1 : d.value === "pressure" ? this._pressureStart() : 2;
         }
+        if (d.value === "flow") this._flowBand(ph, t);
         break;
       }
-      case "add-exit":
-        if (!ph || ph.targets.length >= lim.targets_max) return;
-        ph.targets.push({ tuid: editorId("t"), raw: { type: "volumetric", operator: "gte", value: 36 } });
+      case "add-exit": {
+        // The first free type (weight, ratio, flow, time), as the last row.
+        const next = ph && this._nextExit(ph);
+        if (!next) return;
+        const order = this._exitOrder(ph);
+        if (next.type === "time") {
+          ph.time = true;
+          ph.raw.duration = 30;
+          ph.order = [...order, "time"];
+        } else {
+          const tuid = editorId("t");
+          const nt = { tuid, raw: { type: next.type, operator: next.operator, value: EDITOR_DEFAULT_VALUE[next.type] } };
+          ph.targets.push(nt);
+          if (next.type === "flow") this._flowBand(ph, nt);
+          ph.order = [...order, tuid];
+        }
         break;
+      }
       case "remove-exit":
-        if (!ph) return;
+        // A phase keeps at least one exit.
+        if (!ph || this._exitCount(ph) <= 1) return;
         ph.targets = ph.targets.filter((t) => t.tuid !== d.tuid);
         this._dropUnfit();
         break;
+      case "remove-time":
+        if (!ph || !ph.time || this._exitCount(ph) <= 1) return;
+        ph.time = false;
+        delete ph.raw.duration;
+        this._dropUnfit();
+        break;
+      case "time-type": {
+        // The time exit becomes a weight, flow or ratio exit.
+        if (!ph || !ph.time || d.value === "time" || !(EDITOR_TARGETS.includes(d.value) || (d.value === "pressure" && this._pressureOffered()))) return;
+        if (ph.targets.length >= lim.targets_max || this._typeTaken(ph, d.value, null)) return;
+        const order = this._exitOrder(ph);
+        const tuid = editorId("t");
+        ph.time = false;
+        delete ph.raw.duration;
+        const nt = { tuid, raw: { type: d.value, operator: "gte", value: d.value === "pressure" ? this._pressureStart() : EDITOR_DEFAULT_VALUE[d.value] } };
+        // Stored targets keep the display order: the new one goes after the
+        // targets shown before the time row.
+        ph.targets.splice(this._targetsBefore(ph, order, "time"), 0, nt);
+        if (d.value === "flow") {
+          this._flowOperator(ph, nt);
+          this._flowBand(ph, nt);
+        }
+        ph.order = order.map((k) => (k === "time" ? tuid : k));
+        this._dropUnfit();
+        break;
+      }
       case "add-phase": {
         if (this._draft.phases.length >= lim.phases_max) return;
         const n = this._draft.phases.length + 1;
-        const p = { uid: editorId("p"), raw: { name: this._t("phase_default", { n }), duration: 30, pump: 100 }, targets: [], hadTargets: false };
+        const p = { uid: editorId("p"), raw: { name: this._t("phase_default", { n }), duration: 30, pump: 100 }, targets: [], hadTargets: false, time: true };
         this._draft.phases.push(p);
         this._open = p.uid;
         break;
@@ -11039,6 +11182,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       case "taken": return this._t("err_taken");
       case "stage2": return this._t("err_stage2");
       case "param": return this._t("err_param");
+      case "no_exit": return this._t("err_no_exit");
+      case "duplicate": return this._t("err_duplicate");
       default: return this._t("err_invalid");
     }
   }
@@ -11341,7 +11486,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const band = openIndex >= 0 && sections[openIndex]
       ? `<rect class="band" data-role="selected" x="${sections[openIndex].x0.toFixed(1)}" y="${top}" width="${Math.max(1, sections[openIndex].x1 - sections[openIndex].x0).toFixed(1)}" height="${bottom - top}"></rect>`
       : "";
-    const art = previewArt(preview, { x, y, top, bottom, H, num: (v) => this._num(v), color: EDITOR_PUMP });
+    const art = previewArt(preview, { x, y, top, bottom, H, num: (v) => this._num(v), color: PUMP_COLOR });
     const ticks = preview.phases
       .filter((ph) => ph.t1 < preview.tMax - 1e-9)
       .map((ph) => `<line x1="${x(ph.t1).toFixed(1)}" x2="${x(ph.t1).toFixed(1)}" y1="${top}" y2="${H}" class="tick"></line>`)
@@ -11442,6 +11587,75 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     return power == null ? "–" : `${this._num(power, 0)} %`;
   }
 
+  // Exits of a phase: its targets and its time exit.
+  _exitCount(ph) {
+    return ph.targets.length + (ph.time ? 1 : 0);
+  }
+
+  // The display order of a phase's exits: keys (an exit's id, or "time").
+  // Not stored: a loaded profile shows its time exit last. Edits keep the
+  // order the user made.
+  _exitOrder(ph) {
+    const keys = [...ph.targets.map((t) => t.tuid), ...(ph.time ? ["time"] : [])];
+    const order = (ph.order || []).filter((k) => keys.includes(k));
+    for (const k of keys) if (!order.includes(k)) order.push(k);
+    return order;
+  }
+
+  // A flow exit next to another one starts as a band with it: "≤" gets half
+  // of the "≥" value (0.1 at least), "≥" gets double the "≤" value (the flow
+  // maximum at most). Both at the same value would end the phase at once.
+  _flowBand(ph, t) {
+    const other = this._otherFlows(ph, t.tuid)[0];
+    if (!other) return;
+    const ov = Number(other.raw.value);
+    if (!Number.isFinite(ov)) return;
+    const r = (x) => Math.round(x * 10) / 10;
+    t.raw.value = (t.raw.operator || "gte") === "lte" ? Math.max(0.1, r(ov / 2)) : Math.min(this._limits.flow_max, r(ov * 2));
+  }
+
+  // How many targets are shown before the row ``key`` (time excluded).
+  _targetsBefore(ph, order, key) {
+    return order.slice(0, order.indexOf(key)).filter((k) => k !== "time").length;
+  }
+
+  // The other flow exits of a phase (not the one with ``tuid``).
+  _otherFlows(ph, tuid) {
+    return ph.targets.filter((t) => t.tuid !== tuid && t.raw.type === "flow");
+  }
+
+  // A type that another exit of the phase already has and that cannot
+  // repeat: weight and ratio once, flow twice ("≥" and "≤"), time once.
+  _typeTaken(ph, type, tuid) {
+    if (type === "time") return !!ph.time;
+    const others = ph.targets.filter((t) => t.tuid !== tuid && t.raw.type === type);
+    return type === "flow" ? others.length >= 2 : others.length >= 1;
+  }
+
+  // A flow exit next to another one gets the opposite operator.
+  _flowOperator(ph, t) {
+    const other = this._otherFlows(ph, t.tuid)[0];
+    if (other) t.raw.operator = (other.raw.operator || "gte") === "gte" ? "lte" : "gte";
+  }
+
+  // What "add exit" adds: the first free type (weight, ratio, flow with a
+  // free operator, time), or null if nothing is free.
+  _nextExit(ph) {
+    const room = ph.targets.length < this._limits.targets_max;
+    if (room) {
+      for (const type of ["volumetric", "ratio"]) if (!this._typeTaken(ph, type, null)) return { type, operator: "gte" };
+      if (!this._typeTaken(ph, "flow", null)) {
+        const used = this._otherFlows(ph, null).map((f) => f.raw.operator || "gte");
+        return { type: "flow", operator: used.includes("gte") ? "lte" : "gte" };
+      }
+    }
+    return ph.time ? null : { type: "time", operator: "gte" };
+  }
+
+  _timeText(ph) {
+    return `${this._t("time")} ≥ ${this._num(ph.raw.duration, 1)} s`;
+  }
+
   _exitText(t) {
     const type = t.raw.type;
     const name = type === "flow" ? this._t("flow") : type === "ratio" ? this._t("ratio") : type === "pressure" ? this._t("pressure") : this._t("weight");
@@ -11459,10 +11673,9 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   }
 
   _summary(ph) {
-    const exits = ph.targets.length ? ph.targets.map((t) => this._exitText(t)).join(", ") : this._t("no_exits");
-    const dur = ph.raw.duration == null ? "–" : `${this._num(ph.raw.duration, 1)} s`;
     const limit = this._limitText(ph.raw);
-    return `${this._t("pump")} ${this._pumpText(ph.raw)} · max. ${dur} · ${limit ? `${limit} · ` : ""}${exits}`;
+    const list = this._exitOrder(ph).map((k) => (k === "time" ? this._timeText(ph) : this._exitText(ph.targets.find((t) => t.tuid === k))));
+    return `${this._t("pump")} ${this._pumpText(ph.raw)} · ${limit ? `${limit} · ` : ""}${list.length ? list.join(", ") : this._t("no_exits")}`;
   }
 
   _handleHtml(ph) {
@@ -11485,12 +11698,13 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       </div>`;
   }
 
-  _seg(action, options, current, extra, disabled) {
+  // ``disabled``: all buttons off (read-only); ``off``: values that are off.
+  _seg(action, options, current, extra, disabled, off = []) {
     return `<div class="seg" role="group">${options.map(([value, label]) => {
       const on = value === current;
       // The colour of what the button stands for (power yellow, flow green, pressure raspberry) when on.
-      const kind = action === "pump-mode" || action === "target-type" ? ({ power: "pwr", flow: "flw", pressure: "prs" })[value] || "" : "";
-      return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} aria-pressed="${on}" class="${kind}${on ? " on" : ""}"${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>`;
+      const kind = action === "pump-mode" || action === "target-type" || action === "time-type" ? ({ power: "pwr", flow: "flw", pressure: "prs" })[value] || "" : "";
+      return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} aria-pressed="${on}" class="${kind}${on ? " on" : ""}"${disabled || off.includes(value) ? " disabled" : ""}>${escapeHtml(label)}</button>`;
     }).join("")}</div>`;
   }
 
@@ -11579,21 +11793,26 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       : this._seg("transition", EDITOR_TRANSITIONS.map((t) => [t, this._t(t)]), trType, uid, ro);
     const trDur = trType === "instant" ? "" : this._stepper(ph, "tduration", tr.duration, "s", { digits: 1, invalid: !!this._errorAt(`${b}.transition.duration`), label: this._t("transition") });
     const durErr = this._errorAt(`${b}.duration`);
+    const total = this._exitCount(ph);
     const exitsErr = this._errorAt(`${b}.targets`);
     const lastPhase = !!this._draft && i === this._draft.phases.length - 1;
-    const exits = ph.targets.map((t, j) => {
+    const exitRow = (t, j) => {
       const tb = `${b}.targets[${j}]`;
       const tErr = this._errorAt(tb, true);
       const tu = ` data-uid="${ph.uid}" data-tuid="${t.tuid}"`;
       const unit = t.raw.type === "flow" ? "g/s" : t.raw.type === "ratio" ? "×" : t.raw.type === "pressure" ? "bar" : "g";
-      // 1.2.0a1: the Pressure exit with a sensor (or where the exit is one already).
+      // The type list: weight, flow, ratio, pressure (with a sensor, or where the exit is one already), time.
+      // A type that the phase has already is off (flow: when it has two; time: one per phase).
       const kinds = EDITOR_TARGETS.concat(!ro && this._pressureOffered() || t.raw.type === "pressure" ? ["pressure"] : []);
-      const typeSeg = this._seg("target-type", kinds.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]), t.raw.type, tu, ro);
+      const taken = [...kinds, "time"].filter((k) => k !== t.raw.type && this._typeTaken(ph, k, t.tuid));
+      const typeSeg = this._seg("target-type", kinds.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), t.raw.type, tu, ro, taken);
+      // A flow pair is one "≥" and one "≤": the other's operator is off.
+      const otherOps = t.raw.type === "flow" ? this._otherFlows(ph, t.tuid).map((f) => f.raw.operator || "gte") : [];
       const opSeg = `<div class="seg op" role="group">${["gte", "lte"].map((op) => {
         const on = (t.raw.operator || "gte") === op;
-        return `<button data-action="op" data-value="${op}"${tu} aria-pressed="${on}" aria-label="${escapeHtml(this._t(op))}" class="${on ? "on" : ""}"${dis}>${op === "gte" ? "≥" : "≤"}</button>`;
+        return `<button data-action="op" data-value="${op}"${tu} aria-pressed="${on}" aria-label="${escapeHtml(this._t(op))}" class="${on ? "on" : ""}"${dis || (!on && otherOps.includes(op)) ? " disabled" : ""}>${op === "gte" ? "≥" : "≤"}</button>`;
       }).join("")}</div>`;
-      const remove = ro ? "" : `<button class="btn icon" data-action="remove-exit"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}">${this._icon(ICON_CLOSE)}</button>`;
+      const remove = ro ? "" : `<button class="btn icon" data-action="remove-exit"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}"${total <= 1 ? ` disabled title="${escapeHtml(this._t("last_exit"))}"` : ""}>${this._icon(ICON_CLOSE)}</button>`;
       return `<div class="exit" data-role="exit">
           ${typeSeg}${opSeg}
           ${this._stepper(ph, "target", t.raw.value, unit, { tuid: t.tuid, digits: 1, invalid: !!tErr, label: this._t("add_exit") })}
@@ -11604,8 +11823,32 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
             ? `<span class="hint ov" data-role="ends-shot">${escapeHtml(this._t("ends_shot"))}</span>` : ""}
           ${this._errHtml(tErr, unit, `${ph.uid}-t-${t.tuid}`)}
         </div>`;
+    };
+    // The time exit: a row like the others (type, "≥" only, value in s,
+    // recipe switch, remove).
+    const timeRow = () => {
+      const tu = ` data-uid="${ph.uid}"`;
+      // 1.2.0a1: the Pressure exit with a sensor, as in the other exit rows.
+      const kinds = EDITOR_TARGETS.concat(!ro && this._pressureOffered() ? ["pressure"] : []);
+      const typeSeg = this._seg("time-type", kinds.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), "time", tu, ro, ph.targets.length >= lim.targets_max ? kinds.slice() : kinds.filter((k) => this._typeTaken(ph, k, null)));
+      const opSeg = `<div class="seg op" role="group">${["gte", "lte"].map((op) => `<button${ro || op !== "gte" ? " disabled" : ""} data-action="op" data-value="${op}"${tu} aria-pressed="${op === "gte"}" aria-label="${escapeHtml(this._t(op))}" class="${op === "gte" ? "on" : ""}">${op === "gte" ? "≥" : "≤"}</button>`).join("")}</div>`;
+      const remove = ro ? "" : `<button class="btn icon" data-action="remove-time"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}"${total <= 1 ? ` disabled title="${escapeHtml(this._t("last_exit"))}"` : ""}>${this._icon(ICON_CLOSE)}</button>`;
+      return `<div class="exit" data-role="exit" data-kind="time">
+          ${typeSeg}${opSeg}
+          ${this._stepper(ph, "duration", raw.duration, "s", { digits: 1, invalid: !!durErr, label: this._t("time") })}
+          ${this._switch(ph, "duration", null, true)}${remove}
+          ${this._hintHtml(ph.uid, "duration", null, "s")}
+          ${this._errHtml(durErr, "s", `${ph.uid}-dur`)}
+        </div>`;
+    };
+    // The rows in the order the user made them.
+    const exits = this._exitOrder(ph).map((k) => {
+      if (k === "time") return timeRow();
+      const j = ph.targets.findIndex((t) => t.tuid === k);
+      return exitRow(ph.targets[j], j);
     }).join("");
-    const addExit = ro ? "" : `<button class="btn" data-action="add-exit"${uid} aria-label="${escapeHtml(this._t("add_exit_label"))}"${ph.targets.length >= lim.targets_max ? " disabled" : ""}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_exit"))}</span></button>`;
+    const lockHint = !ro && total <= 1 ? `<span class="hint" data-role="exit-lock">${escapeHtml(this._t("last_exit"))}</span>` : "";
+    const addExit = ro ? "" : `<button class="btn" data-action="add-exit"${uid} aria-label="${escapeHtml(this._t("add_exit_label"))}"${this._nextExit(ph) ? "" : " disabled"}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_exit"))}</span></button>`;
     return `
       <div class="phase open" data-uid="${ph.uid}" data-role="phase">
         <div class="ohead">
@@ -11626,13 +11869,12 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
           ${limitRow}
           <span class="lbl">${escapeHtml(this._t("transition"))}</span>
           <div class="ctl">${trChoice}${trDur}${this._errHtml(trErr, "s", `${ph.uid}-tr`)}</div>
-          <span class="lbl">${escapeHtml(this._t("max_duration"))}</span>
-          <div class="ctl">${this._stepper(ph, "duration", raw.duration, "s", { digits: 1, invalid: !!durErr, label: this._t("max_duration") })}${this._switch(ph, "duration")}${this._hintHtml(ph.uid, "duration", null, "s")}${this._errHtml(durErr, "s", `${ph.uid}-dur`)}</div>
         </div>
         <div class="exits">
-          <div class="exits-head"><span class="lbl">${escapeHtml(this._narrow ? this._t("exits_short") : this._t("exits"))}</span><span class="lbl">${escapeHtml(this._t("of", { n: ph.targets.length, max: lim.targets_max }))}</span></div>
+          <div class="exits-head"><span class="lbl">${escapeHtml(this._narrow ? this._t("exits_short") : this._t("exits"))}</span></div>
           ${this._errHtml(exitsErr, "", `${ph.uid}-exits`)}
           ${exits}
+          ${lockHint}
           ${addExit}
         </div>
         </div>
@@ -12174,10 +12416,6 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   }
 }
 
-// The pump colour of the profile preview, without a fixed fallback colour
-// (theme tokens only).
-const EDITOR_PUMP = "var(--coffee-assistant-pump-color, var(--yellow-color, var(--primary-color)))";
-
 // Theme tokens only: fields and surfaces from the text and card colours
 // (color-mix), never the input fill tokens (unset in themes without modes).
 CoffeeAssistantProfileEditor.styles = `
@@ -12195,7 +12433,7 @@ CoffeeAssistantProfileEditor.styles = `
   input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
   .badges { display: flex; gap: 6px; align-items: center; min-height: 44px; }
   .badge { padding: 2px 8px; border-radius: 10px; font-size: 11px; line-height: 1.5; color: var(--secondary-text-color); background: color-mix(in srgb, var(--primary-text-color) 9%, transparent); white-space: nowrap; }
-  .badge.mod { color: var(--primary-text-color); background: color-mix(in srgb, var(--warning-color) 22%, transparent); border: 1px solid var(--warning-color); }
+  .badge.mod { color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; }
   .actions { display: flex; gap: 8px; margin-left: auto; }
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; height: 44px; padding: 0 14px; border: none; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); color: var(--primary-text-color); font: inherit; font-size: 14px; cursor: pointer; box-sizing: border-box; }
   .btn.icon { width: 44px; padding: 0; }
@@ -12219,7 +12457,7 @@ CoffeeAssistantProfileEditor.styles = `
   .loose { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
   .hint.ov { flex-basis: 100%; font-size: 12px; color: var(--secondary-text-color); }
   .hint.pmin { flex-basis: 100%; font-size: 12px; color: var(--secondary-text-color); }
-  .hint.warn { color: var(--warning-color, var(--secondary-text-color)); }
+  .hint.warn { color: ${WARN_COLOR}; }
   .graph.empty { height: ${EDITOR_GRAPH_H + 34}px; }
   .graph.note { padding: 8px 0; color: var(--secondary-text-color); font-size: 13px; }
   .graph svg { display: block; width: 100%; }
@@ -12267,7 +12505,7 @@ CoffeeAssistantProfileEditor.styles = `
   .seg button { flex: 1 1 auto; height: 44px; min-width: 44px; padding: 0 12px; border: none; background: transparent; color: var(--secondary-text-color); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
   .seg button.on { color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-color) 24%, transparent); box-shadow: inset 0 0 0 1px var(--primary-color); border-radius: 12px; }
   /* One colour system (1.2.0a1): power yellow (the pump token), flow green, pressure raspberry. */
-  .seg button.pwr.on { background: color-mix(in srgb, ${EDITOR_PUMP} 22%, transparent); box-shadow: inset 0 0 0 1px ${EDITOR_PUMP}; }
+  .seg button.pwr.on { background: color-mix(in srgb, ${PUMP_COLOR} 22%, transparent); box-shadow: inset 0 0 0 1px ${PUMP_COLOR}; }
   .seg button.flw.on { background: color-mix(in srgb, ${FLOW_COLOR} 24%, transparent); box-shadow: inset 0 0 0 1px ${FLOW_COLOR}; }
   .seg button.prs.on { background: color-mix(in srgb, ${PRESSURE_COLOR} 20%, transparent); box-shadow: inset 0 0 0 1px ${PRESSURE_COLOR}; }
   .sw.lim.on i { background: ${PRESSURE_COLOR}; }

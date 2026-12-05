@@ -479,7 +479,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         profile = library.get(label) if label else library.active
         if profile is None:
             raise _bean_error("profile_unknown", label=label)
-        data = profile.to_json()
+        data = profile.to_export_json()
         if profile.builtin and not profile.throttle:
             # 1.0.0b4: as a duplicate, the built-in's stop at its ratio as
             # an exit of the last phase (adjustable in the recipe), so an

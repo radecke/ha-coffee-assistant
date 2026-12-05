@@ -344,6 +344,8 @@ def _phase_definition(profile: Profile, p: Any, language: str | None) -> dict[st
         "name": phase_display_name(profile, p.name, language),
         "key": p.name,
         "duration": p.duration,
+        # False: no time exit, ``duration`` is the hidden limit.
+        "time_exit": p.time_exit,
         # Profile % (1.0.0b2); a pause has power 0 and ``pause``.
         "power": p.power,
         "pause": p.pause,

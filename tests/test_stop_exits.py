@@ -298,19 +298,6 @@ async def test_profile_shot_holds_the_last_phase_until_the_cut(
 # ------------------------------------------------------------ fix round 1
 
 
-def test_first_drop_deadline_ignores_stop_exits() -> None:
-    """U1: a last phase's stop exit is no first-drop wait. Low Contact (only
-    its last phase has a weight/ratio exit, an own profile) has none, so the
-    sum of its phase durations + buffer (1.1.3b7); Blooming Ratio has a fill
-    phase with a weight exit: the calculation as for a built-in, 50.5 as
-    before 1.1.3b7."""
-    from custom_components.coffee_assistant.profiles import DEADLINE_BUFFER
-
-    total = sum(p["duration"] for p in LOW_CONTACT["phases"])
-    assert parse_profile(LOW_CONTACT).first_drop_deadline == round(total + DEADLINE_BUFFER, 1)
-    assert parse_profile(BLOOMING_RATIO).first_drop_deadline == 50.5
-
-
 def test_ratio_stop_exit_without_dose_is_reported_ignored() -> None:
     """N5: skipped as a phase end, but still listed as ignored (no dose)."""
     profile = parse_profile(_with_last_targets([{"type": "ratio", "value": 2.0}]))

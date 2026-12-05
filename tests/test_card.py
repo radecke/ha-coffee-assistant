@@ -129,7 +129,7 @@ def test_card_pump_throttle() -> None:
         text=True,
         timeout=60,
     )
-    assert "18 scenarios OK" in out.stdout
+    assert "20 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -143,7 +143,7 @@ def test_card_profile_preview() -> None:
         text=True,
         timeout=60,
     )
-    assert "31 scenarios OK" in out.stdout
+    assert "32 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -222,7 +222,7 @@ def test_card_profile_editor() -> None:
         text=True,
         timeout=60,
     )
-    assert "31 scenarios OK" in out.stdout
+    assert "46 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -389,3 +389,17 @@ def test_card_step_hold() -> None:
         timeout=60,
     )
     assert "10 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_profile_select_marker() -> None:
+    """1.1.4b2: without a translation key, the card finds the profile select by
+    its ``profile_revision`` attribute, and no foreign select."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_profile_select_marker_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "3 scenarios OK" in out.stdout

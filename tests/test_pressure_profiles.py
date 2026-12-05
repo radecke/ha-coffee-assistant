@@ -227,9 +227,7 @@ def test_builtins_classic_and_lever() -> None:
     # The Leistungs-Hebel-Annäherung stays as it was.
     old = pf.builtin("lever")
     assert [p.power for p in old.phases] == [100, 100, 60] and not old.needs_pressure
-    # Deadline: pressure phases count like power phases below 100 %.
-    assert classic.first_drop_deadline == 12 + 2 + pf.DEADLINE_BUFFER
-    assert lever.first_drop_deadline == 12 + 0 + pf.DEADLINE_BUFFER
+    # (The first-drop deadline is removed since 1.1.4b2: no deadline assertion.)
 
 
 def test_library_lists_the_pressure_builtins_only_with_a_sensor() -> None:

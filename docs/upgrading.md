@@ -250,7 +250,7 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
 
 ## From 1.1.2 to 1.1.3
 
-1.1.3 changes the pump profiles (flow phases, weight exits, first drop deadline) and the pour-over chart. It adds the replay of stored pour-over brews and one setting. You do not need to do anything. The stored data keep their format. Without the new setting, everything works as before, except the changes below.
+1.1.3 changes the pump profiles (flow phases, weight exits) and the pour-over chart. It adds the replay of stored pour-over brews and one setting. You do not need to do anything. The stored data keep their format. Without the new setting, everything works as before, except the changes below.
 
 - **Replay of a stored pour-over brew.** The card plays a stored pour-over brew in the pour-over view, in real time. The badge says *Replay*. There is no countdown. See [Pour-over](card.md).
 - **Smoother pour-over chart.** The *now* line and the end of the curves move with the clock. The axes grow smoothly when the brew needs more room. With the system setting "reduce motion", the chart changes at once.
@@ -273,14 +273,58 @@ Make a backup before you return to the older version. Versions before 1.1.0 do n
   1. Remove the portafilter. Put the cup on the scale.
   2. Set the pump to the *Pump minimum* and run it for 10 s.
   3. Enter the steady flow that the scale shows.
-- **First drop deadline of own profiles without a weight exit.** `first_drop_deadline` (and `running_first_drop_deadline`) of an own profile **without** a weight exit (no weight or ratio exit in a phase that is not the last one) is now the sum of all phase durations plus 3 s. A transition is part of its phase and adds nothing. This is also true for a profile at 100 % all the way. Before, such a profile had no deadline (`null`), or a profile with a pause had a too short one. An automation that stops "no coffee" at this time now waits for the whole profile. In the case of a real failure, the shot runs longer. An own profile **with** a weight exit (also a copy of a built-in) and the built-in profiles keep their values. Set `x_first_drop_deadline` in the profile to choose another time.
 - **Stored brews.** A brew with flow phases now also stores `flow_phases` (start power, source, lower limit, reason for not using the scale flow). Older brews have no `flow_phases`. They load as before.
 
 Tested on an installation.
 
-## From 1.1.3 to 1.2.0a1
+## From 1.1.3 to 1.1.4
 
-1.2.0a1 is a **pre-release** for the first test of the optional [pressure sensor](pressure.md) on a machine. You do not need to do anything. Without a pressure sensor, the integration works as in 1.1.3. The stored data keep their format, and the new fields are additive.
+1.1.4 changes how a pump profile ends. It also changes the flow controller after a pause, the card colours and one attribute of the *Brew profile* select. You do not need to do anything. The entities, the services and the options do not change. Your stored profiles, recipes and brews load as before.
+
+- **Time is an exit.** A phase of a pump profile ends at one of its exits: weight, flow, ratio or time.
+  - The profile editor has no *Max. duration* field any more. *Time ≥* is an exit in the exit list. It has 0.5 to 600 s, one for each phase. A new phase starts with *Time ≥ 30 s*.
+  - A phase needs at least one exit. The editor does not remove the last exit of a phase.
+  - A stored phase keeps its duration as its time exit. A recipe value "duration" now sets that time exit.
+- **The last phase ends the shot.** With a machine switch, the end of the last phase turns off the machine switch, in the same way as an auto-stop cut. The pump does not return to 100 %. See [Auto-stop → End of the profile](auto-stop.md#end-of-the-profile).
+  - Your own profile with a short last phase now ends after the time of that phase. Before, the pump returned to 100 % and the shot continued until you stopped it or the auto-stop cut.
+  - To keep a long last phase, give it a longer time exit or a weight or ratio exit.
+  - The profile previews and the brew chart end with the last phase. They show no return to 100 %.
+- **A phase without a time exit ends after 600 s at the latest.** The export writes `duration: 600` for such a phase, because the GaggiMate format needs a `duration`.
+- **New end reason `profile_end`.** The profile record of a stored brew has `profile_end_reason: profile_end`. The `cut` event has `target_source: profile_end`. The brew card shows "profile end" in place of a target. The stored brew keeps its planned `target` and `target_source`.
+- **Flow phase after a pause: the controller waits for a flat flow.** Before, the controller waited only while the flow rose. Now it turns the power up only when the flow of the last 3 s is flat. It still waits 9 s at the most. It turns the power down as before. A scale that sends fewer than about 8 values in 3 s never gives a flat flow. The controller then raises the power 9 s after the start of the phase.
+- **The "no coffee" deadline is removed.** The integration does not calculate or publish it any more.
+  - The attributes `first_drop_deadline`, `running_first_drop_deadline` and `running_first_drop_deadline_at` of the *Brew profile* select are removed. An automation or template that reads them must change.
+  - A new brew has no `first_drop_deadline` field. A stored brew keeps the field.
+  - A profile with `x_first_drop_deadline` still loads. The integration ignores the key and does not write it.
+- **New card colours.** The pump line is petrol. A light area shows under it in the brew chart. Hints and "modified" marks use the warning text colour `ha-color-on-warning-quiet` of Home Assistant. The legend does not name the profile any more. To get the yellow pump line back, set `coffee-assistant-pump-color: var(--yellow-color)` in your theme.
+
+### Going back to 1.1.3
+
+1.1.3 needs a `duration` in each phase. It does not load a profile that has a phase without one.
+
+1. Before you go back, give each phase a time exit in the profile editor. Then save the profile.
+2. Or restore the stores of the profiles and recipes from a backup that you made before the update.
+
+Tested on an installation.
+
+## From 1.1.4 to 1.1.5
+
+1.1.5 changes the exit conditions in the profile editor. You do not need to do anything. The entities, the services, the options and the data format do not change. Your stored profiles, recipes and brews load as before.
+
+- **Exits keep the order of use.** A new exit is the last row. A type change keeps the row in place.
+- **Each type once.** A phase has *Weight*, *Ratio* and *Time* once, and *Flow* twice (one *≥* and one *≤*). The editor turns off a type that is taken.
+- **Band for a second flow.** A second *Flow* exit gets a start value that forms a band: half or double the other flow.
+- **No exit counter.** The "n of m" counter is removed.
+- **Built-in profiles.** The *≥* button of the *Time* row is off.
+- **A profile with repeated exits.** The profile still runs. The editor shows the error when you open the profile. Remove the repeated exit before you save.
+
+### Going back to 1.1.4
+
+The data format did not change. Install 1.1.4 over 1.1.5. Stored profiles, recipes and brews load as before.
+
+## From 1.1.5 to 1.2.0a3
+
+1.2.0a3 is a **pre-release** for the first test of the optional [pressure sensor](pressure.md) on a machine. You do not need to do anything. Without a pressure sensor, the integration works as in 1.1.5. The stored data keep their format, and the new fields are additive.
 
 - **New option step *Pressure sensor*** (**Configure → Pressure sensor**): the pressure sensor and the *Maximum machine pressure* (1–16 bar, default 9). The option is empty by default. See [Set up the sensor](pressure.md#set-up-the-sensor).
 - **With a sensor:**
@@ -289,17 +333,17 @@ Tested on an installation.
   - Pump profiles can have pressure phases, pressure caps and pressure exits. Two new built-in profiles, *Classic 9 bar* and *Lever 9→6 bar*, are in the list.
   - The *Brew profile* select has the attributes `pressure_sensor` and `max_pressure`.
 - **Without a sensor:** a profile with a pressure phase or a pressure exit is unavailable (select attribute `unavailable_profiles`). The import and the editor refuse such a profile. The two new built-in profiles are not in the list.
-- **Colours in the profile preview and the profile editor.** The colours are now the same everywhere: pump power yellow, flow in the primary colour of the theme, pressure raspberry. Before, the preview drew flow phases in the yellow of the pump. You do not need to change anything. The theme variable `coffee-assistant-pressure-color` (fallback `color-36`) sets the raspberry.
+- **Colours in the profile preview and the profile editor.** The pump line stays petrol as in 1.1.5. The pressure line and the pressure phases are raspberry. The theme variable `coffee-assistant-pressure-color` (fallback `color-36`) sets the raspberry. You do not need to change anything.
 - **Websocket keys.** The new keys for your own frontends are in [Websocket API](brews.md#websocket-api).
-- **Version.** The card version and the integration version are both 1.2.0a2. For a dashboard in YAML mode, change `?v=` in the resource URL.
+- **Version.** The card version and the integration version are both 1.2.0a3. For a dashboard in YAML mode, change `?v=` in the resource URL.
 
-### Going back from 1.2.0a1
+### Going back from 1.2.0a3
 
-Make a backup before you return to 1.1.3.
+Make a backup before you return to 1.1.5.
 
-- Delete the pump profiles with pressure phases, pressure caps or pressure exits first. 1.1.3 does not know them. Nobody tested what 1.1.3 does with such a profile.
+- Delete the pump profiles with pressure phases, pressure caps or pressure exits first. 1.1.5 does not know them. Nobody tested what 1.1.5 does with such a profile.
 - A recipe that uses such a profile also needs a change. Choose another profile for it.
-- The new brew fields (`pressure`, `pressure_lost`, `peak_pressure`, `mean_pressure`) are additional keys in the brew store. Nobody tested how 1.1.3 handles them.
-- The option *Pressure sensor* stays in the options of the entry. Nobody tested what 1.1.3 does with it.
+- The new brew fields (`pressure`, `pressure_lost`, `peak_pressure`, `mean_pressure`) are additional keys in the brew store. Nobody tested how 1.1.5 handles them.
+- The option *Pressure sensor* stays in the options of the entry. Nobody tested what 1.1.5 does with it.
 
 Not tested on an installation.

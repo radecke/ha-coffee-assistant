@@ -72,6 +72,13 @@ phase has no stop exit has no target at all: the auto-stop is off for its
 shots (``enabled`` False, no target for the card or the stored brew, so no
 cut and nothing learned), the target ratio and the bean memory's and a
 recipe's ratio do not apply to it (``profile_sets_target``).
+
+End of the profile (1.1.4b4, ``profile_end``): while a machine switch is
+configured and the profile controls the pump, the end of the profile's LAST
+phase (its time exit, or an exit that only ends the phase) ends the shot
+too: the machine switch goes off by the same path as a cut (a ``Cut`` of
+the source ``profile_end``, no target, nothing learned). This also holds for
+a profile stopped by hand. Without a machine switch nothing is switched off.
 """
 
 from __future__ import annotations
@@ -249,6 +256,9 @@ CUT_RETRY_WINDOW = 120.0  # s
 CUT_CALL_TIMEOUT = SWITCH_LATENCY_TIMEOUT  # s
 # ``Cut.source`` of a cut made by the Brew switch (off by hand): no target.
 SOURCE_HAND = "hand"
+# ``Cut.source`` of a cut made by the pump profile: its last phase ended
+# before a target was reached (1.1.4b4). No target, nothing is learned.
+SOURCE_PROFILE_END = "profile_end"
 # A cut retry handed over at an unload (reload, HA stop) older than this
 # when the next instance starts is not retried any more (switching off then
 # could hit a later shot): reported as given up (``cut_failed`` with
@@ -2201,15 +2211,16 @@ class AutoStop:
         weight: float,
         flow: float,
         bean: str | None = None,
+        source: str = SOURCE_HAND,
     ) -> None:
         """Tell the machine switch to go off without a target (a Cut of the
-        source ``hand``: nothing is learned from it) in the same way as at a
+        source ``hand`` or ``profile_end``: nothing is learned from it) in the same way as at a
         cut: the call with its timeout, timed retries, the repair issue, the
         events, and the pump restore held until the relay is off."""
         self._off_issued_for = start
         cut = Cut(
             start=start, t=t, weight=weight, flow=flow, target=0.0,
-            predicted=0.0, source=SOURCE_HAND, bean=bean,
+            predicted=0.0, source=source, bean=bean,
             clean=False, late=True,
             nominal_latency=self.latencies.nominal(switch),
             throttled=self.throttle.applied_for(start),
@@ -2263,6 +2274,66 @@ class AutoStop:
             _LOGGER.exception("%s: error ending the pump throttle", self.station.address)
         self.station.config_entry.async_create_background_task(
             self.hass, self._async_hand_stop_timer(), "coffee_assistant hand stop timer"
+        )
+
+    @callback
+    def profile_end(self) -> None:
+        """The last phase of the shot's pump profile ended before the auto-stop
+        cut (1.1.4b4; the profile control calls this only while a machine
+        switch is configured): the machine switch goes off like at a cut
+        (same call with timeout, timed retries, repair issue, ``cut`` event
+        with ``target_source`` ``profile_end``, pump restore held until the
+        relay is off). The throttle and the profile run end with the reason
+        ``profile_end``, the scale timer is stopped if it runs, and the brew
+        ends with its capture tail, as for a stop by hand. Nothing is
+        learned from it. Works without a running brew (no scale data)."""
+        switch = self.switch_entity
+        if switch is None:
+            return
+        tracker = self.station.brew_tracker
+        start = tracker.start
+        sample = tracker.last_sample
+        t, weight, flow = (
+            (sample[0], sample[1], sample[2]) if sample else (start or 0.0, 0.0, 0.0)
+        )
+        self._hand_switch_off(
+            switch, start if start is not None else 0.0, t, weight, flow,
+            self.brew_bean(start) if start is not None else None,
+            source=SOURCE_PROFILE_END,
+        )
+        try:
+            self.throttle.on_cut(start, reason=SOURCE_PROFILE_END)
+        except Exception:
+            _LOGGER.exception("%s: error ending the pump profile", self.station.address)
+        if start is None or not tracker.running:
+            return
+        self.station.config_entry.async_create_background_task(
+            self.hass, self._async_hand_stop_timer(), "coffee_assistant profile end timer"
+        )
+        self.station.end_brew(tail=True)
+
+    @callback
+    def profile_end_fallback(self) -> None:
+        """``profile_end`` failed: the machine switch still goes off, on the
+        same way as a cut (timeout, timed retries, repair issue) and with the
+        pump restore held until the relay is off. Nothing to do when the
+        failed call had issued the switch-off already, or no machine switch
+        is configured."""
+        switch = self.switch_entity
+        if switch is None:
+            return
+        tracker = self.station.brew_tracker
+        start = tracker.start
+        self.throttle.hold_restore()
+        if start is not None and self._off_issued_for == start:
+            return
+        sample = tracker.last_sample
+        t, weight, flow = (
+            (sample[0], sample[1], sample[2]) if sample else (start or 0.0, 0.0, 0.0)
+        )
+        self._hand_switch_off(
+            switch, start if start is not None else 0.0, t, weight, flow,
+            None, source=SOURCE_PROFILE_END,
         )
 
     async def _async_hand_stop_timer(self) -> None:

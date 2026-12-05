@@ -177,10 +177,10 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.match(h, /data-field="target"[^>]*value="2\.8"/);
   assert.match(text(h), /2\.8 ?bar/);
   // Summary lines (folded phases): target, limit, exits.
-  assert.match(h, /data-role="summary">Pump 9 bar · max\. 30 s · ≤ 4 g\/s · Ratio ≥ 2 ×</);
-  assert.match(h, /data-role="summary">Pump 2 g\/s · max\. 15 s · ≤ 8 bar · no exits</);
-  assert.match(h, /data-role="summary">Pump 70 % · max\. 10 s · ≤ 7 bar · no exits</);
-  assert.match(h, /data-role="summary">Pump 60 % · max\. 10 s · no exits</);
+  assert.match(h, /data-role="summary">Pump 9 bar · ≤ 4 g\/s · Ratio ≥ 2 ×, Time ≥ 30 s</);
+  assert.match(h, /data-role="summary">Pump 2 g\/s · ≤ 8 bar · Time ≥ 15 s</);
+  assert.match(h, /data-role="summary">Pump 70 % · ≤ 7 bar · Time ≥ 10 s</);
+  assert.match(h, /data-role="summary">Pump 60 % · Time ≥ 10 s</);
   scenarios++;
 }
 
@@ -285,7 +285,7 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
 // 7. Preview: a pressure phase hatched blue, as high as target / machine maximum; the target as a label;
 //    flow green, power yellow; limits and exits as chips.
 {
-  const { el, html } = await makeEditor();
+  const { el, html } = await makeEditor({ width: 1400 });
   const h = html();
   assert.match(h, /<pattern id="coffee-assistant-hatch-pressure"[^>]*>\s*<line [^>]*stroke="var\(--coffee-assistant-pressure-color, var\(--color-36\)\)"/);
   assert.match(h, /<pattern id="coffee-assistant-hatch-flow"[^>]*>\s*<line [^>]*stroke="var\(--primary-color\)"/);
@@ -416,8 +416,8 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.deepEqual(order, ["power", "flow", "pause"]);
   assert.doesNotMatch(h, /cap-toggle|flimit-toggle|data-role="limit-label"/);
   const kinds = [...h.matchAll(/data-action="target-type" data-value="(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(kinds, ["volumetric", "flow", "ratio"]);
-  assert.match(h, /data-role="summary">Pump 2 g\/s · max\. 30 s · no exits</);
+  assert.deepEqual(kinds, ["volumetric", "flow", "ratio", "time"]);
+  assert.match(h, /data-role="summary">Pump 2 g\/s · Time ≥ 30 s</);
   scenarios++;
 }
 
@@ -428,7 +428,7 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.match(text(h), /Druck/);
   assert.match(text(h), /Max\. Fluss/);
   assert.match(text(h), /über den Waagenfluss, ab dem ersten Tropfen/);
-  assert.match(h, /data-role="summary">Pumpe 9 bar · max\. 30 s · ≤ 4 g\/s · Ratio ≥ 2 ×</);
+  assert.match(h, /data-role="summary">Pumpe 9 bar · ≤ 4 g\/s · Ratio ≥ 2 ×, Zeit ≥ 30 s</);
   const de = M.ownParamLabel({ phase: "Vorbrühung", field: "pressure" }, "de");
   assert.deepEqual(de, { label: "Vorbrühung · Druck", unit: "bar" });
   assert.deepEqual(M.ownParamLabel({ phase: "Extraction", field: "target", target_type: "pressure" }, "en"), { label: "Extraction · Exit pressure", unit: "bar" });

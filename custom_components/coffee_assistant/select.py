@@ -134,10 +134,9 @@ class StationPumpProfileSelect(StationThrottleEntity, SelectEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """``method``; ``first_drop_deadline`` (s after relay on, for "no
-        coffee -> abort" automations), the running shot's phase and
-        deadline, the last relay start's outcome (applied / observed /
-        not_prepared), all of the active pump profile."""
+        """``method``; the active pump profile's revision, the running
+        shot's phase and the last relay start's outcome (applied / observed /
+        not_prepared)."""
         return {
             **self.station.autostop.throttle.profiles.attributes(),
             "method": self.station.autostop.recipes.method,

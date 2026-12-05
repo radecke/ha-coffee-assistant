@@ -586,13 +586,69 @@ async def test_malformed_params_and_long_names(
     await _call(hass, "import_profile", {"profile": {**OWN, "label": "Lang", "phases": [{"name": "y" * 50, "duration": 5, "pump": 50}], "x_params": []}})
 
 
-async def test_overrides_in_get_import_and_deadline(
+async def test_duplicate_exits_are_refused_by_the_editor_only(
+    hass: HomeAssistant, hass_storage: dict[str, Any], entry, clock, hass_ws_client
+) -> None:
+    """The editor allows one weight, one ratio and two flow exits (one gte,
+    one lte) per phase; each repeated exit gets a field error at its row.
+    ``validate_profile`` (load, import) still accepts duplicates."""
+    ws = await _editor(hass, hass_storage, entry, hass_ws_client)
+
+    def draft(targets: list[dict[str, Any]]) -> dict[str, Any]:
+        out = copy.deepcopy(OWN)
+        out["phases"][0]["targets"] = targets
+        return out
+
+    def w(v: float) -> dict[str, Any]:
+        return {"type": "volumetric", "operator": "gte", "value": v}
+
+    def r(v: float) -> dict[str, Any]:
+        return {"type": "ratio", "operator": "gte", "value": v}
+
+    def f(op: str, v: float) -> dict[str, Any]:
+        return {"type": "flow", "operator": op, "value": v}
+
+    async def errors(targets: list[dict[str, Any]]) -> list[tuple[str, str]]:
+        res = await ws("validate", profile=draft(targets), profile_id=OWN_ID)
+        assert res["success"], res
+        return [(e["path"], e["code"]) for e in res["result"]["errors"]]
+
+    assert await errors([w(36), r(2.0), f("gte", 1), f("lte", 3)]) == []
+    assert await errors([w(36), w(20)]) == [("phases[0].targets[1]", "duplicate")]
+    assert await errors([r(2.0), w(5), r(3.0)]) == [("phases[0].targets[2]", "duplicate")]
+    assert await errors([f("gte", 1), f("gte", 2)]) == [("phases[0].targets[1]", "duplicate")]
+    assert await errors([f("lte", 1), f("lte", 2), w(4)]) == [("phases[0].targets[1]", "duplicate")]
+    assert await errors([w(1), w(2), w(3)]) == [
+        ("phases[0].targets[1]", "duplicate"), ("phases[0].targets[2]", "duplicate"),
+    ]
+    assert await errors([f("gte", 1), f("lte", 2), f("lte", 3)]) == [("phases[0].targets[2]", "duplicate")]
+    # A type or operator that is not a string is not counted as a duplicate:
+    # the normal field error of validate_profile comes, and nothing raises.
+    for bad in ({"type": ["x"], "operator": "gte", "value": 1}, {"type": {"a": 1}, "operator": "gte", "value": 1}):
+        assert await errors([bad, dict(bad)]) == [
+            ("phases[0].targets[0].type", "choice"), ("phases[0].targets[1].type", "choice"),
+        ]
+    assert await errors([f("gte", 1), {"type": "flow", "operator": ["gte"], "value": 2}]) == [
+        ("phases[0].targets[1].operator", "choice"),
+    ]
+    # The save is refused the same way.
+    res = await ws("save", profile=draft([w(36), w(20)]), profile_id=OWN_ID, revision=parse_profile(OWN).revision)
+    assert res["success"], res
+    assert res["result"]["saved"] is False
+    assert [(e["path"], e["code"]) for e in res["result"]["errors"]] == [("phases[0].targets[1]", "duplicate")]
+    # Load and import: the pure validation accepts the duplicates.
+    twice = draft([w(36), w(20), f("gte", 1), f("gte", 2)])
+    assert parse_profile(twice).phases[0].targets
+    assert validate_profile(twice)[1] == []
+    await _call(hass, "import_profile", {"profile": {**twice, "label": "Doppelt", "x_params": []}})
+
+
+async def test_overrides_in_get_and_import(
     hass: HomeAssistant, hass_storage: dict[str, Any], entry, clock, hass_ws_client
 ) -> None:
     """U3: ``get`` names the chosen recipe's values that run instead of the
     stored ones; N1: importing over the profile drops an override like an
-    editor save; N2: the idle first-drop deadline is the one the profile
-    runs with."""
+    editor save."""
     own = copy.deepcopy(OWN)
     own["x_params"].append({"key": "p_fullen_duration", "phase": 0, "field": "duration"})
     recipes = {"recipes": [{
@@ -604,7 +660,6 @@ async def test_overrides_in_get_import_and_deadline(
     select = _eid(hass, "select", "pump_profile")
     await _select(hass, select, "Low Contact")
     assert (await ws("get", profile=OWN_ID))["result"]["recipe_overrides"] is None
-    deadline_stored = _attrs(hass, select)["first_drop_deadline"]
     await _select(hass, _eid(hass, "select", "recipe"), "Morgen")
     got = (await ws("get", profile=OWN_ID))["result"]
     assert got["recipe_overrides"] == {"recipe": "Morgen", "values": [
@@ -612,13 +667,6 @@ async def test_overrides_in_get_import_and_deadline(
         {"key": "p_fullen_duration", "phase": 0, "field": "duration", "value": 12.0},
     ]}  # the flow equals the stored value: no hint
     assert got["draft"]["phases"][0]["pump"] == 100  # the stored value stays
-    # The deadline as it runs: the first phase may last 12 s now.
-    assert _attrs(hass, select)["first_drop_deadline"] != deadline_stored
-    assert _attrs(hass, select)["first_drop_deadline"] == (
-        entry.runtime_data.autostop.throttle.profiles.effective(
-            entry.runtime_data.autostop.throttle.profiles.active
-        ).first_drop_deadline
-    )
     # Import over it with another power: that override goes, the other stays.
     newer = copy.deepcopy(own)
     newer["phases"][0]["pump"] = 90

@@ -212,7 +212,7 @@ async def test_the_profile_select_lists_pump_then_pourover_profiles(
     assert _attrs(hass, profile)["method"] == "espresso"
     assert _attrs(hass, _eid(hass, "select", "recipe"))["method"] == "espresso"  # the chosen recipe's
     # Everything the select had besides stays.
-    assert {"first_drop_deadline", "profile_revision", "auto_stop_target", "last_outcome"} <= set(
+    assert {"profile_revision", "auto_stop_target", "last_outcome"} <= set(
         _attrs(hass, profile))
 
 

@@ -1419,15 +1419,16 @@ class ThrottleControl:
             self._unsub_hold_backstop = None
 
     @callback
-    def on_cut(self, start: float) -> None:
-        """The auto-stop cut this brew (pump off)."""
-        self.profiles.end("cut")
+    def on_cut(self, start: float | None, reason: str = "cut") -> None:
+        """The auto-stop cut this brew (pump off); ``reason``: why it ended
+        (``profile_end``: the pump profile's last phase ended)."""
+        self.profiles.end(reason)
         brew = self._brew
-        if brew is not None and brew.start == start:
+        if start is not None and brew is not None and brew.start == start:
             if brew.shot is None:
                 self._close(brew)  # nothing to finish; keep relay data
                 return
-            self._end(brew, "cut", self._shot_time(brew))
+            self._end(brew, reason, self._shot_time(brew))
 
     @callback
     def brew_finished(self, start: float | None) -> None:

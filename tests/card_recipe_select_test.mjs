@@ -142,7 +142,7 @@ function makeHass({ recipe = recipeState("Morgen-Espresso"), withRecipeA = true,
       ...(withRecipeA ? { [RECIPE_A]: { entity_id: RECIPE_A, platform: "coffee_assistant", translation_key: "recipe", device_id: "devA" } } : {}),
     },
     states: {
-      [PROFILE_A]: { entity_id: PROFILE_A, state: "target_time", attributes: { options: ["standard", "target_time"], first_drop_deadline: null } },
+      [PROFILE_A]: { entity_id: PROFILE_A, state: "target_time", attributes: { options: ["standard", "target_time"], profile_revision: "a1b2c3d4e5f6" } },
       [BEAN_A]: { entity_id: BEAN_A, state: "Pacandé Caicedonia", attributes: { options: ["Pacandé Caicedonia", "Kenya"] } },
       [PROFILE_B]: { entity_id: PROFILE_B, state: "standard", attributes: { options: ["standard"] } },
       [RECIPE_B]: { entity_id: RECIPE_B, state: "none", attributes: { options: ["none"] } },
@@ -406,7 +406,7 @@ const dialog = (el) => el._dlg.innerHTML;
   html = p.shadowRoot.innerHTML;
   assert.match(html, /class="row modified" data-role="main-row"/);
   assert.match(html, /class="row" data-role="ratio-row"/);
-  assert.match(html, /\.row\.modified \.number \{ outline: 1px solid var\(--warning-color\)/);
+  assert.match(html, /\.row\.modified \.number \{ outline: 1px solid var\(--ha-color-on-warning-quiet, var\(--warning-color\)\)/);
   // The bean select: outlined while the bean differs.
   hass.states[RECIPE_A] = recipeState("Morgen-Espresso", { modified: true, modified_fields: ["bean"] });
   const b = new BeanSelect();
@@ -414,7 +414,7 @@ const dialog = (el) => el._dlg.innerHTML;
   b.hass = hass;
   b.context = { entity_id: PROFILE_A };
   const inner = b.shadowRoot.children[0];
-  assert.equal(inner.style.outline, "1px solid var(--warning-color)");
+  assert.equal(inner.style.outline, "1px solid var(--ha-color-on-warning-quiet, var(--warning-color))");
   hass.states[RECIPE_A] = recipeState("Morgen-Espresso");
   b.hass = { ...hass };
   assert.equal(inner.style.outline, "");

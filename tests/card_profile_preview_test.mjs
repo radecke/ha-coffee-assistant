@@ -177,8 +177,10 @@ const tail = (prev) => prev.segments[prev.segments.length - 1];
   assert.ok(close(out.pts[out.pts.length - 1][0], 33));
   assert.ok(close(out.pts[out.pts.length - 1][1], 85), String(out.pts[out.pts.length - 1]));
   assert.equal(p.defined, 33);
-  assert.deepEqual(tail(p).pts.slice(0, 2), [[33, 85], [33, 100]]);
-  assert.equal(tail(p).dashed, false);
+  // 1.1.4b4: the last phase ends the shot: no return to 100 %, no tail.
+  assert.equal(p.tMax, 33);
+  assert.equal(p.segments.length, 3);
+  assert.ok(flat(p).every((q) => q[0] <= 33), "nothing drawn after the last phase");
   // 1.0.0b2: the y axis is profile % (0 % = the pump minimum): the
   // drawing takes no pump minimum, the 20 % phase stays at 20.
   assert.equal(profilePreview.length, 1); // (profile, fullFlow = null)
@@ -218,11 +220,11 @@ const tail = (prev) => prev.segments[prev.segments.length - 1];
     ],
   };
   const p = profilePreview(def);
-  assert.deepEqual(p.segments.map((x) => x.type), ["open", "open", "line", "line"]);
+  assert.deepEqual(p.segments.map((x) => x.type), ["open", "open", "line"]);
   assert.deepEqual([p.segments[0].t0, p.segments[0].t1], [0, 10]);
   assert.deepEqual([p.segments[1].t0, p.segments[1].t1], [10, 13]);
   assert.deepEqual(p.segments[2].pts, [[13, 60], [30, 60]]);
-  assert.deepEqual(tail(p).pts.slice(0, 2), [[30, 60], [30, 100]]);
+  assert.equal(p.tMax, 30, "the shot ends with the last phase: no rise to 100 %");
   assert.equal(p.defined, 30);
   scenarios++;
 }
@@ -251,7 +253,7 @@ function makeHass({
       [SELECT]: {
         entity_id: SELECT, state: profile,
         attributes: {
-          options: DEFS.builtins.map((p) => p.label), first_drop_deadline: null,
+          options: DEFS.builtins.map((p) => p.label),
           pump_controllable: pumpControllable, auto_stop_target: autoStopTarget,
           profile_revision: revision,
         },
@@ -346,7 +348,10 @@ async function mount(hass) {
   assert.match(html, /fill="url\(#coffee-assistant-hatch-flow\)"/);
   assert.doesNotMatch(html, /fill="url\(#coffee-assistant-hatch\)"/);
   assert.match(html, /<pattern id="coffee-assistant-hatch-flow"[^>]*>\s*<line [^>]*stroke="var\(--primary-color\)"/);
-  assert.match(html, /stroke="var\(--coffee-assistant-pump-color, var\(--yellow-color, #fdd835\)\)"/);
+  assert.match(html, /stroke="var\(--coffee-assistant-pump-color, var\(--color-42\)\)"/);
+  // 1.1.4b3: the preview has no area under its lines (only the brew chart has).
+  assert.doesNotMatch(html.slice(html.indexOf("<svg")), /pump-area|color-mix/);
+  assert.doesNotMatch(html, /yellow-color/);
   assert.doesNotMatch(html, /100 %/, "no axis labels");
   // The only text in the graph: the flow phase's target flow.
   assert.deepEqual([...html.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]), ["2.2 g/s"]);
@@ -568,8 +573,8 @@ async function mount(hass) {
 
 // 16. Phase sections (0.7.0b4): each phase under its section (including
 //     its own transition: the engine runs a phase's transition from that
-//     phase's start), the open last phase to the end; the return to 100 %
-//     after a short last phase has no section; the end criteria (targets,
+//     phase's start), the open last phase to the end; after a short last
+//     phase the shot ends (no return to 100 %); the end criteria (targets,
 //     duration; none for the open last phase's cap).
 {
   const secs = (label) => profilePreview(byLabel[label]).phases
@@ -587,7 +592,7 @@ async function mount(hass) {
   const imp = profilePreview(DEFS.imported);
   assert.deepEqual(imp.phases.map((ph) => [ph.name, ph.t0, ph.t1]),
     [["Pre", 0, 8], ["Druck", 8, 18], ["Ausklang", 18, 33]]);
-  assert.ok(imp.tMax > 33, "the return to 100 % follows, unnamed");
+  assert.equal(imp.tMax, 33, "1.1.4b4: the shot ends with the last phase, no return to 100 %");
   const noName = profilePreview({ label: "x", phases: [
     { duration: 5, power: 50, flow: null, transition: "instant", transition_duration: 0, targets: [] },
     { name: " ", duration: 120, power: 100, flow: null, transition: "instant", transition_duration: 0, targets: [] },
@@ -684,7 +689,7 @@ async function mount(hass) {
   // 1.0.0b4: it has no stop exit (manual_stop): stopped by hand, no
   // "Target weight" end chip although the auto-stop has a target.
   assert.deepEqual(await texts(DEFS.imported, 1200), ["8 s", "1 : 1 / 10 s", "15 s"]);
-  assert.deepEqual(await texts({ ...DEFS.imported, manual_stop: false }, 1200), ["8 s", "1 : 1 / 10 s", "15 s", "Target weight"]);
+  assert.deepEqual(await texts({ ...DEFS.imported, manual_stop: false }, 1200), ["8 s", "1 : 1 / 10 s", "Target weight / 15 s"]); // 1.1.4b4: a closed last phase ends the shot: the target shares its chip
   // Exits of every kind and direction; an open last phase's own exit;
   // flow values with the decimals they have (2.25, not 2.3).
   const exits = { label: "Exits", throttle: null, phases: [
@@ -1308,7 +1313,8 @@ async function mount(hass) {
   r = await show({ ...soup, manual_stop: false });
   assert.equal(row(r.html), null);
   assert.match(r.html, /data-role="ratio-row"/);
-  assert.ok(chipTexts(r.html).includes("Target weight"), chipTexts(r.html).join(" | "));
+  // (1.1.4b4: the last phase is closed and ends the shot: the target shares its chip.)
+  assert.ok(chipTexts(r.html).includes("Target weight / 60 s"), chipTexts(r.html).join(" | "));
   scenarios++;
 }
 
@@ -1521,6 +1527,40 @@ async function mount(hass) {
   assert.ok(close(lvl(withRest), ((3 / 5.4 * 100 - 10) / 90) * 100));
   assert.ok(close(lvl(without), 3 / 5.4 * 100));
   assert.equal(lvl(profilePreview(def, 5.4)), lvl(without));
+  scenarios++;
+}
+// 32. 1.1.4b4 (decision 0053, 2026-12-05): time is an exit. A closed last
+//     phase ends the shot: nothing after it (no rise to 100 %); a phase
+//     without a time exit (``time_exit`` false, the hidden 600 s, or no
+//     ``duration``) is open as the last phase and a schematic length
+//     before it; its chip names no time.
+{
+  const ph = (o) => ({ name: "x", power: 60, flow: null, transition: "instant", transition_duration: 0, targets: [], ...o });
+  const closed = profilePreview({ label: "c", phases: [ph({ duration: 10, power: 100 }), ph({ duration: 20, power: 40 })] });
+  assert.equal(closed.tMax, 30);
+  assert.equal(closed.defined, 30);
+  assert.ok(flat(closed).every((q) => q[0] <= 30));
+  assert.ok(!closed.segments.some((s) => s.fade), "no fading end");
+  assert.deepEqual(closed.phases.map((x) => x.open), [false, false]);
+  // From the websocket: time_exit false, duration the hidden limit 600.
+  const gt = { type: "volumetric", operator: "gte", value: 30 };
+  const open = profilePreview({ label: "o", phases: [ph({ duration: 10, time_exit: true }), ph({ duration: 600, time_exit: false, targets: [gt] })] });
+  assert.equal(open.phases[1].open, true);
+  assert.equal(open.phases[1].duration, null);
+  assert.ok(open.segments.some((s) => s.fade), "open end");
+  assert.ok(open.tMax < 30, "no 600 s drawn");
+  // The editor's draft: no duration at all.
+  const draft = profilePreview({ label: "d", phases: [ph({ targets: [gt] })] });
+  assert.equal(draft.phases[0].open, true);
+  // Before the last phase: schematic length, no time in its chip.
+  const mid = profilePreview({ label: "m", phases: [ph({ duration: 600, time_exit: false, targets: [gt] }), ph({ duration: 15, time_exit: true })] });
+  assert.equal(mid.phases[0].duration, null);
+  assert.equal(mid.phases[0].open, false);
+  assert.equal(mid.phases[0].t1, 10);
+  assert.equal(mid.tMax, 25);
+  // A long cap (> 60 s) with a time exit stays open, as before.
+  const long = profilePreview({ label: "l", phases: [ph({ duration: 120, time_exit: true })] });
+  assert.equal(long.phases[0].open, true);
   scenarios++;
 }
 

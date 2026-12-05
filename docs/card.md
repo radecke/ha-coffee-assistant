@@ -4,7 +4,7 @@ Reference for [Coffee Assistant for Home Assistant](../README.md). The card show
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="brew-card-dark.png">
-  <img alt="Brew card showing a real espresso: 16.0 g dose, 48.5 g yield (target 48.0 g from the profile), ratio 1:3.03, 17.7 s shot time, with the recipe chip, the Start brew button, bean, grind setting, pump profile Turbo, shot metrics and the smoothed flow line" src="brew-card-light.png" width="720">
+  <img alt="Brew card showing a real espresso: 16.0 g dose, 48.7 g yield (target 48.0 g from the profile), ratio 1:3.04, 25.6 s shot time, with the recipe chip, the Start brew button, bean, grind setting, pump profile Slow soup, shot metrics, the smoothed flow line and the pump power band" src="brew-card-light.png" width="720">
 </picture>
 
 - [Resource](#resource)
@@ -275,7 +275,7 @@ Example: `Kenya · Grind setting 14 · Allongé · first drop 8.8 s · peak flow
 - The pump profile is the profile at the start of the brew. The card shows it when a machine switch or a pump power entity is configured. With the scale only, there is no pump profile. Older brews possibly have no pump profile.
 - During a live brew, the line shows the profile of the current brew.
 
-**Target.** Below the yield of a stored brew, the card shows the stored target of the brew (`target`, see [Stored brew](brews.md#stored-brew)). If the target came from the exit of the last phase of the pump profile, the card adds "(profile)" (`target_source: profile`, see [Target from the pump profile](auto-stop.md#target-from-the-pump-profile)). Example: "target 48.6 g (profile)". For brews without a stored target, the card shows nothing (auto-stop off, or saved with an earlier version).
+**Target.** Below the yield of a stored brew, the card shows the stored target of the brew (`target`, see [Stored brew](brews.md#stored-brew)). If the target came from the exit of the last phase of the pump profile, the card adds "(profile)" (`target_source: profile`, see [Target from the pump profile](auto-stop.md#target-from-the-pump-profile)). Example: "target 48.6 g (profile)". If the last phase of the profile ended before a target was reached, the card shows "profile end" instead of a target (`profile_end_reason: profile_end` in the profile record of the brew, see [End of the profile](auto-stop.md#end-of-the-profile)). For brews without a stored target, the card shows nothing (auto-stop off, or saved with an earlier version).
 
 **Ratio.** Stored brews show the ratio with two decimals (`1:2.43`), as saved.
 
@@ -312,15 +312,14 @@ For brews with a pump relay start, the card uses the shot time (from the relay s
 
 With the pump throttle or a pump profile, the card does these steps:
 
-- It draws the pump power as a step line in a band below the chart.
-- If the power was only observed, the line and its legend key are dashed. Observed means: the integration did not control the pump (mode `observe` or no usable pump entity).
-- It names the profile in the legend.
+- It draws the pump power as a step line with a light area under it in a band below the chart.
+- If the power was only observed, the line and its legend key are dashed. The area stays. Observed means: the integration did not control the pump (mode `observe` or no usable pump entity).
 - It marks the target shot time of the Target time throttle.
 - When you point at the chart, it also shows the pump power at that time ("Pump 62 %") with a marker on the line. This occurs only if the integration controlled the pump. The integration never set an observed power.
 
 The band, its legend key and the hover value must have a *Pump power* entity. Without this entity, the integration does not set or read the power, and the card draws nothing.
 
-The line is yellow by default. The theme variable `coffee-assistant-pump-color` changes it (fallback `yellow-color`). In the profile preview and in the profile editor, the colours are the same everywhere: pump power yellow, flow in the primary colour of the theme (the colour of the flow line), pressure raspberry. Below the time, the card can show these texts:
+The line is petrol by default. It uses the chart colours of Home Assistant. A light area under the line shows the power. The theme variable `coffee-assistant-pump-color` changes the colour of the line and of the area. In the profile preview and in the profile editor, the colours are the same everywhere: pump power petrol, flow in the primary colour of the theme (the colour of the flow line), pressure raspberry. Below the time, the card can show these texts:
 
 - **grind finer**: the throttle found the shot too fast. The throttle triggered, also in `observe`, and the record contains `grind_finer`.
 - "*profile* skipped (not prepared): full power": the profile was skipped.
@@ -359,12 +358,12 @@ In a sections view, the grid calculates the size of a tile card from the number 
 
 From top to bottom:
 
-- **Chips:** At each phase end, a chip shows what ends that phase. The chip is centred on the border. It shows the exits of the phase in their order, then its duration, separated by " / ":
+- **Chips:** At each phase end, a chip shows what ends that phase. The chip is centred on the border. It shows the exits of the phase in their order, then its time exit, separated by " / ":
   - "1.5 g / 12 s": the cup weight that the scale shows, after the tare
   - "≥ 1.5 g/s" or "≤ 0.8 g/s": the scale flow, counted after the first drops
   - "1 : 2": × the dose of the brew
   - "≤" before a weight or ratio exit: the exit ends the phase when the value decreases to it
-  - only a duration: "30 s"
+  - only a time exit: "30 s"
   - flow values have their own decimals ("2.25 g/s")
 
   At the right end, the preview shows these chips:
@@ -380,7 +379,9 @@ From top to bottom:
   - The graph draws a **pause** (pump off) separately from 0 %: a dotted line on the axis below an unfilled, dashed frame, never a solid line.
   - A pause that can end early (exits) has a stronger dashed frame. A very short pause keeps a visible width.
   - A pause directly after a pause stays off. There is no ramp between them.
-  - A phase with a set pump power is always a solid line to its maximum duration. This also applies when a weight, flow or ratio exit can end it earlier. Each phase has an exit, at minimum its duration. The ramps of the phase are also solid lines.
+  - A phase with a set pump power is always a solid line to its time exit. This also applies when a weight, flow or ratio exit can end it earlier. Each phase has at least one exit. The ramps of the phase are also solid lines.
+  - **The drawing ends with the last phase.** When the last phase ends, the shot ends (the machine switch goes off, see [End of the profile](auto-stop.md#end-of-the-profile)). The graph shows no return to 100 % after it.
+  - A phase without a time exit ends at a weight, flow or ratio exit. If it is the last phase, the graph draws it open, like a long last phase: it runs until the shot ends. If another phase follows it, the graph draws it with a schematic length of 10 s. This length is not a time.
   - A pressure phase (with a [pressure sensor](pressure.md)) is hatched in raspberry up to its target as a share of the maximum machine pressure, with the target in the middle (for example "9 bar"). The chips show the exits of a phase, then its limits ("≤ 9 bar" for a pressure cap, "≤ 4 g/s" for the flow limit of a pressure phase), then its duration. The preview draws a flow phase in the primary colour of the theme, as the flow line of the card.
   - The graph hatches these items over the full height: a flow phase (the controller sets the power live) with its target flow in the middle, and a transition that starts from a flow phase. If the area is too narrow, the graph omits the target flow.
   - A flow phase with an exit (weight, flow or ratio) gets a dashed outline.
@@ -448,11 +449,11 @@ grid_options:
 A recipe is a bean, a pump profile with its settings, a brew ratio, a grind setting and a dose (see [Recipes](../README.md#recipes)). The tile chooses and shows them. To set the course of a profile, use the [profile editor](#profile-editor-card). With the three `none` actions, the tile does not open more-info. The *Select options* feature keeps the pump profile dropdown in the tile.
 
 - **modified:** A badge in the dropdown. It shows when the current bean, pump profile, brew ratio or one of the settings of the recipe is different from the chosen recipe.
-  - The profile preview marks the changed **Brew Ratio**, **Target time** or **Pump power** row. The label and the outline use the warning colour of the theme.
+  - The profile preview marks the changed **Brew Ratio**, **Target time** or **Pump power** row. The label and the outline use the warning text colour of the theme.
   - The bean select marks its dropdown.
   - The pump profile dropdown has no mark. Only the badge shows a different profile.
 - **Grind setting:** a feature of its own, `custom:coffee-assistant-grind-select`, see [Grind setting](#grind-setting-tile-feature) below.
-- **Adjustable values in the recipe tile:** In the [profile editor](#profile-editor-card), you can mark values of your own profile as *adjustable in recipe*: the pump power or flow of a phase, its maximum duration, an exit value. Each such value gets a row "Phase · Value" (for example "Bloom · Pump power") with − and +. The rows are below the profile preview, in the order of the phases.
+- **Adjustable values in the recipe tile:** In the [profile editor](#profile-editor-card), you can mark values of your own profile as *adjustable in recipe*: the pump power or flow of a phase, its time exit, an exit value. Each such value gets a row "Phase · Value" (for example "Bloom · Pump power") with − and +. The rows are below the profile preview, in the order of the phases.
   - The exit that ends the shot is the **Target** row.
   - If a recipe of the active profile is chosen, you can set the rows. The step buttons operate as in the grind row: taps show immediately and the card sends them when you pause. A value from a different source has priority.
   - The limits are the same as in the profile editor (flow at minimum 0.1, duration at minimum 0.5 s). The buttons stop at the limit.
@@ -495,7 +496,7 @@ A recipe is a bean, a pump profile with its settings, a brew ratio, a grind sett
   - The dialog does not accept an empty name, a name that is already in use or a name that is not permitted. It shows the reason. This also applies when you rename a recipe.
   - The dialog also tells that a target shot time becomes the *Target shot time* setting. The setting keeps the value also without a recipe.
 
-All colours come from the theme: the warning colour for "modified", the error colour for delete, the primary colour for the buttons of the dialog. The menu opens below the ⋮ button, above the dashboard. It closes when the page scrolls. In older browsers (for example Safari before 17), it opens as a small dialog. The name dialog opens over the dashboard.
+All colours come from the theme: the warning text colour for "modified", the error colour for delete, the primary colour for the buttons of the dialog. The menu opens below the ⋮ button, above the dashboard. It closes when the page scrolls. In older browsers (for example Safari before 17), it opens as a small dialog. The name dialog opens over the dashboard.
 
 ## Grind setting (tile feature)
 
@@ -511,7 +512,7 @@ A tile feature for the **Brew profile** select (`custom:coffee-assistant-grind-s
   - Taps can wait or be on their way. If then a value arrives that does not confirm a value from the row, the row discards the taps. The row shows the new value.
   - If a value of the row that was already confirmed arrives again, it counts as a value from a different source.
 - When you choose a recipe or a menu action, the tap series ends. The card first sends a value that waits. If the taps end on the value that the number has anyway, the card sends nothing.
-- If a value is outside the range (after you made the range smaller in the options), the row shows it in the warning colour. The first step in the direction of the range goes to the edge of the range.
+- If a value is outside the range (after you made the range smaller in the options), the row shows it in the warning text colour. The first step in the direction of the range goes to the edge of the range.
 - If the value is different from the chosen recipe, the row has a mark, as the other recipe values. When you choose a recipe without a grind setting, the recipe clears the value ("—"). Thus each value that you set after that has a mark.
 - The row is 32 px high. At a width of 390 px, the tile with all five features fits and does not scroll horizontally.
 - **Dose**: a second row below the grind setting in the same feature. It is for the number *Dose* of the station: the dose that a brew uses when no dose was weighed. It operates as the grind row:
@@ -537,7 +538,7 @@ A separate card to make and change pump profiles without JSON. It is part of the
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="profile-editor-dark.png">
-  <img alt="Profile editor showing the own profile Blooming (copy): the preview of its pump course with the phases Fill, Bloom and Flow, the collapsed phases Fill and Bloom, and the open phase Flow with pump Flow 2.2 g/s, a linear transition of 5 s, a maximum duration of 120 s and the exit condition Ratio ≥ 2.7, adjustable in recipe, which ends the shot" src="profile-editor-light.png" width="720">
+  <img alt="Profile editor showing the own profile Blooming (copy): the preview of its pump course with the phases Fill, Bloom and Flow, the collapsed phases Fill and Bloom, and the open phase Flow with pump Flow 2.2 g/s, a linear transition of 5 s, and the exit conditions Ratio ≥ 2.7 (adjustable in recipe) and Time ≥ 120 s, which end the shot" src="profile-editor-light.png" width="720">
 </picture>
 
 ```yaml
@@ -574,7 +575,7 @@ From top to bottom:
   - You cannot duplicate *Target time*. It is an adaptive throttle, not a course of phases.
   - If you duplicate your own profile while it has unsaved changes, the copy opens with those changes. You must still save the copy. The original stays as stored.
 - **Preview:** The pump power course of the profile while you edit it. The card draws it as the [profile preview](#profile-preview-tile-feature) and draws it again a moment after each change. The phase that is open below is highlighted. **Tap a phase in the preview** to open it in the list. The open phase closes, and the list scrolls to the new phase. Tap the phase that is already open to close it. Then no phase is open or highlighted. You can also tap very short phases.
-- **Phases** (1–20) as cards. A closed card shows one line: pump, maximum duration and exits. One card is open with the full form:
+- **Phases** (1–20) as cards. A closed card shows one line: pump and exits, in the order of the rows. One card is open with the full form:
   - **Name** of the phase (at most 40 characters).
   - **Pump:** one of these types:
     - *Power* (0–100 %, profile %). A hint below the field shows "0 % = pump minimum (F %)". Without a measured pump minimum, it shows "Pump minimum not measured: 0 % = pump at 0 %; use Pause for a bloom".
@@ -583,8 +584,13 @@ From top to bottom:
 
     The editor saves profiles in the current format (`x_format: 2`, see [Profile format](pump-control.md#profile-format)).
   - **Transition:** *instant*, *linear*, *ease-in*, *ease-out* or *ease-in-out*, with its duration (s).
-  - **max. duration** (s, mandatory): the phase ends after this time at the latest.
-  - **Exit conditions** (0–8): *Weight* (g), *Flow* (g/s) or *Ratio* (× the dose), *≥* or *≤*, a value. The first condition that is true ends the phase.
+  - **Exit conditions** (*Weight*, *Ratio* and *Time* once each, *Flow* twice as one *≥* and one *≤*): *Weight* (g), *Flow* (g/s), *Ratio* (× the dose) or *Time* (s), then *≥* or *≤*, and a value. The first condition that is true ends the phase.
+    - *Time* is an exit like the others. It has only *≥*, 0.5–600 s, in steps of 0.5 s. A phase has at most one *Time* exit. A new phase starts with *Time ≥ 30 s*.
+    - The editor keeps the exits in the order of use. A new exit is the last row. A type change keeps the row in place.
+    - The editor turns off a type that the phase already has. A second *Flow* gets a start value that forms a band: half or double the other flow.
+    - The editor does not save a repeated exit. It shows the error when a profile opens. Earlier profiles with repeated exits still load and run.
+    - A phase needs at least one exit. The button that removes the last exit is off, and a note tells why ("A phase needs at least one exit").
+    - A phase without a *Time* exit ends at one of its other exits, and at 600 s at the latest.
     - In the **last** phase, a *Weight ≥* or *Ratio ≥* exit ends the shot instead.
     - If a machine switch is configured, a note below the exit tells this ("Ends the shot. Without a target in the last phase the shot is stopped by hand."). The end chip of the preview shows the exit as the target.
     - If the last phase of an own profile has no such exit, the card shows the line "Stopped by hand: the last phase has no target (Weight ≥ or Ratio ≥)." below the name of the profile.
@@ -595,7 +601,7 @@ From top to bottom:
 
   **Add phase** adds a phase at the end. The bin removes the open phase.
 - **Recipe values:** This applies while a recipe is chosen whose values run instead of the values of the profile (see below). Each such field shows the value of the recipe below it, for example "Recipe Morning: 70 %". The field itself keeps the stored value of the profile.
-- **Adjustable in recipe** (own profiles only): a switch next to these values of a phase: the pump power or flow, the maximum duration and each exit value. If you turn on the switch, the value becomes one of the settings of the profile that a [recipe](../README.md#recipes) stores. When that recipe is chosen, you can set the value in the [recipe tile](#recipe-select-tile-feature) (−/+ below the profile preview). See [Recipes with your own profiles](../README.md#recipes-with-your-own-profiles).
+- **Adjustable in recipe** (own profiles only): a switch next to these values of a phase: the pump power or flow, the time exit and each exit value. If you turn on the switch, the value becomes one of the settings of the profile that a [recipe](../README.md#recipes) stores. When that recipe is chosen, you can set the value in the [recipe tile](#recipe-select-tile-feature) (−/+ below the profile preview). See [Recipes with your own profiles](../README.md#recipes-with-your-own-profiles).
 
 You can type values (comma or point as the decimal sign) or change them with − and +.
 
@@ -622,7 +628,7 @@ All colours come from the theme:
 - fields and surfaces: a mix of the text and card colours
 - selection: the primary colour
 - problems: the error colour
-- the curve: the pump colour (`coffee-assistant-pump-color`) for power, the colour of the flow line for flow phases, and `coffee-assistant-pressure-color` for pressure phases
+- the curve: the pump colour (`coffee-assistant-pump-color`, petrol by default) for power, the colour of the flow line for flow phases, and `coffee-assistant-pressure-color` for pressure phases
 
 Texts use the language of Home Assistant (English or German).
 

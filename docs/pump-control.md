@@ -10,7 +10,6 @@ Reference for [Coffee Assistant for Home Assistant](../README.md#pump-profiles-a
 - [Prepare brew gate](#prepare-brew-gate)
 - [Pump profiles](#pump-profiles)
   - [Built-in profiles](#built-in-profiles)
-  - [First drop deadline](#first-drop-deadline)
   - [Profile format](#profile-format)
   - [Pump minimum and scaled powers](#pump-minimum-and-scaled-powers)
   - [Pauses (blooms)](#pauses-blooms)
@@ -158,33 +157,7 @@ Read-only. The values are start values, not tuned. They come from published prof
 | `lever` — Lever approximation | 100 % until 4 g in the cup (at most 20 s). Then 100 % for 8 s. Then a linear decrease to 60 % in 20 s, and then 60 % until the end. Lever profiles such as LRv3 of Decent have a low-pressure preinfusion before the peak. This profile does not have it, because that must have pressure control. |
 | `target_time` — Target time | 100 % plus the [pump throttle](#pump-throttle-profile-target-time). If the prediction for a shot is too fast, the throttle makes the shot slower to the target shot time. This is the only profile that runs the throttle. |
 
-A weight exit of a phase (for example "until 2 g in the cup") ends the phase at the second fresh scale frame at or above the value. This is also true for the fill phases of `blooming` and `allonge` ("until 1.5 g"). The detection of the first drops is a separate rule (brew metrics and [first drop deadline](#first-drop-deadline)): it needs at least 1.5 g for 1 s.
-
-### First drop deadline
-
-This value is for "no coffee → abort" automations. The attribute `first_drop_deadline` of the *Brew profile* select is a shot time (s after relay on). After this time, "no coffee" is plausible for the active profile.
-
-**A profile with a weight exit** (a phase that is not the last one, with a `gte` weight or ratio exit) has the value as follows, for a built-in and for your own profile (also a copy of a built-in). The value is the sum of these values:
-
-- the maximum end of the first phase of the profile with a weight exit (`gte` on `volumetric` or `ratio`). The last phase does not count, because such exits of the last phase [end the shot](#last-phase-the-shots-target),
-- the transition of the next phase,
-- all pause phases directly after it (drops can correctly come during a pause), and the ramp out of them,
-- a **buffer of 3 s** (scale delay, the 1 s hold, frame gaps).
-
-The value is `null` if the profile does not delay the first drops in comparison to a shot without a profile. This is the case if 100 % runs up to the exit with no pause after it. Then keep the default of your automation.
-
-**Your own profile without a weight exit** (also with 100 % in all phases) has the sum of the durations of all phases, plus the **buffer of 3 s**. The transitions are part of the duration of their phase, so nothing is added for them. A shot can run the whole profile without coffee only after this time. Example: Soup 2 (8 s, 2 s pause, 20 s, 20 s) gives 53 s. A **built-in** profile without a weight exit has `null`: its last phases last 120 s, and the auto-stop ends them.
-
-A profile can set the value with `x_first_drop_deadline` (s). It replaces the calculated value for every profile.
-
-| Built-in | `first_drop_deadline` |
-|---|---|
-| `standard`, `target_time` | null (no weight exit) |
-| `soft_preinfusion` | 22 s (15 s preinfusion + 4 s ramp + 3 s) |
-| `blooming` | 50 s (12 s fill + 30 s bloom + 5 s ramp + 3 s) |
-| `allonge`, `lever` | null (100 % until the drops, no pause: as without profile) |
-
-In the automation, use the same first-drop rule as the profiles: the cup weight is **at least 1.5 g for 1 s**. Do not use a single frame above 1 g, because pump vibration moves an empty cup by up to 1 g. Example: abort if the weight was not ≥ 1.5 g for 1 s at `running_first_drop_deadline` seconds after the relay turned on. If that value is null, use your default.
+A weight exit of a phase (for example "until 2 g in the cup") ends the phase at the second fresh scale frame at or above the value. This is also true for the fill phases of `blooming` and `allonge` ("until 1.5 g"). The detection of the first drops is a separate rule (brew metrics): it needs at least 1.5 g for 1 s.
 
 ### Profile format
 
@@ -199,7 +172,7 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
 - **Phase:**
   - `name`.
   - `valve`: 1 or absent (the normal brew position). The import does not accept 0, because the integration cannot control the valve.
-  - `duration`: mandatory. The maximum of the phase in s, at most 600.
+  - `duration`: optional. The time exit of the phase in s, more than 0 and at most 600. Without `duration`, the phase has no time exit. It then ends at one of its targets, and at 600 s at the latest (a hidden limit that works without scale data). A phase needs at least one exit, a `duration` or a target. If not, the integration refuses it (`no_exit`). The export writes `duration: 600` for a phase without a time exit.
   - `temperature`: ignored.
   - `pump`, `transition`, `targets`.
 - **`pump`:**
@@ -214,15 +187,16 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - The import does not accept other values (a profile from a newer version).
 - **`transition`:** `{"type": "instant" | "linear" | "ease-in" | "ease-out" | "ease-in-out", "duration": s}` over time (`target` `time` or absent). The integration ignores `adaptive`. It runs from the power commanded at the phase start to the power of the phase, in profile % (see below).
 - **`targets`:** up to 8 of `{"type", "operator": "gte" | "lte" (default gte), "value"}` with
+  - The import and a stored profile take a repeated exit. The profile editor does not save one. It has *Weight*, *Ratio* and *Time* once, and *Flow* twice (one `gte`, one `lte`) in each phase.
   - `volumetric`: cup weight in g (1 to 500), as the scale shows it: net since tare. The profile editor, the import and the value of a recipe do not accept less than 1 g. A stored value below 1 g continues to load and runs as 1 g.
   - `flow`: scale flow in g/s. It counts only after the first drops. Before them, the scale flow is approximately 0, and an `lte` exit would fire immediately.
   - `ratio`: × the dose of the brew (at most 20), that is, a weight. The parser of GaggiMate also knows it (`TARGET_TYPE_RATIO`). If the dose is not known, the integration ignores the target and logs it.
-- **Phase end:** a phase ends when its duration is over **or** when the first of its targets is true.
+- **Phase end:** a phase ends when its time exit (`duration`) is over **or** when the first of its targets is true.
   - A `volumetric` or `ratio` target is true when **two fresh scale frames in a row** meet it. A repeated frame (a clock tick without a new scale value) does not count. A frame that does not meet the target starts the count again. Thus the phase ends at the second frame at or above the target, and one single frame never ends a phase.
   - A `flow` target is true when it is met **for 1 s** without interruption. The scale flow is noisy and late.
   - First drops use the rule of the brew metrics: at least 1.5 g for 1 s.
-  - Without scale data (no brew detected, cup not tared, no data from the scale), the integration skips weight and flow targets. Only durations end phases. The integration logs this one time per shot.
-  - After the last phase, the pump returns to 100 %.
+  - Without scale data (no brew detected, cup not tared, no data from the scale), the integration skips weight and flow targets. Only time exits end phases. The integration logs this one time per shot.
+  - After the last phase, the shot ends (see [End of the profile](auto-stop.md#end-of-the-profile)). A profile run starts only with a machine switch.
   - A `gte` weight or ratio exit of the **last** phase does not end the phase. It is the target of the shot ([below](#last-phase-the-shots-target)).
 - **Pressure** (1.2.0a1): with a [pressure sensor](pressure.md), a phase can use `{"target": "pressure", "pressure": bar, "flow": g/s}` as `pump`, and a pressure cap on a power or flow phase, and the target type `pressure` (`gte` or `lte`, value in bar). See [Profile format](pressure.md#profile-format).
 - **Not accepted**, with a clear error: the target type `pumped`, and transitions over `volumetric` or `pumped`. Without a pressure sensor, the integration also refuses `pump` `{"target": "pressure"}` and the target type `pressure` (*needs a pressure sensor*). A pressure cap is accepted without a sensor, but it has no effect. A cap value of `0` means no cap, and the flow value `0` in a pressure phase means no flow limit.
@@ -238,9 +212,9 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - The import does not accept a value outside 0.5–5 or a last phase with 8 exits. The error gives that reason.
   - The integration keeps other top-level entries, but does not use them.
 - **Unknown fields:** the integration keeps them (the export returns them), but ignores them. Own extensions start with `x_`:
-  - `x_first_drop_deadline` (above).
   - `x_throttle` is reserved for Target time.
   - `x_format` is the format marker.
+  - `x_first_drop_deadline` is the exception. The integration ignores it and does not keep it.
 
 Minimal example (the `import_profile` example):
 
@@ -259,11 +233,11 @@ A `volumetric` or `ratio` exit with `gte` in the **last** phase ends the shot, n
 - If the exit is *adjustable in recipe*, the value of the recipe for the exit counts.
 - The Brew Ratio does not apply to such a profile. The recipe tile shows the target of the profile instead. A recipe stores the current ratio as a number, but ignores it.
 
-`lte` exits and `flow` exits in the last phase still end only the phase (then 100 %). Exits of earlier phases also end only their phase. Without a machine switch, nothing stops the shot, and the exit ends the last phase as before. No built-in profile has such an exit.
+`lte` exits and `flow` exits in the last phase still end only the phase (then the shot ends, see [End of the profile](auto-stop.md#end-of-the-profile)). Exits of earlier phases also end only their phase. Without a machine switch, nothing stops the shot, and the exit ends the last phase as before. No built-in profile has such an exit.
 
 Example: a copy of *Blooming* with `{"type": "ratio", "operator": "gte", "value": 2.7}` in its flow phase stops at 1 : 2.7 (48.6 g at an 18 g dose). The Brew Ratio has no effect.
 
-An **own** profile whose last phase has no such exit has no target. You [stop it manually](auto-stop.md#own-profiles-without-a-target-stop-by-hand). After the maximum duration of its last phase, the pump runs at 100 % until you stop the machine.
+An **own** profile whose last phase has no such exit has no target. You [stop it manually](auto-stop.md#own-profiles-without-a-target-stop-by-hand). When its last phase ends, the shot ends and the integration turns off the machine switch (see [End of the profile](auto-stop.md#end-of-the-profile)).
 
 **Duplicate** in the profile editor (and the export of a built-in profile) gives the copy a `ratio` `gte` exit. The exit is in `x_params` (adjustable in recipe). Thus the copy stops like the original. The value is the ratio at which the built-in profile would stop if you chose it now:
 
@@ -340,14 +314,14 @@ Both issues close automatically when the cause no longer exists (other profile, 
 - **After a pause** (no flow to go by, no pair): the start power comes from *Flow at 100 %*. It is the prediction for the target flow from the flow at 100 % power. With a measured *Flow at pump minimum*, the prediction uses the pump model with a lower minimum (see [Flow at pump minimum](#how-to-measure-the-flow-at-pump-minimum)). It is at least half of 100 % in profile %, because a puck delivers less water than the flow measured without a puck. Without *Flow at 100 %* (0 = not measured), the start power is 100 %.
 - **Otherwise** (no reliable flow and no pause, or no *Flow at 100 %*): the start power is the power before.
 - A transition goes to the start power.
-- At 0 % (the pump minimum), the model has no answer. A necessary increase is then a step of 15 points.
+- At 0 % (the pump minimum), the model has no answer. A necessary increase is then a step of 15 points, except for the first raise after a pause with a small flow (see Controller below), which is smaller.
 - Before the first drops (1.5 g for 1 s), the power stays the same.
 
 **Controller.** Then a slow controller corrects the power:
 
 - It corrects at most one time every 3.5 s.
 - It corrects only when the flow window of 2 s of the scale has no data from before the last change plus 1.5 s of pump and puck lag. The throttle uses the same principle.
-- After a pause, it does not raise the power while the flow still runs up (0.5 g/s² or more). It raises at the latest 9 s after the start of the phase. It lowers the power as usual.
+- After a pause, it does not raise the power until the flow of the scale is flat. The flow is flat when the last 3 s of frames cover at least 2.5 s, the flow changes by at most 0.6 g/s over them, and its slope is 0.3 g/s² or less over the 3 s and over each half of them. A flow that stands still for a moment after a run-up, or that slowly runs out, is not flat. The 3 s must also hold at least 8 values of the scale (about 2.3 values per second). A scale that sends fewer never gives a flat flow: after a pause, the controller then raises the power only 9 s after the start of the phase. The controller raises at the latest 9 s after the start of the phase, also if the flow is not flat. It lowers the power as usual. A flow phase without a pause before it is not held. After a pause, the first raise of a flow phase is at most 4 profile % points when the flow is below 60 % of the target flow of the phase (for example the small trickle before the water reaches the scale). On a pump entity with a coarse step, this first raise is at least one step of the entity, so that it always changes the power. Each later raise uses the normal step limit.
 - It corrects by 85 % of the relative error through the pump model, at most 15 points per step in profile %.
 - The power stays within 0–100 % (= [pump minimum, 100 %] physical).
 - It ignores errors up to 0.1 g/s (scale noise).
@@ -509,7 +483,7 @@ To measure it:
 
 | Entity | Description |
 |---|---|
-| Brew profile | Select: the built-in profiles and your imported profiles (by label). The integration keeps the choice through restarts, in the learning store, like the imported profiles. An imported profile also has a permanent id there, which recipes use. The choice starts to apply at the next relay start. Attributes (the attributes of the profile show translated):<br>- `first_drop_deadline`.<br>- `pump_controllable`: the integration really controls the pump power. This is mode `throttle` with a configured pump power entity that shows a number.<br>- `auto_stop_target`: a machine switch and a target ratio are set, or the profile has its own target.<br>- `profile_revision`: a short hash of the definition of the active profile. It changes when you import a profile over it. It also changes when a setting of the profile changes: *Standard pump power* for Standard, *Allongé flow target* for Allongé, the target shot time for Target time.<br>- While a profile shot runs: `running`, `running_phase`, `running_first_drop_deadline` (s after relay on) and `running_first_drop_deadline_at` (ISO time).<br>- `bloom_not_possible`.<br>- `last_outcome` (`applied` / `observed` / `not_prepared`) and `last_outcome_profile` of the **last relay start**. A flush or a cleaning pulse also counts.<br>- `last_brew_outcome` (`applied` / `observed` / `not_prepared` / `throttle` / `off` / `not_run`) and `last_brew_profile` of the last relay start that the integration **matched to a scale brew**. Flushes and cleaning never overwrite them. |
+| Brew profile | Select: the built-in profiles and your imported profiles (by label). The integration keeps the choice through restarts, in the learning store, like the imported profiles. An imported profile also has a permanent id there, which recipes use. The choice starts to apply at the next relay start. Attributes (the attributes of the profile show translated):<br>- `pump_controllable`: the integration really controls the pump power. This is mode `throttle` with a configured pump power entity that shows a number.<br>- `auto_stop_target`: a machine switch and a target ratio are set, or the profile has its own target.<br>- `profile_revision`: a short hash of the definition of the active profile. It changes when you import a profile over it. It also changes when a setting of the profile changes: *Standard pump power* for Standard, *Allongé flow target* for Allongé, the target shot time for Target time.<br>- While a profile shot runs: `running` and `running_phase`.<br>- `bloom_not_possible`.<br>- `last_outcome` (`applied` / `observed` / `not_prepared`) and `last_outcome_profile` of the **last relay start**. A flush or a cleaning pulse also counts.<br>- `last_brew_outcome` (`applied` / `observed` / `not_prepared` / `throttle` / `off` / `not_run`) and `last_brew_profile` of the last relay start that the integration **matched to a scale brew**. Flushes and cleaning never overwrite them. |
 | Pump throttle | Select: `off` / `observe` / `throttle` (shown as *Off* / *Observe (dry run)* / *Control pump*). The mode of each pump profile. |
 | Target shot time | Number, 10–90 s (default 30): the target shot time that the next shot gets. This is the value of the recipe, else of the active bean, else the global value. Set it to change the value where it applies (see [Pump throttle](#pump-throttle-profile-target-time)). Attributes: `effective` (the same value) and `global` (the global setting, for beans without their own value). |
 | Pump minimum | Number, 0–90 % of the maximum of the pump entity (`value / max`), step 1, default 0 = **not measured**. The lowest power at which the pump still supplies water ([how to measure it](#pump-minimum-and-scaled-powers)). The integration scales profile powers to [pump minimum, 100 %]. The throttle goes down to the pump minimum, rounded up to the next step of the entity. The `min` of the entity also applies. At 0, profiles apply their values 1:1, and Target time only observes. The integration keeps the value through restarts. No recipe stores it. |
@@ -562,8 +536,8 @@ If the mode is not `off`, a brew also stores `throttle`:
     - `controlled`: the run controlled the pump.
     - `power`: `[t, %]` at each change.
     - `phases`: `[t, index, name, exit reason]`. Reasons: `volumetric`, `flow`, `ratio`, `duration`, `end`.
-    - `profile_end_reason`: `relay_off`, `relay_lost`, `cut`, `unloaded`, `options` (machine switch or pump entity changed), `mode`, `no_weight`, `error`.
-    - `profile_ignored_targets`, `first_drop_deadline`, `bloom_not_possible`, `scale_auto_stop_timing`.
+    - `profile_end_reason`: `relay_off`, `relay_lost`, `cut`, `profile_end` (the last phase ended the shot), `unloaded`, `options` (machine switch or pump entity changed), `mode`, `no_weight`, `error`.
+    - `profile_ignored_targets`, `bloom_not_possible`, `scale_auto_stop_timing`.
     - `reason` `profile`. If a profile in `throttle` mode was only observed because there was no usable pump entity: `no_pump` or `pump_unavailable`.
     - `target_time` null.
   - `flow_phases`: one record for each flow phase that started:
@@ -577,7 +551,6 @@ If the mode is not `off`, a brew also stores `throttle`:
 The websocket API and the [brew-completed event](brews.md#event-coffee_assistant_brew_completed) have the same fields. `subscribe_live` has them as the current value `throttle`, with `profile`, the current `phase` and the power trace. The card does these things (see [card](card.md#pump-power-band)):
 
 - It draws the power in the pump band (dashed when observed).
-- It names the profile in the legend.
 - It marks the target shot time.
 - It uses the shot time for the time and the first drop.
 

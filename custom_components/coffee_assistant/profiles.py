@@ -14,7 +14,8 @@ Profile: ``label`` (required, the name; unique, case-insensitive),
 ``temperature`` (accepted, ignored: no temperature control), ``phases``
 (required, 1-PHASES_MAX). Phase: ``name``, ``valve`` (must be 1 or absent: the machine's
 three-way valve is not controllable; 0 is rejected), ``duration``
-(required, the phase's maximum in s), ``temperature`` (ignored), ``pump``
+(optional, the phase's time exit in s; absent = no time exit, see Execution),
+``temperature`` (ignored), ``pump``
 (required), ``transition`` ``{type: instant|linear|ease-in|ease-out|
 ease-in-out, duration, target: "time"}``, ``targets`` ``[{type, operator:
 gte|lte (default gte), value}]``.
@@ -62,10 +63,21 @@ kept on export (round trip) but ignored. Custom extensions start with
 throttle, decision 0052).
 
 Execution (``ProfileRun``): t = shot time (s since the pump relay went on,
-monotonic). A phase ends when its duration has elapsed OR the first of its
-targets is met (targets that need the scale are skipped without scale
-data). After the last phase the pump goes back to 100 %: profiles only
-shape a shot, the shot is ended by the auto-stop (or by hand).
+monotonic). A phase ends when its duration (the time exit) has elapsed OR
+the first of its targets is met (targets that need the scale are skipped
+without scale data). Time is an exit like weight, ratio and flow: a phase
+needs at least one exit (a ``duration`` or a target; ``CODE_NO_EXIT``). A
+phase without ``duration`` has no time exit, but it never lasts longer than
+DURATION_MAX (a hidden limit that also works without scale data;
+``Phase.time_exit`` is False, ``Phase.duration`` is DURATION_MAX then).
+When the LAST phase ends and a machine switch is configured
+(``ProfileRun(stop_exits_end_shot=True)``) the shot is over
+(``ProfileRun.shot_over``): the pump is not set to 100 % to run on, the
+profile control turns the machine switch off on the auto-stop's way and the
+run ends with the reason ``profile_end``. Without that flag
+(a ProfileRun level behaviour only) the run itself sets the pump back to
+100 % after the last phase; in the integration no profile run starts without
+a machine switch, so the user never sees this.
 
 Stop exits (1.0.0b3, ``stop_exits``): the ``gte`` weight and ratio exits
 of the LAST phase are the shot's target, not a phase end: the auto-stop
@@ -76,8 +88,9 @@ needs the dose; without one there is no target (1.0.0b9: no fixed target
 yield any more; the auto-stop reports ``no_target``). While a stop
 switch is configured (``ProfileRun(stop_exits_end_shot=True)``) these
 exits do not end the last phase: the phase keeps its power until the
-auto-stop cuts (or its duration ends it). Without a machine switch nothing
-stops the shot, and they end the phase as before (then 100 %). ``lte``
+auto-stop cuts (or its time exit ends the shot, see above). Without a
+machine switch nothing stops the shot, and they end the phase as before
+(then 100 %). ``lte``
 exits and flow exits of the last phase end only the phase, as any exit.
 Up to 1.0.0b2 a weight/ratio exit of the last phase only ended the phase:
 the pump went on at 100 % to the global Brew Ratio.
@@ -86,9 +99,9 @@ Stop by hand (1.0.0b4, ``manual_stop``): an OWN profile whose last phase
 has no stop exit is stopped by hand. The auto-stop has no target for its
 shots (the Brew Ratio does not apply), the global Brew
 Ratio (and a bean's or recipe's ratio) does not apply to it, and the
-previews draw no target weight. The pump does what the profile says; after
-the last phase's maximum duration it goes back to 100 % as for any profile
-and nothing ends the shot but the user (or the pump switch's own limits).
+previews draw no target weight. The pump does what the profile says; with a
+machine switch the shot ends when the last phase ends (``profile_end``, see
+Execution); without one no profile run starts (the profile needs the machine switch).
 Built-in profiles have no stop exits and keep stopping at the Brew Ratio. A duplicated built-in gets a stop exit (``with_stop_exit``,
 ratio >= the target ratio; none while the ratio is off) so the copy stops
 as the original did. A GaggiMate top-level ``ratio`` target of an own
@@ -141,15 +154,17 @@ transition runs to that start power; then the controller corrects at most
 once per FLOW_WAIT (the scale's flow window must hold only frames from
 after the last power change plus the pump/puck lag, the same principle as
 the throttle, decision 0052), by a partial relative step through the
-pump model, bounded by FLOW_STEP_MAX profile % points and clamped to
-0-100 % (= [F, 100] physical). At F = 0 a flow phase may go down to 0
+pump model, bounded by FLOW_STEP_MAX profile % points (the first raise
+after a pause with a small flow, below FLOW_FIRST_RAISE_SHARE of the target,
+is smaller: FLOW_FIRST_RAISE_MAX points, but at least one step of the pump
+entity) and clamped to 0-100 % (= [F, 100] physical). At F = 0 a flow phase may go down to 0
 physical (the pump stalls briefly before the controller raises it). Gains
 are UNTUNED starting values, chosen in the simulation only
 (``tests/throttle_sim.py``), never on a machine. Before the first drops
 (DROP_GRAMS held DROP_HOLD, the first-drop rule) the start power is held.
 
-``Profile.first_drop_deadline``: shot time (s) after which "no coffee" is
-plausible, for "no coffee -> abort" automations (see the property).
+The key ``x_first_drop_deadline`` (a former "no coffee" deadline, removed in
+1.1.4b2) is still accepted and dropped: it is not kept in ``Profile.raw``.
 """
 
 from __future__ import annotations
@@ -181,6 +196,7 @@ from .throttle_model import (  # noqa: F401 - pump_power/profile_percent re-expo
     PowerGrid,
     SteadyPair,
     ThrottleModel,
+    flat_flow,
     ls_slope,
     model_power,
     profile_percent,
@@ -286,6 +302,9 @@ CODE_RESERVED = "reserved"
 CODE_TAKEN = "taken"
 CODE_STAGE2 = "stage2"
 CODE_PARAM = "param"
+# A phase has no exit: neither a ``duration`` nor a target (1.1.4b4).
+CODE_NO_EXIT = "no_exit"
+CODE_DUPLICATE = "duplicate"  # the editor only: a repeated exit type in a phase
 
 RESERVED_LABELS = frozenset({"", "none", "unknown", "unavailable"})
 
@@ -402,6 +421,13 @@ FLOW_STEP_MAX = 15.0
 FLOW_TOLERANCE = 0.1  # g/s
 # Below this flow no relative correction is possible: raise by a step.
 FLOW_MIN = 0.2  # g/s
+# 1.1.6b1 (decision 0071): in a flow phase entered after a pause the first
+# raise is capped at FLOW_FIRST_RAISE_MAX profile % points when the flow used
+# for the decision is below FLOW_FIRST_RAISE_SHARE of the phase flow target
+# (a residual trickle before the water front arrives, not "too little power").
+# Any raise ends the cap for the phase; lowering is never capped.
+FLOW_FIRST_RAISE_MAX = 4.0  # profile % points
+FLOW_FIRST_RAISE_SHARE = 0.6
 # Where a flow phase's start power came from (stored per flow phase).
 FLOW_START_MEASURED = "measured_flow"
 FLOW_START_FULL = "full_flow"
@@ -412,14 +438,22 @@ FLOW_START_RECIPE = "recipe_pair"
 # need seconds to reach their flow): the slope of the flow estimate, least
 # squares over FLOW_RISE_WINDOW s of fresh frames (at least
 # FLOW_RISE_MIN_FRAMES). At the phase start such a flow is not a base for
-# the start power (``flow_unreliable`` FLOW_UNRELIABLE_RISING); after a pause
-# the controller does not raise the power while it runs up, at most
-# FLOW_RISE_MAX s from the phase start (a backstop: after it the controller
-# acts again whatever the flow does).
+# the start power (``flow_unreliable`` FLOW_UNRELIABLE_RISING). Since 1.1.4b1
+# the raise after a pause is held by ``flat_flow`` (below) instead;
+# FLOW_RISE_MAX stays as its backstop: this many s from the phase start the
+# controller acts again whatever the flow does.
 FLOW_RISE_SLOPE = 0.5  # g/s^2
 FLOW_RISE_WINDOW = 1.2  # s
 FLOW_RISE_MIN_FRAMES = 3
 FLOW_RISE_MAX = 9.0  # s
+# 1.1.4b1 (decision 0069): after a pause the controller raises the power only
+# when the flow estimate is flat (``flat_flow``) over the last FLOW_FLAT_WINDOW
+# s of fresh frames, or at FLOW_RISE_MAX. A flow that stands still for a
+# moment or runs out slowly is not flat.
+FLOW_FLAT_WINDOW = 3.0  # s
+FLOW_FLAT_MIN_SPAN = 2.5  # s
+FLOW_FLAT_RANGE_MAX = 0.6  # g/s
+FLOW_FLAT_SLOPE_MAX = 0.3  # g/s^2
 # After a pause the start from the flow at 100 % is at least this share of
 # the power before (in profile %; a puck delivers less than without one).
 FLOW_START_FLOOR_SHARE = 0.5
@@ -452,10 +486,8 @@ TARGET_FRAMES = 2
 # the pressure sensor has no scale delay, only noise and pump vibration, so a
 # single outlier must not end a phase but 1 s would be far too long.
 PRESSURE_HOLD = 0.3  # s
+# Removed in 1.1.4b2: accepted when loading or importing, ignored and dropped.
 X_FIRST_DROP_DEADLINE = "x_first_drop_deadline"
-# Added to the first drop deadline: scale delay (~0.5 s), the 1 s hold of
-# the first-drop rule and BLE frame gaps.
-DEADLINE_BUFFER = 3.0  # s
 
 EXIT_DURATION = "duration"
 EXIT_END = "end"
@@ -506,6 +538,8 @@ class Phase:
     """One phase: a power (``power``) or a flow target (``flow``)."""
 
     name: str
+    # The time exit in s; DURATION_MAX (the hidden limit) when the phase has
+    # none (``time_exit`` False).
     duration: float
     power: float | None
     flow: float | None
@@ -524,6 +558,9 @@ class Phase:
     pressure: float | None = None
     flow_limit: float | None = None
     pressure_cap: float | None = None
+    # The phase has a time exit (``duration`` given); else it only ends by a
+    # target or by the hidden limit DURATION_MAX (1.1.4b4).
+    time_exit: bool = True
 
 
 def legacy_format(data: Any) -> bool:
@@ -594,7 +631,6 @@ class Profile:
     throttle: str | None = None
     builtin: bool = False
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
-    deadline_override: float | None = None
     # Stable identity (0.9.0): a built-in's id; an imported profile's id is
     # given by the library (``ProfileLibrary.add``) and kept when a profile
     # of the same label is imported over it. References (bean memory,
@@ -623,61 +659,6 @@ class Profile:
         )
 
     @property
-    def first_drop_deadline(self) -> float | None:
-        """Shot time (s) after which "no coffee" is plausible (module doc).
-
-        With a weight exit (``gte`` on volume or ratio) in a phase that is
-        not the last, built-in and own profile alike: the first such phase's
-        maximum end, plus the next phase's transition, plus any 0 % phases
-        right after it (pause phases, drops may come during a pause) and the
-        transition out of them, plus DEADLINE_BUFFER (scale lag, the
-        first-drop rule's 1 s hold and the two scale frames a weight exit
-        needs). None if up to it everything runs at 100 % and no pause
-        follows: then the profile does not delay the first drops compared to
-        a shot without profile (consumers keep their default).
-
-        Without such an exit: None for a built-in; for an own profile
-        (1.1.3b7, decision 0068) the sum of all phase durations (a transition
-        runs inside its phase, ``ProfileRun``: ``phase_start`` + ``duration``)
-        plus DEADLINE_BUFFER, also at 100 % all the way.
-
-        ``x_first_drop_deadline`` overrides it. The last phase's stop exits
-        (1.0.0b3, ``stop_exits``) end the shot, not the wait for the first
-        drops: they never count here."""
-        if self.deadline_override is not None:
-            return self.deadline_override
-        phases = self.phases
-        i = next(
-            (
-                k
-                for k, p in enumerate(phases[:-1])
-                if any(
-                    t.type in (TARGET_VOLUMETRIC, TARGET_RATIO) and t.operator == OPERATOR_GTE
-                    for t in p.targets
-                )
-            ),
-            None,
-        )
-        if i is None:
-            if self.builtin:
-                return None
-            return round(sum(p.duration for p in phases) + DEADLINE_BUFFER, 1)
-        start = sum(p.duration for p in phases[:i])
-        end = start + phases[i].duration
-        j = i + 1
-        paused = False
-        while j < len(phases) and phases[j].pause:
-            end += _transition_time(phases[j]) + phases[j].duration
-            paused = True
-            j += 1
-        if j < len(phases):
-            end += _transition_time(phases[j])
-        full = all(p.power is not None and p.power >= POWER_MAX for p in phases[: i + 1])
-        if full and not paused:
-            return None
-        return round(end + DEADLINE_BUFFER, 1)
-
-    @property
     def key(self) -> str:
         """Case-insensitive identity."""
         return label_key(self.label)
@@ -685,6 +666,20 @@ class Profile:
     def to_json(self) -> dict[str, Any]:
         """The profile as GaggiMate-style JSON (unknown fields kept)."""
         return copy.deepcopy(self.raw)
+
+    def to_export_json(self) -> dict[str, Any]:
+        """``to_json`` for the GaggiMate export (1.1.4b4). GaggiMate needs a
+        ``duration`` on every phase: a phase without a time exit gets
+        DURATION_MAX (the limit it runs under here), so an import reads it
+        back as a time exit of that length. The stored definition and the
+        editor keep the phase without ``duration``."""
+        data = self.to_json()
+        phases = data.get("phases")
+        if isinstance(phases, list):
+            for phase in phases:
+                if isinstance(phase, dict) and phase.get("duration") is None:
+                    phase["duration"] = DURATION_MAX
+        return data
 
     @property
     def revision(self) -> str:
@@ -883,12 +878,6 @@ def stop_target(profile: Profile | None, dose: float | None) -> tuple[float, str
     return best
 
 
-def _transition_time(phase: Phase) -> float:
-    if phase.transition == TRANSITION_INSTANT:
-        return 0.0
-    return phase.transition_duration
-
-
 def label_key(label: str) -> str:
     """The case-insensitive identity of a label."""
     return str(label).strip().casefold()
@@ -1060,10 +1049,15 @@ def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
         elif valve not in (1, True):
             chk.fail(f"{base}.valve", f"{where}: valve must be 1", CODE_CHOICE)
             ok = False
-    duration = chk.number(raw.get("duration"), f"{where}: duration", f"{base}.duration")
+    time_exit = raw.get("duration") is not None
+    if not time_exit:
+        # No time exit: the hidden limit still ends the phase.
+        duration: float | None = DURATION_MAX
+    else:
+        duration = chk.number(raw.get("duration"), f"{where}: duration", f"{base}.duration")
     if duration is None:
         ok = False
-    elif not 0.0 < duration <= DURATION_MAX:
+    elif time_exit and not 0.0 < duration <= DURATION_MAX:
         chk.fail(
             f"{base}.duration", f"{where}: duration must be > 0 and <= {DURATION_MAX:g} s",
             CODE_RANGE, min=0.0, max=DURATION_MAX, min_open=True,
@@ -1240,10 +1234,18 @@ def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
                 ok = False
             else:
                 targets.append(parsed)
+    if ok and not time_exit and not targets:
+        chk.fail(
+            f"{base}.targets",
+            f"{where}: a phase needs at least one exit (a duration or a target)",
+            CODE_NO_EXIT,
+        )
+        ok = False
     if not ok:
         return None
     return Phase(
         name=name,
+        time_exit=time_exit,
         duration=duration,
         power=power,
         flow=flow,
@@ -1344,7 +1346,8 @@ def _parse(
     if builtin:
         chk.pressure = True  # a built-in is valid whatever the station has
     # The library's stored id (0.9.0) is not part of a definition.
-    data = {k: v for k, v in data.items() if k != X_ID}
+    # The removed ``x_first_drop_deadline`` is ignored and not kept (1.1.4b2).
+    data = {k: v for k, v in data.items() if k not in (X_ID, X_FIRST_DROP_DEADLINE)}
     ok = True
     fmt = data.get(X_FORMAT, FORMAT_LEGACY)
     if isinstance(fmt, bool) or fmt not in (FORMAT_LEGACY, FORMAT_CURRENT):
@@ -1419,18 +1422,6 @@ def _parse(
         elif throttle != THROTTLE_TARGET_TIME:
             chk.fail(X_THROTTLE, f"{X_THROTTLE} must be '{THROTTLE_TARGET_TIME}'", CODE_CHOICE)
             ok = False
-    deadline = data.get(X_FIRST_DROP_DEADLINE)
-    if deadline is not None:
-        deadline = chk.number(deadline, X_FIRST_DROP_DEADLINE, X_FIRST_DROP_DEADLINE)
-        if deadline is None:
-            ok = False
-        elif not 0.0 < deadline <= DURATION_MAX:
-            chk.fail(
-                X_FIRST_DROP_DEADLINE,
-                f"{X_FIRST_DROP_DEADLINE} must be > 0 and <= {DURATION_MAX:g} s",
-                CODE_RANGE, min=0.0, max=DURATION_MAX, min_open=True,
-            )
-            ok = False
     phases = data.get("phases")
     parsed: tuple[Phase | None, ...] = ()
     if not isinstance(phases, list) or not phases:
@@ -1455,7 +1446,6 @@ def _parse(
         throttle=throttle,
         builtin=builtin,
         raw=copy.deepcopy(data),
-        deadline_override=deadline,
         x_params=tuple(p.key for p in own),
         own_params=own,
     )
@@ -1511,7 +1501,7 @@ def param_field_fits(phase: Phase, fld: str) -> bool:
     if fld == PARAM_FIELD_PRESSURE:
         return phase.pressure is not None
     if fld == PARAM_FIELD_DURATION:
-        return True
+        return phase.time_exit
     match = _TARGET_FIELD_RE.match(fld)
     return bool(match) and int(match.group(1)) < len(phase.targets)
 
@@ -2314,6 +2304,9 @@ class ProfileRun:
         # 1.0.0b3 (module doc): the last phase's stop exits are the
         # auto-stop's target (a machine switch is configured), not a phase end.
         self._stop_exits = stop_exits(profile) if stop_exits_end_shot else ()
+        # 1.1.4b4: with a machine switch the end of the last phase ends the
+        # shot (``shot_over``): nothing sets the pump back to 100 % to run on.
+        self._end_shot = stop_exits_end_shot
         self.grid = grid if grid is not None else PowerGrid(0.0, 100.0, 1.0)
         self.pump_min = min(POWER_MAX, max(0.0, pump_min))
         # The pump model's minimum F_m (1.1.3b7, decision 0068): where the
@@ -2338,6 +2331,7 @@ class ProfileRun:
         self._rise: deque[tuple[float, float]] = deque()
         self._flow_after_pause = False
         self._flow_phase_t = 0.0
+        self._flow_first_raise_done = False
         self.dose = dose
         self.start_power = start_power
         self.index = -1
@@ -2395,6 +2389,13 @@ class ProfileRun:
     def pressure_usable(self) -> bool:
         """A pressure reading to act on now."""
         return self.pressure_enabled and not self.pressure_lost and self._pressure is not None
+
+    @property
+    def shot_over(self) -> bool:
+        """The last phase has ended and a machine switch is configured: the
+        shot is to be ended (module doc). False without a machine switch
+        (the pump goes back to 100 %, the user stops the shot)."""
+        return self.done and self._end_shot
 
     @property
     def phase(self) -> Phase | None:
@@ -2576,6 +2577,7 @@ class ProfileRun:
         after_pause = self.from_power <= self.off + 1e-9
         self._flow_after_pause = after_pause
         self._flow_phase_t = t
+        self._flow_first_raise_done = False  # decision 0071: reset per phase entry
         if flow is not None and flow > FLOW_MIN and base > 0:
             self.flow_unreliable = self._flow_unreliable(t)
             if self.flow_unreliable is None and self._rising(t):
@@ -2630,6 +2632,11 @@ class ProfileRun:
 
     def _rising(self, t: float) -> bool:
         return self._rise_slope(t) >= FLOW_RISE_SLOPE
+
+    def _flow_flat(self, t: float) -> bool:
+        """The flow estimate is flat over the last FLOW_FLAT_WINDOW s."""
+        points = [f for f in self._rise if f[0] >= t - FLOW_FLAT_WINDOW]
+        return flat_flow(points, FLOW_FLAT_MIN_SPAN, FLOW_FLAT_RANGE_MAX, FLOW_FLAT_SLOPE_MAX)
 
     def _flow_unreliable(self, t: float) -> str | None:
         """Why the scale flow cannot be paired with the power now, or None.
@@ -2694,11 +2701,11 @@ class ProfileRun:
             error > 0
             and self._flow_after_pause
             and t - self._flow_phase_t < FLOW_RISE_MAX
-            and self._rising(t)
+            and not self._flow_flat(t)
         ):
-            # After a pause the flow still runs up to what this power gives:
-            # not "too little power" (a raise would overshoot). Down is
-            # corrected as usual.
+            # After a pause the flow still runs up to what this power gives
+            # (or the estimate stands still for a moment): not "too little
+            # power" (a raise would overshoot). Down is corrected as usual.
             return current
         base = power if power is not None else current
         # In profile % (1.0.0b2): the pump model, the step bound and the
@@ -2714,8 +2721,29 @@ class ProfileRun:
             wanted_p = profile_percent(
                 model_power(model, base, ratio, self.model_min, FLOW_STEP_MAX), f
             )
-        wanted_p = min(current_p + FLOW_STEP_MAX, max(current_p - FLOW_STEP_MAX, wanted_p))
-        return self._clamp(pump_power(wanted_p, f))
+        step_up = FLOW_STEP_MAX
+        if (
+            self._flow_after_pause
+            and not self._flow_first_raise_done
+            and wanted_p > current_p
+            and flow < FLOW_FIRST_RAISE_SHARE * phase.flow
+        ):
+            # decision 0071: at least one grid step of the pump entity, so
+            # the capped raise is a real command change on a coarse grid.
+            step_up = max(FLOW_FIRST_RAISE_MAX, self._grid_step_profile())
+        wanted_p = min(current_p + step_up, max(current_p - FLOW_STEP_MAX, wanted_p))
+        result = self._clamp(pump_power(wanted_p, f))
+        if self.quantize(result) > self.quantize(current) + 1e-6:
+            self._flow_first_raise_done = True  # a raise (a real command change) ends the cap
+        return result
+
+    def _grid_step_profile(self) -> float:
+        """One step of the pump entity's grid in profile % points (0 when
+        the grid is continuous or the pump minimum leaves no range)."""
+        f = min(POWER_MAX, max(0.0, self.pump_min))
+        if not self.grid.step or f >= POWER_MAX:
+            return 0.0
+        return self.grid.step / self.grid.high * POWER_MAX / (POWER_MAX - f) * POWER_MAX
 
     def _want(
         self, t: float, weight: float | None, flow: float | None, power: float | None
@@ -2928,6 +2956,10 @@ class ProfileRun:
             # the next phase. After a duration or flow exit it still counts.
             if reason in (TARGET_VOLUMETRIC, TARGET_RATIO):
                 self._fresh = False
+        if self.shot_over:
+            # The shot ends here: no return to 100 % (nothing runs on), no
+            # point on the power trace.
+            return None
         if fresh and flow is not None:
             self._observe_pair(t, flow, power)
         new = self.quantize(self._want(t, weight, flow, power))

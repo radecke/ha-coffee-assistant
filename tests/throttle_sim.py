@@ -255,6 +255,9 @@ class ProfileResult:
     stopped_at: float | None = None
     # 1.1.3b5: the true flow (s, g/s) every 0.1 s, to judge a flow phase.
     true_flows: list[tuple[float, float]] = field(default_factory=list)
+    # 1.1.4b4: shot time at which the last phase ended with a machine switch
+    # (the integration turns it off, end reason ``profile_end``); None else.
+    profile_end: float | None = None
 
 
 def run_profile(
@@ -326,6 +329,9 @@ def run_profile(
             out.applied.append((round(at, 2), new))
 
     while s < shot.max_time:
+        if shot.apply and getattr(prun, "shot_over", False):
+            out.profile_end = s  # 1.1.4b4: the machine switch goes off here
+            break
         s += dt
         while pending and pending[0][0] <= s:
             power = pending.pop(0)[1]

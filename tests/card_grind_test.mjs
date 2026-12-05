@@ -377,8 +377,8 @@ const setState = (el, hass, st) => {
 {
   const el = mount(makeHass({ grind: grindState("15"), modified: ["grind"] }));
   assert.match(row(el), /<div class="row modified" data-role="grind-row" data-modified="true" title="[^"]+">/);
-  assert.match(Grind.styles, /\.grind \.row\.modified \.row-label \{ color: var\(--warning-color\); \}/);
-  assert.match(Grind.styles, /\.grind \.row\.modified \.number \{ outline: 1px solid var\(--warning-color\)/);
+  assert.match(Grind.styles, /\.grind \.row\.modified \.row-label \{ color: var\(--ha-color-on-warning-quiet, var\(--warning-color\)\); \}/);
+  assert.match(Grind.styles, /\.grind \.row\.modified \.number \{ outline: 1px solid var\(--ha-color-on-warning-quiet, var\(--warning-color\)\)/);
   const plain = mount(makeHass({ grind: grindState("15"), modified: ["ratio"] }));
   assert.doesNotMatch(row(plain), /modified/);
   const de = mount(makeHass({ grind: grindState("14.5", { step: 0.5 }), language: "de" }));

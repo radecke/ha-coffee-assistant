@@ -200,7 +200,7 @@ const value = (html, key) => new RegExp(`data-focus="f:${key.replace(/[.*+?^${}(
 // the two plain groups and no kind badge.
 {
   const { el, be, html } = await make();
-  assert.deepEqual(be.calls.map((c) => c.type.replace("coffee_assistant/", "")), ["profile/list", "pourover_profile/list", "recipes", "profile/get"]);
+  assert.deepEqual(be.calls.map((c) => c.type.replace("coffee_assistant/", "")), ["profile/list", "pourover_profile/list", "recipes", "profile/get", "profile/validate"]);
   const h = html();
   const groups = [...h.matchAll(/<optgroup label="([^"]*)">/g)].map((m) => m[1]);
   assert.deepEqual(groups, ["Pump profiles · own", "Pump profiles · built-in", "Pour-over profiles · own", "Pour-over profiles · built-in"]);

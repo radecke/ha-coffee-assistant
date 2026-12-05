@@ -107,8 +107,8 @@ function makeHass({ beanA = "Ethiopia", beanAState, withBeanA = true, entities }
       ...(withBeanA ? { [BEAN_A]: { entity_id: BEAN_A, platform: "coffee_assistant", translation_key: "bean", device_id: "devA" } } : {}),
     },
     states: {
-      [PROFILE_A]: { entity_id: PROFILE_A, state: "standard", attributes: { options: ["standard", "blooming"], first_drop_deadline: null } },
-      [PROFILE_B]: { entity_id: PROFILE_B, state: "standard", attributes: { options: ["standard"], first_drop_deadline: null } },
+      [PROFILE_A]: { entity_id: PROFILE_A, state: "standard", attributes: { options: ["standard", "blooming"], profile_revision: "a1b2c3d4e5f6" } },
+      [PROFILE_B]: { entity_id: PROFILE_B, state: "standard", attributes: { options: ["standard"], profile_revision: "a1b2c3d4e5f6" } },
       [BEAN_B]: { entity_id: BEAN_B, state: "Kenya", attributes: { options: BEANS_B } },
       "select.kitchen_scale_weight_unit": { state: "gram", attributes: { options: ["gram"] } },
       "select.other_bean": { state: "x", attributes: { options: ["x"] } },

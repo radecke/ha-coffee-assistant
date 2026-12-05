@@ -13,14 +13,14 @@ It operates with **any scale that has a weight sensor in Home Assistant** (basic
 
 - **Brew detection and history:** The station saves each brew automatically. It saves the dose, yield, ratio, brew time, the full flow profile and the shot metrics (first drop, peak flow, mean flow and its variation). Sensors show the latest brew, the totals and the dose of the next brew. An event lets you start your own automations.
 - **Brew switch:** Each station has a switch that starts and ends a brew from Home Assistant. It operates with or without a timer on the scale.
-- **Auto-stop:** The auto-stop turns off the espresso machine through the *machine switch*. The machine switch can be any switch, for example the smart plug of the machine. The auto-stop turns it off early. Then the cup stops at a target ratio (× the dose) or at the *weight ≥* exit of the last phase of the pump profile. It learns its timing from each shot and measures the delay of the machine switch. If a switch-off does not operate correctly, it tries again. It reports each attempt on an event entity and in repair issues.
-- **Pump profiles and pump throttle (experimental):** These features are for machines whose pump power Home Assistant can set. This is a number entity, for example a dimmer in the pump circuit. Pump profiles shape the shot: gentle preinfusion, blooming, allongé, a lever-like decline, or your own profiles in a subset of the GaggiMate format. A flow phase holds a target flow. It starts at a power that a pump model predicts, and it gets more exact with two measured flows of your pump. A weight or ratio exit ends a phase at the second fresh scale frame. The pump throttle makes a shot slower if the shot would end too early (profile *Target time*).
+- **Auto-stop:** The auto-stop turns off the espresso machine through the *machine switch*. The machine switch can be any switch, for example the smart plug of the machine. The auto-stop turns it off early. Then the cup stops at a target ratio (× the dose) at the *weight ≥* exit of the last phase of the pump profile, or when the last phase ends. It learns its timing from each shot and measures the delay of the machine switch. If a switch-off does not operate correctly, it tries again. It reports each attempt on an event entity and in repair issues.
+- **Pump profiles and pump throttle (experimental):** These features are for machines whose pump power Home Assistant can set. This is a number entity, for example a dimmer in the pump circuit. Pump profiles shape the shot: gentle preinfusion, blooming, allongé, a lever-like decline, or your own profiles in a subset of the GaggiMate format. A flow phase holds a target flow. It starts at a power that a pump model predicts, and it gets more exact with two measured flows of your pump. A weight or ratio exit ends a phase at the second fresh scale frame. Time is an exit too. The last phase ends the shot. The pump throttle makes a shot slower if the shot would end too early (profile *Target time*).
 - **Beans, recipes and grind setting:** A bean is a name, a note and optionally a target shot time. A recipe saves these values under a name: a bean, a brew profile (pump or pour-over), a ratio, a grind setting, a dose and the settings of the profile. One choice sets all of them again.
 - **Pour-over:** The station guides a hand pour on the scale. You choose a pour-over profile or a recipe that uses one. The pour-over profiles are the built-in *One and Done* and *Two and Done*, or your own. The card gives a 5-second countdown. Then it shows the poured weight against the target of each pour and the time to the next pour. The chart moves smoothly with the clock. The station stores the brew like each other brew, and the card replays it in the same view. Pour-over does not control the machine.
 - **Profile editor:** A dashboard card lets you create and change your own profiles. Each profile has a live preview.
   - Pump profiles: phases, pump power or flow, transitions and exit conditions.
   - Pour-over profiles: pours with their start and share of the final water, ratio, temperature and target time.
-- **Brew card:** The integration includes a dashboard card. The card draws the flow curve live. It shows the target, bean, profile and metrics of each brew (espresso and pour-over). You can browse the last 20 brews (also with a swipe), replay them and delete them. The card can expand to full screen while a brew is prepared or runs. A hold on a − or + button repeats its step.
+- **Brew card:** The integration includes a dashboard card. The card draws the flow curve live. It shows the target, bean, profile, pump power and metrics of each brew (espresso and pour-over). You can browse the last 20 brews (also with a swipe), replay them and delete them. The card can expand to full screen while a brew is prepared or runs. A hold on a − or + button repeats its step.
 - **Pressure sensor (optional, pre-release):** With a pressure sensor on the brew line, the card shows the pressure of each brew. Pump profiles can steer by pressure, limit the pressure of a phase and end a phase at a pressure value. See [Pressure sensor](docs/pressure.md).
 - **Provider or basic mode:** With a scale integration, the station gets every frame, the timer of the scale and its commands (precise). Without a scale integration, the station reads the scale from entities (basic mode, less precise).
 - **Import from DiFluid:** The station takes brews, learning data, beans, recipes and options from DiFluid Microbalance 0.7.0 / 1.0.0b. You must update DiFluid Microbalance to the new version first. The setup offers the import only after that update (see the [upgrade guide](docs/upgrading.md)).
@@ -157,10 +157,10 @@ The integration includes a Lovelace card. It adds the card as a dashboard resour
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-dark.png">
-  <img alt="Brew card showing a real espresso: 15.9 g dose, 50.8 g yield (target 50.9 g from the profile), ratio 1:3.19, 17.8 s shot time, with the recipe chip, the Start brew button, bean, grind setting, pump profile Turbo, shot metrics and the smoothed flow line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
+  <img alt="Brew card showing a real espresso: 16.0 g dose, 48.7 g yield (target 48.0 g from the profile), ratio 1:3.04, 25.6 s shot time, with the recipe chip, the Start brew button, bean, grind setting, pump profile Slow soup, shot metrics, the smoothed flow line and the pump power band" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
 </picture>
 
-<sub>A real brew recorded by the integration with the auto-stop: 15.9 g dose, 50.8 g yield (target 50.9 g from the profile), 17.8 s shot time (pump on to off).</sub>
+<sub>A real brew recorded by the integration with a pump profile: 16.0 g dose, 48.7 g yield (target 48.0 g from the profile), 25.6 s shot time (pump on to off).</sub>
 
 ```yaml
 type: custom:coffee-assistant-brew-card
@@ -265,8 +265,7 @@ A pour-over profile has its own form: name, ratio, temperature, target time, and
 - Open a phase card to set its values:
   - the pump: *Power* in %, *Flow* in g/s or *Pause*
   - the transition
-  - the maximum duration
-  - the exit conditions: weight, flow or ratio
+  - the exit conditions: weight, flow, ratio or time (a phase needs at least one exit). Each phase has weight, ratio and time once, and flow twice (one ≥ and one ≤).
 - To change the order of the phases, drag a phase by its handle. You can also use the arrow keys or the up and down buttons.
 - To open a phase, tap it in the preview. Tap it again to close it.
 - The card shows each problem at its field. While a problem remains, the card does not save.
@@ -277,7 +276,7 @@ A pour-over profile has its own form: name, ratio, temperature, target time, and
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-editor-dark.png">
-  <img alt="Profile editor showing the own profile Blooming (copy): the preview of its pump course with the phases Fill, Bloom and Flow, the collapsed phases Fill and Bloom, and the open phase Flow with pump Flow 2.2 g/s, a linear transition of 5 s, a maximum duration of 120 s and the exit condition Ratio ≥ 2.7, adjustable in recipe, which ends the shot" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-editor-light.png" width="100%">
+  <img alt="Profile editor showing the own profile Blooming (copy): the preview of its pump course with the phases Fill, Bloom and Flow, the collapsed phases Fill and Bloom, and the open phase Flow with pump Flow 2.2 g/s, a linear transition of 5 s, and the exit conditions Ratio ≥ 2.7 (adjustable in recipe) and Time ≥ 120 s, which end the shot" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-editor-light.png" width="100%">
 </picture>
 
 <sub>The copy that **Duplicate** makes of the built-in Blooming, with *Ratio ≥ 2.7* added to its last phase (the ratio Blooming ran with on a real station). The last phase is open.</sub>
@@ -309,6 +308,8 @@ The target is ratio × dose. The dose is the weighed dose. If the station did no
 **No target.** A brew can have no target: no dose for the ratio (or ratio 0) and no *weight ≥* exit. If a machine switch is set, the auto-stop does **not stop** such a brew. The card shows "no target" and the brew stores `target_source: none`. The event entity **Auto-stop** fires `no_target` one time for that brew. The auto-stop does not report a profile that you stop manually on purpose (an own profile without an exit in its last phase).
 
 **Target from the pump profile.** The last phase of the active pump profile can have an exit *weight ≥* or *ratio ≥* (for example *ratio ≥ 2.7*). If it has one, that exit is the target instead of the target ratio. The auto-stop stops the shot there, with a prediction as always. If the phase has both exits, the exit that the shot reaches first is the target. A ratio exit must have the dose. Without a dose, there is no target. The target ratio and the ratio of a recipe do not apply to such a profile. Details: [Auto-stop → Target from the pump profile](docs/auto-stop.md#target-from-the-pump-profile).
+
+**End of the profile.** With a machine switch, the end of the last phase of the pump profile also ends the shot: the integration turns off the machine switch like at a cut, and the pump does not go back to 100 %. The brew card shows "profile end" instead of a target. Time is an exit like weight, flow and ratio, so a last phase with a time exit ends the shot when that time is over. A phase without a time exit ends at its other exits, and after 600 s at the latest (an export writes 600 then). Details: [Auto-stop → End of the profile](docs/auto-stop.md#end-of-the-profile).
 
 **How it works, briefly.** After the switch turns off, the weight continues to increase (switch latency, pump, drips). The model for this overshoot is `c + tau × flow at the cut`. The auto-stop learns the model from each saved shot (recursive least squares). Approximately the last 14 shots count. After the cut, the timer of the scale continues to run until the weight is stable, plus `tail_seconds`. Thus the saved yield includes the drips. The brew time ends at the cut. The auto-stop does not learn from bad weight samples, lifted cups and unclear shots. If you delete a brew, the auto-stop removes its sample from the learning data.
 
@@ -467,7 +468,7 @@ A recipe can also use a [pour-over profile](#pour-over-profiles) instead of a pu
 
 ### Recipes with your own profiles
 
-In the [profile editor](#profile-editor), turn on **adjustable in recipe** next to a value of your own profile. This can be the pump power or flow of a phase, its maximum duration or an exit value. Such a value has no entity of its own. The definition of the profile holds it.
+In the [profile editor](#profile-editor), turn on **adjustable in recipe** next to a value of your own profile. This can be the pump power or flow of a phase, its time exit or an exit value. Such a value has no entity of its own. The definition of the profile holds it.
 
 - **Save** and **Save as new recipe…** store the value that the profile uses now. This is the value of the definition or of the chosen recipe (see the next point). The dialog lists it as "phase · value".
 - **Recipe choice.** If you choose the recipe, the profile runs with the values of the recipe instead of the values of the definition. The profile preview shows them. The definition does not change. The profile editor shows the value of the recipe below the field. Several recipes can use the same profile with different values. If you import the profile again over itself, this counts like a save in the editor.
@@ -657,7 +658,7 @@ The powers in the table are profile % (0 % = the pump minimum, see below).
 
 The integration stores, selects and exports built-in profiles by their ID. It shows them in the language of Home Assistant. Imported profiles keep their label.
 
-The auto-stop still ends the shot. A profile only shapes the pump power during the shot. An exit *weight ≥* or *ratio ≥* in the **last** phase of a profile is the target of the auto-stop instead of the target ratio. No built-in profile has such an exit. You **stop** an **own** profile without such an exit **manually**: there is no auto-stop target and no target ratio, and the recipe tile shows *Manual*. See [Auto-stop](docs/auto-stop.md#own-profiles-without-a-target-stop-by-hand). Built-in profiles stop at the target ratio. Create your own profiles in the [profile editor](#profile-editor). You can also import them with the [profile services](#services) in a subset of the [GaggiMate profile format](https://docs.gaggimate.eu/docs/profiles/). Pressure targets, pressure caps and pressure exits work only with a [pressure sensor](#pressure-sensor).
+A profile shapes the pump power during the shot. With a machine switch, the end of the last phase ends the shot, and the auto-stop can end it earlier at its target (see [Auto-stop](#auto-stop)). An exit *weight ≥* or *ratio ≥* in the **last** phase of a profile is the target of the auto-stop instead of the target ratio. No built-in profile has such an exit. You **stop** an **own** profile without such an exit **manually**: there is no auto-stop target and no target ratio, and the recipe tile shows *Manual*. See [Auto-stop](docs/auto-stop.md#own-profiles-without-a-target-stop-by-hand). Built-in profiles stop at the target ratio. Create your own profiles in the [profile editor](#profile-editor). You can also import them with the [profile services](#services) in a subset of the [GaggiMate profile format](https://docs.gaggimate.eu/docs/profiles/). Pressure targets, pressure caps and pressure exits work only with a [pressure sensor](#pressure-sensor).
 
 **Prepare brew gate.** A profile runs only if the **Prepare brew** switch is **on when the pump relay turns on**. If not, the shot runs at full power. Thus flushes, rinses and cleaning programs run at full power. Turn on the switch before the shot, manually or from an automation (for example the automation that tares the cup). The card shows a skipped profile, and the brew stores it (`not_prepared`). Target time does not use the switch.
 
@@ -697,16 +698,14 @@ The profile previews then draw flow phases at the correct height, and the transi
 **Flow phases:** A flow phase starts at the power that the pump model predicts for its target flow. The prediction uses the flow that the scale shows, but only if this flow is reliable (frames of this shot, no power change or weight jump in the last 3.5 s, and the flow does not still rise).
 
 - After a pause, the phase uses *Flow at 100 %* (at least half of 100 % in profile %). Without that setting, it starts at 100 %.
-- After a pause, the controller does not turn the power up while the flow is still rising. It waits for this at most 9 s.
+- After a pause, the controller does not turn the power up until the flow is flat. It waits for this at most 9 s.
 - A recipe also remembers the power and the steady flow at the end of each flow phase. The next shot with this recipe starts from that pair.
 - The controller reacts a little stronger to a flow that is off target.
 - A flow phase does not change the learned pump model.
 
-**No coffee → abort:** For your own profiles without a weight exit before the last phase, `first_drop_deadline` is the total length of all phases plus 3 s. This is also true if the profile runs at 100 % all the way. A pause or a slow flow phase can no longer cause an early abort. A profile with a weight exit before the last phase (also a copy of a built-in) and the built-in profiles keep their values.
-
 For profiles with a pause, turn off the **Auto timer stop** of the scale. If not, the scale can end the brew during the pause. A repair issue tells you when this function is on, or when the pump entity cannot go to 0.
 
-Requirements, safety rules, the profile format, the first-drop deadline for "no coffee" automations, the maths of the throttle and the simulation results, all entities and stored fields: [Pump control](docs/pump-control.md).
+Requirements, safety rules, the profile format, the maths of the throttle and the simulation results, all entities and stored fields: [Pump control](docs/pump-control.md).
 
 ## Pressure sensor
 
