@@ -40,6 +40,19 @@ RESUME_TOLERANCE_SECONDS = 1.5
 # Inside the capture tail, a weight this far below the tail's maximum (or
 # below zero) means the cup was lifted: the tail ends before that sample.
 TAIL_DROP_GRAMS = 5.0
+# After the stop, a sample this far *above* the running maximum is a lift
+# too: the cup was swapped or something heavy was put on the scale. Real
+# flow is far below it (pour-over: up to about 16 g per sample, espresso: a
+# few g); a single-sample dropout that recovers never exceeds the maximum.
+# It is compared with the maximum, not with the previous sample. While the
+# timer still runs it does not end a brew.
+TAIL_JUMP_GRAMS = 50.0
+# The yield of a brew cut at a lift is the level of its latest calm section:
+# the weight stayed within CALM_SPREAD_GRAMS for at least CALM_SECONDS (a
+# sample stands until the next one arrives: an unchanged weight is not
+# reported again). What happens while the cup is lifted is not the shot.
+CALM_SECONDS = 1.0
+CALM_SPREAD_GRAMS = 0.5
 # A stall only counts as a timer stop while samples keep coming: if the last
 # sample is older than this, the link is silent (BLE drop not reported yet)
 # and the brew is parked instead.
@@ -606,6 +619,51 @@ DISCARD_TOO_SHORT = "too_short"
 DISCARD_LOW_YIELD = "low_yield"
 
 
+def _is_lift(weight: float, last: float | None, high: float | None) -> bool:
+    """A sample that shows the cup was lifted or swapped after the stop:
+    below zero, more than TAIL_DROP_GRAMS under ``last``, or more than
+    TAIL_JUMP_GRAMS above the running maximum ``high``."""
+    if weight < 0:
+        return True
+    if last is not None and weight < last - TAIL_DROP_GRAMS:
+        return True
+    return high is not None and weight > high + TAIL_JUMP_GRAMS
+
+
+def _calm_end(points: list[tuple[float, float, float]], end_rel: float) -> int | None:
+    """Index of the last sample of the latest calm section, else None.
+
+    Only samples from the first drop on count: the first one more than
+    CALM_SPREAD_GRAMS above the first sample (the 0 g before the shot is not
+    a yield). A sample stands until the next one; the last stands until
+    ``end_rel`` (the cut)."""
+    if not points:
+        return None
+    first = next(
+        (
+            i
+            for i, p in enumerate(points)
+            if p[1] > points[0][1] + CALM_SPREAD_GRAMS
+        ),
+        None,
+    )
+    if first is None:
+        return None
+    for end in range(len(points) - 1, first - 1, -1):
+        until = points[end + 1][0] if end + 1 < len(points) else end_rel
+        lo = hi = points[end][1]
+        k = end
+        while k - 1 >= first:
+            w = points[k - 1][1]
+            if max(hi, w) - min(lo, w) > CALM_SPREAD_GRAMS:
+                break
+            lo, hi = min(lo, w), max(hi, w)
+            k -= 1
+        if until - points[k][0] >= CALM_SECONDS:
+            return end
+    return None
+
+
 class BrewTracker:
     """Turns a stream of samples and timer states into brews."""
 
@@ -910,8 +968,8 @@ class BrewTracker:
             return self._feed_idle(t, weight, flow, timer, advanced)
 
         if self.state == TAIL and self._cup_lifted(weight):
-            # Yield = last sample before the drop; the tail ends here.
-            return self._finish()
+            # Yield = calm level before the lift; the tail ends here.
+            return self._finish(lift_t=t)
         self._record_frame(t, weight, flow, timer, mono)
         if self.state == BREWING:
             if went_back:  # reset while running
@@ -1123,9 +1181,11 @@ class BrewTracker:
 
     def _interrupted(self, res: _ResumeCandidate, weight: float) -> bool:
         """Cup lifted, or a new dose plateau, since the candidate's stop."""
-        if weight < 0:
+        if res.points and _is_lift(
+            weight, res.points[-1][1], max(p[1] for p in res.points)
+        ):
             return True
-        if res.points and weight < res.points[-1][1] - TAIL_DROP_GRAMS:
+        if weight < 0:
             return True
         plateau = self.plateau.last
         return plateau is not None and plateau.t_start > res.stop_t
@@ -1209,7 +1269,8 @@ class BrewTracker:
         stop_t = min(t, self._t0 + (timer - self._base) * TIMER_UNIT_SECONDS)
         self._gap_frame = (t, timer, stop_t)
         last = self._last_weight
-        lifted = weight < 0 or (last is not None and weight < last - TAIL_DROP_GRAMS)
+        high = max((p[1] for p in self._buckets.values()), default=None)
+        lifted = _is_lift(weight, last, high)
         self._gap_pending = None if lifted else (t, weight, flow)
         return None, False
 
@@ -1300,9 +1361,7 @@ class BrewTracker:
             self._probe = (t, probe_timer)
 
     def _cup_lifted(self, weight: float) -> bool:
-        if weight < 0:
-            return True
-        return self._tail_max is not None and weight < self._tail_max - TAIL_DROP_GRAMS
+        return _is_lift(weight, self._tail_max, self._tail_max)
 
     def _expected_stop(self, t: float) -> float:
         if self._probe is not None:
@@ -1484,12 +1543,23 @@ class BrewTracker:
         self.last_discard_reason = reason
 
     def _finish(
-        self, truncated: bool = False, resumable: bool = True
+        self,
+        truncated: bool = False,
+        resumable: bool = True,
+        lift_t: float | None = None,
     ) -> BrewResult | None:
         cfg = self.config
         end = self._stop_t + (0.0 if truncated else self._tail_seconds)
         points = [p for _, p in sorted(self._buckets.items()) if p[0] <= end - self._t0]
-        points = self._cut_at_lift(points)
+        points, cut_rel = self._cut_at_lift(points)
+        if cut_rel is None and lift_t is not None:
+            cut_rel = lift_t - self._t0
+        if cut_rel is not None:
+            # Cut at a lift: the yield is the latest calm level, not whatever
+            # the scale showed while the cup was moved.
+            calm = _calm_end(points, cut_rel)
+            if calm is not None:
+                points = points[: calm + 1]
         duration = round(self._stop_t - self._t0, 1)
         result: BrewResult | None = None
         if not points:
@@ -1557,13 +1627,15 @@ class BrewTracker:
 
     def _cut_at_lift(
         self, points: list[tuple[float, float, float]]
-    ) -> list[tuple[float, float, float]]:
+    ) -> tuple[list[tuple[float, float, float]], float | None]:
         """Drop everything from the first sign of a lifted cup after the stop.
+        Returns the points and the cut's time (None: no lift found).
 
         The stop is often noticed late (stall check), so a lift can already
         be recorded as brewing: scanning from one count before the last
         moment the timer still ran, a sample below zero or more than TAIL_DROP_GRAMS under the
-        running maximum ends the brew; the yield is the weight before it.
+        running maximum, or more than TAIL_JUMP_GRAMS above it, ends the
+        brew (the yield is then taken by ``_finish``).
         """
         ref_t = self._stop_ref_t
         if ref_t is None:
@@ -1573,15 +1645,18 @@ class BrewTracker:
         # even if it was recorded before that count arrived.
         scan_rel = ref_t - self._t0 - TIMER_UNIT_SECONDS
         peak: float | None = None
+        high: float | None = None
         for i, (rel, weight, _) in enumerate(points):
             if rel <= scan_rel:
                 peak = weight
+                high = weight if high is None else max(high, weight)
                 continue
-            if weight < 0 or (peak is not None and weight < peak - TAIL_DROP_GRAMS):
+            if _is_lift(weight, peak, high):
                 self._stop_t = min(self._stop_t, self._t0 + rel)
-                return points[:i]
+                return points[:i], rel
             peak = weight if peak is None else max(peak, weight)
-        return points
+            high = weight if high is None else max(high, weight)
+        return points, None
 
     # ------------------------------------------------------- persistence
 
