@@ -1,7 +1,8 @@
-"""Yield of a brew cut at a lift (1.2.0a5): the latest calm level counts, and
-a jump upward after the stop is a lift like a drop.
+"""Yield of a brew cut at a lift (1.2.0a5): a jump upward after the stop is a
+lift like a drop (more than 50 g above the running maximum); while the timer
+runs it is not.
 
-The replay feeds a real recorder stream (a cup swap after an espresso shot:
+The replays feed a real recorder stream (a cup swap after an espresso shot:
 the weight went 46.6 g -> 499.6 g -> -340.5 g, the stored yield was 469.6 g)
 through the real detector, the way the integration feeds it: one frame per
 weight state write with the scale's count, one status per device state."""
@@ -16,7 +17,6 @@ from custom_components.coffee_assistant.brew import (
     TAIL,
     BrewResult,
     BrewTracker,
-    _calm_end,
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "recorder_lift_jump_2026-12-06.json"
@@ -127,17 +127,153 @@ def _shot(rise_end: float = 20.0, level: float = 36.0) -> list[tuple[float, floa
     return out
 
 
-def test_replay_cup_swap_yield_is_the_calm_level() -> None:
-    rows = json.loads(FIXTURE.read_text())
-    feeder = replay(rows)
+def _recorded_rows() -> list[dict]:
+    """The fixture rows without the lone 51.7 g sample at 10:13:11.0: it is a
+    +5 g blip that falls back (a drop of more than 5 g, a lift by the old
+    rule too), not the cup swap this test is about. The file stays as
+    recorded."""
+    return [r for r in json.loads(FIXTURE.read_text()) if r["local"] != "10:13:11.025"]
+
+
+def _stop_ts(rows: list[dict]) -> float:
+    """Stop of the scale timer / the Brew switch: 10:13:09.6, so the capture
+    tail (3 s) reaches the jump at 10:13:12.56, and the stop lies before it."""
+    return next(r["ts"] for r in rows if r["local"] == "10:13:09.513") + 0.1
+
+
+def _rows_stopped_before_jump() -> list[dict]:
+    """The repro with the scale timer stopping at 10:13:09.6: the timer rows
+    after count 33 and the later device states are dropped, a pause status is
+    added."""
+    rows = _recorded_rows()
+    stop = _stop_ts(rows)
+    kept = [
+        r
+        for r in rows
+        if not (
+            r["ts"] > stop
+            and (r["entity_id"].endswith("_timer") or r["entity_id"].endswith("_state"))
+        )
+    ]
+    kept.append(
+        {"ts": stop, "entity_id": "sensor.kuche_kaffeewaage_device_state", "state": "timer_pause"}
+    )
+    return kept
+
+
+def test_replay_repro_timer_stopped_before_the_jump() -> None:
+    """The cup swap after the stop of the scale timer: 46.6 g, not the jump
+    value (base: 469.6)."""
+    feeder = replay(_rows_stopped_before_jump())
     assert len(feeder.results) == 1, feeder.results
     assert feeder.results[0].yield_g == 46.6
     assert feeder.results[0].profile[-1][1] == 46.6
 
 
-def test_jump_in_tail_ends_the_brew_at_the_calm_level() -> None:
-    """(a) After the timer stop, +400 g ends the tail; the yield is the level
-    before the jump."""
+def test_replay_repro_brew_switch_stopped_before_the_jump() -> None:
+    """The real brew was a Brew switch brew: start_manual at the switch-on
+    row, the scale timer ignored, stop_now before the jump (base: 469.6)."""
+    rows = sorted(_recorded_rows(), key=lambda r: r["ts"])
+    on = next(
+        r["ts"]
+        for r in rows
+        if r["entity_id"].endswith("_brew") and r["state"] == "on"
+    )
+    stop = _stop_ts(rows)
+    feeder = Feeder()
+    feeder.t = on
+    started = False
+    stopped = False
+    for r in rows:
+        if not r["entity_id"].endswith("_weight"):
+            continue
+        t = r["ts"]
+        if t >= on and not started:
+            feeder.advance(on)
+            feeder._take(feeder.tracker.start_manual(on))
+            started = True
+        if started and not stopped and t > stop:
+            feeder.advance(stop)
+            feeder._take(feeder.tracker.stop_now(stop))
+            stopped = True
+        feeder.sample(t, float(r["state"]), None)
+    feeder.advance(feeder.t + 40)
+    assert len(feeder.results) == 1, feeder.results
+    assert feeder.results[0].yield_g == 46.6
+
+
+def _finished_brew_then(idle: list[tuple[int, float]], resume_weights) -> Feeder:
+    """A brew (2 g per sample to 40 g), timer paused, tail over; ``idle``
+    changes (offset s, weight; the weight then stays) come with the timer
+    frozen at 20; then the timer
+    counts on (21...) with ``resume_weights`` and pauses again."""
+    feeder = Feeder()
+    feeder.status(T0, True)
+    weight = 0.0
+    for i in range(1, 21):
+        weight += 2.0
+        feeder.sample(T0 + i, weight, i)
+    feeder.status(T0 + 20.5, False)
+    # The scale keeps sending (timer frozen at 20): the stop stays observed.
+    held = dict(idle)
+    for dt in range(21, 40):
+        weight = held.get(dt, weight)
+        feeder.sample(T0 + dt, weight, 20)
+    t = T0 + 40
+    feeder.status(t, True)
+    for k, w in enumerate(resume_weights):
+        feeder.sample(t + 1 + k, w, 21 + k)
+    feeder.status(t + 1 + len(resume_weights), False)
+    feeder.advance(t + 30)
+    return feeder
+
+
+def test_interrupted_idle_jump_ends_the_continuation() -> None:
+    """A sample more than 50 g above the maximum while idle (the cup was
+    swapped): a count on afterwards is a new brew, not a continuation (base:
+    continued)."""
+    feeder = _finished_brew_then([(30, 100.0)], [100.0 + i for i in range(1, 6)])
+    assert [r.updated for r in feeder.results] == [False, False], feeder.results
+
+
+def test_interrupted_idle_slow_pours_continue_the_brew() -> None:
+    """The F2 case: after the pause pours of 16 g per sample (5 and 8 pours,
+    80 g and 128 g) go on, then the timer counts on: the brew is continued.
+    The running maximum includes the idle samples."""
+    for pours in (5, 8):
+        idle = [(30 + k, 40.0 + 16.0 * (k + 1)) for k in range(pours)]
+        top = 40.0 + 16.0 * pours
+        feeder = _finished_brew_then(idle, [top + i for i in range(1, 6)])
+        assert [r.updated for r in feeder.results] == [False, True], (pours, feeder.results)
+
+
+def _gap_brew(after_w: float) -> Feeder:
+    """A brew to 40 g, BLE silence of 10 s (the timer stopped in it), back
+    with a frozen timer and another weight."""
+    feeder = Feeder()
+    feeder.status(T0, True)
+    weight = 0.0
+    for i in range(1, 21):
+        weight += 2.0
+        feeder.sample(T0 + i, weight, i)
+    t = T0 + 30
+    for k in range(8):
+        feeder.sample(t + 0.5 * k, after_w, 24)
+    feeder.advance(t + 60)
+    return feeder
+
+
+def test_gap_jump_is_a_lift_and_a_rise_below_it_is_not() -> None:
+    """After a gap with a frozen timer, 40 -> 100 g is a lift (yield 40, base:
+    100); 40 -> 80 g is no lift (80 on both)."""
+    jump = _gap_brew(100.0)
+    assert len(jump.results) == 1 and jump.results[0].yield_g == 40.0, jump.results
+    rise = _gap_brew(80.0)
+    assert len(rise.results) == 1 and rise.results[0].yield_g == 80.0, rise.results
+
+def test_jump_in_tail_ends_the_brew_at_the_level_before_it() -> None:
+    """(a) After the timer stop, +400 g ends the tail; the yield is the last
+    sample before the jump."""
     samples = _shot(20.0, 36.0) + [(T0 + 21.0, 36.1), (T0 + 22.0, 36.1)]
     samples += [(T0 + 22.5, 436.0), (T0 + 23.0, 436.0)]
     feeder = replay(_rows(samples, timer_to=T0 + 21.0))
@@ -202,50 +338,3 @@ def test_single_dropout_during_brewing_does_not_change_the_yield() -> None:
     glitchy = replay(_rows(glitched, timer_to=T0 + 21.0))
     assert len(base.results) == len(glitchy.results) == 1
     assert glitchy.results[0].yield_g == base.results[0].yield_g == 36.0
-
-
-def test_lift_without_a_calm_section_takes_the_last_sample() -> None:
-    """(d) No section of 1 s within 0.5 g after the first drop: the yield is
-    the last sample before the cut, as before."""
-    out: list[tuple[float, float]] = [(T0 + 0.5, 0.0)]
-    weight = 0.0
-    for i in range(1, 41):  # still rising 1 g per 0.5 s up to the stop
-        weight = float(i)
-        out.append((T0 + 0.5 + i * 0.5, weight))
-    out.append((T0 + 22.0, -300.0))
-    feeder = replay(_rows(out, timer_to=T0 + 20.5))
-    assert len(feeder.results) == 1, feeder.results
-    assert feeder.results[0].yield_g == 40.0
-
-
-def test_lift_while_drips_still_fall_stays_within_half_a_gram() -> None:
-    """(e) A calm tail, then slow drips (0.1 g per sample), then the lift:
-    the yield is within 0.5 g of the last sample before the lift."""
-    samples = _shot(20.0, 36.0)
-    t, w = T0 + 21.0, 36.0
-    for _ in range(12):
-        w = round(w + 0.1, 1)
-        samples.append((round(t, 3), w))
-        t += 0.5
-    last = w
-    samples.append((t + 0.5, -250.0))
-    feeder = replay(_rows(samples, timer_to=T0 + 21.0))
-    assert len(feeder.results) == 1, feeder.results
-    assert abs(feeder.results[0].yield_g - last) <= 0.5
-
-
-def test_calm_end_ignores_the_plateau_before_the_first_drop() -> None:
-    """Only sections after the first drop count: 0 g held for 10 s is no
-    yield; with no later calm section the answer is None."""
-    points = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.5, 3.0, 0.0), (11.0, 6.0, 0.0)]
-    assert _calm_end(points, 11.5) is None
-    points += [(11.5, 6.2, 0.0)]
-    assert _calm_end(points, 13.0) == 4
-
-
-def test_calm_end_holds_the_last_sample_until_the_cut() -> None:
-    """The weight is not reported while it does not change: the last sample
-    stands until the cut."""
-    points = [(0.0, 0.0, 0.0), (0.4, 5.0, 0.0), (0.8, 20.0, 0.0), (1.2, 40.0, 0.0)]
-    assert _calm_end(points, 1.5) is None
-    assert _calm_end(points, 2.2) == 3

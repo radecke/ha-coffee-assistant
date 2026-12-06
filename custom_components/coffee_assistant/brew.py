@@ -47,12 +47,6 @@ TAIL_DROP_GRAMS = 5.0
 # It is compared with the maximum, not with the previous sample. While the
 # timer still runs it does not end a brew.
 TAIL_JUMP_GRAMS = 50.0
-# The yield of a brew cut at a lift is the level of its latest calm section:
-# the weight stayed within CALM_SPREAD_GRAMS for at least CALM_SECONDS (a
-# sample stands until the next one arrives: an unchanged weight is not
-# reported again). What happens while the cup is lifted is not the shot.
-CALM_SECONDS = 1.0
-CALM_SPREAD_GRAMS = 0.5
 # A stall only counts as a timer stop while samples keep coming: if the last
 # sample is older than this, the link is silent (BLE drop not reported yet)
 # and the brew is parked instead.
@@ -254,6 +248,9 @@ class _ResumeCandidate:
     # First frame after a gap with a count above the stop value but another
     # start: (t, timer, weight, flow). The next frames tell frozen/counting.
     probe: tuple[float, int, float, float] | None = None
+    # Highest idle weight seen since the stop (running maximum for the jump
+    # check in ``_interrupted``).
+    idle_high: float | None = None
 
 
 @dataclass
@@ -630,40 +627,6 @@ def _is_lift(weight: float, last: float | None, high: float | None) -> bool:
     return high is not None and weight > high + TAIL_JUMP_GRAMS
 
 
-def _calm_end(points: list[tuple[float, float, float]], end_rel: float) -> int | None:
-    """Index of the last sample of the latest calm section, else None.
-
-    Only samples from the first drop on count: the first one more than
-    CALM_SPREAD_GRAMS above the first sample (the 0 g before the shot is not
-    a yield). A sample stands until the next one; the last stands until
-    ``end_rel`` (the cut)."""
-    if not points:
-        return None
-    first = next(
-        (
-            i
-            for i, p in enumerate(points)
-            if p[1] > points[0][1] + CALM_SPREAD_GRAMS
-        ),
-        None,
-    )
-    if first is None:
-        return None
-    for end in range(len(points) - 1, first - 1, -1):
-        until = points[end + 1][0] if end + 1 < len(points) else end_rel
-        lo = hi = points[end][1]
-        k = end
-        while k - 1 >= first:
-            w = points[k - 1][1]
-            if max(hi, w) - min(lo, w) > CALM_SPREAD_GRAMS:
-                break
-            lo, hi = min(lo, w), max(hi, w)
-            k -= 1
-        if until - points[k][0] >= CALM_SECONDS:
-            return end
-    return None
-
-
 class BrewTracker:
     """Turns a stream of samples and timer states into brews."""
 
@@ -968,8 +931,8 @@ class BrewTracker:
             return self._feed_idle(t, weight, flow, timer, advanced)
 
         if self.state == TAIL and self._cup_lifted(weight):
-            # Yield = calm level before the lift; the tail ends here.
-            return self._finish(lift_t=t)
+            # Yield = last sample before the lift; the tail ends here.
+            return self._finish()
         self._record_frame(t, weight, flow, timer, mono)
         if self.state == BREWING:
             if went_back:  # reset while running
@@ -1127,6 +1090,10 @@ class BrewTracker:
             # from the stop value (continue pressed, no reset) is a new shot.
             self._next_base = res.stop_timer
             self._resume = res = None
+        if res is not None:
+            res.idle_high = (
+                weight if res.idle_high is None else max(res.idle_high, weight)
+            )
         if self._pending_running and timer is not None:
             self._pending_running = False
             self._start_running(t, timer)
@@ -1181,12 +1148,16 @@ class BrewTracker:
 
     def _interrupted(self, res: _ResumeCandidate, weight: float) -> bool:
         """Cup lifted, or a new dose plateau, since the candidate's stop."""
-        if res.points and _is_lift(
-            weight, res.points[-1][1], max(p[1] for p in res.points)
-        ):
-            return True
         if weight < 0:
             return True
+        if res.points:
+            # The running maximum includes the idle samples since the stop,
+            # so a slow pour that goes on is never taken for a jump.
+            high = max(p[1] for p in res.points)
+            if res.idle_high is not None:
+                high = max(high, res.idle_high)
+            if _is_lift(weight, res.points[-1][1], high):
+                return True
         plateau = self.plateau.last
         return plateau is not None and plateau.t_start > res.stop_t
 
@@ -1543,23 +1514,12 @@ class BrewTracker:
         self.last_discard_reason = reason
 
     def _finish(
-        self,
-        truncated: bool = False,
-        resumable: bool = True,
-        lift_t: float | None = None,
+        self, truncated: bool = False, resumable: bool = True
     ) -> BrewResult | None:
         cfg = self.config
         end = self._stop_t + (0.0 if truncated else self._tail_seconds)
         points = [p for _, p in sorted(self._buckets.items()) if p[0] <= end - self._t0]
-        points, cut_rel = self._cut_at_lift(points)
-        if cut_rel is None and lift_t is not None:
-            cut_rel = lift_t - self._t0
-        if cut_rel is not None:
-            # Cut at a lift: the yield is the latest calm level, not whatever
-            # the scale showed while the cup was moved.
-            calm = _calm_end(points, cut_rel)
-            if calm is not None:
-                points = points[: calm + 1]
+        points = self._cut_at_lift(points)
         duration = round(self._stop_t - self._t0, 1)
         result: BrewResult | None = None
         if not points:
@@ -1627,15 +1587,14 @@ class BrewTracker:
 
     def _cut_at_lift(
         self, points: list[tuple[float, float, float]]
-    ) -> tuple[list[tuple[float, float, float]], float | None]:
+    ) -> list[tuple[float, float, float]]:
         """Drop everything from the first sign of a lifted cup after the stop.
-        Returns the points and the cut's time (None: no lift found).
 
         The stop is often noticed late (stall check), so a lift can already
         be recorded as brewing: scanning from one count before the last
         moment the timer still ran, a sample below zero or more than TAIL_DROP_GRAMS under the
         running maximum, or more than TAIL_JUMP_GRAMS above it, ends the
-        brew (the yield is then taken by ``_finish``).
+        brew; the yield is the weight before it.
         """
         ref_t = self._stop_ref_t
         if ref_t is None:
@@ -1653,10 +1612,10 @@ class BrewTracker:
                 continue
             if _is_lift(weight, peak, high):
                 self._stop_t = min(self._stop_t, self._t0 + rel)
-                return points[:i], rel
+                return points[:i]
             peak = weight if peak is None else max(peak, weight)
             high = weight if high is None else max(high, weight)
-        return points, None
+        return points
 
     # ------------------------------------------------------- persistence
 
