@@ -163,7 +163,7 @@ def _rows_stopped_before_jump() -> list[dict]:
 
 def test_replay_repro_timer_stopped_before_the_jump() -> None:
     """The cup swap after the stop of the scale timer: 46.6 g, not the jump
-    value (base: 469.6)."""
+    value (base: 286.5)."""
     feeder = replay(_rows_stopped_before_jump())
     assert len(feeder.results) == 1, feeder.results
     assert feeder.results[0].yield_g == 46.6
@@ -172,7 +172,7 @@ def test_replay_repro_timer_stopped_before_the_jump() -> None:
 
 def test_replay_repro_brew_switch_stopped_before_the_jump() -> None:
     """The real brew was a Brew switch brew: start_manual at the switch-on
-    row, the scale timer ignored, stop_now before the jump (base: 469.6)."""
+    row, the scale timer ignored, stop_now before the jump (base: 286.5)."""
     rows = sorted(_recorded_rows(), key=lambda r: r["ts"])
     on = next(
         r["ts"]
@@ -338,3 +338,71 @@ def test_single_dropout_during_brewing_does_not_change_the_yield() -> None:
     glitchy = replay(_rows(glitched, timer_to=T0 + 21.0))
     assert len(base.results) == len(glitchy.results) == 1
     assert glitchy.results[0].yield_g == base.results[0].yield_g == 36.0
+
+
+def _paused_restored(pours: int, per: float = 16.0) -> tuple[Feeder, float, float]:
+    """Brew to 100 g, timer paused, tail over, ``pours`` paused pours, then
+    export -> new tracker -> restore; one frame at the stop value follows."""
+    f = Feeder()
+    f.status(T0, True)
+    w = 0.0
+    for i in range(1, 11):
+        w += 10.0
+        f.sample(T0 + i, w, i)
+    f.status(T0 + 10.5, False)
+    f.sample(T0 + 11, w, 10)
+    f.advance(T0 + 16)
+    t = T0 + 16
+    for _ in range(pours):
+        w += per
+        f.sample(t, w, 10)
+        t += 0.5
+    data = f.tracker.export_active(t)
+    assert data is not None and data["state"] == "idle"
+    new = BrewTracker()
+    assert new.restore_active(data)
+    f.tracker = new
+    f.sample(t, w, 10)  # first frame after the reload, timer at its stop value
+    return f, w, t + 0.5
+
+
+def test_restore_in_a_pause_keeps_the_continuation_after_paused_pours() -> None:
+    """The weight poured during the pause before a restart is no jump: the
+    timer counting on continues the brew (updated), like without a restart."""
+    for pours in (5, 8):
+        f, w, t = _paused_restored(pours)
+        f.status(t, True)
+        timer = 10
+        for i in range(20):
+            if i % 2 == 0:
+                timer += 1
+            w += 16.0
+            f.sample(t, w, timer)
+            t += 0.5
+        f.status(t, False)
+        f.sample(t + 0.2, w, timer)
+        f.advance(t + 40)
+        # The first result is the brew itself (at its tail end), the second
+        # its continuation: same start, longer, updated.
+        assert len(f.results) == 2, (pours, f.results)
+        assert f.results[0].updated is False, pours
+        assert f.results[1].updated is True, (pours, f.results)
+        assert f.results[1].start == f.results[0].start, pours
+        assert f.results[1].duration > 25.0, (pours, f.results[1].duration)
+
+
+def test_genuine_jump_after_a_restore_still_ends_the_continuation() -> None:
+    """Only the first idle sample after the restore seeds the running
+    maximum; a later jump over 50 g above it is a lift and ends it."""
+    f, w, t = _paused_restored(5)
+    f.sample(t, w + 120.0, 10)  # cup swapped for a full one
+    f.status(t + 0.5, True)
+    timer = 10
+    t += 1.0
+    for i in range(6):
+        timer += 1 if i % 2 == 0 else 0
+        f.sample(t, w + 120.0, timer)
+        t += 0.5
+    f.status(t, False)
+    f.advance(t + 40)
+    assert all(not r.updated for r in f.results), f.results

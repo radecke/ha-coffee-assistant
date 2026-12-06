@@ -251,6 +251,10 @@ class _ResumeCandidate:
     # Highest idle weight seen since the stop (running maximum for the jump
     # check in ``_interrupted``).
     idle_high: float | None = None
+    # Taken over by ``restore_active``: ``idle_high`` is not stored, so the
+    # first idle sample after the restore gets no jump check (it seeds
+    # ``idle_high``); the drop rule and ``weight < 0`` still apply.
+    restored: bool = False
 
 
 @dataclass
@@ -1153,9 +1157,11 @@ class BrewTracker:
         if res.points:
             # The running maximum includes the idle samples since the stop,
             # so a slow pour that goes on is never taken for a jump.
-            high = max(p[1] for p in res.points)
+            high: float | None = max(p[1] for p in res.points)
             if res.idle_high is not None:
                 high = max(high, res.idle_high)
+            elif res.restored:
+                high = None  # no jump check for the first sample after a restore
             if _is_lift(weight, res.points[-1][1], high):
                 return True
         plateau = self.plateau.last
@@ -1687,6 +1693,7 @@ class BrewTracker:
                     accepted=bool(res["accepted"]),
                     observed=False,
                     base=int(res.get("base", 0)),
+                    restored=True,
                 )
             else:
                 t0 = float(data["t0"])
