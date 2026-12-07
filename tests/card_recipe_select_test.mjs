@@ -816,6 +816,8 @@ const row = (html, id) => (new RegExp(`<button class="prow[^"]*" type="button" d
   assert.equal(f(new Date(2026, 10, 30, 9, 0).toISOString(), WORDS_DE, "de"), "30.11.", "7 days: the date");
   assert.equal(f(new Date(2026, 10, 28, 9, 0).toISOString(), WORDS_DE, "de"), "28.11.");
   assert.equal(f(new Date(2026, 10, 28, 9, 0).toISOString()), "11/28");
+  // The backend's real format (microseconds, offset; tests/test_recipe_usage.py).
+  assert.equal(f("2026-11-05T07:02:31.500000+00:00"), "11/05");
   assert.equal(f(null), "never");
   assert.equal(f(undefined, WORDS_DE, "de"), "noch nie");
   assert.equal(f("not a time"), "never");
