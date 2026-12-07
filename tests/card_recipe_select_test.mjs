@@ -875,7 +875,7 @@ const click = async (el, action, data = {}) => {
   let html = native(el).innerHTML;
   assert.match(html, /<span class="rtop">Recipe · Pacandé El Pital<\/span>/);
   assert.match(html, /<span class="rname">Soup<\/span>/);
-  assert.match(html, /<span class="rvals">Dose 16\.0 g · Grind setting 18<\/span>/);
+  assert.match(html, /<span class="rvals"><span class="rpart">Dose 16\.0 g ·<\/span> <span class="rpart">Grind setting 18<\/span><\/span>/);
   assert.match(html, /stroke-width="1\.8"[^>]*><path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"\/>/, "espresso cup");
   assert.match(html, /<svg class="rchev"/);
   assert.doesNotMatch(html, /disabled/);
@@ -884,15 +884,15 @@ const click = async (el, action, data = {}) => {
   // German.
   const de = await mountPick(pickHass());
   assert.match(native(de).innerHTML, /<span class="rtop">Rezept · Pacandé El Pital<\/span>/);
-  assert.match(native(de).innerHTML, /Dosis 16,0 g · Mahlgrad 18/);
+  assert.match(native(de).innerHTML, /Dosis 16,0 g ·<\/span> <span class="rpart">Mahlgrad 18/);
   // Modified: the badge sits in the name line of the button.
   const mod = await mountPick(pickHass("Pacandé El Pital Soup", "r-pit-soup", { modified: true, modified_fields: ["ratio"] }));
   assert.match(native(mod).innerHTML, /class="rbtn mod"/);
-  assert.match(native(mod).innerHTML, /<span class="rline"><span class="rname">Soup<\/span><span class="badge" data-role="modified"/);
+  assert.match(native(mod).innerHTML, /<span class="rline"><span class="rname">Soup<\/span> <span class="badge" data-role="modified"/);
   assert.doesNotMatch(bar(mod), /data-role="modified"/);
   // A recipe without values: "–".
   const dash = await mountPick(pickHass("Pacandé Caicedonia Americano", "r-cai-am"));
-  assert.match(native(dash).innerHTML, /Dosis – · Mahlgrad 8/);
+  assert.match(native(dash).innerHTML, /Dosis – ·<\/span> <span class="rpart">Mahlgrad 8/);
   // Pour-over: the card's pour-over icon, the mark stays.
   const pour = await mountPick(pickHass("Aero Press", "r-aero"));
   assert.match(native(pour).innerHTML, /fill="currentColor"[^>]*><path d="M2,21H20V19/);

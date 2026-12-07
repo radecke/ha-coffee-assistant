@@ -358,8 +358,12 @@ for (const width of [390, 1180]) {
 //    row is 338 px wide): the real recipes of the station (espresso and
 //    pour-over, the pour-over ones with the pour-over sign beside the
 //    button), German and English, modified or not. No line is truncated,
-//    the badge stays clear of the chevron, and the button has the same
-//    height with and without "modified".
+//    nothing breaks inside a word or inside "Dosis 15,0 g" / "Mahlgrad 75"
+//    (the values line wraps only between its two parts), no line box is
+//    empty (no hidden stand-in), the badge stays clear of the chevron, and
+//    the button keeps its height when "modified" toggles wherever the
+//    badge fits into a line of the name; where it does not (narrow
+//    pour-over button) it may grow by the badge's own line.
 {
   const real = (id, name, bean, method, grind, dose) => ({
     id, name, bean: bean ? bean[0] : null, bean_name: bean ? bean[1] : null,
@@ -395,12 +399,53 @@ for (const width of [390, 1180]) {
       cut: lines.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent),
       badgeClear: badge ? badge.getBoundingClientRect().right <= chev.left : true,
       badgeHidden: badge ? badge.getBoundingClientRect().width === 0 : false,
+      // a word split over two lines, and each value part's boxes (1 = whole)
+      splitWords: (() => {
+        const out = [];
+        for (const el of lines) {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            for (const w of n.data.matchAll(/[^\s\u00a0]+/g)) {
+              const r = document.createRange();
+              r.setStart(n, w.index); r.setEnd(n, w.index + w[0].length);
+              const tops = new Set([...r.getClientRects()].map((x) => Math.round(x.top)));
+              if (tops.size > 1) out.push(w[0]);
+            }
+          }
+        }
+        return out;
+      })(),
+      parts: [...b.querySelectorAll(".rpart")].map((p) => [p.textContent, p.getClientRects().length]),
+      // a block taller than its visible content = an empty row somewhere
+      emptyRows: [...b.querySelectorAll(".rtop, .rline, .rvals")].filter((el) => {
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        const rects = [...r.getClientRects()].filter((x) => x.width > 0 && x.height > 0);
+        const top = Math.min(...rects.map((x) => x.top));
+        const bottom = Math.max(...rects.map((x) => x.bottom));
+        return el.getBoundingClientRect().height > bottom - top + 3;
+      }).map((el) => el.className),
+      rmidGap: (() => {
+        const mid = b.querySelector(".rmid");
+        const sum = [...mid.children].reduce((a, c) => a + c.getBoundingClientRect().height, 0) + 2 * (mid.children.length - 1);
+        return Math.abs(mid.getBoundingClientRect().height - sum);
+      })(),
+      // the badge shares a line with the (last line of the) name
+      badgeFits: badge ? (() => {
+        const nm = document.createRange();
+        nm.selectNodeContents(b.querySelector(".rname"));
+        const last = [...nm.getClientRects()].pop();
+        const br = badge.getBoundingClientRect();
+        return br.top < last.bottom && br.bottom > last.top;
+      })() : null,
       text: b.innerText.replace(/\s+/g, " ").trim(),
     };
   };
+  const grew = [];
   for (const lang of ["de", "en"]) {
     for (const r of REAL.recipes) {
       const heights = [];
+      let fits = null;
       for (const modified of [false, true]) {
         const { ctx, page, errors } = await setup(338);
         await mountFeature(page, { data: REAL, lang, chosen: r.name, chosenId: r.id, modified });
@@ -409,6 +454,11 @@ for (const width of [390, 1180]) {
         assert.deepEqual(m.cut, [], `truncated: ${where}`);
         assert.equal(m.badgeClear, true, `badge over the chevron: ${where}`);
         assert.equal(m.badgeHidden, false, where);
+        assert.deepEqual(m.splitWords, [], `a word breaks over two lines: ${where}`);
+        assert.ok(m.parts.length === 2 && m.parts.every(([, n]) => n === 1), `a value part breaks: ${where}`);
+        assert.deepEqual(m.emptyRows, [], `empty row: ${where}`);
+        assert.ok(m.rmidGap <= 1, `hidden space in the text column: ${where}`);
+        if (modified) fits = m.badgeFits;
         if (r.method === "pourover") assert.ok(m.mark && m.w < 280, `pour-over sign narrows the button: ${where}`);
         if (r.bean) assert.ok(m.text.includes(r.bean_name || r.bean) || m.text.includes(r.name.split(" ")[0]), where);
         if (modified) assert.match(m.text, lang === "de" ? /geändert/ : /modified/, where);
@@ -416,10 +466,18 @@ for (const width of [390, 1180]) {
         assert.deepEqual(errors, []);
         await ctx.close();
       }
-      assert.equal(heights[0], heights[1], `${lang} ${r.name}: height ${heights[0]} without, ${heights[1]} with "modified"`);
+      if (fits) {
+        assert.equal(heights[0], heights[1], `${lang} ${r.name}: height ${heights[0]} without, ${heights[1]} with "modified" although the badge fits`);
+      } else {
+        // only the narrow pour-over button may grow, by the badge's own line
+        assert.equal(r.method, "pourover", `${lang} ${r.name}: the badge does not fit on an espresso button`);
+        assert.ok(heights[1] - heights[0] >= 0 && heights[1] - heights[0] <= 24, `${lang} ${r.name}: grows ${heights[0]} -> ${heights[1]}`);
+        grew.push(`${lang} ${r.name} ${heights[0]}->${heights[1]}`);
+      }
       scenarios++;
     }
   }
+  console.log(`  button grows with "modified" (badge cannot fit): ${grew.length ? grew.join("; ") : "none"}`);
 }
 
 await browser.close();
