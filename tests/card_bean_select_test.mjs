@@ -225,7 +225,7 @@ const inner = (el) => el.shadowRoot.children[0];
   assert.deepEqual(sel.config, { type: "select-options" });
   assert.deepEqual(sel.context, { entity_id: BEAN_A });
   assert.equal(sel.hass, hass);
-  assert.match(sel._dropdownIconPath, /^M2,21V19H20V21H2/, "mdi:coffee-outline");
+  assert.match(sel._dropdownIconPath, /^M5\.3,18\.7A9\.5,6\.4 -45 1 1 18\.7,5\.3/, "the own coffee bean (N1b)");
   assert.deepEqual(sel.style, { display: "block", width: "100%" });
   assert.deepEqual(sel.view(), { value: "Ethiopia", options: BEANS_A, disabled: false, icon: sel._dropdownIconPath });
   scenarios++;

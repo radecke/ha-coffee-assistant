@@ -879,7 +879,10 @@ function renderCard(setup) {
   assert.match(src, /\.legend \.pump \.swatch \{[^}]*background: \$\{PUMP_AREA\};/);
   assert.doesNotMatch(src, /EDITOR_PUMP/, "one pump colour for chart and editor");
   assert.match(src, /^const WARN_COLOR = "var\(--ha-color-on-warning-quiet, var\(--warning-color\)\)";$/m);
-  const rest = src.replace(/^const WARN_COLOR = .*$/m, "");
+  // N1c: the pour-over marks of the recipe tile and picker use the plain warning colour (WARN_COLOR is red in some themes): only these rules are exempt.
+  const POUR_RULES = /^ *\.(rbadge\.pourover, \.pbadge\.pourover|mark) \{[^\n]*var\(--warning-color\)[^\n]*$/gm;
+  assert.equal((src.match(POUR_RULES) || []).length, 2, "exactly the two pour-over rules");
+  const rest = src.replace(/^const WARN_COLOR = .*$/m, "").replace(POUR_RULES, "");
   assert.doesNotMatch(rest, /--warning-color/, "no warning token outside WARN_COLOR");
   assert.ok((rest.match(/\$\{WARN_COLOR\}/g) || []).length >= 10, "warning elements use WARN_COLOR");
   for (const sel of [/\.badge\.parked \{ color: \$\{WARN_COLOR\}/, /\.pv-plan\.warn \{ color: \$\{WARN_COLOR\}/, /\.grind \.value\.out \{ color: \$\{WARN_COLOR\}/, /\.badge\.mod \{[^}]*\$\{WARN_COLOR\}/]) {

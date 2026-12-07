@@ -271,6 +271,8 @@ const inShadow = (page, fn, arg) => page.evaluate(({ src, arg }) => {
   await page.evaluate(() => {
     document.documentElement.style.setProperty("--primary-color", "rgb(200, 10, 30)");
     document.documentElement.style.setProperty("--primary-text-color", "rgb(10, 20, 30)");
+    document.documentElement.style.setProperty("--warning-color", "rgb(160, 114, 25)");
+    document.documentElement.style.setProperty("--ha-color-on-warning-quiet", "rgb(220, 20, 20)");
     document.documentElement.style.setProperty("--card-background-color", "rgb(250, 250, 240)");
     document.documentElement.style.setProperty("--primary-background-color", "rgb(250, 250, 240)");
   });
@@ -294,7 +296,7 @@ const inShadow = (page, fn, arg) => page.evaluate(({ src, arg }) => {
   assert.equal(c.last, "rgb(200, 10, 30)");
   assert.equal(c.text, "rgb(10, 20, 30)");
   assert.equal(c.dialogBg, "rgb(250, 250, 240)");
-  assert.ok(c.pourBadge && c.pourBadge !== "rgb(200, 10, 30)", "pour-over badge: the warning colour");
+  assert.equal(c.pourBadge, "rgb(160, 114, 25)", "pour-over badge: the plain warning colour");
   assert.deepEqual(errors, []);
   await ctx.close();
   scenarios++;
@@ -478,6 +480,89 @@ for (const width of [390, 1180]) {
     }
   }
   console.log(`  button grows with "modified" (badge cannot fit): ${grew.length ? grew.join("; ") : "none"}`);
+}
+
+// 9. One scroll surface (N1): the dialog scrolls as a whole, only the title
+//    row with the close button stays; no second scrollbar. Phone and tablet.
+for (const width of [390, 1180]) {
+  const { ctx, page, errors } = await setup(width);
+  const height = width === 390 ? 500 : 420; // short enough that the content overflows
+  await page.setViewportSize({ width, height });
+  const many = [...LIST.recipes];
+  for (let i = 0; i < 14; i++) many.push(rec(`x${i}`, `Bohne ${i} Rezept`, [`BX${i}`, `Bohne ${i}`], { uses: 1 }));
+  await mountFeature(page, { data: { ...LIST, recipes: many } });
+  await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+  await page.waitForTimeout(150);
+  const probe = (root) => {
+    const d = root.querySelector("dialog.picker");
+    const rect = (s) => root.querySelector(s).getBoundingClientRect();
+    const scrollers = [...root.querySelectorAll("*")].filter((e) => {
+      const o = getComputedStyle(e).overflowY;
+      return (o === "auto" || o === "scroll") && e.scrollHeight > e.clientHeight + 1;
+    }).map((e) => e.className || e.localName);
+    const inView = (s) => { const r = rect(s); const dr = d.getBoundingClientRect(); return r.bottom > dr.top && r.top < dr.bottom; };
+    return {
+      scrollTop: d.scrollTop, canScroll: d.scrollHeight > d.clientHeight + 1,
+      scrollers, bodyOverflow: getComputedStyle(root.querySelector(".pbody")).overflowY,
+      titleTop: Math.round(rect(".prow1").top - d.getBoundingClientRect().top), closeTop: Math.round(rect(".pclose").top - d.getBoundingClientRect().top),
+      titleVisible: inView("h2"), closeVisible: inView(".pclose"), searchVisible: inView(".search"),
+      headBg: getComputedStyle(root.querySelector(".phead")).backgroundImage, headPos: getComputedStyle(root.querySelector(".phead")).position,
+    };
+  };
+  const top = await inShadow(page, probe);
+  assert.equal(top.canScroll, true, `${width}: the dialog scrolls`);
+  assert.deepEqual(top.scrollers, ["picker"], `${width}: exactly one scroll surface`);
+  assert.equal(top.bodyOverflow, "visible");
+  assert.equal(top.headPos, "sticky");
+  assert.match(top.headBg, /linear-gradient/, "the sticky row is opaque (the dialog's own surface layers)");
+  assert.equal(top.searchVisible, true);
+  await inShadow(page, (root) => { const d = root.querySelector("dialog.picker"); d.scrollTop = 400; });
+  await page.waitForTimeout(80);
+  const down = await inShadow(page, probe);
+  assert.ok(down.scrollTop >= 300, `${width}: scrolled ${down.scrollTop}`);
+  assert.equal(down.searchVisible, false, `${width}: the search field scrolled out`);
+  assert.equal(down.titleVisible && down.closeVisible, true, `${width}: title and close stay`);
+  assert.equal(down.titleTop, top.titleTop, `${width}: the title row keeps its position`);
+  assert.equal(down.closeTop, top.closeTop);
+  assert.deepEqual(down.scrollers, ["picker"]);
+  // Escape still closes.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(80);
+  assert.equal(await inShadow(page, (root) => !!root.querySelector("dialog")?.open), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+  scenarios++;
+}
+
+// 10. Pour-over icon: the hand filter in the rows, the button badge and the
+//     mark, all in the warning colour, outline style (stroke 1.8).
+for (const width of [390, 1180]) {
+  const { ctx, page, errors } = await setup(width);
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--primary-color", "rgb(200, 10, 30)");
+    document.documentElement.style.setProperty("--warning-color", "rgb(160, 114, 25)");
+    document.documentElement.style.setProperty("--ha-color-on-warning-quiet", "rgb(220, 20, 20)");
+  });
+  await mountFeature(page, { chosen: "Aero Press", chosenId: "e" });
+  await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+  await page.waitForTimeout(150);
+  const info = await inShadow(page, (root) => {
+    const sv = (s) => { const e = root.querySelector(s); return e ? { d: [...e.querySelectorAll("path")].map((p) => p.getAttribute("d")).join("|"), fill: getComputedStyle(e).fill, stroke: getComputedStyle(e).stroke, sw: getComputedStyle(e).strokeWidth, color: getComputedStyle(e).color } : null; };
+    return { row: sv(".pbadge.pourover svg"), badge: sv(".rbadge svg"), mark: sv(".mark svg"), espressoRow: sv(".pbadge.espresso svg"), markBox: Math.round(root.querySelector(".mark svg").getBoundingClientRect().width), markLabel: root.querySelector(".mark").getAttribute("aria-label") };
+  });
+  const FILTER = "M5 6h14l-5 8h-4z|M10 14v2M14 14v2M7 20h10";
+  for (const k of ["row", "badge", "mark"]) {
+    assert.equal(info[k].d, FILTER, `${width} ${k}: hand filter`);
+    assert.equal(info[k].fill, "none");
+    assert.equal(info[k].stroke, "rgb(160, 114, 25)", `${width} ${k}: the plain warning colour (not the on-warning-quiet red)`);
+    assert.equal(info[k].sw, "1.8px");
+  }
+  assert.equal(info.markBox, 20);
+  assert.equal(info.markLabel, "Pour-over recipe");
+  assert.equal(info.espressoRow.stroke, "rgb(200, 10, 30)", "espresso stays primary");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+  scenarios++;
 }
 
 await browser.close();

@@ -178,6 +178,22 @@ def test_card_bean_select() -> None:
 
 
 @pytest.mark.usefixtures("_need_node")
+def test_card_profile_select() -> None:
+    """1.2.0a7: profile select tile feature (HA's select-options feature
+    hosted for the tile's own profile select with a profile icon,
+    select.select_option, unavailable, nothing for other entities) and the
+    coffee bean icon of the bean dropdown."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_profile_select_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "6 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
 def test_card_swipe() -> None:
     """0.7.0b7: swipe between brews (direction, thresholds incl. end speed,
     readout, the buttons' locks also as the finger went down, end of the
@@ -209,7 +225,7 @@ def test_card_recipe_select() -> None:
         text=True,
         timeout=60,
     )
-    assert "34 scenarios OK" in out.stdout
+    assert "35 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -470,7 +486,7 @@ def test_card_recipe_picker_dom() -> None:
     tablet and full screen on a phone, Escape / close button / backdrop close
     it, the search field has the focus only with a fine pointer, touch
     targets of 44 px, filters and choice, colours from the theme tokens."""
-    assert "8 scenarios OK" in _browser_test("card_recipe_picker_dom_test.mjs")
+    assert "32 scenarios OK" in _browser_test("card_recipe_picker_dom_test.mjs")
 
 
 @pytest.mark.usefixtures("_need_node")

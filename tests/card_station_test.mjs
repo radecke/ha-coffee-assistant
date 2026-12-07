@@ -338,7 +338,7 @@ function makeHass(state = "off", calls = [], fail = null) {
   assert.ok(types.includes("coffee-assistant-brew-card"));
   assert.ok(types.includes("coffee-assistant-profile-editor"));
   assert.ok(!types.some((t) => /difluid/.test(t)));
-  for (const t of ["profile-preview", "bean-select", "recipe-select", "grind-select"]) {
+  for (const t of ["profile-preview", "bean-select", "profile-select", "recipe-select", "grind-select"]) {
     assert.ok(customElements.get(`coffee-assistant-${t}`), t);
   }
   scenarios++;

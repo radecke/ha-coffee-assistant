@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.2.0a6";
+const CARD_VERSION = "1.2.0a7";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -237,6 +237,7 @@ const STRINGS = {
     pump: "Pump",
     preview_name: "Coffee Assistant pump profile",
     bean_select_name: "Coffee Assistant bean",
+    profile_select_name: "Coffee Assistant profile",
     preview_target_weight: "Target weight",
     preview_label_stop: "Target",
     preview_from_profile: "(from profile)",
@@ -462,6 +463,7 @@ const STRINGS = {
     pump: "Pumpe",
     preview_name: "Coffee Assistant Brühprofil",
     bean_select_name: "Coffee Assistant Bohne",
+    profile_select_name: "Coffee Assistant Profil",
     preview_target_weight: "Zielgewicht",
     preview_label_stop: "Ziel",
     preview_from_profile: "(aus Profil)",
@@ -8387,6 +8389,10 @@ CoffeeAssistantProfilePreview.PARAM_DEBOUNCE_MS = PARAM_DEBOUNCE_MS;
 CoffeeAssistantProfilePreview.HOLD_MS = PREVIEW_HOLD_MS;
 
 const ICON_COFFEE = "M2,21V19H20V21H2M20,8V5H18V8H20M20,3A2,2 0 0,1 22,5V8A2,2 0 0,1 20,10H18V13A4,4 0 0,1 14,17H8A4,4 0 0,1 4,13V3H20M16,5H6V13A2,2 0 0,0 8,15H14A2,2 0 0,0 16,13V5Z";
+// A coffee bean of its own (filled oval, the S-shaped groove cut out: evenodd)
+// for the bean dropdown, and mdi:chart-timeline-variant for the profile one.
+const ICON_BEAN = "M5.3,18.7A9.5,6.4 -45 1 1 18.7,5.3A9.5,6.4 -45 1 1 5.3,18.7ZM8.7,16.1L8.8,14.4L9.2,13.3L9.7,12.7L10.5,12.5L11.8,12.8L13.5,13.1L15.0,12.7L16.2,11.6L16.8,9.9L16.9,7.9L15.3,7.9L15.2,9.6L14.8,10.7L14.3,11.3L13.5,11.5L12.2,11.2L10.5,10.9L9.0,11.3L7.8,12.4L7.2,14.1L7.1,16.1Z";
+const ICON_PROFILE_SELECT = "M3,14L3.5,14.07L8.07,9.5C7.89,8.85 8.06,8.11 8.59,7.59C9.37,6.8 10.63,6.8 11.41,7.59C11.94,8.11 12.11,8.85 11.93,9.5L14.5,12.07L15,12C15.18,12 15.35,12 15.5,12.07L19.07,8.5C19,8.35 19,8.18 19,8A2,2 0 0,1 21,6A2,2 0 0,1 23,8A2,2 0 0,1 21,10C20.82,10 20.65,10 20.5,9.93L16.93,13.5C17,13.65 17,13.82 17,14A2,2 0 0,1 15,16A2,2 0 0,1 13,14L13.07,13.5L10.5,10.93C10.18,11 9.82,11 9.5,10.93L4.93,15.5L5,16A2,2 0 0,1 3,18A2,2 0 0,1 1,16A2,2 0 0,1 3,14Z";
 const NATIVE_SELECT = "hui-select-options-card-feature";
 
 // Tile feature: the bean select of the same scale, in the recipe tile
@@ -8473,7 +8479,7 @@ class CoffeeAssistantBeanSelect extends HTMLElement {
     // Internal to Home Assistant: should it ever refuse the value, the
     // dropdown just has no icon.
     try {
-      el._dropdownIconPath = ICON_COFFEE;
+      el._dropdownIconPath = ICON_BEAN;
     } catch (_err) {
       // no icon
     }
@@ -8529,6 +8535,102 @@ class CoffeeAssistantBeanSelect extends HTMLElement {
 CoffeeAssistantBeanSelect.WAIT_WARN_MS = 10000;
 CoffeeAssistantBeanSelect.warned = false;
 CoffeeAssistantBeanSelect.lookups = 0; // registry lookups (tests)
+
+// Tile feature (1.2.0a7): the pump profile select of the tile itself, as
+// Home Assistant's own select-options feature with a profile icon in front
+// of the dropdown (select-options has none). Behaves like the native
+// feature (dropdown, options, disabled while unavailable,
+// select.select_option); it is there for the tile's profile select of this
+// integration only. Until the native element is defined, nothing is shown.
+class CoffeeAssistantProfileSelect extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = null;
+    this._hass = null;
+    this._context = null;
+    this._inner = null;
+    this._waiting = false;
+    this._entity = null;
+  }
+
+  static getStubConfig() {
+    return { type: "custom:coffee-assistant-profile-select" };
+  }
+
+  setConfig(config) {
+    if (!config) throw new Error("Invalid configuration");
+    this._config = config;
+    this._update();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._update();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  set context(context) {
+    this._context = context;
+    this._update();
+  }
+
+  // Before the context API (older Home Assistant): the entity's state.
+  set stateObj(stateObj) {
+    if (!this._context && stateObj) this._context = { entity_id: stateObj.entity_id };
+    this._update();
+  }
+
+  connectedCallback() {
+    if (this._featureHidden != null) setFeatureHidden(this, this._featureHidden, this._featureShown);
+  }
+
+  disconnectedCallback() {
+    restoreFeatureWrapper(this);
+  }
+
+  _native() {
+    if (this._inner) return this._inner;
+    if (!customElements.get(NATIVE_SELECT)) {
+      if (!this._waiting && customElements.whenDefined) {
+        this._waiting = true;
+        customElements.whenDefined(NATIVE_SELECT).then(() => this._update());
+      }
+      return null;
+    }
+    const el = document.createElement(NATIVE_SELECT);
+    // Internal to Home Assistant: should it refuse the value, no icon.
+    try {
+      el._dropdownIconPath = ICON_PROFILE_SELECT;
+    } catch (_err) {
+      // no icon
+    }
+    el.setConfig({ type: "select-options" });
+    if (el.style) {
+      el.style.display = "block";
+      el.style.width = "100%";
+    }
+    this.shadowRoot.appendChild(el);
+    this._inner = el;
+    return el;
+  }
+
+  _update() {
+    if (!this._config || !this._hass) return;
+    const id = isProfileSelect(this._hass, this._context) ? this._context.entity_id : null;
+    const inner = id ? this._native() : null;
+    setFeatureHidden(this, !inner, "block");
+    if (!inner) return;
+    if (id !== this._entity) {
+      this._entity = id;
+      inner.context = { entity_id: id };
+    }
+    inner.hass = this._hass;
+  }
+}
 
 // mdi:coffee (the pour-over mark in the tile's recipe bar)
 const ICON_POUR = "M2,21H20V19H2M20,8H18V5H20M20,3H4V13A4,4 0 0,0 8,17H14A4,4 0 0,0 18,13V10H20A2,2 0 0,0 22,8V5C22,3.89 21.1,3 20,3Z";
@@ -8725,7 +8827,10 @@ function pickerModel(recipes, state, language) {
     .filter((e) => recipeLastUsed(e.recipe) != null)
     .sort((a, b) => recipeLastUsed(b.recipe) - recipeLastUsed(a.recipe) || cmp(a.recipe.name, b.recipe.name))
     .slice(0, PICK_RECENT_MAX);
-  return { chips, hasNoBean, recent, groups: list, empty: shown.length === 0, filtered };
+  // From the loaded list, not the filter: a row of chips that has nothing to choose between is not drawn.
+  const methodCount = new Set(all.map((e) => e.method)).size;
+  const beanGroups = beans.size + (hasNoBean ? 1 : 0);
+  return { chips, hasNoBean, recent, groups: list, empty: shown.length === 0, filtered, methodCount, beanGroups };
 }
 
 // The time of a recipe's last brew as the picker shows it: "today 08:25",
@@ -8770,11 +8875,14 @@ function finePointer() {
 // Method icons: the espresso cup (strokes) and the card's pour-over icon.
 const PICK_ESPRESSO_ICON = `<path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16"/>`;
 const PICK_ESPRESSO_STEAM = `<path d="M8 3v3M12 3v3"/>`;
+// The pour-over hand filter, same outline style as the espresso cup (1.2.0a7).
+const PICK_POUR_ICON = `<path d="M5 6h14l-5 8h-4z"/><path d="M10 14v2M14 14v2M7 20h10"/>`;
+const PICK_ICON_ATTRS = `viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"`;
 function methodIconSvg(method, size, steam = false) {
   if (method === "pourover") {
-    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor" aria-hidden="true"><path d="${ICON_POUR}"/></svg>`;
+    return `<svg ${PICK_ICON_ATTRS} width="${size}" height="${size}">${PICK_POUR_ICON}</svg>`;
   }
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PICK_ESPRESSO_ICON}${steam ? PICK_ESPRESSO_STEAM : ""}</svg>`;
+  return `<svg ${PICK_ICON_ATTRS} width="${size}" height="${size}">${PICK_ESPRESSO_ICON}${steam ? PICK_ESPRESSO_STEAM : ""}</svg>`;
 }
 
 // Tile feature (0.9.0): the recipe of the same scale in the pump profile
@@ -8987,7 +9095,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const html = `<style>${CoffeeAssistantRecipeSelect.styles}${CoffeeAssistantRecipeSelect.pickerStyles}</style>`
       + (menu.pour
         ? `<span class="mark" data-role="pour-mark" role="img" title="${escapeHtml(this._t("recipe_pour_mark"))}" aria-label="${escapeHtml(this._t("recipe_pour_mark"))}">`
-          + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_POUR}"></path></svg></span>`
+          + `<svg ${PICK_ICON_ATTRS}>${PICK_POUR_ICON}</svg></span>`
         : "")
       + `<button class="more" data-action="menu" aria-haspopup="menu" aria-expanded="${this._menuOpen}" aria-label="${escapeHtml(this._t("recipe_actions"))}" title="${escapeHtml(this._t("recipe_actions"))}"${menu.available ? "" : " disabled"}>`
       + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_MORE}"></path></svg></button>`
@@ -9047,7 +9155,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
       ? `<span class="badge" data-role="modified" title="${e(this._t("recipe_modified_hint"))}">${e(this._t("recipe_modified"))}</span>`
       : "";
     return `<button class="${cls}" type="button" data-action="pick-open" aria-haspopup="dialog" aria-expanded="${!!this._picker}"${menu.available ? "" : " disabled"}>`
-      + `<span class="rbadge" aria-hidden="true">${methodIconSvg(menu.pour ? "pourover" : "espresso", 20, !menu.pour)}</span>`
+      + `<span class="rbadge${menu.pour ? " pourover" : ""}" aria-hidden="true">${methodIconSvg(menu.pour ? "pourover" : "espresso", 20, !menu.pour)}</span>`
       + `<span class="rmid"><span class="rtop">${e(top)}</span><span class="rline"><span class="rname">${e(name)}</span>${badge ? " " + badge : ""}</span>`
       + (menu.chosen ? `<span class="rvals">${values}</span>` : "")
       + `</span>`
@@ -9096,9 +9204,11 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const beans = chip("pick-bean", PICK_ALL, this._t("picker_beans_all"), p.bean === PICK_ALL, " bean")
       + model.chips.map((b) => chip("pick-bean", b.key, b.name, p.bean === b.key, " bean")).join("")
       + (model.hasNoBean ? chip("pick-bean", PICK_NO_BEAN, this._t("picker_no_bean"), p.bean === PICK_NO_BEAN, " bean") : "");
-    return `<div class="chip-row" role="group" aria-label="${e(this._t("picker_method"))}">${methods}</div>`
-      + `<span class="chip-sep" aria-hidden="true"></span>`
-      + `<div class="chip-row" role="group" aria-label="${e(this._t("recipe_bean"))}">${beans}</div>`;
+    const showMethods = model.methodCount > 1;
+    const showBeans = model.beanGroups > 1;
+    return (showMethods ? `<div class="chip-row" role="group" aria-label="${e(this._t("picker_method"))}">${methods}</div>` : "")
+      + (showMethods && showBeans ? `<span class="chip-sep" aria-hidden="true"></span>` : "")
+      + (showBeans ? `<div class="chip-row" role="group" aria-label="${e(this._t("recipe_bean"))}">${beans}</div>` : "");
   }
 
   _pickerBodyHtml() {
@@ -9148,8 +9258,8 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const p = this._picker;
     return `<dialog class="picker" tabindex="-1" aria-labelledby="coffee-assistant-picker-title">`
       + `<div class="phead"><div class="prow1"><h2 id="coffee-assistant-picker-title">${e(this._t("picker_title"))}</h2>`
-      + `<button class="pclose" type="button" data-action="pick-close" aria-label="${e(this._t("picker_close"))}"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`
-      + `<label class="search"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>`
+      + `<button class="pclose" type="button" data-action="pick-close" aria-label="${e(this._t("picker_close"))}"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>`
+      + `<div class="psub"><label class="search"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>`
       + `<span class="sr">${e(this._t("picker_search_label"))}</span>`
       + `<input type="text" data-role="search" autocomplete="off" enterkeyhint="search" placeholder="${e(this._t("picker_search_placeholder"))}" value="${e(p ? p.query : "")}"></label>`
       + `<div class="chips" data-role="chips">${this._pickerChipsHtml()}</div></div>`
@@ -9743,6 +9853,7 @@ CoffeeAssistantRecipeSelect.styles = `
   .rbtn:focus-visible, .pclose:focus-visible, .prow:focus-visible, .rcard:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
   .rbadge, .pbadge { flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: color-mix(in srgb, var(--primary-color) 16%, transparent); color: var(--primary-color); }
   .rbadge { width: 36px; height: 36px; }
+  .rbadge.pourover, .pbadge.pourover { background: color-mix(in srgb, var(--warning-color) 16%, transparent); color: var(--warning-color); }
   .rmid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .rline { min-width: 0; line-height: 21px; word-spacing: 8px; }
   .rline .badge { display: inline-block; margin: -3px 0; vertical-align: middle; word-spacing: normal; }
@@ -9755,8 +9866,8 @@ CoffeeAssistantRecipeSelect.styles = `
   .rchev { flex: none; color: var(--secondary-text-color); }
   .bar { display: contents; }
   .badge { flex: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; white-space: nowrap; }
-  .mark { flex: none; width: 24px; height: var(--feature-height, 42px); display: flex; align-items: center; justify-content: center; color: var(--primary-color); }
-  .mark svg { width: 20px; height: 20px; fill: currentColor; }
+  .mark { flex: none; width: 24px; height: var(--feature-height, 42px); display: flex; align-items: center; justify-content: center; color: var(--warning-color); }
+  .mark svg { width: 20px; height: 20px; }
   .more { position: relative; flex: none; width: var(--feature-height, 42px); height: var(--feature-height, 42px); padding: 0; border: none; border-radius: var(--feature-border-radius, 12px); color: var(--primary-text-color); background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; }
   .more::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background-color: var(--control-select-menu-background-color, var(--disabled-color)); opacity: var(--control-select-menu-background-opacity, 0.2); pointer-events: none; }
   .more[disabled] { opacity: 0.4; cursor: not-allowed; }
@@ -9797,12 +9908,13 @@ CoffeeAssistantRecipeSelect.styles = `
 
 // The picker's rules (1.2.0a6), drawn together with the styles above.
 CoffeeAssistantRecipeSelect.pickerStyles = `
-  .picker { width: min(620px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: min(760px, calc(100dvh - 48px)); box-sizing: border-box; padding: 0; border: none; border-radius: 16px; overflow: hidden; /* opaque: the page colour under the theme's surface */ background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); box-shadow: 0 12px 40px color-mix(in srgb, var(--primary-text-color) 30%, transparent); }
-  .picker[open] { display: flex; flex-direction: column; }
+  .picker { width: min(620px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: min(760px, calc(100dvh - 48px)); box-sizing: border-box; padding: 0; border: none; border-radius: 16px; overflow-x: hidden; overflow-y: auto; /* opaque: the page colour under the theme's surface */ background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); box-shadow: 0 12px 40px color-mix(in srgb, var(--primary-text-color) 30%, transparent); }
+  .picker[open] { display: block; }
   .picker:focus { outline: none; }
   .picker::backdrop { background: color-mix(in srgb, var(--primary-background-color) 40%, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, brightness(0.6)); }
   @media (max-width: 600px) { .picker { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; } }
-  .phead { flex: none; display: flex; flex-direction: column; gap: 12px; padding: 16px 16px 12px; border-bottom: 1px solid var(--divider-color); }
+  .phead { position: sticky; top: 0; z-index: 2; padding: 16px 16px 8px; background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); }
+  .psub { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 12px; border-bottom: 1px solid var(--divider-color); }
   .prow1 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .phead h2 { margin: 0; font-size: 18px; font-weight: var(--ha-font-weight-medium, 500); }
   .pclose { flex: none; width: 44px; height: 44px; padding: 0; border: none; border-radius: 50%; background: none; color: inherit; display: flex; align-items: center; justify-content: center; cursor: pointer; }
@@ -9812,7 +9924,8 @@ CoffeeAssistantRecipeSelect.pickerStyles = `
   .search svg { flex: none; }
   .search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: none; outline: none; background: none; color: var(--primary-text-color); caret-color: var(--primary-color); font: inherit; font-size: 15px; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .chips { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; max-height: 40vh; overflow-y: auto; }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+  .chips:empty { display: none; }
   .chip-row { display: flex; flex-wrap: wrap; column-gap: 8px; }
   .chip-sep { flex: none; width: 1px; height: 24px; margin: 0 4px; background: var(--divider-color); }
   .chip { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: none; background: none; color: var(--primary-text-color); font: inherit; cursor: pointer; }
@@ -9820,7 +9933,7 @@ CoffeeAssistantRecipeSelect.pickerStyles = `
   .chip.bean span { padding: 0 12px; }
   .chip[aria-pressed="true"] span { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
   .chip:focus-visible span { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .pbody { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0; }
+  .pbody { padding: 8px 0; }
   .plabel, .ghead { margin: 0; font-size: 12px; font-weight: var(--ha-font-weight-medium, 500); letter-spacing: 0.06em; text-transform: uppercase; color: var(--secondary-text-color); }
   .plabel { padding: 8px 16px 4px; }
   .ghead { padding: 10px 16px 4px; }
@@ -9834,7 +9947,6 @@ CoffeeAssistantRecipeSelect.pickerStyles = `
   .prow:hover { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
   .prow.current { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
   .pbadge { width: 32px; height: 32px; }
-  .pbadge.pourover { background: color-mix(in srgb, ${WARN_COLOR} 20%, transparent); color: ${WARN_COLOR}; }
   .pmid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .pname { font-size: 15px; font-weight: var(--ha-font-weight-medium, 500); }
   .pvals { font-size: 13px; color: var(--secondary-text-color); }
@@ -13995,6 +14107,9 @@ if (!customElements.get("coffee-assistant-profile-preview")) {
 if (!customElements.get("coffee-assistant-bean-select")) {
   customElements.define("coffee-assistant-bean-select", CoffeeAssistantBeanSelect);
 }
+if (!customElements.get("coffee-assistant-profile-select")) {
+  customElements.define("coffee-assistant-profile-select", CoffeeAssistantProfileSelect);
+}
 if (!customElements.get("coffee-assistant-recipe-select")) {
   customElements.define("coffee-assistant-recipe-select", CoffeeAssistantRecipeSelect);
 }
@@ -14050,6 +14165,17 @@ if (!window.customCardFeatures.some((f) => f.type === "coffee-assistant-bean-sel
   window.customCardFeatures.push({
     type: "coffee-assistant-bean-select",
     name: STRINGS[l].bean_select_name,
+    configurable: false,
+    isSupported: (hass, context) => isProfileSelect(hass, context),
+  });
+}
+
+// Tile feature (1.2.0a7): the tile's own profile select with its icon.
+if (!window.customCardFeatures.some((f) => f.type === "coffee-assistant-profile-select")) {
+  const l = (navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en";
+  window.customCardFeatures.push({
+    type: "coffee-assistant-profile-select",
+    name: STRINGS[l].profile_select_name,
     configurable: false,
     isSupported: (hass, context) => isProfileSelect(hass, context),
   });

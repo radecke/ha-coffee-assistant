@@ -239,7 +239,7 @@ If a value of your own profile has the mark *adjustable in recipe*, it gets its 
 
 <sub>The built-in profile Blooming with a target ratio of 1 : 2.7 (43.2 g for a 16 g dose).</sub>
 
-The second tile feature, **bean select**, puts the *Bean* select of the station into the same tile. It shows a dropdown with a coffee icon, above the dropdown of the profile. It looks and operates like the *Select options* feature of Home Assistant. When you choose a bean, only the bean changes (see [Bean profiles](#bean-profiles)). The feature finds the bean of the same station automatically. To use another select, set `entity:` (YAML only, the feature has no editor). Without bean profiles, the feature is hidden. It appears with the first bean.
+The second tile feature, **bean select**, puts the *Bean* select of the station into the same tile. It shows a dropdown with a coffee icon, above the dropdown of the profile. It looks and operates like the *Select options* feature of Home Assistant. When you choose a bean, only the bean changes (see [Bean profiles](#bean-profiles)). The feature finds the bean of the same station automatically. To use another select, set `entity:` (YAML only, the feature has no editor). Without bean profiles, the feature is hidden. It appears with the first bean. The dropdown shows a coffee bean icon. In place of the *Select options* feature, the tile uses **profile select** (`custom:coffee-assistant-profile-select`). It is the same dropdown of the profile with a profile icon in front. It works like the native feature.
 
 The third tile feature, **recipe select**, adds the *Recipe* of the scale as the first row. The row has a ⋮ menu to save, rename and delete recipes, see [Recipes](#recipes).
 
@@ -268,7 +268,7 @@ hold_action:
 features:
   - type: custom:coffee-assistant-recipe-select
   - type: custom:coffee-assistant-bean-select
-  - type: select-options
+  - type: custom:coffee-assistant-profile-select
   - type: custom:coffee-assistant-profile-preview
   - type: custom:coffee-assistant-grind-select
 grid_options:

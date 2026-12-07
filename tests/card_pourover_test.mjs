@@ -229,7 +229,10 @@ const hint = (el) => {
   // German.
   const ed = await mount(setup({ recipe: R_OWN, profile: OWN, lang: "de" }), Select);
   assert.match(ed._barHtml, /data-role="pour-mark"[^>]*title="Pourover-Rezept" aria-label="Pourover-Rezept"/);
-  assert.match(Select.styles, /\.mark \{[^}]*color: var\(--primary-color\)/);
+  assert.match(Select.styles, /\.mark \{[^}]*color: var\(--warning-color\)/, "the mark: the plain warning colour (N1c)");
+  assert.doesNotMatch(Select.styles + Select.pickerStyles, /\.(mark|rbadge\.pourover|pbadge\.pourover)[^{]*\{[^}]*(WARN_COLOR|on-warning-quiet)/);
+  assert.match(ed._barHtml, /<svg [^>]*fill="none" stroke="currentColor" stroke-width="1\.8"[^>]*><path d="M5 6h14l-5 8h-4z"><\/path>|<svg [^>]*fill="none" stroke="currentColor" stroke-width="1\.8"[^>]*><path d="M5 6h14l-5 8h-4z"\/>/, "the mark is the outline hand filter");
+  assert.doesNotMatch(ed._barHtml, /M2,21H20V19/);
   scenarios++;
 }
 

@@ -895,8 +895,11 @@ const click = async (el, action, data = {}) => {
   assert.match(native(dash).innerHTML, /Dosis – ·<\/span> <span class="rpart">Mahlgrad 8/);
   // Pour-over: the card's pour-over icon, the mark stays.
   const pour = await mountPick(pickHass("Aero Press", "r-aero"));
-  assert.match(native(pour).innerHTML, /fill="currentColor"[^>]*><path d="M2,21H20V19/);
+  assert.match(native(pour).innerHTML, /fill="none" stroke="currentColor" stroke-width="1\.8"[^>]*width="20" height="20"><path d="M5 6h14l-5 8h-4z"\/><path d="M10 14v2M14 14v2M7 20h10"\/>/);
+  assert.doesNotMatch(native(pour).innerHTML + bar(pour), /M2,21H20V19/, "the filled cup is gone");
   assert.match(bar(pour), /data-role="pour-mark"/);
+  assert.match(native(pour).innerHTML, /class="rbadge pourover"/, "pour-over badge carries the class for its warning colour");
+  assert.doesNotMatch(native(await mountPick(pickHass("Pacandé El Pital Soup", "r-pit-soup"))).innerHTML, /rbadge pourover/);
   assert.match(native(pour).innerHTML, /<span class="rtop">Recipe<\/span>|<span class="rtop">Rezept<\/span>/);
   // No recipe.
   const none = await mountPick(pickHass("none"));
@@ -947,7 +950,8 @@ const click = async (el, action, data = {}) => {
   assert.match(row(html, "r-old"), /<span>noch nie<\/span><span>&nbsp;<\/span>/);
   assert.match(row(html, "r-old"), /Dosis 18,0 g · Mahlgrad –/);
   assert.doesNotMatch(row(html, "r-old"), /gebrüht/);
-  assert.match(row(html, "r-aero"), /class="pbadge pourover"[^>]*><svg[^>]*fill="currentColor"/);
+  assert.match(row(html, "r-aero"), /class="pbadge pourover"[^>]*><svg[^>]*fill="none" stroke="currentColor" stroke-width="1\.8"[^>]*><path d="M5 6h14l-5 8h-4z"\/><path d="M10 14v2M14 14v2M7 20h10"\/>/);
+  assert.doesNotMatch(row(html, "r-aero"), /M2,21H20V19/);
   assert.match(row(html, "r-pit-am"), /class="pbadge espresso"/);
   // Recently used: three cards, latest first, no count.
   const cards = [...html.matchAll(/<button class="rcard[^"]*" type="button" data-action="pick" data-id="([^"]*)"/g)].map((m) => m[1]);
@@ -1232,6 +1236,43 @@ const click = async (el, action, data = {}) => {
   await click(el2, "pick-open");
   assert.doesNotMatch(body(el2), /ploading/);
   assert.match(body(el2), /<p class="pempty">Kein Rezept passt\./);
+  scenarios++;
+}
+
+// 25. Chips only where there is something to choose (decision N1): from the
+//     loaded list, not the filter; the separator only with both rows.
+{
+  const only = async (pred, recipes = PICK_LIST.recipes.filter(pred)) => {
+    const h = pickHass("Pacandé El Pital Soup", "r-pit-soup");
+    h.callWS = async () => ({ ...PICK_LIST, recipes });
+    const el = await mountPick(h);
+    await click(el, "pick-open");
+    return chips(el);
+  };
+  const methodRow = (c) => /data-action="pick-method"/.test(c);
+  const beanRow = (c) => /data-action="pick-bean"/.test(c);
+  const sep = (c) => /chip-sep/.test(c);
+  const mixed = await only(() => true);
+  assert.ok(methodRow(mixed) && beanRow(mixed) && sep(mixed), "mixed list: both rows and the separator");
+  const espresso = await only((r) => r.method !== "pourover");
+  assert.ok(!methodRow(espresso) && beanRow(espresso) && !sep(espresso), "only espresso: no method chips, no separator");
+  const pour = await only((r) => r.method === "pourover");
+  assert.ok(!methodRow(pour) && beanRow(pour) && !sep(pour), "only pour-over (Del Sol and no bean): no method chips, bean chips stay");
+  const oneBean = await only(null, [rec("a", "Kenya A", ["B-KEN", "Kenya"]), rec("b", "Kenya B", ["B-KEN", "Kenya"], { method: "pourover" })]);
+  assert.ok(methodRow(oneBean) && !beanRow(oneBean) && !sep(oneBean), "one bean, two methods: method chips only, no separator");
+  const noBeanOnly = await only(null, [rec("a", "Soup"), rec("b", "Brew", null, { method: "pourover" })]);
+  assert.ok(methodRow(noBeanOnly) && !beanRow(noBeanOnly) && !sep(noBeanOnly), "only 'No bean': no bean chips");
+  const single = await only(null, [rec("a", "Kenya A", ["B-KEN", "Kenya"])]);
+  assert.equal(single, "", "one method and one bean: no chips at all");
+  assert.equal(await only(null, []), "", "no recipe: no chips");
+  // The filter does not bring a row back or take it away: it is the loaded list that counts.
+  const h = pickHass();
+  const el = await mountPick(h);
+  await click(el, "pick-open");
+  await click(el, "pick-method", { value: "pourover" });
+  await click(el, "pick-bean", { value: "B-PIT" });
+  assert.ok(methodRow(chips(el)) && beanRow(chips(el)) && sep(chips(el)), "filtered mixed list keeps both rows");
+  assert.match(Feature.pickerStyles, /\.chips:empty \{[^}]*display: none/);
   scenarios++;
 }
 
