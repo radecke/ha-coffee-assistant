@@ -268,6 +268,42 @@ def _anchors() -> set[str]:
     return out
 
 
+# The placeholders that config_flow.py supplies (description_placeholders) per
+# step. A step that is not listed supplies none.
+FLOW_PLACEHOLDERS = {
+    "config": {
+        "pump": {"url_pump_minimum", "url_full_flow", "url_rest_flow"},
+        "done_pump": {"url_pump_minimum", "url_full_flow", "url_rest_flow"},
+        "difluid_update": {"scales"},
+        "difluid_not_loaded": {"scales"},
+        "import_name": {"source"},
+        "import_confirm": {"source", "station"},
+    },
+    "options": {"edit_bean_details": {"name"}},
+}
+
+
+@pytest.mark.parametrize("lang", ["strings", "translations/en", "translations/de"])
+def test_step_texts_use_only_placeholders_the_flow_supplies(lang: str) -> None:
+    """Every {name} in a text under config.step.* / options.step.* is supplied
+    by the flow step, and a step that supplies a placeholder uses it."""
+    import string
+
+    data = _load(f"{lang}.json")
+
+    def used(node) -> set[str]:
+        if isinstance(node, dict):
+            return set().union(*(used(v) for v in node.values()), set())
+        if isinstance(node, str):
+            return {f for _, f, _, _ in string.Formatter().parse(node) if f}
+        return set()
+
+    for flow in ("config", "options"):
+        for step, body in data[flow]["step"].items():
+            supplied = FLOW_PLACEHOLDERS[flow].get(step, set())
+            assert used(body) == supplied, (flow, step, used(body), supplied)
+
+
 @pytest.mark.parametrize("lang", ["en", "de"])
 def test_four_last_pages_and_the_pump_step_have_texts(lang: str) -> None:
     steps = _load(f"translations/{lang}.json")["config"]["step"]
@@ -282,9 +318,10 @@ def test_four_last_pages_and_the_pump_step_have_texts(lang: str) -> None:
     assert ("does not switch the socket" in pages["done_socket"]) or (
         "schaltet die Steckdose nicht" in pages["done_socket"]
     )
-    # Only the page for a relay with an empty pump value has the measuring guide.
+    # Only the page for a relay with an empty pump value has the measuring guide
+    # (see test_step_texts_use_only_placeholders_the_flow_supplies).
     for name in ("done", "done_socket", "done_no_switch"):
-        assert "pump-control.md" not in pages[name], name
+        assert "{url_" not in pages[name], name
     # The measuring guide is linked through the placeholders of config_flow
     # (hassfest forbids URLs in strings); each text uses all three, and every
     # anchor exists in the doc.
