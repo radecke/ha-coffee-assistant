@@ -178,6 +178,7 @@ function mount(hass, context = { entity_id: PROFILE_A }) {
 }
 const native = (el) => el.shadowRoot.children[0];
 const bar = (el) => el._bar.innerHTML;
+const btn = (el) => el._inner.innerHTML;
 const dialog = (el) => el._dlg.innerHTML;
 
 // 1. Registration: for this integration's profile select only, translated
@@ -222,18 +223,19 @@ const dialog = (el) => el._dlg.innerHTML;
 {
   const hass = makeHass({ recipe: recipeState("unknown") });
   const el = mount(hass);
-  assert.doesNotMatch(bar(el), /data-role="modified"/);
+  assert.doesNotMatch(btn(el), /data-role="modified"/);
   assert.match(bar(el), /class="more"[^>]* disabled/);
   hass.states[RECIPE_A] = recipeState("Morgen-Espresso");
   el.hass = { ...hass };
-  assert.doesNotMatch(bar(el), /data-role="modified"/);
+  assert.doesNotMatch(btn(el), /data-role="modified"/);
   assert.doesNotMatch(bar(el), /class="more"[^>]* disabled/);
   hass.states[RECIPE_A] = recipeState("Morgen-Espresso", { modified: true, modified_fields: ["ratio"] });
   el.hass = { ...hass };
-  assert.match(bar(el), /<span class="badge" data-role="modified"[^>]*>modified<\/span>/);
+  assert.match(btn(el), /<span class="badge" data-role="modified"[^>]*>modified<\/span>/);
+  assert.doesNotMatch(bar(el), /data-role="modified"/, "the badge is in the button, not over the chevron");
   hass.states[RECIPE_A] = recipeState("unavailable");
   el.hass = { ...hass };
-  assert.doesNotMatch(bar(el), /data-role="modified"/);
+  assert.doesNotMatch(btn(el), /data-role="modified"/);
   assert.match(bar(el), /class="more"[^>]* disabled/);
   // The same state again: no new markup.
   const before = el._bar.innerHTML;
@@ -469,7 +471,7 @@ const dialog = (el) => el._dlg.innerHTML;
 {
   const hass = makeHass({ language: "de", recipe: recipeState("Morgen-Espresso", { modified: true }) });
   const el = mount(hass);
-  assert.match(bar(el), />geändert<\/span>/);
+  assert.match(btn(el), />geändert<\/span>/);
   el._menuOpen = true;
   el._barHtml = null;
   el._renderBar();
@@ -705,8 +707,8 @@ const PICK_LIST = {
     rec("r-pit-am", "Pacandé El Pital Americano", PIT, { uses: 4, last_used: at(7, 8, 25) }),
     rec("r-tres-am", "19grams Tres Potros Americano", TRES, { uses: 1, last_used: at(6, 9, 11) }),
     rec("r-aero", "Aero Press", null, { method: "pourover", grind: 35, dose: 11 }),
-    rec("r-sol", "Del Sol One and Done", SOL, { grind: 75, dose: 15, uses: 2, last_used: at(6, 15, 51) }),
-    rec("r-nairo-od", "Nairo One and Done", null, { grind: 75, dose: 15, uses: 2, last_used: at(4, 10, 30) }),
+    rec("r-sol", "Del Sol One and Done", SOL, { method: "pourover", grind: 75, dose: 15, uses: 2, last_used: at(6, 15, 51) }),
+    rec("r-nairo-od", "Nairo One and Done", null, { method: "pourover", grind: 75, dose: 15, uses: 2, last_used: at(4, 10, 30) }),
     rec("r-pit-soup", "Pacandé El Pital Soup", PIT, { grind: 18, dose: 16, uses: 8, last_used: at(6, 8, 10) }),
     rec("r-cai-slow", "Pacandé Caicedonia Slow soup", CAI, { grind: 17, dose: 16, uses: 2, last_used: at(7, 9, 11) }),
     rec("r-nairo-soup", "Nairo Soup", null, { grind: 18, dose: 16, uses: 1, last_used: at(5, 11, 19) }),
@@ -776,8 +778,9 @@ const row = (html, id) => (new RegExp(`<button class="prow[^"]*" type="button" d
   assert.deepEqual(hit("kenya"), ["r-old"], "the bean name finds a recipe whose name lacks it");
   assert.deepEqual(hit("tres soup"), ["r-tres-slow"], "all words must match");
   assert.deepEqual(hit("  ").sort(), PICK_LIST.recipes.map((r) => r.id).sort(), "blank = no search");
-  assert.deepEqual(hit("", { method: "pourover" }), ["r-aero"]);
+  assert.deepEqual(hit("", { method: "pourover" }).sort(), ["r-aero", "r-nairo-od", "r-sol"]);
   assert.equal(hit("", { method: "espresso" }).includes("r-aero"), false);
+  assert.equal(hit("", { method: "espresso" }).includes("r-sol"), false);
   assert.deepEqual(hit("", { bean: "B-PIT" }).sort(), ["r-pit-am", "r-pit-soup"]);
   assert.deepEqual(hit("", { bean: "__no_bean__" }).sort(), ["r-aero", "r-ghost", "r-nairo-od", "r-nairo-soup", "r-soup2"]);
   assert.deepEqual(hit("soup", { bean: "B-PIT" }), ["r-pit-soup"]);
@@ -882,10 +885,11 @@ const click = async (el, action, data = {}) => {
   const de = await mountPick(pickHass());
   assert.match(native(de).innerHTML, /<span class="rtop">Rezept · Pacandé El Pital<\/span>/);
   assert.match(native(de).innerHTML, /Dosis 16,0 g · Mahlgrad 18/);
-  // Modified: the button leaves room for the badge.
+  // Modified: the badge sits in the name line of the button.
   const mod = await mountPick(pickHass("Pacandé El Pital Soup", "r-pit-soup", { modified: true, modified_fields: ["ratio"] }));
   assert.match(native(mod).innerHTML, /class="rbtn mod"/);
-  assert.match(bar(mod), /data-role="modified"/);
+  assert.match(native(mod).innerHTML, /<span class="rline"><span class="rname">Soup<\/span><span class="badge" data-role="modified"/);
+  assert.doesNotMatch(bar(mod), /data-role="modified"/);
   // A recipe without values: "–".
   const dash = await mountPick(pickHass("Pacandé Caicedonia Americano", "r-cai-am"));
   assert.match(native(dash).innerHTML, /Dosis – · Mahlgrad 8/);
@@ -900,7 +904,7 @@ const click = async (el, action, data = {}) => {
   assert.doesNotMatch(native(none).innerHTML, /rvals/);
   // The list is not there yet: the name of the select, the line reserved.
   const slow = mount(Object.assign(pickHass("Pacandé El Pital Soup", "r-pit-soup"), { callWS: () => new Promise(() => {}) }));
-  assert.match(native(slow).innerHTML, /<span class="rname">Pacandé El Pital Soup<\/span><span class="rvals">&nbsp;<\/span>/);
+  assert.match(native(slow).innerHTML, /<span class="rname">Pacandé El Pital Soup<\/span><\/span><span class="rvals">&nbsp;<\/span>/);
   // Unavailable / unknown: disabled, and it does not open.
   for (const state of ["unavailable", "unknown"]) {
     const off = await mountPick(makeHass({ recipe: recipeState(state) }));
@@ -984,7 +988,7 @@ const click = async (el, action, data = {}) => {
   assert.match(chips(el), /data-value="pourover" aria-pressed="true"/);
   assert.match(chips(el), /data-value="all" aria-pressed="false"><span>Alle<\/span>/);
   el._pickerInput("");
-  assert.deepEqual(ids(body(el)), ["r-aero"]);
+  assert.deepEqual(ids(body(el)).sort(), ["r-aero", "r-nairo-od", "r-sol"]);
   await click(el, "pick-method", { value: "all" });
   await click(el, "pick-bean", { value: "B-PIT" });
   assert.deepEqual(ids(body(el)).sort(), ["r-pit-am", "r-pit-soup"]);
@@ -1195,6 +1199,39 @@ const click = async (el, action, data = {}) => {
   await e2._openPicker();
   e2.shadowListeners.input({ target: { dataset: { role: "search" }, value: "Soup" } });
   assert.equal(e2._picker.query, "Soup");
+  scenarios++;
+}
+
+// 34. A picker opened before any list has loaded shows a placeholder that
+//     reserves height (no "No recipe matches"); the empty text only comes
+//     with a loaded list that has no match.
+{
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const hass = pickHass("Pacandé El Pital Soup", "r-pit-soup");
+  hass.callWS = () => gate.then(() => PICK_LIST);
+  const el = await mountPick(hass);
+  assert.equal(el._rl.data, null, "the tile's list is outstanding");
+  const opening = el._openPicker();
+  await flush();
+  assert.match(body(el), /<div class="ploading" role="status" aria-busy="true" aria-label="Rezepte werden geladen">(<span class="pskel"><\/span>){4}<\/div>/);
+  assert.doesNotMatch(body(el), /pempty|Kein Rezept passt/);
+  assert.doesNotMatch(body(el), /class="prow/);
+  assert.match(Feature.pickerStyles, /\.ploading \{[^}]*min-height: 240px/, "the placeholder reserves height");
+  release();
+  await opening;
+  await flush();
+  assert.doesNotMatch(body(el), /ploading/);
+  assert.match(body(el), /class="prow/);
+  el._pickerInput("zzz nothing");
+  assert.match(body(el), /<p class="pempty">Kein Rezept passt\./);
+  // A loaded list with no recipe at all: the empty text, no placeholder.
+  const hass2 = pickHass("Pacandé El Pital Soup", "r-pit-soup");
+  hass2.callWS = async () => ({ ...PICK_LIST, recipes: [] });
+  const el2 = await mountPick(hass2);
+  await click(el2, "pick-open");
+  assert.doesNotMatch(body(el2), /ploading/);
+  assert.match(body(el2), /<p class="pempty">Kein Rezept passt\./);
   scenarios++;
 }
 

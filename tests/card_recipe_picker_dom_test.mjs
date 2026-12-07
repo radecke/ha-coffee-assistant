@@ -51,21 +51,21 @@ const LIST = {
 
 const setup = (width) => makePage(browser, width);
 
-async function mountFeature(page) {
+async function mountFeature(page, over = {}) {
   await page.evaluate(async (list) => {
     const hass = {
-      language: "en", locale: { language: "en" },
+      language: list.lang || "en", locale: { language: list.lang || "en" },
       entities: {
         [list.profile]: { entity_id: list.profile, platform: "coffee_assistant", translation_key: "pump_profile", device_id: "d1" },
         [list.recipe]: { entity_id: list.recipe, platform: "coffee_assistant", translation_key: "recipe", device_id: "d1" },
       },
       states: {
         [list.profile]: { entity_id: list.profile, state: "standard", attributes: { options: ["standard"] } },
-        [list.recipe]: { entity_id: list.recipe, state: "Pacandé El Pital Soup", attributes: { options: ["none", ...list.data.recipes.map((r) => r.name)], recipe_id: "c", modified: false, modified_fields: [] } },
+        [list.recipe]: { entity_id: list.recipe, state: list.chosen || "Pacandé El Pital Soup", attributes: { options: ["none", ...list.data.recipes.map((r) => r.name)], recipe_id: list.chosenId || "c", modified: !!list.modified, modified_fields: list.modified ? ["grind"] : [] } },
       },
       calls: [],
       callService(domain, service, data) { hass.calls.push([domain, service, data]); return Promise.resolve(); },
-      callWS: async () => list.data,
+      callWS: () => (list.hold ? new Promise(() => {}) : Promise.resolve(list.data)),
     };
     const el = document.createElement("coffee-assistant-recipe-select");
     el.setConfig({ type: "custom:coffee-assistant-recipe-select" });
@@ -75,7 +75,7 @@ async function mountFeature(page) {
     window.__hass = hass;
     window.__el = el;
     await new Promise((r) => setTimeout(r, 100));
-  }, { profile: PROFILE, recipe: RECIPE, data: LIST });
+  }, { profile: PROFILE, recipe: RECIPE, data: LIST, ...over });
 }
 
 const inShadow = (page, fn, arg) => page.evaluate(({ src, arg }) => {
@@ -295,6 +295,60 @@ const inShadow = (page, fn, arg) => page.evaluate(({ src, arg }) => {
   assert.equal(c.text, "rgb(10, 20, 30)");
   assert.equal(c.dialogBg, "rgb(250, 250, 240)");
   assert.ok(c.pourBadge && c.pourBadge !== "rgb(200, 10, 30)", "pour-over badge: the warning colour");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+  scenarios++;
+}
+
+// 6. A modified recipe (realistic names): the badge sits in the name line
+//    after the name, never over the chevron; the bean and values lines keep
+//    their whole text (no padding cut). Phone and tablet widths.
+for (const width of [390, 1180]) {
+  const { ctx, page, errors } = await setup(width);
+  const chosen = "19grams Tres Potros Slow soup";
+  const data = { ...LIST, recipes: [...LIST.recipes, rec("t", chosen, ["B3", "19grams Tres Potros"], { grind: 18, dose: 17, method: "espresso" })] };
+  await mountFeature(page, { lang: "de", chosen, chosenId: "t", modified: true, data });
+  const info = await inShadow(page, (root) => {
+    const q = (s) => root.querySelector(s);
+    const r = (s) => q(s).getBoundingClientRect();
+    const fits = (s) => q(s).scrollWidth <= q(s).clientWidth;
+    return {
+      badge: r(".badge").right, chev: r(".rchev").left, btnRight: r(".rbtn").right,
+      badgeLeft: r(".badge").left, nameRight: r(".rname").right,
+      valsW: Math.round(r(".rvals").width), midW: Math.round(r(".rmid").width),
+      vals: q(".rvals").textContent, valsFit: fits(".rvals"), topFit: fits(".rtop"), nameFit: fits(".rname"),
+      top: q(".rtop").textContent, name: q(".rname").textContent, badgeText: q(".badge").textContent,
+      inButton: !!q(".rbtn .rline .badge"),
+    };
+  });
+  assert.equal(info.inButton, true);
+  assert.ok(info.badge <= info.chev, `${width}: badge right ${info.badge} overlaps the chevron at ${info.chev}`);
+  assert.ok(info.badgeLeft >= info.nameRight, `${width}: the badge follows the name`);
+  assert.equal(info.valsW, info.midW, `${width}: the values line has the full width`);
+  assert.equal(info.vals, "Dosis 17,0 g · Mahlgrad 18");
+  assert.equal(info.top, "Rezept · 19grams Tres Potros");
+  assert.equal(info.name, "Slow soup");
+  assert.equal(info.valsFit && info.topFit && info.nameFit, true, `${width}: nothing is cut`);
+  await ctx.close();
+  scenarios++;
+}
+
+// 7. A picker opened before the list is there: a placeholder of reserved
+//    height, no "No recipe matches"; then the list.
+{
+  const { ctx, page, errors } = await setup(560);
+  await page.setViewportSize({ width: 560, height: 820 });
+  await mountFeature(page, { hold: true });
+  await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+  await page.waitForTimeout(150);
+  const info = await inShadow(page, (root) => {
+    const b = root.querySelector(".pbody");
+    return { text: b.innerText, loading: !!b.querySelector(".ploading[role=status]"), h: Math.round(b.querySelector(".ploading").getBoundingClientRect().height), rows: b.querySelectorAll(".prow").length };
+  });
+  assert.equal(info.loading, true);
+  assert.ok(info.h >= 240, `placeholder height ${info.h}`);
+  assert.equal(info.rows, 0);
+  assert.doesNotMatch(info.text, /No recipe matches/);
   assert.deepEqual(errors, []);
   await ctx.close();
   scenarios++;

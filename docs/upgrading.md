@@ -397,3 +397,15 @@ To get the entities back, go to **Settings → Devices & services → Coffee Ass
 Make a backup before you return to 1.2.0a3. The stores do not change their format. Nobody tested a return on an installation.
 
 After the return, 1.2.0a3 ignores the option *Switch type*. A station with a socket is treated as a relay again: the Brew switch turns the socket on, and the 14 pump entities are made again.
+
+## From 1.2.0a5 to 1.2.0a6
+
+1.2.0a6 counts the uses of each recipe for life, and it stores the last 200 brews (before: 20). The recipe store gets two new keys, `usage` and `usage_seeded`. Nothing else changes in the stores. The first start sets the counts from the stored brews. See [Brews](brews.md).
+
+### Going back to 1.2.0a5
+
+Make a backup before you return to 1.2.0a5.
+
+- **1.2.0a5 keeps only 20 brews.** When it starts, it cuts the brew history to the newest 20 brews. At its next save, the other brews are gone for good. A restore of the backup is the only way to get them back.
+- **The counts are lost.** 1.2.0a5 ignores the keys `usage` and `usage_seeded` and drops them at its next save of the recipe store.
+- **A new update counts again from 20 brews.** When you update to 1.2.0a6 again, it sets the counts from the brews that are stored then. These are at most the 20 brews that 1.2.0a5 kept. Brews that were already gone are not counted.

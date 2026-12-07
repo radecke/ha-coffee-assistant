@@ -341,6 +341,7 @@ const STRINGS = {
     picker_recent: "Recently used",
     picker_empty: "No recipe matches. Change the search or the filters.",
     picker_error: "Could not load the recipes",
+    picker_loading: "Loading recipes",
     picker_today: "today {time}",
     picker_yesterday: "yesterday",
     picker_days_ago: "{n} days ago",
@@ -565,6 +566,7 @@ const STRINGS = {
     picker_recent: "Zuletzt benutzt",
     picker_empty: "Kein Rezept passt. Suche oder Filter ändern.",
     picker_error: "Die Rezepte konnten nicht geladen werden",
+    picker_loading: "Rezepte werden geladen",
     picker_today: "heute {time}",
     picker_yesterday: "gestern",
     picker_days_ago: "vor {n} Tagen",
@@ -8979,9 +8981,6 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
         + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"></path></svg>${escapeHtml(this._t(label))}</button>`;
     };
     const html = `<style>${CoffeeAssistantRecipeSelect.styles}${CoffeeAssistantRecipeSelect.pickerStyles}</style>`
-      + (menu.modified
-        ? `<span class="badge${menu.pour ? " shifted" : ""}" data-role="modified" title="${escapeHtml(this._t("recipe_modified_hint"))}">${escapeHtml(this._t("recipe_modified"))}</span>`
-        : "")
       + (menu.pour
         ? `<span class="mark" data-role="pour-mark" role="img" title="${escapeHtml(this._t("recipe_pour_mark"))}" aria-label="${escapeHtml(this._t("recipe_pour_mark"))}">`
           + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_POUR}"></path></svg></span>`
@@ -9025,10 +9024,15 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const name = menu.chosen ? recipeShortName(menu.chosen, bean) : this._t("picker_no_recipe");
     let values = "";
     if (menu.chosen) values = entry ? this._valuesLine(entry) : "&nbsp;";
-    const cls = `rbtn${menu.modified ? " mod" : ""}${menu.modified && menu.pour ? " shifted" : ""}${this._picker ? " open" : ""}`;
+    const cls = `rbtn${menu.modified ? " mod" : ""}${this._picker ? " open" : ""}`;
+    // The "modified" badge sits in the name line after the name (the name
+    // truncates first); the bean and values lines keep their full width.
+    const badge = menu.modified
+      ? `<span class="badge" data-role="modified" title="${e(this._t("recipe_modified_hint"))}">${e(this._t("recipe_modified"))}</span>`
+      : "";
     return `<button class="${cls}" type="button" data-action="pick-open" aria-haspopup="dialog" aria-expanded="${!!this._picker}"${menu.available ? "" : " disabled"}>`
       + `<span class="rbadge" aria-hidden="true">${methodIconSvg(menu.pour ? "pourover" : "espresso", 20, !menu.pour)}</span>`
-      + `<span class="rmid"><span class="rtop">${e(top)}</span><span class="rname">${e(name)}</span>`
+      + `<span class="rmid"><span class="rtop">${e(top)}</span><span class="rline"><span class="rname">${e(name)}</span>${badge}</span>`
       + (menu.chosen ? `<span class="rvals">${entry ? e(values) : values}</span>` : "")
       + `</span>`
       + `<svg class="rchev" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>`
@@ -9092,6 +9096,13 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     let html = "";
     if (this._pickList == null && this._pickError) {
       return `<p class="pempty" role="alert">${e(this._t("picker_error"))}</p>`;
+    }
+    // No list yet (the tile's answer and the fetch of this opening are both
+    // outstanding): a placeholder that reserves the height, never the empty
+    // text of a list that has not been seen.
+    if (this._pickList == null && !(this._rl.data && Array.isArray(this._rl.data.recipes))) {
+      return `<div class="ploading" role="status" aria-busy="true" aria-label="${e(this._t("picker_loading"))}">`
+        + `<span class="pskel"></span><span class="pskel"></span><span class="pskel"></span><span class="pskel"></span></div>`;
     }
     if (model.recent.length) {
       html += `<h3 class="plabel">${e(this._t("picker_recent"))}</h3><div class="recent">`
@@ -9717,16 +9728,15 @@ CoffeeAssistantRecipeSelect.styles = `
   .rbadge, .pbadge { flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: color-mix(in srgb, var(--primary-color) 16%, transparent); color: var(--primary-color); }
   .rbadge { width: 36px; height: 36px; }
   .rmid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .rbtn.mod .rmid { padding-right: 72px; }
-  .rbtn.mod.shifted .rmid { padding-right: 104px; }
+  .rline { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .rline .rname { flex: 0 1 auto; min-width: 0; }
   .rtop { font-size: 12px; color: var(--secondary-text-color); }
   .rname { font-size: 16px; font-weight: var(--ha-font-weight-medium, 500); }
   .rvals { font-size: 13px; color: var(--secondary-text-color); }
   .rtop, .rname, .rvals, .pname, .pvals { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rchev { flex: none; color: var(--secondary-text-color); }
   .bar { display: contents; }
-  .badge { position: absolute; right: calc(var(--feature-height, 42px) + 8px + 36px); top: 50%; transform: translateY(-50%); pointer-events: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; white-space: nowrap; }
-  .badge.shifted { right: calc(var(--feature-height, 42px) + 8px + 36px + 32px); }
+  .badge { flex: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; white-space: nowrap; }
   .mark { flex: none; width: 24px; height: var(--feature-height, 42px); display: flex; align-items: center; justify-content: center; color: var(--primary-color); }
   .mark svg { width: 20px; height: 20px; fill: currentColor; }
   .more { position: relative; flex: none; width: var(--feature-height, 42px); height: var(--feature-height, 42px); padding: 0; border: none; border-radius: var(--feature-border-radius, 12px); color: var(--primary-text-color); background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; }
@@ -9812,6 +9822,8 @@ CoffeeAssistantRecipeSelect.pickerStyles = `
   .pvals { font-size: 13px; color: var(--secondary-text-color); }
   .pright { flex: none; display: flex; flex-direction: column; align-items: flex-end; min-width: 96px; font-size: 12px; color: var(--secondary-text-color); }
   .pcheck { flex: none; width: 20px; height: 20px; color: var(--primary-color); }
+  .ploading { display: flex; flex-direction: column; gap: 8px; min-height: 240px; padding: 8px 16px; box-sizing: border-box; }
+  .pskel { display: block; height: 52px; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
   .pempty { margin: 0; padding: 24px 16px; font-size: 14px; color: var(--secondary-text-color); }
 `;
 

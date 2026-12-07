@@ -240,7 +240,10 @@ const setState = (el, hass, st) => {
   // The recipe feature is one row again (as before 1.0.0b5).
   assert.equal(el.recipe.shadowRoot.children[0].style.flex, "1 1 auto");
   assert.doesNotMatch(Feature.styles, /flex-wrap|\.grind/);
-  assert.match(Feature.styles, /\.badge \{[^}]*top: 50%/);
+  // The modified badge is inline in the name line (R2): it never floats over the chevron.
+  assert.match(Feature.styles, /\.badge \{ flex: none;/);
+  assert.doesNotMatch(Feature.styles, /\.badge \{[^}]*position: absolute/);
+  assert.doesNotMatch(Feature.styles, /\.rbtn\.mod \.rmid/);
   // Registered for the profile select, like the recipe feature.
   const reg = window.customCardFeatures.find((f) => f.type === "coffee-assistant-grind-select");
   assert.ok(reg);

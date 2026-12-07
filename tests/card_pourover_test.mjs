@@ -215,7 +215,8 @@ const hint = (el) => {
   assert.match(bar(), /data-role="pour-mark" role="img" title="Pour-over recipe" aria-label="Pour-over recipe"/);
   const hm = setup({ modified: ["ratio"] });
   const em = await mount(hm, Select);
-  assert.match(em._barHtml, /<span class="badge shifted" data-role="modified"/, "the modified badge makes room for the mark");
+  assert.match(em._btnHtml, /<span class="badge" data-role="modified"/, "the modified badge sits in the name line of the button");
+  assert.doesNotMatch(em._barHtml, /data-role="modified"/);
   // An espresso recipe, none: no mark.
   choose(h, null, { recipe: ESP });
   el.hass = { ...h };
