@@ -19,7 +19,6 @@ This page describes the pump features of [Coffee Assistant](../README.md#pump-pr
   - [How to measure the flow at 100 %](#how-to-measure-the-flow-at-100-)
   - [How to measure the flow at pump minimum](#how-to-measure-the-flow-at-pump-minimum)
 - [Entities](#entities)
-- [Stored with every brew](#stored-with-every-brew)
 - [Limits](#limits)
 
 ## What you need
@@ -28,7 +27,7 @@ This page describes the pump features of [Coffee Assistant](../README.md#pump-pr
 - If you start a brew from Home Assistant, the [Brew switch](brews.md#brew-switch) of the station turns on the relay. Shot time 0 is the `off → on` of the relay. A brew that you start with the button of the machine has no relay start. The integration records it, but does not throttle or profile it.
 - For `throttle` mode: a **number entity that sets the pump power**. Select it in the options as *Pump power* (Configure → Brew detection and machine switch). An example is an ESPHome dimmer with phase-angle or pulse-skip control in the pump circuit. Powers are in % of its maximum. Without this entity, the throttle and the profiles can only observe.
 - A target for the shot: the target ratio × the dose, or a *weight ≥* exit in the last phase of the profile. See [Targets](auto-stop.md#targets).
-- The setup can ask for three measured values (the step *Pump values* for a new station with a relay and a pump power entity): *Pump minimum*, *Flow at 100 %* and *Flow at pump minimum*. Every field is optional. After the setup, only the entities hold the values.
+- The setup can ask for three measured values in the step *Pump values*: *Pump minimum*, *Flow at 100 %* and *Flow at pump minimum*. Every field is optional. After the setup, only the entities hold the values.
 
 ## Modes
 
@@ -40,24 +39,24 @@ The select **Pump throttle** sets the mode for each pump profile, including the 
 | `observe` (default) | Observe (dry run) | The integration calculates the values and stores them with the brew. It never writes to the pump. The shot runs at full power. The card draws the power trace of the profile dashed. |
 | `throttle` | Control pump | The integration sets the pump power. |
 
-In each mode, also in `off`, a *weight ≥* or *ratio ≥* exit in the last phase of the active profile is the target of the auto-stop.
+In each mode, also in `off`, a *weight ≥* or *ratio ≥* exit in the last phase of the active profile is the auto-stop target.
 
 ## Safety and pump restore
 
 CAUTION: Use only a pump that returns to full power **by itself** when Home Assistant or the connection is not available. In `throttle` mode, the integration sets the pump to its maximum at each shot start and end. It also remembers a pump that it left at low power. But it cannot guarantee full power.
 
-- **Each shot starts at full power.** In `throttle` mode, the integration sets the pump to its maximum when the relay turns on, when the integration loads, at the end of each shot and when the integration unloads. It does this only if it changed the pump in this shot or if the pump is below its maximum.
-- **After an auto-stop cut,** the restore waits until the machine switch reports `off`. If the auto-stop cannot make the cut within its retry window (see [Failed cuts](auto-stop.md#failed-cuts)), the pump returns to full power, although the machine can still run.
-- **Pump left low.** The integration remembers a pump that it set below its maximum, also through restarts. If a restore does not work (the pump entity is unavailable, or the call gives an error), the integration tries again when the entity comes back, and at each start.
+- **Each shot starts at full power.** In `throttle` mode, the integration sets the pump to its maximum when the relay turns on and at the end of each shot. It does the same when the integration loads or unloads.
+- **After an auto-stop cut,** the restore waits until the machine switch reports `off`. If the auto-stop cannot make the cut (see [Failed cuts](auto-stop.md#failed-cuts)), the pump returns to full power, although the machine can still run.
+- **Pump left low.** The integration remembers a pump that it set below its maximum, also through restarts. If a restore does not work, it tries again when the entity comes back, and at each start.
 - If the relay becomes unavailable or unknown during the shot, the shot ends and the integration sets the pump back.
 
 ## Prepare brew gate
 
 A pump profile runs only if the **Prepare brew** switch (`switch.<station>_prepare_brew`) is **on when the pump relay turns on**. If not, the shot runs at full power. Flushes, rinses and cleaning programs run at full power if *Prepare brew* is off during them.
 
-- Turn on the switch before the shot, manually or from an automation. An example is the automation that tares the cup, with the relay 1 second later.
-- The switch turns off when the brew ends, or after 10 minutes without a brew start. This does not end a running profile.
-- A skipped profile shows on the card ("*profile* skipped (not prepared): full power"). The brew stores `profile_reason: not_prepared`, and the attribute `last_outcome` of the select is `not_prepared`.
+- Turn on the switch before the shot, manually or from an automation.
+- The switch turns off when the brew ends, or after 10 minutes without a brew start.
+- A skipped profile shows on the card. The attribute `last_outcome` of the select is `not_prepared`.
 - The *Target time* profile does not use *Prepare brew*.
 
 ## Pump profiles
@@ -65,7 +64,6 @@ A pump profile runs only if the **Prepare brew** switch (`switch.<station>_prepa
 A pump profile shapes a shot through the *Pump power* entity. It runs from the `off → on` of the pump relay until the shot ends. The select **Brew profile** selects the active profile. The choice applies from the next relay start, and the integration keeps it through restarts. A choice during a brew applies from the next brew. You cannot delete a profile that a [recipe](../README.md#recipes) uses.
 
 - A profile defines phases and their exits. The auto-stop still ends the shot at its target.
-- The only feedback is the scale: the cup weight and the scale flow. The scale flow is approximately 1–1.5 s behind the pump.
 - You [stop an own profile without a target manually](auto-stop.md#targets).
 
 Make your own profiles in the [profile editor](card.md#profile-editor-card). Import, export and delete profiles with the [profile services](services.md#pump-profile-services).
@@ -107,29 +105,20 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - `flow`: scale flow in g/s. It counts only after the first drops.
   - `ratio`: × the dose of the brew (at most 20). Without a dose, the integration ignores it.
   - The editor saves *Weight*, *Ratio* and *Time* once and *Flow* twice (one `gte`, one `lte`) in each phase.
-- **Phase end:** a phase ends when its time exit is over **or** when the first of its targets is true. A weight or ratio exit is true at the second fresh scale frame that meets it. A flow exit is true when it holds for 0.5 s. Without scale data (no brew detected, cup not tared), only time exits end phases. After the last phase, the shot ends (see [Targets](auto-stop.md#targets)).
+- **Phase end:** a phase ends when its time exit is over **or** when the first of its targets is true. Without scale data (no brew detected, cup not tared), only time exits end phases. After the last phase, the shot ends (see [Targets](auto-stop.md#targets)).
 - **`x_params`** (own profiles): the values that a [recipe](../README.md#recipes-with-your-own-profiles) can store, as a list of `{"key", "phase", "field"}`. The editor writes it.
 - **Top-level `targets`:** a `ratio` `gte` entry becomes a *ratio ≥* exit of the last phase (adjustable in recipe). A value outside 0.5–5 is an error.
-- **Not accepted:** the target type `pumped`, and transitions over `volumetric` or `pumped`.
 - **Unknown fields:** the integration keeps them and ignores them. Own extensions start with `x_`.
 
 ### Last phase: the shot's target
 
 A `volumetric` or `ratio` exit with `gte` in the **last** phase ends the shot, not the phase. With a machine switch, it is the [target of the auto-stop](auto-stop.md#targets) instead of the Brew Ratio. Up to the stop, the pump keeps the power or flow of the last phase. `lte` exits and `flow` exits in the last phase end only the phase.
 
-Example: a copy of *Blooming* with `{"type": "ratio", "operator": "gte", "value": 2.7}` in its flow phase stops at 1 : 2.7 (48.6 g at an 18 g dose).
-
 **Duplicate** in the profile editor (and the export of a built-in profile) gives the copy a *ratio ≥* exit. Its value is the ratio at which the built-in profile would stop if you chose it now. If that ratio is 0, the copy has no exit.
 
 ### Pump minimum and scaled powers
 
-Below a certain power, a pump runs but supplies no water. That point is the **pump minimum** F (number *Pump minimum*, % of the maximum of the pump entity, 0–90, step 1). The integration sets each profile power p (0–100 %) on the pump as
-
-**F + p / 100 × (100 − F)**
-
-With F = 40: 0 % → 40 %, 50 % → 70 %, 100 % → 100 %. 0 % is always the pump minimum, never off. Only a [pause](#pauses-blooms) turns off the pump. This applies to phase powers, the *Standard pump power*, the built-in profiles and transitions.
-
-When you enter the pump minimum again, the integration fits the learned model again at once. The model does not have to learn again.
+Below a certain power, a pump runs but supplies no water. That point is the **pump minimum** (number *Pump minimum*, % of the maximum of the pump entity, 0–90). The integration scales each profile power (0–100 %) to the range from the pump minimum to 100 %. With a pump minimum of 40 %, 0 % gives 40 % and 50 % gives 70 %. A value of 0 % always gives the pump minimum, never off. Only a [pause](#pauses-blooms) turns off the pump. This applies to phase powers, the *Standard pump power*, the built-in profiles and transitions.
 
 **Not measured (F = 0, the default).** Profiles apply their values 1:1. *Target time* in mode `throttle` only observes, and a repair issue tells you this. Its brews record `reason: no_pump_minimum`.
 
@@ -137,20 +126,20 @@ When you enter the pump minimum again, the integration fits the learned model ag
 
 1. Remove the portafilter.
 2. Set the pump throttle mode to `off`.
-3. Turn off the auto-stop target for the measurement. If not, a target cuts the relay when the cup fills.
+3. Turn off the auto-stop target. If not, a target cuts the relay when the cup fills.
 4. Set the *Pump power* entity to a low value **before** you turn on the pump.
 5. Turn on the pump.
-6. Increase the power in small steps (for example 5 %, then 1 %). Wait a few seconds at each step.
-7. Find the lowest power at which water comes out of the group without interruption. This is the threshold.
-8. Enter a value **a few % above** the threshold in *Pump minimum*. The threshold moves with temperature and wear.
+6. Increase the power in small steps (5 %, then 1 %). Wait a few seconds at each step.
+7. Find the lowest power at which water comes out of the group without interruption.
+8. Enter a value **a few % above** this threshold in *Pump minimum*.
 9. Set the pump back to 100 % and set the auto-stop target back.
 
 ### Pauses (blooms)
 
 `{"target": "pause"}` turns off the pump for the phase. The integration does not change the valve. On a machine whose three-way valve stays closed while the pump is off, the pressure stays in the puck.
 
-- A pump entity with `min` above 0 cannot be off. A pause then runs at that minimum. While such a profile is active (mode not `off`), a **repair issue** shows.
-- **Turn off the automatic timer stop of the scale** for profiles with a pause. With DiFluid Microbalance, this is the switch *Auto timer stop*. The scale can stop its timer when the flow stops, and this ends the brew during the pause. If the function is on, a **repair issue** shows. This applies only to scale integrations that report it, not to basic mode.
+- A pump entity with `min` above 0 cannot be off. A pause then runs at that minimum, and a **repair issue** shows.
+- **Turn off the automatic timer stop of the scale** for profiles with a pause. With DiFluid Microbalance, this is the switch *Auto timer stop*. The scale can stop its timer when the flow stops, and this ends the brew during the pause. If the function is on, a **repair issue** shows.
 
 Both issues close when the cause no longer exists.
 
@@ -158,10 +147,8 @@ Both issues close when the cause no longer exists.
 
 A flow phase holds a flow target on the scale flow.
 
-- The start power comes from the pump model. It uses the measured flow of the scale if the flow is reliable. If not, it uses the last steady pair of power and flow of the chosen recipe. After a pause, it uses *Flow at 100 %* (at least half of 100 % in profile %). Without *Flow at 100 %*, it starts at 100 %.
-- A slow controller then corrects the power. The controller learns the delay of your pump and puck.
-- After a pause, the controller does not raise the power until the flow is flat. It waits at most 9 s.
-- The flow phase does not change the learned pump model.
+- The start power comes from the pump model. It uses the last steady pair of power and flow of the chosen recipe. After a pause, it uses *Flow at 100 %*.
+- A slow controller then corrects the power and learns the delay of your pump.
 
 Without a measured pump minimum, a flow phase can decrease the pump to a power at which it supplies no water. A measured pump minimum prevents this.
 
@@ -169,8 +156,7 @@ Without a measured pump minimum, a flow phase can decrease the pump to a power a
 
 The throttle runs only while the profile **Target time** is active. If a shot would end at least **5 s before the target shot time**, the throttle makes it slower while it runs. It decreases the pump power, so that the shot ends at the target shot time. Each shot starts at 100 %.
 
-- The throttle predicts from the first drop + 3 s when the auto-stop will cut. It acts only after a measured *Pump minimum* and with a tared cup.
-- The power never goes below the *Pump minimum*.
+- It acts only after a measured *Pump minimum* and with a tared cup. The power never goes below the *Pump minimum*.
 - If a shot is still too fast (marked `unreachable`), the reason tells what to do: `floor` (the pump was at the pump minimum): grind finer. `trigger_cap` (the pump model is not learned): turn on *Pump throttle learning*.
 - If the throttle found a shot too fast, the card shows **grind finer**.
 
@@ -180,7 +166,7 @@ The throttle runs only while the profile **Target time** is active. If a shot wo
 - **A recipe that stores a target shot time** (profile *Target time*): the value of the recipe changes, and the recipe shows as modified. *Save* keeps the value.
 - **Each other recipe:** the value applies to the next shots only. The recipe does not show as modified.
 
-**Learning.** The switch *Pump throttle learning* (default off) lets the throttle learn how your pump responds. Turn it on for a slow pump. The integration keeps the samples in a learning journal. If you delete a brew, its sample goes out of the journal. *Reset pump throttle learning* sets the learned values back to the start values.
+**Learning.** The switch *Pump throttle learning* (default off) lets the throttle learn how your pump responds. Turn it on for a slow pump. If you delete a brew, its sample goes out of the learning data. *Reset pump throttle learning* sets the learned values back to the start values.
 
 ### How to measure the flow at 100 %
 
@@ -210,7 +196,7 @@ Many pumps still supply some water at the pump minimum. The setting **Flow at pu
 
 | Entity | Description |
 |---|---|
-| Brew profile | Select: the built-in profiles and your imported profiles. The choice applies from the next relay start. Attributes include `pump_controllable` (the integration really controls the pump power), `auto_stop_target`, `last_outcome` and `unavailable_profiles`. |
+| Brew profile | Select: the built-in profiles and your own profiles. The choice applies from the next relay start. Attributes include `last_outcome` and `unavailable_profiles`. |
 | Pump throttle | Select: `off`, `observe` or `throttle`. The mode of each pump profile. |
 | Target shot time | Number, 10–90 s (default 30). See [Pump throttle](#pump-throttle-profile-target-time). |
 | Pump minimum | Number, 0–90 %, step 1, default 0 (not measured). See [Pump minimum](#pump-minimum-and-scaled-powers). |
@@ -219,8 +205,8 @@ Many pumps still supply some water at the pump minimum. The setting **Flow at pu
 | Flow at pump minimum | Number, 0–15 g/s, step 0.01, default 0 (not measured). |
 | Allongé flow target | Number, 0.5–10 g/s, step 0.1, default 4.5. The flow target of the profile *Allongé*. |
 | Pump throttle learning | Switch, default off. |
-| Predicted shot time | Seconds. The prediction of the running brew. The attribute `last_reason` tells why the throttle did not throttle the last brew. |
-| Last pump power | %. In `observe`, the value that the throttle would set. Attributes of the last brew: `mode`, `applied`, `triggered`, `unreachable`, `unreachable_reason`, `would_set`, `grind_finer`, `end_shot_time`. |
+| Predicted shot time | Seconds. The prediction for the brew in progress. The attribute `last_reason` tells why the throttle did not throttle the last brew. |
+| Last pump power | %. In `observe`, the value that the throttle would set. |
 | Pump power exponent | Diagnostic. The learned pump model value. |
 | Pump throttle learning samples | Diagnostic. |
 | Reset pump throttle learning | Button. |
@@ -228,15 +214,9 @@ Many pumps still supply some water at the pump minimum. The setting **Flow at pu
 
 The values *Pump minimum*, *Flow at 100 %*, *Flow at pump minimum*, *Standard pump power* and *Allongé flow target* are settings. The integration keeps them through restarts. No recipe stores them.
 
-## Stored with every brew
-
-A brew with a matched relay start stores the relay timing in each mode: `relay_offset` (s from relay on to the scale timer start), `first_drop_shot` (relay on to first drop), `shot_time` (relay on to the end of the brew time) and `since_last_relay_off` (s since the machine switch last turned off).
-
-If the mode is not `off`, a brew also stores `throttle`. It holds the record of the throttle and of the profile run: the mode, the profile label, the power trace, the phases with their exit reasons, the reason if the run did not act, and for each flow phase its start power. `profile_end_reason` tells how the run ended (for example `cut`, `profile_end` or `relay_off`). The [brew-completed event](brews.md#event-coffee_assistant_brew_completed) and the [websocket API](brews.md#websocket-api) have the same fields. The card draws the power in the [pump band](card.md#pump-power-band).
-
 ## Limits
 
-- The throttle acts only after the first drop + 3 s, and the remaining main phase is short. Very fast shots stay too fast (marked `unreachable`).
-- Flow targets use the scale flow, which comes late. The controller is slow on purpose and cannot follow fast changes.
+- Very fast shots stay too fast (marked `unreachable`).
+- Flow targets use the scale flow, which comes late. The controller cannot follow fast changes.
 - Profiles control only the pump power and, with a pressure sensor, the pressure. They do not control temperature or valve.
-- A scale value without a usable weight gives no auto-stop, no throttle and no pump profile. A running throttle or profile ends with `no_weight`, the pump returns to full power, and the integration logs a warning.
+- A scale value without a usable weight gives no auto-stop, no throttle and no pump profile. A throttle or profile that is active ends with `no_weight`, the pump returns to full power, and the integration logs a warning.

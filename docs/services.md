@@ -148,7 +148,7 @@ Returns `recipe_id`, `name`.
 
 Deletes the recipe. If it was the chosen recipe, no recipe is chosen afterwards. The current settings do not change. Saved brews keep the name. Returns `recipe_id`, `name`.
 
-Recipes for a [pour-over profile](../README.md#pour-over-recipes) are also recipes. `save_recipe` stores their bean, grind setting, dose, and the ratio and temperature that you changed. There is no service for pour-over profiles. Use the [profile editor card](card.md#profile-editor-card).
+Recipes for a [pour-over profile](../README.md#pour-over) are also recipes. `save_recipe` stores their bean, grind setting, dose, and the ratio and temperature that you changed. There is no service for pour-over profiles. Use the [profile editor card](card.md#profile-editor-card).
 
 To choose a recipe from an automation, use `select.select_option` on the *Recipe* select (`none` for no recipe).
 

@@ -1,6 +1,6 @@
 # Pressure sensor
 
-**Status: pre-release (1.2.0a3), not tuned.** The pressure features are tested with simulations and in software only. Nobody ran them on a machine yet. All built-in values are only start values.
+**Status: not tuned.** All built-in values are start values. Other machines can need other values.
 
 A pressure sensor on the brew line adds three functions to [Coffee Assistant](../README.md#pressure-sensor):
 
@@ -32,9 +32,9 @@ Go to **Settings → Devices & services → Coffee Assistant → Configure → P
 | **Pressure sensor** | A sensor with the device class `pressure`. Leave it empty to switch all pressure features off. |
 | **Maximum machine pressure** | The setting of the overpressure valve of the machine, in bar. Range 1–16 bar, step 0.5, default 9. |
 
-The maximum machine pressure does **not** limit the pump. It sets the top of the pressure axis on the brew card and the reference for the height of a pressure phase in the profile preview.
+The maximum machine pressure does **not** limit the pump. It sets the top of the pressure axis on the brew card. It is also the reference for the height of a pressure phase in the profile preview.
 
-The integration converts the unit of the sensor to bar. If the unit is missing or Home Assistant cannot convert it, the pressure features stay off and a repair issue names the sensor and the unit. A value of `unavailable` or `unknown` is no value.
+The integration converts the unit of the sensor to bar. If the sensor has no unit or Home Assistant cannot convert it, the pressure features stay off. A repair issue names the sensor and the unit. A value of `unavailable` or `unknown` is no value.
 
 ## Report rate of the sensor
 
@@ -52,7 +52,7 @@ For an ESPHome sensor:
 
 ## What the integration records
 
-The integration records the pressure from the moment the pump relay turns on (or from the brew start, if the station has no machine switch) to the end of the brew.
+The integration records the pressure from the moment the pump relay turns on to the end of the brew. Without a machine switch, it records from the brew start.
 
 - It stores the mean of each 0.1 s as one point `[time, bar]`. A brew keeps at most 1500 points.
 - Each brew gets `peak_pressure` and `mean_pressure` in its [metrics](brews.md#brew-metrics).
@@ -84,8 +84,6 @@ The last form is an extension of this integration. A pressure exit is `{"type": 
 
 ## Device mode: pressure control on the ESP32
 
-**Status: pre-release, not tuned, not run on a machine yet.**
-
 With device mode, the pressure loop runs on the pump device. The device is an ESP32 with the ESPHome component `psm_pump` of this repository. Home Assistant only tells the device what to hold. How to build the device: [`esphome/README.md`](../esphome/README.md).
 
 **Requirements.** The integration finds the device by itself. It looks at the device of the **pump power entity** of the station. The device must have these five ESPHome entities (not disabled):
@@ -98,7 +96,7 @@ With device mode, the pressure loop runs on the pump device. The device is an ES
 | `Pressure` | sensor, bar |
 | `Controller power` | sensor, % |
 
-The component creates the entities with these names. You can rename them in Home Assistant. Device mode also needs a working pressure sensor in the options and the pump mode `throttle`. If a requirement is missing, Home Assistant controls the pressure itself. The select *Brew profile* has the attribute `pressure_device` with the five entity IDs while the integration finds the device. The integration decides once at the start of each shot.
+The component creates the entities with these names. You can rename them in Home Assistant. Device mode also needs a pressure sensor in the options that works and the pump mode `throttle`. If a requirement is missing, Home Assistant controls the pressure itself. The select *Brew profile* has the attribute `pressure_device` with the five entity IDs while the integration finds the device. The integration decides once at the start of each shot.
 
 **Switch it off.** Go to **Configure → Pressure sensor** and turn off **Pressure control on the pump device**. The default is on.
 
@@ -131,7 +129,7 @@ The sensor counts as failed when it reports no new value for 2 s. It stays faile
 
 ## Built-in profiles with pressure
 
-These two profiles are in the list only with a working sensor. The values are start values.
+These two profiles are in the list only if the sensor works. The values are start values.
 
 | Profile | Phases |
 |---|---|
@@ -140,7 +138,6 @@ These two profiles are in the list only with a working sensor. The values are st
 
 ## Limits
 
-- The pressure control and the caps are tested with simulations and with fake sensors only.
 - In `observe` mode, the card shows the pressure line and the peak pressure of the normal pump run. The pump does not react to the pressure control. You can check the sensor and the recording before you run a pressure profile on the pump.
 - The sensor measures the pressure in the brew line. The integration cannot know the pressure in the puck.
 - There is no temperature control per phase.

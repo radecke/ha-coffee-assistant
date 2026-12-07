@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists what you must do when you update [Coffee Assistant](../README.md), and how to go back. The first section is for users of DiFluid Microbalance 0.7.0 or 1.0.0b with brew features.
+This page lists what you must do when you update [Coffee Assistant](../README.md), and how to go back. The first section is for users of DiFluid Microbalance 0.7.0 or 1.0.0b with brew features. From 1.1.0 to 1.1.2, you do not need to do anything. The section "From 1.1.5 to 1.2.0" also applies if you use a 1.2.0 pre-release.
 
 ## Contents
 
@@ -21,8 +21,8 @@ If you have DiFluid 0.5.1 or older, update to the versions above in one step. Th
 
 - The brew entities, services, the event, the card and the websocket commands now belong to Coffee Assistant. They have **new names** (tables below). You must change the dashboards, automations and scripts that use them.
 - The entities are on a new device, the **coffee station**, not on the device of the scale.
-- The entities of the scale (weight, flow rate, timer, battery, device state, connected, tare, timer buttons, auto timer start/stop, weight unit, key press) do not change.
-- New: a **Brew** switch per station (see [Brew switch](brews.md#brew-switch)) and a **Tare** button per station (see [Tare button](brews.md#tare-button)). If the station has the same name as the scale, the ID of the Tare button is `button.<station>_tare_2`, because the tare button of the scale already has `button.<station>_tare`.
+- The entities of the scale (weight, flow rate, timer, battery, tare, timer buttons and so on) do not change.
+- New: a **Brew** switch per station (see [Brew switch](brews.md#brew-switch)) and a **Tare** button per station (see [Tare button](brews.md#tare-button)). If the station has the same name as the scale, the ID of the Tare button is `button.<station>_tare_2`. The tare button of the scale already has `button.<station>_tare`.
 - The customisations of the old brew entities (names, icons, areas, labels, disabled state) do not move. DiFluid removes the old entities when it updates. Set the customisations again on the new entities.
 
 ### Steps
@@ -31,9 +31,9 @@ If you have DiFluid 0.5.1 or older, update to the versions above in one step. Th
 2. **Update DiFluid Microbalance to 1.0.0** in HACS, then restart Home Assistant. DiFluid removes the brew entities from the entity registry and shows the repair issue *Brew features of … moved to Coffee Assistant*. It does not change your stored brews, learning, beans, recipes and options yet.
 3. **Install Coffee Assistant** in HACS (see the [README](../README.md#installation)), then restart Home Assistant.
 4. **Add the station.** Go to Settings → Devices & services → Add integration → Coffee Assistant → **Import data from DiFluid**. Select your scale and give the station a name.
-   - The flow offers the import only for a DiFluid that you updated to 1.0.0 and restarted. With an older DiFluid, the flow tells you to update it first.
+   - The flow offers the import only for a DiFluid that you updated to 1.0.0 and restarted.
    - If the import cannot read a file, it creates nothing.
-   - The import moves the stored brews (with their flow profiles), the learned stop model, the pump throttle learning, the beans, the recipes, your own pump profiles and all brew options.
+   - The import moves the stored brews, the learned stop model and the pump throttle learning. It also moves the beans, the recipes, your own pump profiles and all brew options.
 5. **Give the station the same name as your old scale** (for example *Microbalance*). Then the new entity IDs are the old IDs, and dashboards and automations continue to work for most entities. The tables below show the exceptions.
 6. **Update dashboards, automations and scripts** with the tables below.
 7. **Done.** After the import, DiFluid deletes its old stores and the old brew options. The repair issue closes automatically.
@@ -92,7 +92,7 @@ In the German interface, the names are:
 
 (*) An installation can still have the old entity ID if you updated it from a version in which the entity had another name. The *Pump minimum* number had the name *Pump throttle floor* (`…_pump_throttle_floor`). The *Learned stop latency* sensor had the name *Stop latency* (`…_stop_latency`).
 
-Entity IDs follow the name of the station. If the name of the station is different from the old device name, search your automations, scripts and dashboards for the old prefix. The unique IDs of the entities are new, because they follow the station. Thus the integration cannot keep the old entities.
+Entity IDs follow the name of the station. If the name of the station is different from the old device name, search your automations, scripts and dashboards for the old prefix.
 
 ### Event
 
@@ -164,18 +164,18 @@ lovelace:
 
 ### Options
 
-The option keys do not change. The import moves them as they are: `tail_seconds`, `min_duration`, `min_yield`, `dose_min`, `dose_max`, `stability_tolerance`, `stability_seconds`, `dose_lookback_minutes`, `stop_switch` (the **machine switch**), `pump_power`, `beans`, `grind_min`, `grind_max`, `grind_step`. They are now the options of the station (Settings → Devices & services → Coffee Assistant → Configure). The menu entry for brew detection and the switch is *Brew detection and machine switch*.
+The import moves all brew options as they are. They are now the options of the station (Settings → Devices & services → Coffee Assistant → Configure). The menu entry for brew detection and the machine switch is *Brew detection and machine switch*.
 
 ### Repair issues
 
-The repair issues of the brew functions have new IDs under Coffee Assistant: the machine switch is missing or does not report off in time, the auto-stop could not turn off the machine, a pump profile with a pause and the automatic timer stop of the scale, and the pump minimum is not measured. The repair issue of DiFluid closes after the import.
+The repair issues of the brew functions now belong to Coffee Assistant. The repair issue of DiFluid closes after the import.
 
 ### Going back
 
 A backup is the safe way back.
 
-- **Back before the import:** DiFluid deleted nothing. DiFluid 0.7.0 and 1.0.0b9 accept the config entry of DiFluid 1.0.0, load the old stores and options, and create their brew entities again.
-- **Back after the import:** DiFluid 1.0.0 deleted its old stores and the brew options when the import was complete. The older version then starts **without** brews, learning, beans and recipes. The data is now in the files of Coffee Assistant, and the older version cannot read them. To get the old state back, restore the backup from step 1.
+- **Back before the import:** DiFluid deleted nothing. DiFluid 0.7.0 and 1.0.0b9 load the old stores and options and create their brew entities again.
+- **Back after the import:** DiFluid 1.0.0 deleted its old stores and the brew options. The older version then starts **without** brews, learning, beans and recipes. To get the old state back, restore the backup from step 1.
 - If you remove a station in Coffee Assistant, Coffee Assistant deletes its brews, learning, beans and recipes. If you remove the DiFluid scale, DiFluid deletes its old files and its import marker.
 - You can do the import again only while DiFluid still has its data.
 
@@ -185,46 +185,39 @@ A backup is the safe way back.
 
 - **Pour-over is new.** The *Brew profile* select also lists the pour-over profiles, and the *Recipe* select also contains pour-over recipes. You do not have to change anything. See [How a pour-over brew goes](../README.md#how-a-pour-over-brew-goes).
 - **The select has the name *Brew profile*.** Its old name was *Pump profile*. Its entity ID (`select.<station>_pump_profile`) does not change.
-- **A bean is only a bean** (name, note, target shot time).
-  - **Before you update, write down the ratio and the pump profile of each bean.** The bean form does not show them any more.
-  - A new bean choice changes only the bean. It does not change the ratio or the pump profile any more.
-  - Put the ratio and the pump profile into a **recipe**, or set the number *Target ratio* and the *Brew profile* select yourself.
-- **The integration moves your beans at the first start** from its options to the bean file of Coffee Assistant. You do not have to do anything. From then on, the bean file counts. *Configure* and the services `add_bean` and `delete_bean` change it.
+- **A bean is only a bean** (name, note, target shot time). **Before you update, write down the ratio and the pump profile of each bean.** The bean form does not show them any more. Put them into a **recipe**, or set the number *Target ratio* and the *Brew profile* select yourself.
+- **The integration moves your beans at the first start** to the bean file of Coffee Assistant. You do not have to do anything.
 - **`add_bean`** still accepts the fields `ratio` and `profile` and ignores them. The response does not contain `ratio`, `ratios` and `profile` any more.
-- **The default dose range is 12 to 40 g** (it was 12 to 25 g). An installation that saved the detection options in *Configure* keeps its range. To get the old range, set the maximum back to 25 g in *Configure*.
+- **The default dose range is 12 to 40 g** (it was 12 to 25 g). An installation that saved the detection options keeps its range.
 - **A new installation has a target ratio of 0.** The auto-stop sets no target until you set the number *Target ratio* or choose a recipe with a ratio.
 
 ### Going back from 1.1.0
 
 Make a backup before you return to the older version. Versions before 1.1.0 do not know pour-over.
 
-- **Recipes.** 1.0.x shows a recipe with a pour-over profile as an espresso recipe without its pump profile. If you choose it, the older version applies only its bean, grind setting and dose. The ratio and the temperature that you changed are lost the next time the older version writes the recipe store. **Delete the recipes that use a pour-over profile before you return**, if you do not want them in the list of the older version.
-- **Stored pour-over brews** stay in the brew list. Nobody tested how the older version shows them. A pour-over brew that runs at that moment is gone the next time the older version writes the brew store.
-- **Beans.** 1.0.1 reads its beans from the options of the integration, as they were when you updated. A bean that you added in 1.1.0 is not there. A bean that you renamed shows its old name. A bean that you deleted is still there. Add or correct these beans again in the older version. A recipe that uses a bean that you added in 1.1.0 still loads in 1.0.1. If you choose it, 1.0.1 applies its other settings and the log shows a warning.
-
-(Read from the code of 1.0.1, not tested on an installation.)
+- **Recipes.** 1.0.x shows a recipe with a pour-over profile as an espresso recipe without its pump profile. If you choose it, the older version applies only its bean, grind setting and dose. **Delete the recipes that use a pour-over profile before you return**, if you do not want them in the list of the older version.
+- **Stored pour-over brews** stay in the brew list. A pour-over brew that runs at that moment is gone the next time the older version writes the brew store.
+- **Beans.** 1.0.1 reads its beans from the options of the integration, as they were when you updated. A bean that you added in 1.1.0 is not there. A bean that you renamed shows its old name. A bean that you deleted is still there. Add or correct these beans again in the older version.
+- **Several changes between the versions can lose bean changes.** When 1.0.1 writes the bean file, it drops the list of beans. A later update copies the beans from the options again.
 
 ## From 1.1.2 to 1.1.3
 
 You do not need to do anything. The stored data keep their format.
 
-- A weight or ratio exit in the middle of a profile now ends the phase at the second fresh scale frame that meets the target.
 - A weight target is at least 1 g. A stored profile or recipe with less than 1 g continues to load and runs with 1 g.
 - New setting *Flow at pump minimum* (g/s, number entity of the station, 0 = not measured). See [How to measure the flow at pump minimum](pump-control.md#how-to-measure-the-flow-at-pump-minimum).
-- A flow phase starts at the power that the pump model predicts. Each recipe remembers its last steady pair of power and flow for the next shot.
 - The card plays a stored pour-over brew in the pour-over view (*Replay*).
 
 ## From 1.1.3 to 1.1.4
 
 You do not need to do anything. The entities, the services and the options do not change. Your stored profiles, recipes and brews load as before. Read these changes:
 
-- **Time is an exit.** A phase of a pump profile ends at one of its exits: weight, flow, ratio or time. The profile editor has no *Max. duration* field any more. *Time ≥* is an exit in the exit list (0.5 to 600 s, one for each phase). A phase needs at least one exit. A stored phase keeps its duration as its time exit.
+- **Time is an exit.** A phase of a pump profile ends at one of its exits: weight, flow, ratio or time. The profile editor has no *Max. duration* field any more. *Time ≥* is an exit in the exit list. A stored phase keeps its duration as its time exit.
 - **The last phase ends the shot.** With a machine switch, the end of the last phase turns off the machine switch, like an auto-stop cut. The pump does not return to 100 %. See [Targets](auto-stop.md#targets).
   - Your own profile with a short last phase now ends after the time of that phase. Before, the pump returned to 100 % and the shot continued.
   - To keep a long last phase, give it a longer time exit or a weight or ratio exit.
-- **A phase without a time exit ends after 600 s at the latest.** The export writes `duration: 600` for such a phase.
-- **New end reason `profile_end`.** The profile record of a stored brew has `profile_end_reason: profile_end`. The `cut` event has `target_source: profile_end`. The brew card shows "profile end" instead of a target.
-- **The "no coffee" deadline is removed.** The attributes `first_drop_deadline`, `running_first_drop_deadline` and `running_first_drop_deadline_at` of the *Brew profile* select no longer exist. An automation or template that reads them must change.
+- **New end reason `profile_end`.** The `cut` event has `target_source: profile_end`. The brew card shows "profile end" instead of a target.
+- **The "no coffee" deadline is removed.** The attributes `first_drop_deadline`, `running_first_drop_deadline` and `running_first_drop_deadline_at` of the *Brew profile* select no longer exist. Change an automation or template that reads them.
 - **Card colours.** The pump line is petrol. To get the yellow pump line back, set `coffee-assistant-pump-color: var(--yellow-color)` in your theme.
 
 ### Going back to 1.1.3
@@ -262,19 +255,21 @@ A station without a **machine switch** no longer has the 14 pump entities. A sta
 What this means for you:
 
 - An automation, script or dashboard card that uses one of these entities finds no entity. Remove the entity from it, or set a machine switch.
-- The select *Brew profile* stays on every station.
-- The learned data stay stored.
-- A station that already has a machine switch does not change. It gets the new option *Switch type* with the value *Relay*, because no type was stored. The Brew switch turns on the machine switch as before, and the 14 entities stay.
+- The select *Brew profile* stays on every station. The learned data stay stored.
+- A station that already has a machine switch does not change. It gets the new option *Switch type* with the value *Relay*. The Brew switch turns on the machine switch as before, and the 14 entities stay.
 
-**If your machine switch is a smart socket,** go to **Configure → Brew detection and machine switch** and set *Switch type* to *Socket*. A socket can only stop. The station reloads and removes the 14 pump entities. After that, the Brew switch only starts the recording. It does not turn the socket on or off. The auto-stop still turns the socket off at the target. Start the machine yourself. A socket cannot have pump power: remove the *Pump power* entity first, or the form shows an error. You can set the type back to *Relay* at any time. The entities come back with the same entity IDs, names, icons, areas and labels. Home Assistant keeps these data of a removed entity as long as the Coffee Assistant entry exists (30 days after you delete the entry).
+**If your machine switch is a smart socket,** go to **Configure → Brew detection and machine switch** and set *Switch type* to *Socket*. A socket can only stop. The station reloads and removes the 14 pump entities. After that, the Brew switch only starts the recording. It does not turn the socket on or off. The auto-stop still turns the socket off at the target. Start the machine yourself. A socket cannot have pump power: remove the *Pump power* entity first, or the form shows an error. You can set the type back to *Relay* at any time. The entities come back with the same entity IDs, names, icons, areas and labels.
 
 ### Other changes
 
-- **New option *Switch type*** (*Relay* or *Socket*). It is required when a machine switch is set, and it has no preset value.
-- **Pump power needs a relay.** When you save the setup or the options with a pump power entity and no machine switch, the form shows the error *Pump power needs a relay*. A station that already has this combination loads as before. The error appears when you save its options. Remove the pump power entity, or set a machine switch of the type *Relay*.
-- **New setup pages.** A new station shows the step *Pump values* (for a relay with a pump power entity) and the page *Station ready*. The import from DiFluid does not show them.
+- **Pump power needs a relay.** If you save the options with a pump power entity and no machine switch of the type *Relay*, the form shows an error. A station that already has this combination loads as before.
+- **New setup pages.** A new station shows the step *Pump values* and the page *Station ready*. See [Setup](../README.md#setup).
 - **New option step *Pressure sensor*** (**Configure → Pressure sensor**). The option is empty by default. See [Set up the sensor](pressure.md#set-up-the-sensor).
-- **Live messages (only for your own frontends).** A frontend that reads `throttle.power` from `live_start` or `live_points` must read `power_points` and `power_reset` instead. It must also keep the last value of a key that is absent.
+- **Recipe tile.** The recipe row is now a button that opens a picker. The picker has no choice for "no recipe". To set no recipe, choose `none` in the more-info dialog of the *Recipe* select, or call `select.select_option` with `none`. See [Recipe picker](card.md#recipe-picker).
+- **Profile dropdown in the recipe tile (optional).** In your YAML for the recipe tile, replace the feature `select-options` with `custom:coffee-assistant-profile-select`. The dropdown then has a profile icon.
+- **Flow phases and flow exits are faster.** A `flow` exit fires after 0.5 s (before: 1 s). Flow phases correct the pump power sooner. The first brews can differ from 1.1.5. *Reset pump throttle learning* also deletes the new learned values. See [Flow phases](pump-control.md#flow-phases).
+- **Pressure control on the pump device.** If your pump runs the ESPHome component `psm_pump` and you set a pressure sensor, pressure phases and caps run on the ESP32. The new option *Pressure control on the pump device* (**Configure → Pressure sensor**) is on by default. Turn it off to run the control in Home Assistant. See [Device mode](pressure.md#device-mode-pressure-control-on-the-esp32).
+- **Live messages (only for your own frontends).** A frontend that reads `throttle.power` from `live_start` or `live_points` must read `power_points` and `power_reset` instead. It must also keep the last value of a key that is absent. See [Websocket API](brews.md#websocket-api).
 - **Brew history.** The station stores the last 200 brews (before: 20).
 - **YAML dashboards.** Change `?v=` in the resource URL to 1.2.0.
 
@@ -282,8 +277,8 @@ What this means for you:
 
 Make a backup before you return to 1.1.5.
 
-- **1.1.5 keeps only 20 brews.** When it starts, it cuts the brew history to the newest 20 brews. At its next save, the other brews are gone for good. A restore of the backup is the only way to get them back. The recipe use counts are lost too.
-- Delete the pump profiles with pressure phases, pressure caps or pressure exits first, and change the recipes that use them. 1.1.5 does not know them. Nobody tested what 1.1.5 does with such a profile.
-- Nobody tested how 1.1.5 handles the new brew fields (`pressure`, `pressure_lost`, `peak_pressure`, `mean_pressure`), the pressure options or the new keys of the learning store.
+- **1.1.5 keeps only 20 brews.** When it starts, it cuts the brew history to the newest 20 brews. At its next save, the other brews are gone for good. The recipe use counts are lost too. Restore the backup to get them back.
+- Delete the pump profiles with pressure phases, caps or exits first, and change the recipes that use them. 1.1.5 does not know them.
+- Restore the backup if 1.1.5 shows a problem with the new brew fields, the pressure options or the learning store.
 - Set a pump device that runs `psm_pump` back to the mode `power` first. The integration does this at the end of each shot.
-- After the return, a station with a socket counts as a relay again: the Brew switch turns the socket on, and the 14 pump entities come back.
+- After the return, a station with a socket counts as a relay again. The Brew switch turns the socket on, and the 14 pump entities come back.

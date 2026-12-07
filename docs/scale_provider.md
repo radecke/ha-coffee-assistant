@@ -39,7 +39,7 @@ If Coffee Assistant is not installed, the provider works without changes. It reg
 | `async_request_timer_state()` | coroutine | ask the scale to send its timer state (the answer comes through `on_timer_state`) |
 | `async_tare()` | coroutine | **only** if `capabilities.tare` is true |
 
-Capabilities are attributes. A missing attribute means false or unknown.
+Capabilities are attributes. An absent attribute means false or unknown.
 
 | Name | Type | Meaning |
 |---|---|---|
@@ -54,7 +54,7 @@ Capabilities are attributes. A missing attribute means false or unknown.
 A listener can be any object. Each method is optional.
 
 - `on_sample(weight_g, flow_g_s, timer_count, arrival_monotonic, arrival_wall)`: for **every** frame that the provider receives, also when the weight did not change.
-  - `weight_g`: float in grams. It is `None` if the provider cannot convert the weight to grams. Coffee Assistant uses `None` as "no weight": the pump returns to full power, and a running pump profile ends.
+  - `weight_g`: float in grams. It is `None` if the provider cannot convert the weight to grams. Coffee Assistant uses `None` as "no weight": the pump returns to full power, and a pump profile that is active ends.
   - `flow_g_s`: float in grams per second as the scale sends it, or `None`.
   - `timer_count`: int or `None`. The timer counter of the scale in **whole seconds**. The counter runs on the scale. Coffee Assistant uses it to put late frames (Bluetooth backlog) at their scale time.
   - `arrival_monotonic`: `time.monotonic()` seconds when the frame arrived at the provider.

@@ -40,11 +40,11 @@ Each station has a switch **Brew** (`switch.<station>_brew`). The switch is on w
 - **Turn on:** a brew starts immediately. With a *relay* as machine switch, the station also turns on the machine switch. With a *socket*, the switch only starts the recording and never switches the socket: start the machine yourself. Without a timer on the scale, this is the only way to start a brew.
 - **Turn off:** this has the same effect as a stop. With a relay, the station also turns off the machine switch. With a socket, it does not. The brew ends after the station has the drips.
 - **At the target,** the auto-stop turns the switch off.
-- **No weight, no start.** The switch does not turn on and shows an error if the scale is not connected, sent no weight in the last seconds, or (basic mode) the weight sensor does not show a number in a mass unit. The machine switch stays off. Wake the scale and try again.
-- **Failed start (relay).** If the machine switch does not turn on, the station ends the brew, discards a very short run, turns the machine switch **off** again and shows an error.
+- **No weight, no start.** The switch does not turn on and shows an error if the scale is not connected or sent no weight in the last seconds. In basic mode, it also shows an error if the weight sensor has no number in a mass unit. The machine switch stays off. Wake the scale and try again.
+- **Failed start (relay).** If the machine switch does not turn on, the station ends the brew and discards a very short run. It turns the machine switch **off** again and shows an error.
 - A brew that the switch started ignores the timer of the scale until the brew ends.
 - After a restart or a reload during a brew, the brew continues when the scale sends a weight again. The auto-stop still cuts it at the target.
-- If a brew that the switch started ends without a cut (for example the scale was gone for too long), the station turns off a relay. It does not switch a socket.
+- If a brew that the switch started ends without a cut, the station turns off a relay. It does not switch a socket. An example is a scale that was gone for too long.
 
 ## Basic mode
 
@@ -67,9 +67,9 @@ The differences from a station with a scale integration:
 
 ## Tare button
 
-A station has a button **Tare** (`button.<station>_tare`) that tares the scale. The button is available when the scale can tare: a scale integration with a tare function, or in basic mode a tare button entity that you chose in the setup. Otherwise the button is unavailable.
+A station has a button **Tare** (`button.<station>_tare`) that tares the scale. The button is available when the scale can tare. This needs a scale integration with a tare function, or in basic mode a tare button entity from the setup.
 
-If the station has the same name as the scale, the entity ID of the station button gets the suffix `_2`, because the scale already uses `button.<scale>_tare`. To change the ID, rename the entity.
+If the station has the same name as the scale, the entity ID of the station button gets the suffix `_2`. The scale already uses `button.<scale>_tare`. To change the ID, rename the entity.
 
 ## Brew entities
 
@@ -98,13 +98,13 @@ Each saved brew gets `metrics`:
 | `peak_flow` | Highest flow in g/s |
 | `mean_flow` | Mean flow in g/s in the main phase of the shot |
 | `flow_cv` | Variation of the flow in the main phase (0.15 = ±15 %) |
-| `peak_pressure`, `mean_pressure` | Only with a working [pressure sensor](pressure.md): highest and mean pressure in bar |
+| `peak_pressure`, `mean_pressure` | Only if the [pressure sensor](pressure.md) works: highest and mean pressure in bar |
 
 A metric that the station cannot calculate is null.
 
 ## Stored brews
 
-Each stored brew has `id`, `start`, `dose`, `yield`, `ratio`, `duration` and the flow `profile` (points of seconds since start, weight in g and flow in g/s). These fields add more information:
+Each stored brew has `id`, `start`, `dose`, `yield`, `ratio`, `duration` and the flow `profile`. The profile has points of seconds since start, weight in g and flow in g/s. These fields add more information:
 
 | Field | Meaning |
 |---|---|
@@ -145,12 +145,14 @@ Your own frontends can use these commands. Each command accepts an optional `ent
 | `coffee_assistant/brews` | The brew summaries (no profiles), newest first |
 | `coffee_assistant/brew` | One brew with its profile (`brew_id`, default the newest) |
 | `coffee_assistant/subscribe_brews` | An event with the newest summary each time the station saves a brew or you correct a dose |
-| `coffee_assistant/subscribe_live` | The live data of the running brew or pour-over |
+| `coffee_assistant/subscribe_live` | The live data of the brew or pour-over in progress |
 | `coffee_assistant/recipes` | The recipes of the scale, the chosen recipe and its modified fields |
 | `coffee_assistant/recipe/set_param` | Sets an adjustable value of the chosen recipe (`key`, `value`) |
 | `coffee_assistant/profile` | The definition of a pump profile |
 | `coffee_assistant/profile/list`, `get`, `validate`, `preview`, `save`, `duplicate`, `delete` | The commands of the pump profile editor |
 | `coffee_assistant/pourover_profile/list`, `save`, `rename`, `duplicate`, `delete` | The commands of the pour-over profile editor |
-| `coffee_assistant/pourover/finish` | Ends the running pour-over as "Done" |
+| `coffee_assistant/pourover/finish` | Ends the pour-over in progress as "Done" |
 
 The station sends the full field lists of these commands in its answers. Read the answers of a command to see its fields.
+
+The messages of `subscribe_live` carry changes only. `live_start` has `live_format: 2` and the full state. In a later message, a key that is absent keeps its last value. `power_points` lists the new points `[t, %]` of the pump power. If `power_reset` is `true`, drop your list and use `power_points` as the whole list.
