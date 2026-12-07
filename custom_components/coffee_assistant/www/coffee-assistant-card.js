@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
-const CARD_VERSION = "1.2.0a8";
+const CARD_VERSION = "1.2.0";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):

@@ -15,7 +15,7 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
 - **Brew switch:** A switch starts and ends a brew from Home Assistant.
 - **Auto-stop:** The auto-stop turns off the machine switch early. The cup then has the target weight (a ratio × the dose) after the drips stop. It learns from each shot.
 - **Pump profiles and pump throttle:** For machines whose pump power Home Assistant can set. Profiles shape the shot: preinfusion, blooming, allongé, a lever-like decline, or your own profiles. The pump throttle slows a shot that would end too early.
-- **Beans, recipes and grind setting:** A recipe saves a bean, a brew profile, a ratio, a grind setting, a dose and the profile settings. One choice sets them all.
+- **Beans, recipes and grind setting:** A recipe saves a bean, a brew profile, a ratio, a grind setting, a dose and the profile settings. One choice sets them all. A picker with search and filters finds a recipe.
 - **Pour-over:** The station guides a hand pour on the scale with a countdown, a target for each pour and the time to the next pour. Built-in profiles are *One and Done* and *Two and Done*. You can make your own.
 - **Profile editor:** A dashboard card to make and change your own pump profiles and pour-over profiles, with a live preview.
 - **Brew card:** A dashboard card with the live flow curve, the metrics of each brew and the last 200 brews. Tile features show the profile, bean, recipe and grind setting.
@@ -205,17 +205,17 @@ A tile feature for the *Brew profile* select. Below the dropdown, it draws the p
 
 More tile features:
 
-- **Bean select:** Only the bean changes.
-- **Recipe select:** The *Recipe* as the first row, with a ⋮ menu.
+- **Bean select:** Only the bean changes. It has a bean icon.
+- **Recipe select:** The *Recipe* as a button in the first row, with a ⋮ menu. The button opens the recipe picker.
 - **Grind select:** The *Grind setting* and the *Dose* as rows with − and +.
-- **Profile select:** The dropdown of the profile.
+- **Profile select:** The dropdown of the profile, with a profile icon.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-dark.png">
-  <img alt="Recipe tile for the Brew profile select with all five features: the recipe Tres Potros Turbo with its menu button, the bean 19grams Tres Potros, the pump profile Turbo, its preview (full power until the target 1 : 3 or 30 s), the read-only row Target 1 : 3 (from profile), grind setting 17 and dose 16.0 g and the line Yield 48 g" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-light.png" width="480">
+  <img alt="Recipe tile with the recipe button, the bean and profile selects with icons, the profile preview, and the rows Target, Grind setting and Dose" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-light.png" width="480">
 </picture>
 
-<sub>Real settings of a station: the recipe Tres Potros Turbo with its bean and its own profile Turbo. The profile has one phase at full power and stops at 1 : 3. The grind setting is 17 and the dose is 16.0 g.</sub>
+<sub>Real settings of a station: the recipe Pacandé El Pital Lever with its bean and its own pump profile. The target is 1 : 2.7, the grind setting is 8 and the dose is 17.0 g.</sub>
 
 Add the features to a tile card of the select:
 
@@ -307,6 +307,14 @@ A recipe is a named set of values: a **bean**, a **pump profile** (or pour-over 
 - Your own profiles: the values that you made *adjustable in recipe* in the [profile editor](#profile-editor).
 
 - **Choose a recipe** with the select **Recipe** or with the recipe button in the recipe tile. The button opens the **recipe picker**. It is a dialog with a search field, filters and the list of recipes. See [Recipe picker](docs/card.md#recipe-picker). The values of the recipe apply from the next brew.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/recipe-picker-dark.png">
+  <img alt="Recipe picker with a search field, filters, the recently used recipes and the recipes in groups by bean" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/recipe-picker-light.png" width="480">
+</picture>
+
+<sub>The recipe picker with the real recipes and beans of a station.</sub>
+
 - **Modified.** If you change the bean, the profile, the ratio or a setting after you chose a recipe, the recipe shows **modified**. The recipe tile marks the changed row. A recipe never changes automatically.
 - **Attributes for automations.** The *Recipe* select has `modified` (true if a value differs from the recipe) and `modified_fields` (the names of those values). The *Recipe* and *Brew profile* selects have `method` (`espresso` or `pourover`). On the *Recipe* select, `method` is empty without a chosen recipe. The numbers *Grind setting* and *Dose* have `in_range`. It is false outside the range of the number and empty without a value. *Dose* also has `first_step`, the value where the first + of the card starts.
 - **Recipe actions** (also available as [services](docs/services.md#recipe-services)): **Save**, **Save as new recipe…**, **Discard changes**, **Rename…** and **Delete…**.

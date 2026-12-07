@@ -40,7 +40,12 @@ Each station has a switch **Brew** (`switch.<station>_brew`). The switch is on w
 - **Turn on:** a brew starts immediately. With a *relay* as machine switch, the station also turns on the machine switch. With a *socket*, the switch only starts the recording and never switches the socket: start the machine yourself. Without a timer on the scale, this is the only way to start a brew.
 - **Turn off:** this has the same effect as a stop. With a relay, the station also turns off the machine switch. With a socket, it does not. The brew ends after the station has the drips.
 - **At the target,** the auto-stop turns the switch off.
-- **No weight, no start.** The switch does not turn on and shows an error if the scale is not connected, sent no weight in the last seconds, or (basic mode) the weight sensor has no number in a mass unit. The machine switch stays off. Wake the scale and try again.
+- **No weight, no start.** The switch does not turn on and shows an error in these cases:
+  - The scale is not connected.
+  - The scale sent no weight in the last seconds.
+  - (Basic mode) The weight sensor has no number in a mass unit.
+
+  The machine switch stays off. Wake the scale and try again.
 - **Failed start (relay).** If the machine switch does not turn on, the station ends the brew and discards a very short run. It turns the machine switch **off** again and shows an error.
 - A brew that the switch started ignores the timer of the scale until the brew ends.
 - After a restart or a reload during a brew, the brew continues when the scale sends a weight again. The auto-stop still cuts it at the target.

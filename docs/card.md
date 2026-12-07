@@ -179,7 +179,7 @@ A tile feature for the **Brew profile** select (`custom:coffee-assistant-recipe-
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="profile-tile-dark.png">
-  <img alt="Recipe tile for the Brew profile select with all five features: the recipe Tres Potros Turbo with its menu button, the bean 19grams Tres Potros, the pump profile Turbo, its preview (full power until the target 1 : 3 or 30 s), the row Target 1 : 3 (from profile), grind setting 17 and dose 16.0 g and the line Yield 48 g" src="profile-tile-light.png" width="480">
+  <img alt="Recipe tile with the recipe button, the bean and profile selects with icons, the profile preview, and the rows Target, Grind setting and Dose" src="profile-tile-light.png" width="480">
 </picture>
 
 ```yaml
@@ -216,6 +216,13 @@ The three `none` actions prevent the more-info dialog of the tile. The features 
   - for each recipe: the name, the dose, the grind setting, the time of the last brew and the number of brews
 
   A tap on a row sets the recipe and closes the dialog. A new brew with the recipe adds 1 to its number of brews. A deleted brew subtracts 1.
+
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="recipe-picker-dark.png">
+    <img alt="Recipe picker with a search field, filters, the recently used recipes and the recipes in groups by bean" src="recipe-picker-light.png" width="480">
+  </picture>
+
+  <sub>The recipe picker with the real recipes and beans of a station.</sub>
 - **Adjustable values.** Each value of your own profile that you marked *adjustable in recipe* gets a row "Phase · Value" with − and +. The exit that ends the shot is the **Target** row. The rows work while a recipe of the active profile is chosen. A change marks the recipe as **modified** and applies from the next brew. Without a chosen recipe, the rows only show the values.
 - **Pour-over profiles.** If a pour-over profile is chosen, the tile shows the water over time, the rows **Ratio** and **Temperature**, the grind setting and the dose. The last line reads *Final water 225 g · Target time 2:00–2:30*. The rows have − and + only with a recipe of this profile.
 - **⋮ menu.**
