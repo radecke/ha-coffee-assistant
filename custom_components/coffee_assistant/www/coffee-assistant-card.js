@@ -9027,12 +9027,16 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const cls = `rbtn${menu.modified ? " mod" : ""}${this._picker ? " open" : ""}`;
     // The "modified" badge sits in the name line after the name (the name
     // truncates first); the bean and values lines keep their full width.
+    // Lines wrap instead of cutting; when the badge does not fit beside the
+    // name it wraps below it. Unmodified, an invisible stand-in (a pseudo
+    // element with the badge's word) takes the same room, so the button
+    // never changes its height or its wrapping when "modified" toggles.
     const badge = menu.modified
       ? `<span class="badge" data-role="modified" title="${e(this._t("recipe_modified_hint"))}">${e(this._t("recipe_modified"))}</span>`
       : "";
     return `<button class="${cls}" type="button" data-action="pick-open" aria-haspopup="dialog" aria-expanded="${!!this._picker}"${menu.available ? "" : " disabled"}>`
       + `<span class="rbadge" aria-hidden="true">${methodIconSvg(menu.pour ? "pourover" : "espresso", 20, !menu.pour)}</span>`
-      + `<span class="rmid"><span class="rtop">${e(top)}</span><span class="rline"><span class="rname">${e(name)}</span>${badge}</span>`
+      + `<span class="rmid"><span class="rtop">${e(top)}</span><span class="rline"${menu.modified ? "" : ` data-ghost="${e(this._t("recipe_modified"))}"`}><span class="rname">${e(name)}</span>${badge}</span>`
       + (menu.chosen ? `<span class="rvals">${entry ? e(values) : values}</span>` : "")
       + `</span>`
       + `<svg class="rchev" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>`
@@ -9728,12 +9732,15 @@ CoffeeAssistantRecipeSelect.styles = `
   .rbadge, .pbadge { flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: color-mix(in srgb, var(--primary-color) 16%, transparent); color: var(--primary-color); }
   .rbadge { width: 36px; height: 36px; }
   .rmid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .rline { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .rline .rname { flex: 0 1 auto; min-width: 0; }
+  .rline { min-width: 0; line-height: 21px; }
+  .rline .badge, .rline[data-ghost]::after { display: inline-block; margin-left: 8px; vertical-align: middle; }
+  .rline[data-ghost]::after { content: attr(data-ghost); visibility: hidden; padding: 2px 8px; border: 1px solid transparent; font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; white-space: nowrap; }
   .rtop { font-size: 12px; color: var(--secondary-text-color); }
   .rname { font-size: 16px; font-weight: var(--ha-font-weight-medium, 500); }
   .rvals { font-size: 13px; color: var(--secondary-text-color); }
-  .rtop, .rname, .rvals, .pname, .pvals { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pname, .pvals { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rtop, .rvals { overflow-wrap: anywhere; }
+  .rname { overflow-wrap: anywhere; }
   .rchev { flex: none; color: var(--secondary-text-color); }
   .bar { display: contents; }
   .badge { flex: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; white-space: nowrap; }

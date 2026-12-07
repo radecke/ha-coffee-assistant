@@ -420,7 +420,7 @@ A tile feature for the **Brew profile** select. It shows the **Recipe** select o
   - The name has no bean name at its start. The bean is in the line above.
   - If the recipe does not have a value, the line shows "–" for it.
   - Without a chosen recipe, the button shows *No recipe* and no values.
-  - The picker has no choice for "no recipe". To set no recipe, use the Recipe select entity: choose the option `none` in its more-info dialog, or call `select.select_option` with `none` in an automation.
+  - The picker has no choice for "no recipe". To set no recipe, use the Recipe select entity: choose — (option `none`) in its more-info dialog, or call `select.select_option` with `none` in an automation.
   - If the recipe select is not available, the button is disabled.
 - Touching the button sends a grind setting or dose that you tapped before and ends that series of taps. A recipe that you choose after the taps wins.
 - It finds the recipe select of the same station automatically. Without a recipe select, it does not show.

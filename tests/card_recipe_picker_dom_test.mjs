@@ -354,5 +354,73 @@ for (const width of [390, 1180]) {
   scenarios++;
 }
 
+// 8. Nothing of the button is cut or jumps (390 px phone, the tile's feature
+//    row is 338 px wide): the real recipes of the station (espresso and
+//    pour-over, the pour-over ones with the pour-over sign beside the
+//    button), German and English, modified or not. No line is truncated,
+//    the badge stays clear of the chevron, and the button has the same
+//    height with and without "modified".
+{
+  const real = (id, name, bean, method, grind, dose) => ({
+    id, name, bean: bean ? bean[0] : null, bean_name: bean ? bean[1] : null,
+    method, grind, dose, uses: 1, last_used: null, params: {},
+  });
+  const TRES = ["b3", "19grams Tres Potros"];
+  const SOL = ["b4", "Del Sol"];
+  const NAI = ["b5", "Nairo"];
+  const REAL = {
+    ...LIST,
+    recipes: [
+      real("r1", "Pacandé Caicedonia Americano", CAI, "espresso", 8, null),
+      real("r2", "Pacandé El Pital Americano", PIT, "espresso", 8, 17),
+      real("r3", "19grams Tres Potros Americano", TRES, "espresso", 8, 17),
+      real("r4", "Aero Press", null, "pourover", 35, 11),
+      real("r5", "Del Sol One and Done", SOL, "pourover", 75, 15),
+      real("r6", "Nairo One and Done", NAI, "pourover", 75, 15),
+      real("r7", "Pacandé El Pital Soup", PIT, "espresso", 18, 16),
+      real("r8", "Pacandé Caicedonia Slow soup", CAI, "espresso", 17, 16),
+      real("r9", "Nairo Soup", NAI, "espresso", 18, 16),
+      real("r10", "19grams Tres Potros Slow soup", TRES, "espresso", 18, 17),
+    ],
+  };
+  const measure = (root) => {
+    const b = root.querySelector("button.rbtn");
+    const lines = [...b.querySelectorAll(".rtop, .rname, .rvals")];
+    const badge = b.querySelector(".badge:not(.ghost)");
+    const chev = b.querySelector(".rchev").getBoundingClientRect();
+    return {
+      h: Math.round(b.getBoundingClientRect().height),
+      w: Math.round(b.getBoundingClientRect().width),
+      mark: !!root.querySelector(".mark"),
+      cut: lines.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent),
+      badgeClear: badge ? badge.getBoundingClientRect().right <= chev.left : true,
+      badgeHidden: badge ? badge.getBoundingClientRect().width === 0 : false,
+      text: b.innerText.replace(/\s+/g, " ").trim(),
+    };
+  };
+  for (const lang of ["de", "en"]) {
+    for (const r of REAL.recipes) {
+      const heights = [];
+      for (const modified of [false, true]) {
+        const { ctx, page, errors } = await setup(338);
+        await mountFeature(page, { data: REAL, lang, chosen: r.name, chosenId: r.id, modified });
+        const m = await inShadow(page, measure);
+        const where = `${lang} ${r.name} modified=${modified}: ${JSON.stringify(m)}`;
+        assert.deepEqual(m.cut, [], `truncated: ${where}`);
+        assert.equal(m.badgeClear, true, `badge over the chevron: ${where}`);
+        assert.equal(m.badgeHidden, false, where);
+        if (r.method === "pourover") assert.ok(m.mark && m.w < 280, `pour-over sign narrows the button: ${where}`);
+        if (r.bean) assert.ok(m.text.includes(r.bean_name || r.bean) || m.text.includes(r.name.split(" ")[0]), where);
+        if (modified) assert.match(m.text, lang === "de" ? /geändert/ : /modified/, where);
+        heights.push(m.h);
+        assert.deepEqual(errors, []);
+        await ctx.close();
+      }
+      assert.equal(heights[0], heights[1], `${lang} ${r.name}: height ${heights[0]} without, ${heights[1]} with "modified"`);
+      scenarios++;
+    }
+  }
+}
+
 await browser.close();
 console.log(`card recipe picker dom: ${scenarios} scenarios OK`);
