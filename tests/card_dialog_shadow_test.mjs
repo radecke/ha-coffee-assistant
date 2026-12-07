@@ -1,10 +1,12 @@
 // Browser test (headless Chromium by Playwright) of the dialog shadow and
 // scrim (1.2.0a8): the recipe picker, the card dialogs (name dialog) and the
-// menu dialog darken the page with black, never with a theme colour that
-// turns light in a dark theme. Shadow = HA's --shadow-color, scrim =
-// --mdc-dialog-scrim-color or black derived from --shadow-color; measured
-// with getComputedStyle in a light and a dark theme (and with neither token
-// set), the red, green and blue channels are 0.
+// menu dialog darken the page like HA's own dialogs: no scrim colour (only a
+// theme's --mdc-dialog-scrim-color) and the backdrop filter
+// --ha-dialog-scrim-backdrop-filter (HA default brightness(68%)), no extra
+// layer. The shadow is HA's --shadow-color (black). Measured with
+// getComputedStyle and on the rendered pixels in a light and a dark theme
+// (and with neither token set); nothing from --primary-text-color or
+// --primary-background-color.
 // Run: node tests/card_dialog_shadow_test.mjs   (also run by test_card.py;
 // skips without Playwright / Chromium).
 import assert from "node:assert/strict";
@@ -43,13 +45,12 @@ let scenarios = 0;
     assert.ok(!/--primary-text-color|--primary-background-color/.test(val), `${sel} ${prop} uses a text/background token: ${val}`);
   }
   for (const sel of [".picker::backdrop", ".dialog::backdrop", ".menu-dialog::backdrop"]) {
-    assert.match(named(sel)[0][2], /^var\(--mdc-dialog-scrim-color, /, `${sel} scrim token`);
-    assert.match(named(sel)[0][2], /--shadow-color/, `${sel} scrim falls back to the shadow colour`);
+    assert.equal(named(sel)[0][2], "var(--mdc-dialog-scrim-color, transparent)", `${sel} scrim token`);
+    assert.ok(src.includes(`${sel} { background: var(--mdc-dialog-scrim-color, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, brightness(68%))); }`), `${sel} backdrop filter like HA's dialogs`);
   }
   for (const sel of [".picker", ".menu-dialog"]) {
     assert.match(named(sel).find((d) => d[1] === "box-shadow")[2], /var\(--shadow-color/, `${sel} shadow token`);
   }
-  assert.ok(src.includes("backdrop-filter: var(--ha-dialog-scrim-backdrop-filter"), "backdrop-filter stays");
   scenarios++;
 }
 
@@ -60,17 +61,18 @@ const LIST = { entry_id: "e1", grind_config: { step: 1 }, dose_config: { step: 0
 
 // Light and dark with HA's own defaults (a bare page has none), plus a theme
 // card shadow in a warm colour that must NOT reach the modal menu dialog.
+const F = "--ha-dialog-scrim-backdrop-filter:brightness(68%);"; // HA's global default
 const THEMES = {
-  light: "--primary-text-color:#212121;--primary-background-color:#fafafa;--card-background-color:#fff;--shadow-color:rgba(0,0,0,.16);--ha-card-box-shadow:0 1px 2px rgba(40,30,20,.09),0 4px 12px rgba(40,30,20,.1);",
-  dark: "--primary-text-color:#e1e1e1;--primary-background-color:#111111;--card-background-color:#1c1c1c;--shadow-color:rgba(0,0,0,.48);--ha-card-box-shadow:0 1px 2px rgba(0,0,0,.32),0 4px 14px rgba(0,0,0,.26);",
-  none: "--primary-text-color:#e1e1e1;--primary-background-color:#111111;--card-background-color:#1c1c1c;",
+  light: F + "--primary-text-color:#212121;--primary-background-color:#fafafa;--card-background-color:#fff;--shadow-color:rgba(0,0,0,.16);--ha-card-box-shadow:0 1px 2px rgba(40,30,20,.09),0 4px 12px rgba(40,30,20,.1);",
+  dark: F + "--primary-text-color:#e1e1e1;--primary-background-color:#111111;--card-background-color:#1c1c1c;--shadow-color:rgba(0,0,0,.48);--ha-card-box-shadow:0 1px 2px rgba(0,0,0,.32),0 4px 14px rgba(0,0,0,.26);",
+  none: "--primary-text-color:#e1e1e1;--primary-background-color:#111111;--card-background-color:#1c1c1c;", // no HA tokens at all: the card default applies
 };
 
 async function open(theme, what) {
   const { ctx, page, errors } = await makePage(browser, 560);
   await page.setViewportSize({ width: 1180, height: 820 });
   if (what === "menu-dialog") await page.evaluate(() => { delete HTMLElement.prototype.showPopover; });
-  await page.evaluate((css) => { document.documentElement.style.cssText += css; }, THEMES[theme]);
+  await page.evaluate((css) => { document.documentElement.style.cssText += css + "background:var(--primary-background-color);"; }, THEMES[theme]);
   await page.evaluate(async ({ list, profile, recipe }) => {
     const hass = {
       language: "en", locale: { language: "en" },
@@ -119,6 +121,14 @@ const measure = (page, sel) => page.evaluate((s) => {
 const shadowColours = (v) => [...v.matchAll(/(rgba?\([^)]*\)|color\(srgb [^)]*\))/g)].map((m) => parse(m[1]));
 const black = (c, what) => assert.ok(c[0] === 0 && c[1] === 0 && c[2] === 0, `${what} is not black: ${c}`);
 
+const pixel = async (page, x, y) => {
+  const buf = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+  return page.evaluate(async (b64) => {
+    const bmp = await createImageBitmap(await (await fetch("data:image/png;base64," + b64)).blob());
+    const c = new OffscreenCanvas(1, 1).getContext("2d"); c.drawImage(bmp, 0, 0);
+    return [...c.getImageData(0, 0, 1, 1).data];
+  }, buf.toString("base64"));
+};
 const CASES = [["picker", "dialog.picker"], ["name-dialog", "dialog.dialog"], ["menu-dialog", "dialog.menu-dialog"]];
 const alphas = {};
 for (const theme of ["light", "dark", "none"]) {
@@ -127,10 +137,16 @@ for (const theme of ["light", "dark", "none"]) {
     const m = await measure(page, sel);
     assert.ok(m.modal, `${theme} ${what}: modal`);
     const scrim = parse(m.scrim);
-    black(scrim, `${theme} ${what} scrim`);
-    assert.ok(scrim[3] >= 0.2 && scrim[3] <= 0.6, `${theme} ${what} scrim opacity ${scrim[3]}`);
-    // (The menu dialog never had a backdrop filter; picker and name dialog keep theirs.)
-    if (what !== "menu-dialog") assert.ok(/brightness/.test(m.filter), `${theme} ${what}: backdrop-filter stays (${m.filter})`);
+    assert.equal(scrim[3], 0, `${theme} ${what}: no scrim colour layer (${m.scrim})`);
+    assert.equal(m.filter, "brightness(0.68)", `${theme} ${what}: HA's backdrop filter (${m.filter})`);
+    // The rendered page behind the modal is HA's reference darkening: bg x 0.68, nothing more.
+    const px = await page.evaluate(async () => {
+      const bg = getComputedStyle(document.documentElement).backgroundColor;
+      return bg;
+    });
+    const base = parse(px);
+    const got = await pixel(page, 4, 4);
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs(got[i] - base[i] * 0.68) <= 2.5, `${theme} ${what}: pixel ${got} vs ${base.slice(0, 3).map((v) => v * 0.68)}`);
     if (what !== "name-dialog") {
       const sh = shadowColours(m.shadow);
       assert.ok(sh.length >= 1, `${theme} ${what} shadow present: ${m.shadow}`);
@@ -144,14 +160,14 @@ for (const theme of ["light", "dark", "none"]) {
 }
 // HA's own defaults: the dark theme shades more strongly than the light one.
 assert.ok(alphas["dark-picker"][1] > alphas["light-picker"][1], "dark shadow stronger than light");
-assert.ok(alphas["dark-picker"][0] >= alphas["light-picker"][0], "dark scrim not weaker than light");
 
-// A theme that sets the scrim itself wins (HA's own token).
+// A theme that sets the scrim colour or the filter itself wins (HA's own tokens).
 {
   const { ctx, page } = await open("light", "picker");
-  await page.evaluate(() => { document.documentElement.style.setProperty("--mdc-dialog-scrim-color", "rgba(0, 0, 0, 0.5)"); });
-  const s = parse((await measure(page, "dialog.picker")).scrim);
-  assert.deepEqual(s, [0, 0, 0, 0.5]);
+  await page.evaluate(() => { document.documentElement.style.setProperty("--mdc-dialog-scrim-color", "rgba(0, 0, 0, 0.5)"); document.documentElement.style.setProperty("--dialog-backdrop-filter", "none"); document.documentElement.style.setProperty("--ha-dialog-scrim-backdrop-filter", "brightness(50%)"); });
+  const m = await measure(page, "dialog.picker");
+  assert.deepEqual(parse(m.scrim), [0, 0, 0, 0.5]);
+  assert.equal(m.filter, "brightness(0.5)");
   await ctx.close();
   scenarios++;
 }

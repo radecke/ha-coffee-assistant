@@ -9896,14 +9896,14 @@ CoffeeAssistantRecipeSelect.styles = `
   /* a modal like the other dialogs: HA's shadow colour, not the theme's card shadow */
   .menu-dialog { position: fixed; inset: 0; margin: auto; height: fit-content; max-width: calc(100vw - 32px); box-shadow: 0 12px 40px var(--shadow-color, color-mix(in srgb, black 30%, transparent)); }
   .menu-dialog[open] { display: flex; flex-direction: column; }
-  .menu-dialog::backdrop { background: var(--mdc-dialog-scrim-color, color-mix(in srgb, var(--shadow-color, transparent) 60%, black 20%)); }
+  .menu-dialog::backdrop { background: var(--mdc-dialog-scrim-color, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, brightness(68%))); }
   .item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; border: none; background: none; color: inherit; font-family: var(--ha-font-family-body, inherit); font-size: 14px; text-align: left; cursor: pointer; }
   .item:hover:not([disabled]) { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
   .item[disabled] { color: var(--disabled-text-color, var(--disabled-color)); cursor: not-allowed; }
   .item.danger:not([disabled]) { color: var(--error-color); }
   .sep { height: 1px; margin: 4px 0; background: var(--divider-color); }
   .dialog { width: min(440px, calc(100vw - 32px)); box-sizing: border-box; padding: 24px; border: none; border-radius: var(--ha-dialog-border-radius, 24px); /* opaque: the page colour under the theme's surface (which may be translucent) */ background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); }
-  .dialog::backdrop { background: var(--mdc-dialog-scrim-color, color-mix(in srgb, var(--shadow-color, transparent) 60%, black 20%)); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, brightness(0.6)); }
+  .dialog::backdrop { background: var(--mdc-dialog-scrim-color, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, brightness(68%))); }
   .dialog h2 { margin: 0 0 18px; font-size: 22px; font-weight: 400; }
   .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; }
   .lbl { font-size: 12px; color: var(--secondary-text-color); }
@@ -9929,7 +9929,7 @@ CoffeeAssistantRecipeSelect.pickerStyles = `
   .picker { width: min(620px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: min(760px, calc(100dvh - 48px)); --phead-h: 68px; scroll-padding-top: var(--phead-h); box-sizing: border-box; padding: 0; border: none; border-radius: 16px; overflow-x: hidden; overflow-y: auto; /* opaque: the page colour under the theme's surface */ background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); box-shadow: 0 12px 40px var(--shadow-color, color-mix(in srgb, black 30%, transparent)); }
   .picker[open] { display: block; }
   .picker:focus { outline: none; }
-  .picker::backdrop { background: var(--mdc-dialog-scrim-color, color-mix(in srgb, var(--shadow-color, transparent) 60%, black 20%)); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, brightness(0.6)); }
+  .picker::backdrop { background: var(--mdc-dialog-scrim-color, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, brightness(68%))); }
   @media (max-width: 600px) { .picker { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; } }
   .phead { position: sticky; top: 0; z-index: 2; box-sizing: border-box; height: var(--phead-h); padding: 16px 16px 8px; background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); }
   /* The divider shows only while content has scrolled under the title row (class set on scroll); a shadow, so the head keeps its height. */
