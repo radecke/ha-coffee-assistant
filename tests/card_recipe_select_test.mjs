@@ -768,6 +768,26 @@ const row = (html, id) => (new RegExp(`<button class="prow[^"]*" type="button" d
   scenarios++;
 }
 
+// 17b. A filter on a hidden or vanished chip counts as "all" (N1 fix): one method only,
+//      one bean group only, or a bean / method that is not in the loaded list.
+{
+  const esp = (id, bean) => rec(id, `R${id}`, bean);
+  const one = [esp("1", ["a", "A"]), esp("2", ["b", "B"])];
+  const m1 = pickerModel(one, { ...ALL, method: "pourover" }, "en");
+  assert.equal(m1.method, "all");
+  assert.equal(m1.empty, false);
+  assert.equal(pickerModel(one, { ...ALL, bean: "gone" }, "en").empty, false);
+  assert.equal(pickerModel(one, { ...ALL, bean: "gone" }, "en").bean, "all");
+  const single = [esp("1", ["a", "A"])];
+  assert.equal(pickerModel(single, { ...ALL, bean: "a" }, "en").bean, "all", "no bean chip row: no filter");
+  assert.equal(pickerModel(single, { ...ALL, bean: "__no_bean__" }, "en").empty, false);
+  // Still valid filters stay.
+  const mixed = [esp("1", ["a", "A"]), rec("2", "R2", ["b", "B"], { method: "pourover" })];
+  const m2 = pickerModel(mixed, { ...ALL, method: "pourover", bean: "b" }, "en");
+  assert.deepEqual([m2.method, m2.bean, m2.empty], ["pourover", "b", false]);
+  scenarios++;
+}
+
 // 18. Search: recipe and bean name, accents and case do not matter, every
 //     word must match; filters: method, bean, "No bean".
 {

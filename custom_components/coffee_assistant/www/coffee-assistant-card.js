@@ -108,7 +108,7 @@
  *
  * 0.8.0b1: tile feature coffee-assistant-bean-select - the bean select of the same
  * scale as a dropdown in the recipe tile (Home Assistant's own
- * select-options feature, pointed at the bean entity, with a coffee icon).
+ * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
 const CARD_VERSION = "1.2.0a7";
@@ -8391,7 +8391,7 @@ CoffeeAssistantProfilePreview.HOLD_MS = PREVIEW_HOLD_MS;
 const ICON_COFFEE = "M2,21V19H20V21H2M20,8V5H18V8H20M20,3A2,2 0 0,1 22,5V8A2,2 0 0,1 20,10H18V13A4,4 0 0,1 14,17H8A4,4 0 0,1 4,13V3H20M16,5H6V13A2,2 0 0,0 8,15H14A2,2 0 0,0 16,13V5Z";
 // A coffee bean of its own (filled oval, the S-shaped groove cut out: evenodd)
 // for the bean dropdown, and mdi:chart-timeline-variant for the profile one.
-const ICON_BEAN = "M5.3,18.7A9.5,6.4 -45 1 1 18.7,5.3A9.5,6.4 -45 1 1 5.3,18.7ZM8.7,16.1L8.8,14.4L9.2,13.3L9.7,12.7L10.5,12.5L11.8,12.8L13.5,13.1L15.0,12.7L16.2,11.6L16.8,9.9L16.9,7.9L15.3,7.9L15.2,9.6L14.8,10.7L14.3,11.3L13.5,11.5L12.2,11.2L10.5,10.9L9.0,11.3L7.8,12.4L7.2,14.1L7.1,16.1Z";
+const ICON_BEAN = "M5.3,18.7A9.5,6.4 -45 1 1 18.7,5.3A9.5,6.4 -45 1 1 5.3,18.7ZM6.90,17.10C12.20,18.16 13.92,7.96 17.10,6.90C11.80,5.84 10.08,16.04 6.90,17.10Z";
 const ICON_PROFILE_SELECT = "M3,14L3.5,14.07L8.07,9.5C7.89,8.85 8.06,8.11 8.59,7.59C9.37,6.8 10.63,6.8 11.41,7.59C11.94,8.11 12.11,8.85 11.93,9.5L14.5,12.07L15,12C15.18,12 15.35,12 15.5,12.07L19.07,8.5C19,8.35 19,8.18 19,8A2,2 0 0,1 21,6A2,2 0 0,1 23,8A2,2 0 0,1 21,10C20.82,10 20.65,10 20.5,9.93L16.93,13.5C17,13.65 17,13.82 17,14A2,2 0 0,1 15,16A2,2 0 0,1 13,14L13.07,13.5L10.5,10.93C10.18,11 9.82,11 9.5,10.93L4.93,15.5L5,16A2,2 0 0,1 3,18A2,2 0 0,1 1,16A2,2 0 0,1 3,14Z";
 const NATIVE_SELECT = "hui-select-options-card-feature";
 
@@ -8399,7 +8399,7 @@ const NATIVE_SELECT = "hui-select-options-card-feature";
 // (a native feature only serves its own tile's entity). It hosts Home
 // Assistant's own select-options feature, pointed at the bean, so it looks
 // and works like the profile's select-options feature (dropdown, disabled
-// while unavailable, select.select_option); only the coffee icon is added.
+// while unavailable, select.select_option); only the coffee bean icon is added.
 // That element ships with the tile's card features (the same module creates
 // this one); until it is defined, nothing is shown.
 class CoffeeAssistantBeanSelect extends HTMLElement {
@@ -8566,6 +8566,7 @@ class CoffeeAssistantProfileSelect extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    if (!hassMoved(this, hass)) return;
     this._update();
   }
 
@@ -8597,7 +8598,15 @@ class CoffeeAssistantProfileSelect extends HTMLElement {
     if (!customElements.get(NATIVE_SELECT)) {
       if (!this._waiting && customElements.whenDefined) {
         this._waiting = true;
-        customElements.whenDefined(NATIVE_SELECT).then(() => this._update());
+        const timer = setTimeout(() => {
+          if (customElements.get(NATIVE_SELECT) || CoffeeAssistantProfileSelect.warned) return;
+          CoffeeAssistantProfileSelect.warned = true;
+          console.warn(`coffee-assistant-profile-select: Home Assistant's ${NATIVE_SELECT} is not available; the profile select stays hidden`);
+        }, CoffeeAssistantProfileSelect.WAIT_WARN_MS);
+        customElements.whenDefined(NATIVE_SELECT).then(() => {
+          clearTimeout(timer);
+          this._update();
+        });
       }
       return null;
     }
@@ -8631,6 +8640,9 @@ class CoffeeAssistantProfileSelect extends HTMLElement {
     inner.hass = this._hass;
   }
 }
+
+CoffeeAssistantProfileSelect.WAIT_WARN_MS = 10000;
+CoffeeAssistantProfileSelect.warned = false;
 
 // mdi:coffee (the pour-over mark in the tile's recipe bar)
 const ICON_POUR = "M2,21H20V19H2M20,8H18V5H20M20,3H4V13A4,4 0 0,0 8,17H14A4,4 0 0,0 18,13V10H20A2,2 0 0,0 22,8V5C22,3.89 21.1,3 20,3Z";
@@ -8803,8 +8815,12 @@ function pickerModel(recipes, state, language) {
   const chips = [...beans.entries()].map(([key, name]) => ({ key, name })).sort((a, b) => cmp(a.name, b.name) || cmp(a.key, b.key));
   const hasNoBean = all.some((e) => e.key === PICK_NO_BEAN);
   const terms = foldText(state.query || "").split(/\s+/).filter(Boolean);
-  const method = state.method || PICK_ALL;
-  const bean = state.bean || PICK_ALL;
+  // A filter whose chip is not drawn (one method only, one bean group only) or whose value
+  // is not in the loaded list any more counts as "all": it can never hide the whole list.
+  const methodCount = new Set(all.map((e) => e.method)).size;
+  const beanGroups = beans.size + (hasNoBean ? 1 : 0);
+  const method = methodCount > 1 && all.some((e) => e.method === state.method) ? state.method : PICK_ALL;
+  const bean = beanGroups > 1 && (beans.has(state.bean) || (state.bean === PICK_NO_BEAN && hasNoBean)) ? state.bean : PICK_ALL;
   const filtered = !terms.length && method === PICK_ALL && bean === PICK_ALL ? false : true;
   const shown = all.filter((e) => {
     if (method !== PICK_ALL && e.method !== method) return false;
@@ -8827,10 +8843,8 @@ function pickerModel(recipes, state, language) {
     .filter((e) => recipeLastUsed(e.recipe) != null)
     .sort((a, b) => recipeLastUsed(b.recipe) - recipeLastUsed(a.recipe) || cmp(a.recipe.name, b.recipe.name))
     .slice(0, PICK_RECENT_MAX);
-  // From the loaded list, not the filter: a row of chips that has nothing to choose between is not drawn.
-  const methodCount = new Set(all.map((e) => e.method)).size;
-  const beanGroups = beans.size + (hasNoBean ? 1 : 0);
-  return { chips, hasNoBean, recent, groups: list, empty: shown.length === 0, filtered, methodCount, beanGroups };
+  // methodCount/beanGroups come from the loaded list, not the filter: a row of chips that has nothing to choose between is not drawn.
+  return { chips, hasNoBean, recent, groups: list, empty: shown.length === 0, filtered, methodCount, beanGroups, method, bean };
 }
 
 // The time of a recipe's last brew as the picker shows it: "today 08:25",
@@ -9192,6 +9206,8 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const p = this._picker;
     if (!p) return "";
     const model = pickerModel(this._pickRecipes(), p, lang(this._hass));
+    p.method = model.method;
+    p.bean = model.bean;
     const e = escapeHtml;
     const chip = (action, value, label, on, extra = "") => `<button class="chip${extra}" type="button" data-action="${action}" data-value="${e(value)}" aria-pressed="${on}"><span>${e(label)}</span></button>`;
     const methods = [[PICK_ALL, "picker_method_all"], ["espresso", "picker_method_espresso"], ["pourover", "picker_method_pourover"]]
@@ -9211,6 +9227,8 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     if (!p) return "";
     const language = lang(this._hass);
     const model = pickerModel(this._pickRecipes(), p, language);
+    p.method = model.method;
+    p.bean = model.bean;
     const e = escapeHtml;
     const words = this._pickWords();
     const now = this._now();
@@ -9294,6 +9312,11 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const dlg = this._q(this._pick, "dialog");
     if (dlg) {
       dlg.addEventListener("cancel", () => this._closePicker(true));
+      // Divider under the sticky title row only while the list is scrolled under it.
+      dlg.addEventListener("scroll", () => {
+        const head = this._q(dlg, ".phead");
+        if (head) head.classList.toggle("scrolled", dlg.scrollTop > 0);
+      }, { passive: true });
       // A click on the backdrop (the dialog itself, it has no padding).
       dlg.addEventListener("click", (ev) => {
         if (ev.target === dlg) this._closePicker();
@@ -9902,12 +9925,14 @@ CoffeeAssistantRecipeSelect.styles = `
 
 // The picker's rules (1.2.0a6), drawn together with the styles above.
 CoffeeAssistantRecipeSelect.pickerStyles = `
-  .picker { width: min(620px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: min(760px, calc(100dvh - 48px)); box-sizing: border-box; padding: 0; border: none; border-radius: 16px; overflow-x: hidden; overflow-y: auto; /* opaque: the page colour under the theme's surface */ background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); box-shadow: 0 12px 40px color-mix(in srgb, var(--primary-text-color) 30%, transparent); }
+  .picker { width: min(620px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: min(760px, calc(100dvh - 48px)); --phead-h: 68px; scroll-padding-top: var(--phead-h); box-sizing: border-box; padding: 0; border: none; border-radius: 16px; overflow-x: hidden; overflow-y: auto; /* opaque: the page colour under the theme's surface */ background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); box-shadow: 0 12px 40px color-mix(in srgb, var(--primary-text-color) 30%, transparent); }
   .picker[open] { display: block; }
   .picker:focus { outline: none; }
   .picker::backdrop { background: color-mix(in srgb, var(--primary-background-color) 40%, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, brightness(0.6)); }
   @media (max-width: 600px) { .picker { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; } }
-  .phead { position: sticky; top: 0; z-index: 2; padding: 16px 16px 8px; background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); }
+  .phead { position: sticky; top: 0; z-index: 2; box-sizing: border-box; height: var(--phead-h); padding: 16px 16px 8px; background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); }
+  /* The divider shows only while content has scrolled under the title row (class set on scroll); a shadow, so the head keeps its height. */
+  .phead.scrolled { box-shadow: 0 1px 0 var(--divider-color); }
   .psub { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 12px; border-bottom: 1px solid var(--divider-color); }
   .prow1 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .phead h2 { margin: 0; font-size: 18px; font-weight: var(--ha-font-weight-medium, 500); }

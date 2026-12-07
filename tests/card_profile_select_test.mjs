@@ -123,9 +123,19 @@ const inner = (el) => el.shadowRoot.children[0];
 // 0. Waiting for the native element: nothing shown (no height), then the
 //    feature appears when Home Assistant defines it.
 {
+  const warns = [];
+  const warn = console.warn;
+  console.warn = (...a) => warns.push(a.join(" "));
+  Feature.WAIT_WARN_MS = 1;
   const el = mount(makeHass());
   assert.equal(inner(el), undefined, "no native element yet");
   assert.equal(el._featureHidden, true);
+  // Still missing after the wait: one warning, also with a second element (as the bean select).
+  const el2 = mount(makeHass());
+  await new Promise((r) => setTimeout(r, 20));
+  console.warn = warn;
+  assert.equal(warns.length, 1);
+  assert.match(warns[0], /coffee-assistant-profile-select.*hui-select-options-card-feature/);
   customElements.define("hui-select-options-card-feature", FakeSelectOptions);
   await flush();
   assert.ok(inner(el), "the feature appears");
@@ -188,6 +198,24 @@ const inner = (el) => el.shadowRoot.children[0];
   scenarios++;
 }
 
+// 3b. Throttle (as the bean select): a hass in which none of this integration's states
+//     changed does not reach the native element; a changed own state does.
+{
+  const hass = makeHass();
+  const el = mount(hass);
+  const sel = inner(el);
+  sel.hass = null;
+  el.hass = hass;
+  assert.equal(sel.hass, null, "same hass: no update");
+  const other = { ...hass, states: { ...hass.states, "light.x": { entity_id: "light.x", state: "on", attributes: {} } } };
+  el.hass = other;
+  assert.equal(sel.hass, null, "an unrelated state changed: no update");
+  const moved = { ...hass, states: { ...hass.states, [PROFILE_A]: { ...hass.states[PROFILE_A], state: "blooming" } } };
+  el.hass = moved;
+  assert.equal(sel.hass, moved, "an own state changed: update");
+  scenarios++;
+}
+
 // 4. Unavailable: the dropdown is disabled (the feature stays). Nothing for
 //    an entity that is no profile select; one native element only.
 {
@@ -217,6 +245,10 @@ const inner = (el) => el.shadowRoot.children[0];
   assert.ok(sel._dropdownIconPath.startsWith("M5.3,18.7A9.5,6.4 -45 1 1 18.7,5.3A9.5,6.4 -45 1 1 5.3,18.7Z"), "own bean");
   assert.ok(!sel._dropdownIconPath.startsWith("M2,21V19H20V21H2"), "not the cup");
   assert.equal((sel._dropdownIconPath.match(/Z/g) || []).length, 2, "outline plus groove");
+  // N1 fix: the groove is two cubic Beziers (smooth S, tapered ends), no straight segments;
+  // nonzero fill (HA's ha-svg-icon has no fill-rule), so the groove must be pinned as is.
+  assert.equal(sel._dropdownIconPath, "M5.3,18.7A9.5,6.4 -45 1 1 18.7,5.3A9.5,6.4 -45 1 1 5.3,18.7ZM6.90,17.10C12.20,18.16 13.92,7.96 17.10,6.90C11.80,5.84 10.08,16.04 6.90,17.10Z", "bean icon path");
+  assert.ok(!/L/.test(sel._dropdownIconPath), "no straight segments");
   scenarios++;
 }
 

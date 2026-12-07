@@ -65,7 +65,11 @@ async function mountFeature(page, over = {}) {
       },
       calls: [],
       callService(domain, service, data) { hass.calls.push([domain, service, data]); return Promise.resolve(); },
-      callWS: () => (list.hold ? new Promise(() => {}) : Promise.resolve(list.data)),
+      callWS: () => {
+        // ``second``: the first answer is the cached list; the fetch of an opening waits for window.__release().
+        if (list.second && (window.__calls = (window.__calls || 0) + 1) > 1) return new Promise((res) => { window.__release = () => res(list.second); });
+        return list.hold ? new Promise(() => {}) : Promise.resolve(list.data);
+      },
     };
     const el = document.createElement("coffee-assistant-recipe-select");
     el.setConfig({ type: "custom:coffee-assistant-recipe-select" });
@@ -597,6 +601,67 @@ for (const width of [390, 1180]) {
     await ctx.close();
     scenarios++;
   }
+}
+
+// 11. A filter never sticks on a hidden chip (N1 fix): the picker opens with the cached
+//     mixed list, a filter is chosen, then the fresh list has only one method / one
+//     bean: the chip row is gone, the filter counts as "all", the list shows.
+for (const kind of ["method", "bean"]) {
+  const { ctx, page, errors } = await setup(390);
+  const espresso = LIST.recipes.filter((r) => r.method === "espresso" && r.bean === "B1");
+  await mountFeature(page, { second: { ...LIST, recipes: kind === "method" ? LIST.recipes.filter((r) => r.method === "espresso") : espresso } });
+  await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+  await page.waitForTimeout(150);
+  const pick = kind === "method" ? "[data-action=pick-method][data-value=pourover]" : "[data-action=pick-bean][data-value=B2]";
+  await inShadow(page, (root, sel) => root.querySelector(sel).click(), pick);
+  await page.waitForTimeout(80);
+  await page.evaluate(() => window.__release());
+  await page.waitForTimeout(150);
+  const info = await inShadow(page, (root) => ({
+    rows: root.querySelectorAll(".prow").length, empty: !!root.querySelector(".pempty"),
+    chips: root.querySelectorAll(".chip-row").length, pressed: root.querySelectorAll(".chip[aria-pressed=true]").length,
+  }));
+  assert.equal(info.empty, false, `${kind}: no empty text`);
+  assert.ok(info.rows >= 1, `${kind}: rows ${info.rows}`);
+  assert.equal(info.chips, kind === "method" ? 1 : 0, `${kind}: only the row that still has a choice`);
+  assert.equal(info.pressed, info.chips, `${kind}: the remaining row shows "all" as chosen`);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+  scenarios++;
+}
+
+// 12. Divider under the sticky title row only while content is under it; keyboard
+//     focus is never hidden under the head (scroll-padding-top = head height).
+for (const width of [390, 1180]) {
+  const { ctx, page, errors } = await setup(width);
+  await page.setViewportSize({ width, height: width === 390 ? 500 : 420 });
+  const many = [...LIST.recipes];
+  for (let i = 0; i < 14; i++) many.push(rec(`x${i}`, `Bohne ${i} Rezept`, [`BX${i}`, `Bohne ${i}`], { uses: 1 }));
+  await mountFeature(page, { data: { ...LIST, recipes: many } });
+  await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+  await page.waitForTimeout(150);
+  const probe = (root) => {
+    const dlg = root.querySelector("dialog.picker"), head = root.querySelector(".phead");
+    return { top: dlg.scrollTop, cls: head.classList.contains("scrolled"), shadow: getComputedStyle(head).boxShadow, h: head.getBoundingClientRect().height, pad: parseFloat(getComputedStyle(dlg).scrollPaddingTop) };
+  };
+  const at = await inShadow(page, probe);
+  assert.equal(at.top, 0);
+  assert.equal(at.cls, false, `${width}: no divider at the top`);
+  assert.equal(at.shadow, "none");
+  assert.equal(at.pad, at.h, `${width}: scroll-padding-top equals the head height`);
+  await inShadow(page, (root) => { root.querySelector("dialog.picker").scrollTop = 200; });
+  await page.waitForTimeout(100);
+  const sc = await inShadow(page, probe);
+  assert.ok(sc.top > 0, `${width}: scrolled ${sc.top}`);
+  assert.equal(sc.cls, true, `${width}: divider while scrolled`);
+  assert.notEqual(sc.shadow, "none");
+  assert.equal(sc.h, at.h, `${width}: head height unchanged`);
+  await inShadow(page, (root) => { root.querySelector("dialog.picker").scrollTop = 0; });
+  await page.waitForTimeout(100);
+  assert.equal((await inShadow(page, probe)).cls, false, `${width}: divider gone at the top`);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+  scenarios++;
 }
 
 await browser.close();

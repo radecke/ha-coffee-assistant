@@ -190,7 +190,7 @@ def test_card_profile_select() -> None:
         text=True,
         timeout=60,
     )
-    assert "6 scenarios OK" in out.stdout
+    assert "7 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -225,7 +225,7 @@ def test_card_recipe_select() -> None:
         text=True,
         timeout=60,
     )
-    assert "35 scenarios OK" in out.stdout
+    assert "36 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -486,7 +486,7 @@ def test_card_recipe_picker_dom() -> None:
     tablet and full screen on a phone, Escape / close button / backdrop close
     it, the search field has the focus only with a fine pointer, touch
     targets of 44 px, filters and choice, colours from the theme tokens."""
-    assert "36 scenarios OK" in _browser_test("card_recipe_picker_dom_test.mjs")
+    assert "40 scenarios OK" in _browser_test("card_recipe_picker_dom_test.mjs")
 
 
 @pytest.mark.usefixtures("_need_node")

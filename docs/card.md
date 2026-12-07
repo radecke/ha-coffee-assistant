@@ -454,7 +454,7 @@ grid_options:
 
 `custom:coffee-assistant-profile-select` shows the *Select options* dropdown of the tile's own pump profile select with a profile icon in front. It works like the native feature: it shows the options, it is disabled while the profile is unavailable, and a choice sets the profile.
 
-A recipe is a bean, a pump profile with its settings, a brew ratio, a grind setting and a dose (see [Recipes](../README.md#recipes)). The tile chooses and shows them. To set the course of a profile, use the [profile editor](#profile-editor-card). With the three `none` actions, the tile does not open more-info. The *Select options* feature keeps the pump profile dropdown in the tile.
+A recipe is a bean, a pump profile with its settings, a brew ratio, a grind setting and a dose (see [Recipes](../README.md#recipes)). The tile chooses and shows them. To set the course of a profile, use the [profile editor](#profile-editor-card). With the three `none` actions, the tile does not open more-info. The `custom:coffee-assistant-profile-select` feature keeps the pump profile dropdown, with the profile icon, in the tile.
 
 - **modified:** A badge next to the recipe button. It shows when the current bean, pump profile, brew ratio or one of the settings of the recipe is different from the chosen recipe.
   - The profile preview marks the changed **Brew Ratio**, **Target time** or **Pump power** row. The label and the outline use the warning text colour of the theme.
