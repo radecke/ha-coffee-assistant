@@ -1,0 +1,304 @@
+// Browser test (headless Chromium by Playwright) of the recipe picker
+// (1.2.0a6, decision 0079): the recipe button and the dialog in a real
+// layout. Modal dialog of 620 px on a tablet, full screen on a phone; Escape,
+// the close button and a click on the backdrop close it; the focus goes into
+// the search field only with a fine pointer (not on touch); touch targets of
+// at least 44 px (chips, close button, search field, rows); typing and the
+// filters narrow the list; a choice calls the select; the colours come from
+// the theme (an unusual token value shows up in the chosen chip and row).
+// Run: node tests/card_recipe_picker_dom_test.mjs   (also run by test_card.py;
+// skips without Playwright / Chromium).
+import assert from "node:assert/strict";
+import { loadPlaywright, makePage } from "./pw_helper.mjs";
+
+const pw = loadPlaywright();
+if (!pw) {
+  console.log("card recipe picker dom: SKIP (Playwright not available)");
+  process.exit(0);
+}
+let browser;
+try {
+  browser = await pw.chromium.launch({ headless: true });
+} catch (err) {
+  console.log(`card recipe picker dom: SKIP (no Chromium: ${String(err).split("\n")[0]})`);
+  process.exit(0);
+}
+let scenarios = 0;
+
+const PROFILE = "select.kitchen_scale_pump_profile";
+const RECIPE = "select.kitchen_scale_recipe";
+// Local calendar days back from today at hour:minute (today 00:0x is always "today").
+const day = (d, h, m) => { const t = new Date(); t.setDate(t.getDate() - d); t.setHours(h ?? 12, m ?? 0, 0, 0); return t.toISOString(); };
+const rec = (id, name, bean, extra = {}) => ({
+  id, name, bean: bean ? bean[0] : null, bean_name: bean ? bean[1] : null,
+  method: "espresso", grind: 8, dose: 17, uses: 0, last_used: null, params: {}, ...extra,
+});
+const CAI = ["B1", "Pacandé Caicedonia"];
+const PIT = ["B2", "Pacandé El Pital"];
+const LIST = {
+  entry_id: "e1",
+  grind_config: { step: 1 },
+  dose_config: { step: 0.5 },
+  recipes: [
+    rec("a", "Pacandé Caicedonia Americano", CAI, { uses: 1, last_used: day(0, 0, 2) }),
+    rec("b", "Pacandé Caicedonia Slow soup", CAI, { grind: 17, dose: 16, uses: 2, last_used: day(1) }),
+    rec("c", "Pacandé El Pital Soup", PIT, { grind: 18, dose: 16, uses: 8, last_used: day(3) }),
+    rec("d", "Pacandé El Pital Americano", PIT, { uses: 4, last_used: day(0, 0, 1) }),
+    rec("e", "Aero Press", null, { method: "pourover", grind: 35, dose: 11 }),
+    rec("f", "Nairo Soup", null, { grind: 18, dose: 16, uses: 1, last_used: day(20) }),
+  ],
+};
+
+const setup = (width) => makePage(browser, width);
+
+async function mountFeature(page) {
+  await page.evaluate(async (list) => {
+    const hass = {
+      language: "en", locale: { language: "en" },
+      entities: {
+        [list.profile]: { entity_id: list.profile, platform: "coffee_assistant", translation_key: "pump_profile", device_id: "d1" },
+        [list.recipe]: { entity_id: list.recipe, platform: "coffee_assistant", translation_key: "recipe", device_id: "d1" },
+      },
+      states: {
+        [list.profile]: { entity_id: list.profile, state: "standard", attributes: { options: ["standard"] } },
+        [list.recipe]: { entity_id: list.recipe, state: "Pacandé El Pital Soup", attributes: { options: ["none", ...list.data.recipes.map((r) => r.name)], recipe_id: "c", modified: false, modified_fields: [] } },
+      },
+      calls: [],
+      callService(domain, service, data) { hass.calls.push([domain, service, data]); return Promise.resolve(); },
+      callWS: async () => list.data,
+    };
+    const el = document.createElement("coffee-assistant-recipe-select");
+    el.setConfig({ type: "custom:coffee-assistant-recipe-select" });
+    el.hass = hass;
+    el.context = { entity_id: list.profile };
+    document.getElementById("box").appendChild(el);
+    window.__hass = hass;
+    window.__el = el;
+    await new Promise((r) => setTimeout(r, 100));
+  }, { profile: PROFILE, recipe: RECIPE, data: LIST });
+}
+
+const inShadow = (page, fn, arg) => page.evaluate(({ src, arg }) => {
+  const root = window.__el.shadowRoot;
+  return new Function("root", "arg", `return (${src})(root, arg)`)(root, arg);
+}, { src: fn.toString(), arg });
+
+// 1. The button: two lines of text and the values, a real button, closed.
+{
+  const { ctx, page, errors } = await setup(560);
+  await mountFeature(page);
+  const info = await inShadow(page, (root) => {
+    const b = root.querySelector("button.rbtn");
+    const r = b.getBoundingClientRect();
+    return {
+      tag: b.localName, h: Math.round(r.height), text: b.innerText.replace(/\s+/g, " ").trim(),
+      expanded: b.getAttribute("aria-expanded"), popup: b.getAttribute("aria-haspopup"),
+      open: !!root.querySelector("dialog"),
+    };
+  });
+  assert.equal(info.tag, "button");
+  assert.ok(info.h >= 56, `height ${info.h}`);
+  assert.equal(info.text, "Recipe · Pacandé El Pital Soup Dose 16.0 g · Grind setting 18");
+  assert.equal(info.expanded, "false");
+  assert.equal(info.popup, "dialog");
+  assert.equal(info.open, false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+  scenarios++;
+}
+
+// 2. Tablet (1180 wide): a modal dialog of 620 px; focus in the search
+//    field (a desktop pointer); touch targets; texts; the chosen row.
+{
+  const { ctx, page, errors } = await setup(1180);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await mountFeature(page);
+  await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+  await page.waitForTimeout(150);
+  const info = await inShadow(page, (root) => {
+    const d = root.querySelector("dialog.picker");
+    const r = d.getBoundingClientRect();
+    const h = (sel) => [...root.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect().height));
+    const w = (sel) => [...root.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect().width));
+    const active = root.activeElement;
+    return {
+      modal: d.matches(":modal"), width: Math.round(r.width), height: Math.round(r.height),
+      focus: active && active.dataset && active.dataset.role,
+      chipH: h("button.chip"), closeH: h("button.pclose"), closeW: w("button.pclose"), searchH: h("label.search"), rowH: h("button.prow"),
+      sections: [...root.querySelectorAll(".ghead")].map((e) => e.textContent),
+      recent: [...root.querySelectorAll(".rcard")].map((e) => e.innerText.replace(/\s+/g, " ").trim()),
+      current: [...root.querySelectorAll("[aria-current=true]")].map((e) => e.innerText.replace(/\s+/g, " ").trim()),
+      pressed: [...root.querySelectorAll("[aria-pressed=true]")].map((e) => e.textContent),
+      title: root.querySelector("h2").textContent,
+      label: root.querySelector("label.search").innerText.trim(),
+      scrolls: root.querySelector(".pbody").scrollHeight >= root.querySelector(".pbody").clientHeight,
+      expanded: root.querySelector("button.rbtn").getAttribute("aria-expanded"),
+    };
+  });
+  assert.equal(info.modal, true);
+  assert.equal(info.width, 620);
+  assert.ok(info.height <= 820 - 48 + 1, `dialog height ${info.height}`);
+  assert.equal(info.focus, "search", "a desktop pointer: the search field has the focus");
+  for (const [name, hs] of [["chips", info.chipH], ["close", info.closeH], ["close w", info.closeW], ["search", info.searchH]]) {
+    assert.ok(hs.length && hs.every((v) => v >= 44), `${name} >= 44: ${hs}`);
+  }
+  assert.ok(info.rowH.length === 6 && info.rowH.every((v) => v >= 52), `rows ${info.rowH}`);
+  assert.deepEqual(info.sections, ["Pacandé Caicedonia", "Pacandé El Pital", "No bean"]);
+  assert.equal(info.recent.length, 3);
+  assert.equal(info.recent[0], "Pacandé Caicedonia Americano today 00:02");
+  assert.match(info.recent[1], /^Pacandé El Pital Americano today 00:01$/);
+  assert.deepEqual(info.current.length, 1);
+  assert.match(info.current[0], /^Soup Dose 16\.0 g · Grind setting 18 3 days ago brewed 8×$/);
+  assert.deepEqual(info.pressed.sort(), ["All", "All beans"]);
+  assert.equal(info.title, "Choose a recipe");
+  assert.equal(info.label, "Search recipes");
+  assert.equal(info.expanded, "true");
+  if (process.env.PICKER_SHOTS) await page.screenshot({ path: `${process.env.PICKER_SHOTS}/picker-1180.png` });
+  // Typing narrows the list, no "Recently used" while searching.
+  await page.keyboard.type("pacande am");
+  const typed = await inShadow(page, (root) => ({
+    rows: [...root.querySelectorAll("button.prow .pname")].map((e) => e.textContent),
+    recent: !!root.querySelector(".rcard"),
+    value: root.querySelector("input").value,
+    focus: root.activeElement && root.activeElement.dataset.role,
+  }));
+  assert.deepEqual(typed.rows, ["Americano", "Americano"]);
+  assert.equal(typed.recent, false);
+  assert.equal(typed.focus, "search", "typing keeps the focus in the field");
+  // Escape closes; the focus is back on the button; opening again resets.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(50);
+  const closed = await inShadow(page, (root) => ({
+    open: !!root.querySelector("dialog"), expanded: root.querySelector("button.rbtn").getAttribute("aria-expanded"),
+    focus: root.activeElement && root.activeElement.className,
+  }));
+  assert.equal(closed.open, false);
+  assert.equal(closed.expanded, "false");
+  assert.match(closed.focus, /rbtn/);
+  await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+  await page.waitForTimeout(100);
+  const again = await inShadow(page, (root) => ({
+    value: root.querySelector("input").value, rows: root.querySelectorAll("button.prow").length,
+    pressed: [...root.querySelectorAll("[aria-pressed=true]")].map((e) => e.textContent).sort(),
+  }));
+  assert.equal(again.value, "");
+  assert.equal(again.rows, 6);
+  assert.deepEqual(again.pressed, ["All", "All beans"]);
+  // The backdrop closes.
+  await page.mouse.click(5, 5);
+  await page.waitForTimeout(50);
+  assert.equal(await inShadow(page, (root) => !!root.querySelector("dialog")), false);
+  // The close button closes.
+  await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+  await page.waitForTimeout(100);
+  await inShadow(page, (root) => root.querySelector("button.pclose").click());
+  assert.equal(await inShadow(page, (root) => !!root.querySelector("dialog")), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+  scenarios++;
+}
+
+// 3. Filters (method, bean) and a choice: the select is called, the picker closes.
+{
+  const { ctx, page, errors } = await setup(1180);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await mountFeature(page);
+  await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+  await page.waitForTimeout(100);
+  await inShadow(page, (root) => [...root.querySelectorAll("button.chip")].find((b) => b.textContent === "Pour-over").click());
+  const pour = await inShadow(page, (root) => [...root.querySelectorAll("button.prow .pname")].map((e) => e.textContent));
+  assert.deepEqual(pour, ["Aero Press"]);
+  await inShadow(page, (root) => [...root.querySelectorAll("button.chip")].find((b) => b.textContent === "All").click());
+  await inShadow(page, (root) => [...root.querySelectorAll("button.chip")].find((b) => b.textContent === "Pacandé Caicedonia").click());
+  const cai = await inShadow(page, (root) => [...root.querySelectorAll("button.prow .pname")].map((e) => e.textContent));
+  assert.deepEqual(cai, ["Americano", "Slow soup"]);
+  await inShadow(page, (root) => [...root.querySelectorAll("button.prow")].find((b) => b.textContent.includes("Slow soup")).click());
+  await page.waitForTimeout(50);
+  const calls = await page.evaluate(() => window.__hass.calls);
+  assert.deepEqual(calls, [["select", "select_option", { entity_id: RECIPE, option: "Pacandé Caicedonia Slow soup" }]]);
+  assert.equal(await inShadow(page, (root) => !!root.querySelector("dialog")), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+  scenarios++;
+}
+
+// 4. Phone (390 wide, touch): full screen; the search field is not focused
+//    (no on-screen keyboard); the rows fit the width.
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const helper = await import("./pw_helper.mjs");
+  await page.setContent(helper.pageHtml(360).replace("<head>", '<head><meta name="viewport" content="width=device-width, initial-scale=1">'));
+  await page.evaluate(() => window.customElements.define("ha-card", class extends HTMLElement {}));
+  await page.addScriptTag({ path: helper.CARD_PATH });
+  await mountFeature(page);
+  await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+  await page.waitForTimeout(150);
+  const info = await inShadow(page, (root) => {
+    const d = root.querySelector("dialog.picker");
+    const r = d.getBoundingClientRect();
+    const active = root.activeElement;
+    const body = root.querySelector(".pbody");
+    return {
+      w: Math.round(r.width), h: Math.round(r.height), left: Math.round(r.left), top: Math.round(r.top),
+      focus: active && active.dataset && active.dataset.role,
+      dialogFocus: active === d,
+      hOverflow: body.scrollWidth > body.clientWidth,
+      radius: getComputedStyle(d).borderRadius,
+    };
+  });
+  assert.equal(info.w, 390);
+  assert.equal(info.h, 844);
+  assert.equal(info.left, 0);
+  assert.equal(info.top, 0);
+  assert.notEqual(info.focus, "search", "touch: no focus in the search field");
+  assert.equal(info.dialogFocus, true, "touch: the dialog itself has the focus (no ring on the close button)");
+  assert.equal(info.hOverflow, false);
+  assert.equal(info.radius, "0px");
+  if (process.env.PICKER_SHOTS) await page.screenshot({ path: `${process.env.PICKER_SHOTS}/picker-390.png` });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+  scenarios++;
+}
+
+// 5. Colours from the theme: the tokens of the page change the chosen chip,
+//    the chosen row, the current card, the focus ring and the icon badges.
+{
+  const { ctx, page, errors } = await setup(1180);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--primary-color", "rgb(200, 10, 30)");
+    document.documentElement.style.setProperty("--primary-text-color", "rgb(10, 20, 30)");
+    document.documentElement.style.setProperty("--card-background-color", "rgb(250, 250, 240)");
+    document.documentElement.style.setProperty("--primary-background-color", "rgb(250, 250, 240)");
+  });
+  await mountFeature(page);
+  await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+  await page.waitForTimeout(100);
+  const c = await inShadow(page, (root) => {
+    const st = (sel, prop) => getComputedStyle(root.querySelector(sel))[prop];
+    return {
+      chipBorder: st("button.chip[aria-pressed=true] span", "borderTopColor"),
+      pcheck: st(".pcheck", "color"),
+      cardBorder: [...root.querySelectorAll(".rcard.current")].length,
+      last: st(".rc-last", "color"),
+      text: st("h2", "color"),
+      dialogBg: st("dialog.picker", "backgroundColor"),
+      pourBadge: (() => { const b = [...root.querySelectorAll(".pbadge.pourover")][0]; return b ? getComputedStyle(b).color : null; })(),
+    };
+  });
+  assert.equal(c.chipBorder, "rgb(200, 10, 30)");
+  assert.equal(c.pcheck, "rgb(200, 10, 30)");
+  assert.equal(c.last, "rgb(200, 10, 30)");
+  assert.equal(c.text, "rgb(10, 20, 30)");
+  assert.equal(c.dialogBg, "rgb(250, 250, 240)");
+  assert.ok(c.pourBadge && c.pourBadge !== "rgb(200, 10, 30)", "pour-over badge: the warning colour");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+  scenarios++;
+}
+
+await browser.close();
+console.log(`card recipe picker dom: ${scenarios} scenarios OK`);

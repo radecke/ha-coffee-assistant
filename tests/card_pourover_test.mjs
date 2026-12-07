@@ -209,7 +209,7 @@ const hint = (el) => {
   const h = setup();
   const el = await mount(h, Select);
   const inner = el.shadowRoot.children[0];
-  assert.equal(inner.hass, h, "HA's own hass, nothing derived");
+  assert.equal(inner.className, "recipe", "1.2.0a6: the recipe button, no hosted select-options feature");
   assert.equal(el._innerHass, undefined);
   const bar = () => el._barHtml;
   assert.match(bar(), /data-role="pour-mark" role="img" title="Pour-over recipe" aria-label="Pour-over recipe"/);

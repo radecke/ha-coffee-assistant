@@ -198,7 +198,10 @@ def test_card_recipe_select() -> None:
     """0.9.0: recipe select tile feature (the same scale's recipe select,
     startup sequence, "modified" badge, ⋮ menu, "save as new recipe"
     dialog, rename, delete with confirmation, marked controls in the
-    profile preview and the bean select, the brew card's recipe chip)."""
+    profile preview and the bean select, the brew card's recipe chip;
+    1.2.0a6: the recipe button and the picker: grouping, sorting, short
+    name, search, filters, recently used, reset on opening, the choice,
+    time formats, grind tap first, texts, tokens)."""
     out = subprocess.run(
         [NODE, str(HERE / "card_recipe_select_test.mjs")],
         check=True,
@@ -206,7 +209,7 @@ def test_card_recipe_select() -> None:
         text=True,
         timeout=60,
     )
-    assert "18 scenarios OK" in out.stdout
+    assert "33 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -459,6 +462,15 @@ def test_card_dom() -> None:
     figure tiles), the live line's shown end is a clip, a stored brew's picked
     point, and no frames or clocks while the card is out of sight."""
     assert "6 scenarios OK" in _browser_test("card_dom_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_recipe_picker_dom() -> None:
+    """1.2.0a6: the recipe picker in a browser: a modal dialog of 620 px on a
+    tablet and full screen on a phone, Escape / close button / backdrop close
+    it, the search field has the focus only with a fine pointer, touch
+    targets of 44 px, filters and choice, colours from the theme tokens."""
+    assert "5 scenarios OK" in _browser_test("card_recipe_picker_dom_test.mjs")
 
 
 @pytest.mark.usefixtures("_need_node")

@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee icon).
  */
 
-const CARD_VERSION = "1.2.0a5";
+const CARD_VERSION = "1.2.0a6";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -326,6 +326,26 @@ const STRINGS = {
     recipe_chip_hint: "Recipe of this brew",
     profile_chip_hint: "Brew profile of this brew",
     recipe_chip_modified: "changed from the recipe",
+    picker_recipe: "Recipe",
+    picker_no_recipe: "No recipe",
+    picker_title: "Choose a recipe",
+    picker_close: "Close",
+    picker_search_label: "Search recipes",
+    picker_search_placeholder: "Search recipe or bean",
+    picker_method: "Method",
+    picker_method_all: "All",
+    picker_method_espresso: "Espresso",
+    picker_method_pourover: "Pour-over",
+    picker_beans_all: "All beans",
+    picker_no_bean: "No bean",
+    picker_recent: "Recently used",
+    picker_empty: "No recipe matches. Change the search or the filters.",
+    picker_error: "Could not load the recipes",
+    picker_today: "today {time}",
+    picker_yesterday: "yesterday",
+    picker_days_ago: "{n} days ago",
+    picker_never: "never",
+    picker_brewed: "brewed {n}×",
   },
   de: {
     title: "Espresso",
@@ -530,6 +550,26 @@ const STRINGS = {
     recipe_chip_hint: "Rezept dieses Bezugs",
     profile_chip_hint: "Brühprofil dieses Bezugs",
     recipe_chip_modified: "vom Rezept abgewichen",
+    picker_recipe: "Rezept",
+    picker_no_recipe: "Kein Rezept",
+    picker_title: "Rezept wählen",
+    picker_close: "Schließen",
+    picker_search_label: "Rezept suchen",
+    picker_search_placeholder: "Rezept oder Bohne suchen",
+    picker_method: "Methode",
+    picker_method_all: "Alle",
+    picker_method_espresso: "Espresso",
+    picker_method_pourover: "Pourover",
+    picker_beans_all: "Alle Bohnen",
+    picker_no_bean: "Ohne Bohne",
+    picker_recent: "Zuletzt benutzt",
+    picker_empty: "Kein Rezept passt. Suche oder Filter ändern.",
+    picker_error: "Die Rezepte konnten nicht geladen werden",
+    picker_today: "heute {time}",
+    picker_yesterday: "gestern",
+    picker_days_ago: "vor {n} Tagen",
+    picker_never: "noch nie",
+    picker_brewed: "{n}× gebrüht",
   },
 };
 
@@ -8585,6 +8625,152 @@ function suggestRecipeName(current, taken) {
   return candidate;
 }
 
+// ------------------------------------------------------ recipe picker
+//
+// 1.2.0a6 (decision 0079): the recipe tile's first row is a button that
+// opens a picker dialog: search, filters (method, bean), the last used
+// recipes and the list grouped by bean. The functions here hold the logic
+// (no DOM), the class below draws it.
+
+const PICK_NO_BEAN = "__no_bean__"; // the group / chip of recipes without a (known) bean
+const PICK_ALL = "all";
+const PICK_RECENT_MAX = 3;
+
+// A text for comparing: no accents, no case.
+function foldText(text) {
+  return String(text == null ? "" : text).normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase();
+}
+
+// The recipe's name without its leading bean name and a space (case does
+// not matter); else the whole name (also when nothing would be left).
+function recipeShortName(name, bean) {
+  const full = String(name == null ? "" : name);
+  const b = String(bean == null ? "" : bean);
+  if (!b || full.length <= b.length + 1) return full;
+  if (full.slice(0, b.length).toLowerCase() !== b.toLowerCase() || full[b.length] !== " ") return full;
+  const rest = full.slice(b.length + 1).trim();
+  return rest || full;
+}
+
+// The picker's group key of a recipe: its bean, or PICK_NO_BEAN (no bean,
+// or a bean that no longer exists: the list has no name for it).
+function recipeBeanKey(recipe) {
+  return recipe && recipe.bean && recipe.bean_name ? String(recipe.bean) : PICK_NO_BEAN;
+}
+
+function recipeMethodOf(recipe) {
+  return recipe && recipe.method === "pourover" ? "pourover" : "espresso";
+}
+
+// Number of brews / last use of a recipe as the websocket sends them
+// (1.2.0a6; absent: none).
+function recipeUses(recipe) {
+  const n = Number(recipe && recipe.uses);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+function recipeLastUsed(recipe) {
+  const t = recipe && recipe.last_used ? Date.parse(recipe.last_used) : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+
+// Alphabetical, digits as numbers ("Soup 2" before "Soup 10"), in the
+// language of the card.
+function pickerCompare(a, b, language) {
+  return String(a).localeCompare(String(b), language, { numeric: true });
+}
+
+// What the picker shows for a list of recipes and the user's choices
+// (``state``: {query, method: "all" | "espresso" | "pourover", bean: "all" |
+// bean key | PICK_NO_BEAN}): the bean chips, the last used recipes (only
+// with no search and no filter), the groups by bean and whether nothing
+// matches. Every recipe gets its ``short`` name.
+function pickerModel(recipes, state, language) {
+  const all = (Array.isArray(recipes) ? recipes : []).map((r) => ({
+    recipe: r,
+    key: recipeBeanKey(r),
+    beanName: recipeBeanKey(r) === PICK_NO_BEAN ? "" : r.bean_name,
+    short: recipeShortName(r.name, recipeBeanKey(r) === PICK_NO_BEAN ? "" : r.bean_name),
+    method: recipeMethodOf(r),
+  }));
+  const cmp = (a, b) => pickerCompare(a, b, language);
+  const beans = new Map();
+  for (const e of all) if (e.key !== PICK_NO_BEAN && !beans.has(e.key)) beans.set(e.key, e.beanName);
+  const chips = [...beans.entries()].map(([key, name]) => ({ key, name })).sort((a, b) => cmp(a.name, b.name) || cmp(a.key, b.key));
+  const hasNoBean = all.some((e) => e.key === PICK_NO_BEAN);
+  const terms = foldText(state.query || "").split(/\s+/).filter(Boolean);
+  const method = state.method || PICK_ALL;
+  const bean = state.bean || PICK_ALL;
+  const filtered = !terms.length && method === PICK_ALL && bean === PICK_ALL ? false : true;
+  const shown = all.filter((e) => {
+    if (method !== PICK_ALL && e.method !== method) return false;
+    if (bean !== PICK_ALL && e.key !== bean) return false;
+    const hay = foldText(`${e.recipe.name} ${e.beanName}`);
+    return terms.every((t) => hay.includes(t));
+  });
+  const groups = new Map();
+  for (const e of shown) {
+    if (!groups.has(e.key)) groups.set(e.key, { key: e.key, name: e.beanName, items: [] });
+    groups.get(e.key).items.push(e);
+  }
+  const list = [...groups.values()];
+  for (const g of list) g.items.sort((a, b) => cmp(a.short, b.short) || cmp(a.recipe.name, b.recipe.name));
+  list.sort((a, b) => {
+    if (a.key === PICK_NO_BEAN || b.key === PICK_NO_BEAN) return (a.key === PICK_NO_BEAN) - (b.key === PICK_NO_BEAN);
+    return cmp(a.name, b.name) || cmp(a.key, b.key);
+  });
+  const recent = filtered ? [] : all
+    .filter((e) => recipeLastUsed(e.recipe) != null)
+    .sort((a, b) => recipeLastUsed(b.recipe) - recipeLastUsed(a.recipe) || cmp(a.recipe.name, b.recipe.name))
+    .slice(0, PICK_RECENT_MAX);
+  return { chips, hasNoBean, recent, groups: list, empty: shown.length === 0, filtered };
+}
+
+// The time of a recipe's last brew as the picker shows it: "today 08:25",
+// "yesterday", "3 days ago" (2 to 6), then the date ("28.11."), "never".
+// ``words``: the card's texts {today, yesterday, days_ago, never}; days are
+// calendar days of the browser's time zone.
+function formatLastUsed(iso, now, language, words) {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(t)) return words.never;
+  const d = new Date(t);
+  const day = (x) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff <= 0) {
+    const time = d.toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return words.today.replace("{time}", time);
+  }
+  if (diff === 1) return words.yesterday;
+  if (diff < 7) return words.days_ago.replace("{n}", String(diff));
+  return d.toLocaleDateString(language, { day: "2-digit", month: "2-digit" });
+}
+
+// "Dose 17 g · Grind setting 18": "–" for a value the recipe does not have.
+// Number format as the tile's rows (steps from the grind and dose numbers).
+function recipeValuesLine(recipe, grindConfig, doseConfig, language, words) {
+  const dose = recipe && recipe.dose != null
+    ? `${formatGrind(recipe.dose, (doseConfig && doseConfig.step) || 0.5, language)} g` : "–";
+  const grind = recipe && recipe.grind != null
+    ? formatGrind(recipe.grind, grindConfig && grindConfig.step, language) : "–";
+  return `${words.dose} ${dose} · ${words.grind} ${grind}`;
+}
+
+// Whether the device has a pointer that hovers (a desktop): only there the
+// search field gets the focus on opening (touch: no on-screen keyboard).
+function finePointer() {
+  return typeof matchMedia === "function" && !!matchMedia("(hover: hover) and (pointer: fine)").matches;
+}
+
+// Method icons: the espresso cup (strokes) and the card's pour-over icon.
+const PICK_ESPRESSO_ICON = `<path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16"/>`;
+const PICK_ESPRESSO_STEAM = `<path d="M8 3v3M12 3v3"/>`;
+function methodIconSvg(method, size, steam = false) {
+  if (method === "pourover") {
+    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor" aria-hidden="true"><path d="${ICON_POUR}"/></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PICK_ESPRESSO_ICON}${steam ? PICK_ESPRESSO_STEAM : ""}</svg>`;
+}
+
 // Tile feature (0.9.0): the recipe of the same scale in the pump profile
 // tile, first row (decision 0055, variant A). Home Assistant's own
 // select-options feature, pointed at the recipe select (like the bean
@@ -8600,9 +8786,13 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     this._config = null;
     this._hass = null;
     this._context = null;
-    this._inner = null;
+    this._inner = null; // the recipe button's wrapper
     this._recipe = null; // the recipe select's entity id
-    this._waiting = false;
+    this._btnHtml = null;
+    this._pick = null; // the picker's host (the dialog host)
+    this._picker = null; // {query, method, bean} while the picker is open
+    this._pickList = null; // the list the picker last fetched
+    this._pickToken = 0;
     this._bar = null;
     this._barHtml = null;
     this._dlg = null;
@@ -8614,7 +8804,12 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     this._rl = new RecipeListLoader(() => this._update());
     if (this.shadowRoot && this.shadowRoot.addEventListener) {
       this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
+      this.shadowRoot.addEventListener("input", (ev) => {
+        const t = ev.target;
+        if (t && t.dataset && t.dataset.role === "search") this._pickerInput(t.value);
+      });
       this.shadowRoot.addEventListener("keydown", (ev) => {
+        if (ev.target && ev.target.dataset && ev.target.dataset.role === "search") return;
         if (ev.key === "Enter" && ev.target && ev.target.localName === "input") {
           ev.preventDefault();
           this._submit(ev.target.value);
@@ -8668,6 +8863,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     this._barHtml = null;
     this._dialog = null;
     this._busy = false;
+    this._closePicker();
     if (this._dlg) this._dlg.innerHTML = "";
   }
 
@@ -8680,22 +8876,12 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     return (h && ((h.locale && h.locale.language) || h.language)) || undefined;
   }
 
+  // The recipe button (in a wrapper), the bar (badge, mark, ⋮ menu) and the
+  // dialog host (name dialogs and the picker); made once.
   _native() {
     if (this._inner) return this._inner;
-    if (!customElements.get(NATIVE_SELECT)) {
-      if (!this._waiting && customElements.whenDefined) {
-        this._waiting = true;
-        customElements.whenDefined(NATIVE_SELECT).then(() => this._update());
-      }
-      return null;
-    }
-    const el = document.createElement(NATIVE_SELECT);
-    try {
-      el._dropdownIconPath = ICON_RECIPE;
-    } catch (_err) {
-      // no icon
-    }
-    el.setConfig({ type: "select-options" });
+    const el = document.createElement("div");
+    el.className = "recipe";
     if (el.style) {
       el.style.display = "block";
       el.style.flex = "1 1 auto";
@@ -8705,8 +8891,8 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     bar.className = "bar";
     const dlg = document.createElement("div");
     dlg.className = "dlg-host";
-    // Touching the recipe dropdown sends a grind setting tapped in the
-    // grind feature first (long before an option can be picked) and ends
+    // Touching the recipe button sends a grind setting tapped in the
+    // grind feature first (long before a recipe can be picked) and ends
     // that tap series: a recipe chosen after the taps wins (1.0.0b7: the
     // grind row is a feature of its own, see GrindController).
     if (el.addEventListener) {
@@ -8725,6 +8911,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     this._inner = el;
     this._bar = bar;
     this._dlg = dlg;
+    this._pick = dlg; // the picker is a dialog too: it uses the dialog host (never both open)
     return el;
   }
 
@@ -8764,13 +8951,15 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     setFeatureHidden(this, !inner, "flex");
     if (!inner) return;
     if (recipe !== this._recipe) {
+      this._closePicker();
       this._recipe = recipe;
       this._entryId = null;
-      inner.context = { entity_id: recipe };
+      this._pickList = null;
     }
     this._rl.sync(this._hass, recipe, this._language());
-    inner.hass = this._hass;
+    this._renderButton();
     this._renderBar();
+    if (this._picker) this._pickerRefresh();
   }
 
   // The chosen recipe's entry of the ``recipes`` answer (null: not loaded
@@ -8789,7 +8978,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
       return `<button class="item${opts.danger ? " danger" : ""}" role="menuitem" data-action="${action}"${off ? ' disabled aria-disabled="true"' : ""}>`
         + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"></path></svg>${escapeHtml(this._t(label))}</button>`;
     };
-    const html = `<style>${CoffeeAssistantRecipeSelect.styles}</style>`
+    const html = `<style>${CoffeeAssistantRecipeSelect.styles}${CoffeeAssistantRecipeSelect.pickerStyles}</style>`
       + (menu.modified
         ? `<span class="badge${menu.pour ? " shifted" : ""}" data-role="modified" title="${escapeHtml(this._t("recipe_modified_hint"))}">${escapeHtml(this._t("recipe_modified"))}</span>`
         : "")
@@ -8804,6 +8993,257 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     this._barHtml = html;
     this._bar.innerHTML = html;
     if (this._menuOpen) this._showMenu();
+  }
+
+  // The words the picker and the button use for times and values.
+  _pickWords() {
+    return {
+      today: this._t("picker_today"),
+      yesterday: this._t("picker_yesterday"),
+      days_ago: this._t("picker_days_ago"),
+      never: this._t("picker_never"),
+      dose: this._t("recipe_dose"),
+      grind: this._t("recipe_grind"),
+    };
+  }
+
+  _valuesLine(recipe) {
+    const list = this._pickList || this._rl.data || {};
+    return recipeValuesLine(recipe, list.grind_config, list.dose_config, lang(this._hass), this._pickWords());
+  }
+
+  // Row 1: the recipe button (1.2.0a6): icon of the method, "Recipe · bean",
+  // the short name, "Dose … · Grind setting …", chevron. Without a chosen
+  // recipe "No recipe"; while the list is not loaded the name of the select
+  // and a reserved values line (never another recipe's values).
+  _buttonHtml() {
+    const entry = this._chosenEntry();
+    const menu = recipeMenu(this._state(), entry);
+    const e = (text) => escapeHtml(text);
+    const bean = entry && entry.bean_name ? entry.bean_name : "";
+    const top = this._t("picker_recipe") + (menu.chosen && bean ? ` · ${bean}` : "");
+    const name = menu.chosen ? recipeShortName(menu.chosen, bean) : this._t("picker_no_recipe");
+    let values = "";
+    if (menu.chosen) values = entry ? this._valuesLine(entry) : "&nbsp;";
+    const cls = `rbtn${menu.modified ? " mod" : ""}${menu.modified && menu.pour ? " shifted" : ""}${this._picker ? " open" : ""}`;
+    return `<button class="${cls}" type="button" data-action="pick-open" aria-haspopup="dialog" aria-expanded="${!!this._picker}"${menu.available ? "" : " disabled"}>`
+      + `<span class="rbadge" aria-hidden="true">${methodIconSvg(menu.pour ? "pourover" : "espresso", 20, !menu.pour)}</span>`
+      + `<span class="rmid"><span class="rtop">${e(top)}</span><span class="rname">${e(name)}</span>`
+      + (menu.chosen ? `<span class="rvals">${entry ? e(values) : values}</span>` : "")
+      + `</span>`
+      + `<svg class="rchev" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>`
+      + `</button>`;
+  }
+
+  _renderButton() {
+    const html = this._buttonHtml();
+    if (html === this._btnHtml) return;
+    this._btnHtml = html;
+    this._inner.innerHTML = html;
+  }
+
+  // ---- the picker (dialog)
+
+  _now() {
+    return new Date();
+  }
+
+  // The list the picker draws: the freshest fetched, else the tile's.
+  _pickRecipes() {
+    const list = this._pickList || this._rl.data;
+    return list && Array.isArray(list.recipes) ? list.recipes : [];
+  }
+
+  _currentRecipe() {
+    const st = this._state();
+    const a = (st && st.attributes) || {};
+    return { id: a.recipe_id || null, name: st && st.state };
+  }
+
+  _isCurrent(recipe) {
+    const c = this._currentRecipe();
+    return c.id ? recipe.id === c.id : recipe.name === c.name && c.name !== "none";
+  }
+
+  _pickerChipsHtml() {
+    const p = this._picker;
+    if (!p) return "";
+    const model = pickerModel(this._pickRecipes(), p, lang(this._hass));
+    const e = escapeHtml;
+    const chip = (action, value, label, on, extra = "") => `<button class="chip${extra}" type="button" data-action="${action}" data-value="${e(value)}" aria-pressed="${on}"><span>${e(label)}</span></button>`;
+    const methods = [[PICK_ALL, "picker_method_all"], ["espresso", "picker_method_espresso"], ["pourover", "picker_method_pourover"]]
+      .map(([v, k]) => chip("pick-method", v, this._t(k), p.method === v)).join("");
+    const beans = chip("pick-bean", PICK_ALL, this._t("picker_beans_all"), p.bean === PICK_ALL, " bean")
+      + model.chips.map((b) => chip("pick-bean", b.key, b.name, p.bean === b.key, " bean")).join("")
+      + (model.hasNoBean ? chip("pick-bean", PICK_NO_BEAN, this._t("picker_no_bean"), p.bean === PICK_NO_BEAN, " bean") : "");
+    return `<div class="chip-row" role="group" aria-label="${e(this._t("picker_method"))}">${methods}</div>`
+      + `<span class="chip-sep" aria-hidden="true"></span>`
+      + `<div class="chip-row" role="group" aria-label="${e(this._t("recipe_bean"))}">${beans}</div>`;
+  }
+
+  _pickerBodyHtml() {
+    const p = this._picker;
+    if (!p) return "";
+    const language = lang(this._hass);
+    const model = pickerModel(this._pickRecipes(), p, language);
+    const e = escapeHtml;
+    const words = this._pickWords();
+    const now = this._now();
+    let html = "";
+    if (this._pickList == null && this._pickError) {
+      return `<p class="pempty" role="alert">${e(this._t("picker_error"))}</p>`;
+    }
+    if (model.recent.length) {
+      html += `<h3 class="plabel">${e(this._t("picker_recent"))}</h3><div class="recent">`
+        + model.recent.map((r) => `<button class="rcard${this._isCurrent(r.recipe) ? " current" : ""}" type="button" data-action="pick" data-id="${e(r.recipe.id)}"${this._isCurrent(r.recipe) ? ' aria-current="true"' : ""}>`
+          + `<span class="rc-bean">${e(r.beanName)}</span><span class="rc-name">${e(r.short)}</span>`
+          + `<span class="rc-last">${e(formatLastUsed(r.recipe.last_used, now, language, words))}</span></button>`).join("")
+        + `</div>`;
+    }
+    for (const g of model.groups) {
+      html += `<div class="grp"><h3 class="ghead">${e(g.key === PICK_NO_BEAN ? this._t("picker_no_bean") : g.name)}</h3>`
+        + g.items.map((r) => {
+          const cur = this._isCurrent(r.recipe);
+          const n = recipeUses(r.recipe);
+          return `<button class="prow${cur ? " current" : ""}" type="button" data-action="pick" data-id="${e(r.recipe.id)}"${cur ? ' aria-current="true"' : ""}>`
+            + `<span class="pbadge ${r.method}" aria-hidden="true">${methodIconSvg(r.method, 18)}</span>`
+            + `<span class="pmid"><span class="pname">${e(r.short)}</span><span class="pvals">${e(this._valuesLine(r.recipe))}</span></span>`
+            + `<span class="pright"><span>${e(formatLastUsed(r.recipe.last_used, now, language, words))}</span><span>${n ? e(this._t("picker_brewed").replace("{n}", String(n))) : "&nbsp;"}</span></span>`
+            + `<span class="pcheck" aria-hidden="true">${cur ? `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>` : ""}</span></button>`;
+        }).join("") + `</div>`;
+    }
+    if (model.empty) html += `<p class="pempty">${e(this._t("picker_empty"))}</p>`;
+    return html;
+  }
+
+  _pickerShellHtml() {
+    const e = escapeHtml;
+    const p = this._picker;
+    return `<dialog class="picker" tabindex="-1" aria-labelledby="coffee-assistant-picker-title">`
+      + `<div class="phead"><div class="prow1"><h2 id="coffee-assistant-picker-title">${e(this._t("picker_title"))}</h2>`
+      + `<button class="pclose" type="button" data-action="pick-close" aria-label="${e(this._t("picker_close"))}"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`
+      + `<label class="search"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>`
+      + `<span class="sr">${e(this._t("picker_search_label"))}</span>`
+      + `<input type="text" data-role="search" autocomplete="off" enterkeyhint="search" placeholder="${e(this._t("picker_search_placeholder"))}" value="${e(p ? p.query : "")}"></label>`
+      + `<div class="chips" data-role="chips">${this._pickerChipsHtml()}</div></div>`
+      + `<div class="pbody" data-role="body">${this._pickerBodyHtml()}</div></dialog>`;
+  }
+
+  // Redraws the parts that change (never the search field: it keeps focus).
+  _pickerRefresh() {
+    const menu = recipeMenu(this._state());
+    if (!menu.available) {
+      this._closePicker();
+      return;
+    }
+    const chips = this._q(this._pick, "[data-role=chips]");
+    const body = this._q(this._pick, "[data-role=body]");
+    const chipsHtml = this._pickerChipsHtml();
+    const bodyHtml = this._pickerBodyHtml();
+    if (chips && chipsHtml !== this._pickChipsHtml) chips.innerHTML = chipsHtml;
+    if (body && bodyHtml !== this._pickBodyHtml) body.innerHTML = bodyHtml;
+    this._pickChipsHtml = chipsHtml;
+    this._pickBodyHtml = bodyHtml;
+  }
+
+  // Opens the picker, always reset (search empty, all methods, all beans),
+  // and fetches the list again (the counts and last uses change with every
+  // brew; what is known shows meanwhile).
+  async _openPicker() {
+    if (this._picker || !this._pick) return;
+    if (!recipeMenu(this._state()).available) return;
+    this._closeMenu();
+    this._picker = { query: "", method: PICK_ALL, bean: PICK_ALL };
+    this._pickError = false;
+    this._renderButton();
+    this._pick.innerHTML = this._pickerShellHtml();
+    this._pickChipsHtml = this._pickerChipsHtml();
+    this._pickBodyHtml = this._pickerBodyHtml();
+    const dlg = this._q(this._pick, "dialog");
+    if (dlg) {
+      dlg.addEventListener("cancel", () => this._closePicker(true));
+      // A click on the backdrop (the dialog itself, it has no padding).
+      dlg.addEventListener("click", (ev) => {
+        if (ev.target === dlg) this._closePicker();
+      });
+      if (typeof dlg.showModal === "function") {
+        try {
+          dlg.showModal();
+        } catch (_err) {
+          dlg.setAttribute("open", "");
+        }
+      } else {
+        dlg.setAttribute("open", "");
+      }
+      const input = this._q(dlg, "input");
+      if (input && finePointer() && typeof input.focus === "function") input.focus();
+      // Touch: the dialog itself (no on-screen keyboard, no ring on the close button).
+      else if (!finePointer() && typeof dlg.focus === "function") dlg.focus();
+    }
+    const token = ++this._pickToken;
+    try {
+      const res = await this._list();
+      if (token !== this._pickToken || !this._picker) return;
+      this._pickList = res && Array.isArray(res.recipes) ? res : null;
+      this._pickError = !this._pickList;
+    } catch (_err) {
+      if (token !== this._pickToken || !this._picker) return;
+      this._pickError = !this._pickRecipes().length;
+    }
+    this._pickerRefresh();
+    this._renderButton();
+  }
+
+  // Closes the picker (``native``: the dialog closed itself, Escape).
+  _closePicker(native = false) {
+    if (!this._picker) return;
+    this._picker = null;
+    this._pickToken++;
+    const dlg = this._q(this._pick, "dialog");
+    try {
+      if (!native && dlg && dlg.open && typeof dlg.close === "function") dlg.close();
+    } catch (_err) {
+      // closed
+    }
+    if (this._pick) this._pick.innerHTML = "";
+    if (this._inner) {
+      this._renderButton();
+      // The button was drawn anew: the focus goes back to it.
+      const btn = this._q(this._inner, ".rbtn");
+      if (btn && typeof btn.focus === "function") btn.focus();
+    }
+  }
+
+  _pickerInput(value) {
+    if (!this._picker) return;
+    this._picker = { ...this._picker, query: String(value == null ? "" : value) };
+    this._pickerRefresh();
+  }
+
+  _pickerFilter(kind, value) {
+    if (!this._picker) return;
+    this._picker = { ...this._picker, [kind]: value };
+    this._pickerRefresh();
+  }
+
+  // A recipe chosen in the picker: a grind tap first (the tap series ends),
+  // then the select entity sets it (as the dropdown did); the picker closes.
+  // The recipe that is chosen already: only closes (choosing it again would
+  // discard the changes, that is the menu's "Discard changes").
+  async _choose(id) {
+    const recipe = this._pickRecipes().find((r) => r.id === id);
+    if (!recipe) return;
+    if (this._isCurrent(recipe)) {
+      this._closePicker();
+      return;
+    }
+    await this._flushGrind();
+    this._closePicker();
+    try {
+      await this._hass.callService("select", "select_option", { entity_id: this._recipe, option: recipe.name });
+    } catch (err) {
+      this._toast(this._errorText(err));
+    }
   }
 
   // The menu: a popover under the ⋮ button; without the Popover API a
@@ -8935,6 +9375,22 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
       }
       this._barHtml = null;
       this._renderBar();
+      return;
+    }
+    if (action === "pick-open") {
+      this._openPicker();
+      return;
+    }
+    if (action === "pick-close") {
+      this._closePicker();
+      return;
+    }
+    if (action === "pick-method" || action === "pick-bean") {
+      this._pickerFilter(action === "pick-method" ? "method" : "bean", target.dataset.value);
+      return;
+    }
+    if (action === "pick") {
+      this._choose(target.dataset.id);
       return;
     }
     if (action === "cancel") {
@@ -9253,6 +9709,21 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
 // colour, the dialog like Home Assistant's dialogs (surface, primary).
 CoffeeAssistantRecipeSelect.styles = `
   :host { position: relative; gap: 8px; align-items: center; width: 100%; }
+  .recipe { display: block; flex: 1 1 auto; min-width: 0; }
+  .rbtn { width: 100%; min-height: 56px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: none; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); text-align: left; cursor: pointer; }
+  .rbtn:hover:not([disabled]), .rbtn.open { background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
+  .rbtn[disabled] { opacity: 0.4; cursor: not-allowed; }
+  .rbtn:focus-visible, .pclose:focus-visible, .prow:focus-visible, .rcard:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+  .rbadge, .pbadge { flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: color-mix(in srgb, var(--primary-color) 16%, transparent); color: var(--primary-color); }
+  .rbadge { width: 36px; height: 36px; }
+  .rmid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .rbtn.mod .rmid { padding-right: 72px; }
+  .rbtn.mod.shifted .rmid { padding-right: 104px; }
+  .rtop { font-size: 12px; color: var(--secondary-text-color); }
+  .rname { font-size: 16px; font-weight: var(--ha-font-weight-medium, 500); }
+  .rvals { font-size: 13px; color: var(--secondary-text-color); }
+  .rtop, .rname, .rvals, .pname, .pvals { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rchev { flex: none; color: var(--secondary-text-color); }
   .bar { display: contents; }
   .badge { position: absolute; right: calc(var(--feature-height, 42px) + 8px + 36px); top: 50%; transform: translateY(-50%); pointer-events: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; white-space: nowrap; }
   .badge.shifted { right: calc(var(--feature-height, 42px) + 8px + 36px + 32px); }
@@ -9294,6 +9765,54 @@ CoffeeAssistantRecipeSelect.styles = `
   .filled-btn { padding: 0 20px; background: var(--primary-color); color: var(--text-primary-color); }
   .filled-btn.danger { background: var(--error-color); }
   .filled-btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+`;
+
+// The picker's rules (1.2.0a6), drawn together with the styles above.
+CoffeeAssistantRecipeSelect.pickerStyles = `
+  .picker { width: min(620px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: min(760px, calc(100dvh - 48px)); box-sizing: border-box; padding: 0; border: none; border-radius: 16px; overflow: hidden; /* opaque: the page colour under the theme's surface */ background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); box-shadow: 0 12px 40px color-mix(in srgb, var(--primary-text-color) 30%, transparent); }
+  .picker[open] { display: flex; flex-direction: column; }
+  .picker:focus { outline: none; }
+  .picker::backdrop { background: color-mix(in srgb, var(--primary-background-color) 40%, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, brightness(0.6)); }
+  @media (max-width: 600px) { .picker { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; } }
+  .phead { flex: none; display: flex; flex-direction: column; gap: 12px; padding: 16px 16px 12px; border-bottom: 1px solid var(--divider-color); }
+  .prow1 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .phead h2 { margin: 0; font-size: 18px; font-weight: var(--ha-font-weight-medium, 500); }
+  .pclose { flex: none; width: 44px; height: 44px; padding: 0; border: none; border-radius: 50%; background: none; color: inherit; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .pclose:hover { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
+  .search { position: relative; display: flex; align-items: center; gap: 8px; height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); color: var(--secondary-text-color); }
+  .search:focus-within { outline: 2px solid var(--primary-color); }
+  .search svg { flex: none; }
+  .search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: none; outline: none; background: none; color: var(--primary-text-color); caret-color: var(--primary-color); font: inherit; font-size: 15px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; max-height: 40vh; overflow-y: auto; }
+  .chip-row { display: flex; flex-wrap: wrap; column-gap: 8px; }
+  .chip-sep { flex: none; width: 1px; height: 24px; margin: 0 4px; background: var(--divider-color); }
+  .chip { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: none; background: none; color: var(--primary-text-color); font: inherit; cursor: pointer; }
+  .chip span { display: inline-flex; align-items: center; height: 36px; box-sizing: border-box; padding: 0 14px; border: 1px solid var(--divider-color); border-radius: 18px; font-size: 13px; font-weight: var(--ha-font-weight-medium, 500); white-space: nowrap; }
+  .chip.bean span { padding: 0 12px; }
+  .chip[aria-pressed="true"] span { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+  .chip:focus-visible span { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .pbody { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0; }
+  .plabel, .ghead { margin: 0; font-size: 12px; font-weight: var(--ha-font-weight-medium, 500); letter-spacing: 0.06em; text-transform: uppercase; color: var(--secondary-text-color); }
+  .plabel { padding: 8px 16px 4px; }
+  .ghead { padding: 10px 16px 4px; }
+  .recent { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 4px 16px 12px; }
+  .rcard { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 72px; box-sizing: border-box; padding: 10px 12px; border: 1px solid transparent; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .rcard.current { border-color: var(--primary-color); }
+  .rc-bean { font-size: 11px; color: var(--secondary-text-color); overflow-wrap: anywhere; }
+  .rc-name { font-size: 14px; font-weight: var(--ha-font-weight-medium, 500); overflow-wrap: anywhere; }
+  .rc-last { margin-top: auto; font-size: 12px; color: var(--primary-color); }
+  .prow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; box-sizing: border-box; padding: 8px 16px; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .prow:hover { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
+  .prow.current { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+  .pbadge { width: 32px; height: 32px; }
+  .pbadge.pourover { background: color-mix(in srgb, ${WARN_COLOR} 20%, transparent); color: ${WARN_COLOR}; }
+  .pmid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .pname { font-size: 15px; font-weight: var(--ha-font-weight-medium, 500); }
+  .pvals { font-size: 13px; color: var(--secondary-text-color); }
+  .pright { flex: none; display: flex; flex-direction: column; align-items: flex-end; min-width: 96px; font-size: 12px; color: var(--secondary-text-color); }
+  .pcheck { flex: none; width: 20px; height: 20px; color: var(--primary-color); }
+  .pempty { margin: 0; padding: 24px 16px; font-size: 14px; color: var(--secondary-text-color); }
 `;
 
 // ------------------------------------------------- grind setting feature
@@ -13431,7 +13950,7 @@ class CoffeeAssistantPouroverEditor extends HTMLElement {
 }
 
 // Pure helpers, for tests (tests/card_flow_test.mjs).
-CoffeeAssistantBrewCard.math = { LiveDisplay, StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems, pressureAxis, pressureAt };
+CoffeeAssistantBrewCard.math = { LiveDisplay, StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, foldText, recipeShortName, pickerModel, formatLastUsed, recipeValuesLine, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems, pressureAxis, pressureAt };
 
 if (!customElements.get("coffee-assistant-brew-card")) {
   customElements.define("coffee-assistant-brew-card", CoffeeAssistantBrewCard);

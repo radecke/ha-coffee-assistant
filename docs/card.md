@@ -414,9 +414,14 @@ Profile and phase names use the language of Home Assistant (built-ins). Imported
 
 ## Recipe select (tile feature)
 
-A tile feature for the **Brew profile** select. It shows the **Recipe** select of the station as a dropdown with a recipe icon, followed by a ⋮ button. It is for the first row of the recipe tile.
+A tile feature for the **Brew profile** select. It shows the **Recipe** select of the station as a **recipe button**, followed by a ⋮ button. It is for the first row of the recipe tile. The button opens the [recipe picker](#recipe-picker).
 
-- It looks and operates as the *Select options* feature of Home Assistant. "—" is no recipe.
+- The button shows the icon of the method (espresso cup or pour-over), the line *Recipe · bean*, the name of the recipe, the line *Dose 17.0 g · Grind setting 18* and a chevron.
+  - The name has no bean name at its start. The bean is in the line above.
+  - If the recipe does not have a value, the line shows "–" for it.
+  - Without a chosen recipe, the button shows *No recipe* and no values.
+  - If the recipe select is not available, the button is disabled.
+- Touching the button sends a grind setting or dose that you tapped before and ends that series of taps. A recipe that you choose after the taps wins.
 - It finds the recipe select of the same station automatically. Without a recipe select, it does not show.
 
 <picture>
@@ -448,10 +453,20 @@ grid_options:
 
 A recipe is a bean, a pump profile with its settings, a brew ratio, a grind setting and a dose (see [Recipes](../README.md#recipes)). The tile chooses and shows them. To set the course of a profile, use the [profile editor](#profile-editor-card). With the three `none` actions, the tile does not open more-info. The *Select options* feature keeps the pump profile dropdown in the tile.
 
-- **modified:** A badge in the dropdown. It shows when the current bean, pump profile, brew ratio or one of the settings of the recipe is different from the chosen recipe.
+- **modified:** A badge next to the recipe button. It shows when the current bean, pump profile, brew ratio or one of the settings of the recipe is different from the chosen recipe.
   - The profile preview marks the changed **Brew Ratio**, **Target time** or **Pump power** row. The label and the outline use the warning text colour of the theme.
   - The bean select marks its dropdown.
   - The pump profile dropdown has no mark. Only the badge shows a different profile.
+- **<a id="recipe-picker"></a>Recipe picker:** The recipe button opens a dialog above the dashboard. On a tablet it is 620 px wide. On a phone it fills the screen. To close it, use the close button, Escape or a click next to it. It opens always with an empty search, the method *All* and *All beans*.
+  - **Search:** the field finds a recipe by its name or the name of its bean. Upper and lower case and accents do not matter. Every word must match. On a device with a mouse, the search field has the focus when the dialog opens. On a touch device it does not, so that no on-screen keyboard opens.
+  - **Filters:** *All*, *Espresso* and *Pour-over* limit the list by method. The bean chips limit it to one bean. Only beans that have a recipe show. *No bean* is last.
+  - **Recently used:** up to three recipes that you brewed last, newest first, each with bean, name and the time of the last brew. The area shows only if no search or filter is active and at least one recipe was brewed.
+  - **List:** the recipes are in groups by bean. The groups are in alphabetical order. The group *No bean* is last. It holds the recipes without a bean and the recipes whose bean does not exist any more. In a group, the recipes are in alphabetical order of their name without the bean. Numbers sort as numbers (*Soup 2* before *Soup 10*). The order follows the language of the card.
+  - **Row:** the icon of the method, the name, *Dose … · Grind setting …*, the time of the last brew and the number of brews (*brewed 4×*, empty for no brew). The chosen recipe has a check mark and a highlight.
+  - **Time of the last brew:** *today 08:25*, *yesterday*, *3 days ago* (2 to 6 days), then the date (*28.11.*), or *never*. The days are calendar days of the time zone of the browser.
+  - **Count:** a brew counts for the recipe that was chosen at its start, also if the values were changed (see [Brews](brews.md)). Brews that were started before the station stored the recipe ID count by the recipe name, if a recipe has that name now.
+  - **Choice:** a tap on a row sets the recipe and closes the dialog. The tap on the chosen recipe only closes the dialog. To set the chosen recipe again, use *Discard changes* in the ⋮ menu. A recipe cannot be saved, renamed or deleted in the dialog. Use the ⋮ menu.
+  - The dialog does not show a ratio or a stop condition.
 - **Grind setting:** a feature of its own, `custom:coffee-assistant-grind-select`, see [Grind setting](#grind-setting-tile-feature) below.
 - **Adjustable values in the recipe tile:** In the [profile editor](#profile-editor-card), you can mark values of your own profile as *adjustable in recipe*: the pump power or flow of a phase, its time exit, an exit value. Each such value gets a row "Phase · Value" (for example "Bloom · Pump power") with − and +. The rows are below the profile preview, in the order of the phases.
   - The exit that ends the shot is the **Target** row.
@@ -496,7 +511,7 @@ A recipe is a bean, a pump profile with its settings, a brew ratio, a grind sett
   - The dialog does not accept an empty name, a name that is already in use or a name that is not permitted. It shows the reason. This also applies when you rename a recipe.
   - The dialog also tells that a target shot time becomes the *Target shot time* setting. The setting keeps the value also without a recipe.
 
-All colours come from the theme: the warning text colour for "modified", the error colour for delete, the primary colour for the buttons of the dialog. The menu opens below the ⋮ button, above the dashboard. It closes when the page scrolls. In older browsers (for example Safari before 17), it opens as a small dialog. The name dialog opens over the dashboard.
+All colours come from the theme: the warning text colour for "modified" and for the pour-over icons, the error colour for delete, the primary colour for the buttons of the dialog and for the chosen chip and recipe. All controls of the picker are buttons with a touch target of at least 44 px. The menu opens below the ⋮ button, above the dashboard. It closes when the page scrolls. In older browsers (for example Safari before 17), it opens as a small dialog. The name dialog opens over the dashboard.
 
 ## Grind setting (tile feature)
 

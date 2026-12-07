@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import fs from "node:fs";
 
 class FakeNode {
   constructor(tag) {
@@ -37,7 +38,7 @@ class FakeHTMLElement {
     this.shadowRoot = {
       children,
       appendChild: (c) => children.push(c),
-      addEventListener: () => {},
+      addEventListener: (type, fn) => { (this.shadowListeners ||= {})[type] = fn; },
     };
     return this.shadowRoot;
   }
@@ -160,7 +161,8 @@ function makeHass({ recipe = recipeState("Morgen-Espresso"), withRecipeA = true,
     },
     callWS: async (msg) => {
       ws.push(msg);
-      return LIST;
+      if (hass.wsFail) throw new Error("ws down");
+      return hass.list || LIST;
     },
   };
   if (withRecipeA) hass.states[RECIPE_A] = recipe;
@@ -201,12 +203,13 @@ const dialog = (el) => el._dlg.innerHTML;
   assert.equal(findRecipeSelect(hass, { entity_id: PROFILE_B }), RECIPE_B);
   const el = mount(hass);
   assert.equal(el.style.display, "flex");
-  assert.equal(native(el).context.entity_id, RECIPE_A);
-  assert.equal(native(el).hass, hass);
-  assert.deepEqual(native(el).config, { type: "select-options" });
-  assert.ok(native(el)._dropdownIconPath, "recipe icon");
+  // 1.2.0a6: row 1 is the recipe button (no hosted select-options feature).
+  assert.equal(el._recipe, RECIPE_A);
+  assert.equal(native(el).className, "recipe");
+  assert.match(native(el).innerHTML, /<button class="rbtn" type="button" data-action="pick-open" aria-haspopup="dialog" aria-expanded="false">/);
+  assert.equal(el.shadowRoot.children.some((c) => c instanceof FakeSelectOptions), false);
   const elB = mount(hass, { entity_id: PROFILE_B });
-  assert.equal(native(elB).context.entity_id, RECIPE_B);
+  assert.equal(elB._recipe, RECIPE_B);
   const none = mount(makeHass({ withRecipeA: false }));
   assert.equal(none.style.display, "none");
   assert.equal(none.shadowRoot.children.length, 0);
@@ -675,6 +678,521 @@ const dialog = (el) => el._dlg.innerHTML;
   listeners.click({ target: menu, clientX: 20, clientY: 20 }); // backdrop
   assert.equal(menu.open, false);
   assert.equal(el._menuOpen, false);
+  scenarios++;
+}
+
+// ---------------------------------------------------------------------
+// 1.2.0a6 (decision 0079): the recipe button and the picker dialog.
+// Data: the scale's real recipes and brews (snapshot 2026-12-07), with the
+// websocket's `uses` / `last_used`; "now" is 7 Dec 2026, 10:50 (local).
+const NOW = new Date(2026, 11, 7, 10, 50);
+const at = (d, h, m) => new Date(2026, 11, d, h, m).toISOString();
+const rec = (id, name, bean, extra = {}) => ({
+  id, name, bean: bean ? bean[0] : null, bean_name: bean ? bean[1] : null,
+  method: "espresso", grind: 8, dose: 17, uses: 0, last_used: null, params: {}, ...extra,
+});
+const CAI = ["B-CAI", "Pacandé Caicedonia"];
+const PIT = ["B-PIT", "Pacandé El Pital"];
+const TRES = ["B-TRES", "19grams Tres Potros"];
+const SOL = ["B-SOL", "Del Sol"];
+const PICK_LIST = {
+  entry_id: ENTRY_A,
+  grind_config: { step: 1 },
+  dose_config: { step: 0.5 },
+  active: "r-pit-soup",
+  recipes: [
+    rec("r-cai-am", "Pacandé Caicedonia Americano", CAI, { dose: null }),
+    rec("r-pit-am", "Pacandé El Pital Americano", PIT, { uses: 4, last_used: at(7, 8, 25) }),
+    rec("r-tres-am", "19grams Tres Potros Americano", TRES, { uses: 1, last_used: at(6, 9, 11) }),
+    rec("r-aero", "Aero Press", null, { method: "pourover", grind: 35, dose: 11 }),
+    rec("r-sol", "Del Sol One and Done", SOL, { grind: 75, dose: 15, uses: 2, last_used: at(6, 15, 51) }),
+    rec("r-nairo-od", "Nairo One and Done", null, { grind: 75, dose: 15, uses: 2, last_used: at(4, 10, 30) }),
+    rec("r-pit-soup", "Pacandé El Pital Soup", PIT, { grind: 18, dose: 16, uses: 8, last_used: at(6, 8, 10) }),
+    rec("r-cai-slow", "Pacandé Caicedonia Slow soup", CAI, { grind: 17, dose: 16, uses: 2, last_used: at(7, 9, 11) }),
+    rec("r-nairo-soup", "Nairo Soup", null, { grind: 18, dose: 16, uses: 1, last_used: at(5, 11, 19) }),
+    rec("r-tres-slow", "19grams Tres Potros Slow soup", TRES, { grind: 18, dose: 17 }),
+    // no bean in the list although the recipe names one (the bean is gone)
+    rec("r-ghost", "Soup 10", ["B-GONE", null]),
+    rec("r-soup2", "Soup 2", null),
+    // a list from an integration without `uses` / `last_used`
+    { id: "r-old", name: "Kenya Filter", bean: "B-KEN", bean_name: "Kenya", method: "espresso", grind: null, dose: 18 },
+  ],
+};
+const WORDS = { today: "today {time}", yesterday: "yesterday", days_ago: "{n} days ago", never: "never" };
+const WORDS_DE = { today: "heute {time}", yesterday: "gestern", days_ago: "vor {n} Tagen", never: "noch nie" };
+const { recipeShortName, foldText, pickerModel, formatLastUsed, recipeValuesLine } = Card.math;
+const ALL = { query: "", method: "all", bean: "all" };
+const names = (groups) => groups.map((g) => [g.name, g.items.map((i) => i.short)]);
+
+const row = (html, id) => (new RegExp(`<button class="prow[^"]*" type="button" data-action="pick" data-id="${id}"[\\s\\S]*?</button>`).exec(html) || [""])[0];
+
+// 16. The short name: the recipe's name without its leading bean name and
+//     a space (case does not matter); else the whole name.
+{
+  assert.equal(recipeShortName("Pacandé Caicedonia Americano", "Pacandé Caicedonia"), "Americano");
+  assert.equal(recipeShortName("pacandé caicedonia Slow soup", "Pacandé Caicedonia"), "Slow soup");
+  assert.equal(recipeShortName("Nairo Soup", "Pacandé El Pital"), "Nairo Soup");
+  assert.equal(recipeShortName("Nairos Soup", "Nairo"), "Nairos Soup", "the bean must be followed by a space");
+  assert.equal(recipeShortName("Pacandé Caicedonia", "Pacandé Caicedonia"), "Pacandé Caicedonia", "nothing would be left");
+  assert.equal(recipeShortName("Pacandé Caicedonia ", "Pacandé Caicedonia"), "Pacandé Caicedonia ");
+  assert.equal(recipeShortName("Aero Press", null), "Aero Press");
+  assert.equal(foldText("Pacandé ÄÖ"), "pacande ao");
+  scenarios++;
+}
+
+// 17. Grouping and sorting: beans alphabetical (digits as numbers), "No
+//     bean" last (a recipe without a bean or with one that is gone), the
+//     recipes of a group alphabetical by short name, numbers as numbers.
+{
+  const m = pickerModel(PICK_LIST.recipes, ALL, "en");
+  assert.deepEqual(names(m.groups), [
+    ["19grams Tres Potros", ["Americano", "Slow soup"]],
+    ["Del Sol", ["One and Done"]],
+    ["Kenya", ["Filter"]],
+    ["Pacandé Caicedonia", ["Americano", "Slow soup"]],
+    ["Pacandé El Pital", ["Americano", "Soup"]],
+    ["", ["Aero Press", "Nairo One and Done", "Nairo Soup", "Soup 2", "Soup 10"]],
+  ]);
+  assert.equal(m.groups.at(-1).key, "__no_bean__");
+  assert.deepEqual(m.chips.map((c) => c.name), ["19grams Tres Potros", "Del Sol", "Kenya", "Pacandé Caicedonia", "Pacandé El Pital"]);
+  assert.equal(m.hasNoBean, true);
+  assert.equal(m.empty, false);
+  // Without a recipe lacking a bean: no "No bean" chip. Not a list: empty.
+  assert.equal(pickerModel(PICK_LIST.recipes.slice(0, 2), ALL, "en").hasNoBean, false);
+  assert.equal(pickerModel(null, ALL, "en").empty, true);
+  // The bean order follows the language of the card (ä with a, not at the end).
+  const de = pickerModel([rec("1", "Zebra", ["z", "Zebra"]), rec("2", "x", ["a", "Älpler"]), rec("3", "x", ["b", "Bohne"])], ALL, "de");
+  assert.deepEqual(de.chips.map((c) => c.name), ["Älpler", "Bohne", "Zebra"]);
+  scenarios++;
+}
+
+// 18. Search: recipe and bean name, accents and case do not matter, every
+//     word must match; filters: method, bean, "No bean".
+{
+  const hit = (query, filter = {}) => pickerModel(PICK_LIST.recipes, { ...ALL, ...filter, query }, "en")
+    .groups.flatMap((g) => g.items.map((i) => i.recipe.id));
+  assert.deepEqual(hit("pacande").sort(), ["r-cai-am", "r-cai-slow", "r-pit-am", "r-pit-soup"]);
+  assert.deepEqual(hit("PACANDÉ el pital").sort(), ["r-pit-am", "r-pit-soup"]);
+  assert.deepEqual(hit("kenya"), ["r-old"], "the bean name finds a recipe whose name lacks it");
+  assert.deepEqual(hit("tres soup"), ["r-tres-slow"], "all words must match");
+  assert.deepEqual(hit("  ").sort(), PICK_LIST.recipes.map((r) => r.id).sort(), "blank = no search");
+  assert.deepEqual(hit("", { method: "pourover" }), ["r-aero"]);
+  assert.equal(hit("", { method: "espresso" }).includes("r-aero"), false);
+  assert.deepEqual(hit("", { bean: "B-PIT" }).sort(), ["r-pit-am", "r-pit-soup"]);
+  assert.deepEqual(hit("", { bean: "__no_bean__" }).sort(), ["r-aero", "r-ghost", "r-nairo-od", "r-nairo-soup", "r-soup2"]);
+  assert.deepEqual(hit("soup", { bean: "B-PIT" }), ["r-pit-soup"]);
+  assert.deepEqual(hit("nothing like it"), []);
+  assert.equal(pickerModel(PICK_LIST.recipes, { ...ALL, query: "nothing like it" }, "en").empty, true);
+  scenarios++;
+}
+
+// 19. "Recently used": up to three, latest first, only recipes with a last
+//     use, only without search and filters (and absent without any brew).
+{
+  const m = pickerModel(PICK_LIST.recipes, ALL, "en");
+  assert.deepEqual(m.recent.map((r) => r.recipe.id), ["r-cai-slow", "r-pit-am", "r-sol"]);
+  assert.equal(m.recent[0].short, "Slow soup");
+  assert.equal(m.recent[0].beanName, "Pacandé Caicedonia");
+  for (const f of [{ query: "soup" }, { method: "espresso" }, { bean: "B-PIT" }]) {
+    assert.deepEqual(pickerModel(PICK_LIST.recipes, { ...ALL, ...f }, "en").recent, [], JSON.stringify(f));
+  }
+  const none = pickerModel(PICK_LIST.recipes.map((r) => ({ ...r, last_used: null, uses: 0 })), ALL, "en");
+  assert.deepEqual(none.recent, []);
+  assert.equal(none.empty, false);
+  scenarios++;
+}
+
+// 20. Time formats (the day counts in the local time zone), German and English.
+{
+  const f = (iso, w = WORDS, l = "en") => formatLastUsed(iso, NOW, l, w);
+  assert.equal(f(at(7, 8, 25)), "today 08:25");
+  assert.equal(f(at(7, 8, 25), WORDS_DE, "de"), "heute 08:25");
+  assert.equal(f(at(7, 0, 5)), "today 00:05");
+  assert.equal(f(at(6, 23, 59)), "yesterday");
+  assert.equal(f(at(6, 23, 59), WORDS_DE, "de"), "gestern");
+  assert.equal(f(at(5, 12, 0)), "2 days ago");
+  assert.equal(f(at(4, 10, 30), WORDS_DE, "de"), "vor 3 Tagen");
+  assert.equal(f(at(1, 8, 0), WORDS_DE, "de"), "vor 6 Tagen");
+  assert.equal(f(new Date(2026, 10, 30, 9, 0).toISOString(), WORDS_DE, "de"), "30.11.", "7 days: the date");
+  assert.equal(f(new Date(2026, 10, 28, 9, 0).toISOString(), WORDS_DE, "de"), "28.11.");
+  assert.equal(f(new Date(2026, 10, 28, 9, 0).toISOString()), "11/28");
+  assert.equal(f(null), "never");
+  assert.equal(f(undefined, WORDS_DE, "de"), "noch nie");
+  assert.equal(f("not a time"), "never");
+  assert.equal(f(at(8, 7, 0)), "today 07:00", "a time after now (clock skew) is today");
+  scenarios++;
+}
+
+// 21. The values line: number formats as the tile's rows; "–" for a value
+//     the recipe does not have.
+{
+  const words = { dose: "Dose", grind: "Grind setting" };
+  assert.equal(recipeValuesLine({ dose: 17, grind: 18 }, { step: 1 }, { step: 0.5 }, "en", words), "Dose 17.0 g · Grind setting 18");
+  assert.equal(recipeValuesLine({ dose: 16.5, grind: 17.5 }, { step: 0.5 }, { step: 0.5 }, "de", { dose: "Dosis", grind: "Mahlgrad" }), "Dosis 16,5 g · Mahlgrad 17,5");
+  assert.equal(recipeValuesLine({ dose: null, grind: 8 }, { step: 1 }, null, "en", words), "Dose – · Grind setting 8");
+  assert.equal(recipeValuesLine({ grind: null, dose: 11 }, null, null, "en", words), "Dose 11.0 g · Grind setting –");
+  assert.equal(recipeValuesLine({}, null, null, "en", words), "Dose – · Grind setting –");
+  scenarios++;
+}
+
+const PICK_RECIPES = ["none", ...PICK_LIST.recipes.map((r) => r.name)];
+const pickHass = (name = "Pacandé El Pital Soup", id = "r-pit-soup", extra = {}, language = "de") => {
+  const h = makeHass({
+    language,
+    recipe: name === "none"
+      ? recipeState("none")
+      : recipeState(name, { options: PICK_RECIPES, recipe_id: id, ...extra }),
+  });
+  h.list = PICK_LIST;
+  return h;
+};
+const mountPick = async (hass) => {
+  const el = mount(hass);
+  el._now = () => NOW;
+  await flush();
+  return el;
+};
+const body = (el) => el._pickerBodyHtml();
+const chips = (el) => el._pickerChipsHtml();
+const click = async (el, action, data = {}) => {
+  const target = { disabled: false, dataset: { action, ...data }, closest: () => target };
+  await el._onClick({ target, stopPropagation() {} });
+  await flush();
+};
+
+// 22. The recipe button: method icon, "Recipe · bean", the short name and
+//     the values line; no recipe: "No recipe" without values; before the
+//     list is there: the select's name and a reserved line (no stale
+//     values); badge room; pour-over icon; German; unavailable: disabled.
+{
+  const hass = pickHass("Pacandé El Pital Soup", "r-pit-soup", {}, "en");
+  const el = await mountPick(hass);
+  let html = native(el).innerHTML;
+  assert.match(html, /<span class="rtop">Recipe · Pacandé El Pital<\/span>/);
+  assert.match(html, /<span class="rname">Soup<\/span>/);
+  assert.match(html, /<span class="rvals">Dose 16\.0 g · Grind setting 18<\/span>/);
+  assert.match(html, /stroke-width="1\.8"[^>]*><path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"\/>/, "espresso cup");
+  assert.match(html, /<svg class="rchev"/);
+  assert.doesNotMatch(html, /disabled/);
+  // The picker is not opened by drawing the button.
+  assert.equal(el._picker, null);
+  // German.
+  const de = await mountPick(pickHass());
+  assert.match(native(de).innerHTML, /<span class="rtop">Rezept · Pacandé El Pital<\/span>/);
+  assert.match(native(de).innerHTML, /Dosis 16,0 g · Mahlgrad 18/);
+  // Modified: the button leaves room for the badge.
+  const mod = await mountPick(pickHass("Pacandé El Pital Soup", "r-pit-soup", { modified: true, modified_fields: ["ratio"] }));
+  assert.match(native(mod).innerHTML, /class="rbtn mod"/);
+  assert.match(bar(mod), /data-role="modified"/);
+  // A recipe without values: "–".
+  const dash = await mountPick(pickHass("Pacandé Caicedonia Americano", "r-cai-am"));
+  assert.match(native(dash).innerHTML, /Dosis – · Mahlgrad 8/);
+  // Pour-over: the card's pour-over icon, the mark stays.
+  const pour = await mountPick(pickHass("Aero Press", "r-aero"));
+  assert.match(native(pour).innerHTML, /fill="currentColor"[^>]*><path d="M2,21H20V19/);
+  assert.match(bar(pour), /data-role="pour-mark"/);
+  assert.match(native(pour).innerHTML, /<span class="rtop">Recipe<\/span>|<span class="rtop">Rezept<\/span>/);
+  // No recipe.
+  const none = await mountPick(pickHass("none"));
+  assert.match(native(none).innerHTML, /<span class="rname">Kein Rezept<\/span>/);
+  assert.doesNotMatch(native(none).innerHTML, /rvals/);
+  // The list is not there yet: the name of the select, the line reserved.
+  const slow = mount(Object.assign(pickHass("Pacandé El Pital Soup", "r-pit-soup"), { callWS: () => new Promise(() => {}) }));
+  assert.match(native(slow).innerHTML, /<span class="rname">Pacandé El Pital Soup<\/span><span class="rvals">&nbsp;<\/span>/);
+  // Unavailable / unknown: disabled, and it does not open.
+  for (const state of ["unavailable", "unknown"]) {
+    const off = await mountPick(makeHass({ recipe: recipeState(state) }));
+    assert.match(native(off).innerHTML, /class="rbtn" type="button" data-action="pick-open" aria-haspopup="dialog" aria-expanded="false" disabled/);
+    await off._openPicker();
+    assert.equal(off._picker, null);
+  }
+  scenarios++;
+}
+
+// 23. Opening: always reset (search empty, All, All beans) and the list is
+//     fetched again; groups with the bean name only (no count), the
+//     chosen recipe marked, German texts.
+{
+  const hass = pickHass();
+  const el = await mountPick(hass);
+  const calls = hass.ws.length;
+  await click(el, "pick-open");
+  assert.deepEqual(el._picker, { query: "", method: "all", bean: "all" });
+  assert.equal(hass.ws.length, calls + 1, "the list is fetched on opening");
+  assert.deepEqual(hass.ws.at(-1), { type: "coffee_assistant/recipes", entity_id: RECIPE_A, language: "de" });
+  assert.match(native(el).innerHTML, /aria-expanded="true"/);
+  let html = body(el);
+  assert.match(html, /<h3 class="plabel">Zuletzt benutzt<\/h3>/);
+  assert.deepEqual([...html.matchAll(/<h3 class="ghead">([^<]*)<\/h3>/g)].map((m) => m[1]),
+    ["19grams Tres Potros", "Del Sol", "Kenya", "Pacandé Caicedonia", "Pacandé El Pital", "Ohne Bohne"]);
+  assert.doesNotMatch(html, /ghead">[^<]*\d+ Rezept/, "no count at the group");
+  // The chosen recipe: aria-current, highlighted, with a check; others none.
+  assert.equal([...html.matchAll(/aria-current="true"/g)].length, 1);
+  assert.match(row(html, "r-pit-soup"), /class="prow current"[^>]*aria-current="true"[\s\S]*<path d="M5 12l5 5 9-10"\/>/);
+  assert.doesNotMatch(row(html, "r-pit-am"), /aria-current|M5 12l5 5/);
+  // The rows: method icon, short name, values, last use, count.
+  assert.match(row(html, "r-pit-am"), /<span class="pname">Americano<\/span><span class="pvals">Dosis 17,0 g · Mahlgrad 8<\/span>/);
+  assert.match(row(html, "r-pit-am"), /<span>heute 08:25<\/span><span>4× gebrüht<\/span>/);
+  assert.match(row(html, "r-tres-am"), /<span>gestern<\/span><span>1× gebrüht<\/span>/);
+  assert.match(row(html, "r-nairo-od"), /<span>vor 3 Tagen<\/span><span>2× gebrüht<\/span>/);
+  // Never brewed, and a list without uses / last_used: "noch nie", no count.
+  assert.match(row(html, "r-cai-am"), /<span>noch nie<\/span><span>&nbsp;<\/span>/);
+  assert.match(row(html, "r-cai-am"), /Dosis – · Mahlgrad 8/);
+  assert.match(row(html, "r-old"), /<span>noch nie<\/span><span>&nbsp;<\/span>/);
+  assert.match(row(html, "r-old"), /Dosis 18,0 g · Mahlgrad –/);
+  assert.doesNotMatch(row(html, "r-old"), /gebrüht/);
+  assert.match(row(html, "r-aero"), /class="pbadge pourover"[^>]*><svg[^>]*fill="currentColor"/);
+  assert.match(row(html, "r-pit-am"), /class="pbadge espresso"/);
+  // Recently used: three cards, latest first, no count.
+  const cards = [...html.matchAll(/<button class="rcard[^"]*" type="button" data-action="pick" data-id="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(cards, ["r-cai-slow", "r-pit-am", "r-sol"]);
+  assert.match(html, /<span class="rc-bean">Pacandé Caicedonia<\/span><span class="rc-name">Slow soup<\/span><span class="rc-last">heute 09:11<\/span>/);
+  // Chips: methods (All pressed), "All beans" pressed, the beans, "No bean" last.
+  const c = chips(el);
+  assert.match(c, /data-action="pick-method" data-value="all" aria-pressed="true"><span>Alle<\/span>/);
+  assert.match(c, /data-value="pourover" aria-pressed="false"><span>Pourover<\/span>/);
+  assert.match(c, /data-action="pick-bean" data-value="all" aria-pressed="true"><span>Alle Bohnen<\/span>/);
+  assert.deepEqual([...c.matchAll(/data-action="pick-bean" data-value="[^"]*" aria-pressed="[a-z]*"><span>([^<]*)<\/span>/g)].map((m) => m[1]),
+    ["Alle Bohnen", "19grams Tres Potros", "Del Sol", "Kenya", "Pacandé Caicedonia", "Pacandé El Pital", "Ohne Bohne"]);
+  // The shell: labelled search field, close button, no development texts.
+  const shell = el._pickerShellHtml();
+  assert.match(shell, /<dialog class="picker" tabindex="-1" aria-labelledby="coffee-assistant-picker-title">/);
+  assert.match(shell, /<h2 id="coffee-assistant-picker-title">Rezept wählen<\/h2>/);
+  assert.match(shell, /<label class="search">[\s\S]*<span class="sr">Rezept suchen<\/span><input type="text" data-role="search"[^>]*placeholder="Rezept oder Bohne suchen" value="">/);
+  assert.match(shell, /<button class="pclose" type="button" data-action="pick-close" aria-label="Schließen">/);
+  assert.doesNotMatch(shell + html + c, /Profil suchen|Beispiel|Ratio|Speichern|Stopp/);
+  scenarios++;
+}
+
+// 24. Search and filters narrow the list live; "Recently used" is only
+//     there without them; nothing found: the empty text; closing and
+//     opening again: reset.
+{
+  const hass = pickHass();
+  const el = await mountPick(hass);
+  await click(el, "pick-open");
+  const ids = (html) => [...html.matchAll(/data-action="pick" data-id="([^"]*)"/g)].map((m) => m[1]);
+  el._pickerInput("Soup");
+  assert.doesNotMatch(body(el), /Zuletzt benutzt/);
+  assert.deepEqual(ids(body(el)).sort(), ["r-cai-slow", "r-ghost", "r-nairo-soup", "r-pit-soup", "r-soup2", "r-tres-slow"]);
+  await click(el, "pick-method", { value: "pourover" });
+  assert.deepEqual(ids(body(el)), [], "no pour-over recipe has soup in it");
+  assert.match(body(el), /<p class="pempty">Kein Rezept passt\. Suche oder Filter ändern\.<\/p>/);
+  assert.doesNotMatch(body(el), /class="prow/);
+  assert.match(chips(el), /data-value="pourover" aria-pressed="true"/);
+  assert.match(chips(el), /data-value="all" aria-pressed="false"><span>Alle<\/span>/);
+  el._pickerInput("");
+  assert.deepEqual(ids(body(el)), ["r-aero"]);
+  await click(el, "pick-method", { value: "all" });
+  await click(el, "pick-bean", { value: "B-PIT" });
+  assert.deepEqual(ids(body(el)).sort(), ["r-pit-am", "r-pit-soup"]);
+  assert.deepEqual([...body(el).matchAll(/<h3 class="ghead">([^<]*)</g)].map((m) => m[1]), ["Pacandé El Pital"]);
+  assert.match(chips(el), /data-action="pick-bean" data-value="B-PIT" aria-pressed="true"/);
+  assert.doesNotMatch(body(el), /Zuletzt benutzt/);
+  await click(el, "pick-bean", { value: "__no_bean__" });
+  assert.deepEqual([...body(el).matchAll(/<h3 class="ghead">([^<]*)</g)].map((m) => m[1]), ["Ohne Bohne"]);
+  // Nothing at all matches.
+  el._pickerInput("zzz");
+  assert.match(body(el), /Kein Rezept passt/);
+  // Close, open: reset.
+  await click(el, "pick-close");
+  assert.equal(el._picker, null);
+  assert.equal(dialog(el), "", "the dialog host is empty again");
+  assert.match(native(el).innerHTML, /aria-expanded="false"/);
+  await click(el, "pick-open");
+  assert.deepEqual(el._picker, { query: "", method: "all", bean: "all" });
+  assert.match(body(el), /Zuletzt benutzt/);
+  assert.match(chips(el), /data-action="pick-bean" data-value="all" aria-pressed="true"/);
+  assert.match(el._pickerShellHtml(), /value=""/);
+  // Typing after it closed does nothing.
+  await click(el, "pick-close");
+  el._pickerInput("x");
+  el._pickerFilter("method", "pourover");
+  assert.equal(el._picker, null);
+  scenarios++;
+}
+
+// 25. A choice sets the recipe through the select entity and closes the
+//     picker; the recipe that is chosen already only closes it (choosing
+//     it again would discard the changes); a failure is a toast.
+{
+  const hass = pickHass();
+  const el = await mountPick(hass);
+  await click(el, "pick-open");
+  await click(el, "pick", { id: "r-pit-am" });
+  assert.deepEqual(hass.calls.at(-1), ["select", "select_option", { entity_id: RECIPE_A, option: "Pacandé El Pital Americano" }]);
+  assert.equal(el._picker, null);
+  const n = hass.calls.length;
+  await click(el, "pick-open");
+  await click(el, "pick", { id: "r-pit-soup" });
+  assert.equal(hass.calls.length, n, "the chosen recipe: no call");
+  assert.equal(el._picker, null);
+  await click(el, "pick-open");
+  await click(el, "pick", { id: "gone" });
+  assert.equal(hass.calls.length, n, "an unknown recipe: no call");
+  assert.notEqual(el._picker, null);
+  hass.fail = "Boom";
+  await click(el, "pick", { id: "r-sol" });
+  assert.equal(el.events.at(-1).type, "hass-notification");
+  assert.equal(el.events.at(-1).detail.message, "Boom");
+  assert.equal(el._picker, null);
+  // Without a recipe chosen: any choice calls.
+  const none = await mountPick(pickHass("none"));
+  await click(none, "pick-open");
+  assert.equal([...body(none).matchAll(/aria-current/g)].length, 0);
+  await click(none, "pick", { id: "r-sol" });
+  assert.deepEqual(none._hass.calls.at(-1), ["select", "select_option", { entity_id: RECIPE_A, option: "Del Sol One and Done" }]);
+  scenarios++;
+}
+
+// 26. A grind setting tapped in the grind feature is sent first: when the
+//     button is touched (pointer, key, focus) and again before the choice;
+//     the tap series ends.
+{
+  const hass = pickHass();
+  const el = await mountPick(hass);
+  const order = [];
+  const ctrl = { sendNow: () => order.push("send"), flush: async () => { order.push("flush"); }, end: () => order.push("end") };
+  el._stepperCtrls = () => [ctrl];
+  for (const type of ["pointerdown", "keydown", "focusin"]) {
+    order.length = 0;
+    native(el).listeners[type][0]();
+    assert.deepEqual(order, ["send", "end"], type);
+  }
+  order.length = 0;
+  const call = hass.callService;
+  hass.callService = (...a) => { order.push("select"); return call(...a); };
+  await click(el, "pick-open");
+  await click(el, "pick", { id: "r-sol" });
+  assert.deepEqual(order, ["flush", "end", "select"]);
+  scenarios++;
+}
+
+// 27. The picker follows the select: closed when it becomes unavailable or
+//     the recipe select is another, the chosen row follows the state.
+{
+  const hass = pickHass();
+  const el = await mountPick(hass);
+  await click(el, "pick-open");
+  hass.states[RECIPE_A] = recipeState("Pacandé El Pital Americano", { options: PICK_RECIPES, recipe_id: "r-pit-am" });
+  el.hass = { ...hass };
+  assert.match(row(body(el), "r-pit-am"), /aria-current="true"/);
+  assert.doesNotMatch(row(body(el), "r-pit-soup"), /aria-current/);
+  hass.states[RECIPE_A] = recipeState("unavailable");
+  el.hass = { ...hass };
+  assert.equal(el._picker, null);
+  assert.equal(dialog(el), "");
+  assert.match(native(el).innerHTML, /disabled/);
+  // Moved to another scale: closed.
+  const h2 = pickHass();
+  const e2 = await mountPick(h2);
+  await click(e2, "pick-open");
+  e2.context = { entity_id: PROFILE_B };
+  assert.equal(e2._picker, null);
+  scenarios++;
+}
+
+// 28. In the browser: the dialog is modal, Escape and a click on the
+//     backdrop close it, the focus goes into the search field only with a
+//     fine pointer (a desktop; no on-screen keyboard on touch).
+{
+  const open = async (fine) => {
+    globalThis.matchMedia = (q) => ({ matches: fine && /hover: hover/.test(q) });
+    const hass = pickHass();
+    const el = await mountPick(hass);
+    const listeners = {};
+    const input = { focused: false, focus() { this.focused = true; } };
+    const dlg = {
+      localName: "dialog", open: false, attrs: {},
+      addEventListener: (t, f) => { listeners[t] = f; },
+      showModal() { this.open = true; },
+      setAttribute(k) { this.attrs[k] = true; },
+      close() { this.open = false; },
+    };
+    el._q = (_root, sel) => (sel === "dialog" ? dlg : sel === "input" ? input : null);
+    await click(el, "pick-open");
+    return { el, listeners, input, dlg };
+  };
+  try {
+    const touch = await open(false);
+    assert.equal(touch.dlg.open, true, "showModal");
+    assert.equal(touch.input.focused, false, "touch: no focus, no keyboard");
+    const desk = await open(true);
+    assert.equal(desk.input.focused, true, "desktop: the search field has the focus");
+    desk.listeners.click({ target: {} });
+    assert.equal(desk.dlg.open, true, "a click inside does not close");
+    desk.listeners.click({ target: desk.dlg });
+    assert.equal(desk.dlg.open, false, "a click on the backdrop closes");
+    assert.equal(desk.el._picker, null);
+    const esc = await open(true);
+    esc.listeners.cancel();
+    assert.equal(esc.el._picker, null, "Escape closes");
+    assert.equal(esc.dlg.open, true, "the browser closes the dialog itself on Escape");
+  } finally {
+    delete globalThis.matchMedia;
+  }
+  scenarios++;
+}
+
+// 29. The list cannot be fetched: what is known shows; else a message.
+{
+  const hass = pickHass();
+  const el = await mountPick(hass);
+  hass.wsFail = true;
+  await click(el, "pick-open");
+  assert.match(body(el), /class="prow/, "the known list stays");
+  const bad = pickHass();
+  bad.wsFail = true;
+  const e2 = await mountPick(bad);
+  await click(e2, "pick-open");
+  assert.match(body(e2), /<p class="pempty" role="alert">Die Rezepte konnten nicht geladen werden<\/p>/);
+  assert.doesNotMatch(body(e2), /Kein Rezept passt/);
+  bad.wsFail = false;
+  await click(e2, "pick-close");
+  await click(e2, "pick-open");
+  assert.match(body(e2), /class="prow/, "the next opening fetches again");
+  scenarios++;
+}
+
+// 30. English texts; the same keys in both languages; colours only from
+//     tokens, touch targets; Enter in the search field is no "OK" of a
+//     name dialog; typing filters.
+{
+  const el = await mountPick(pickHass("Pacandé El Pital Soup", "r-pit-soup", {}, "en"));
+  await click(el, "pick-open");
+  const html = body(el) + chips(el) + el._pickerShellHtml();
+  for (const text of ["Choose a recipe", "Search recipe or bean", "Recently used", "All beans", "No bean", "Pour-over",
+    "Search recipes", "today 08:25", "yesterday", "3 days ago", "never", "brewed 4×", "Dose 17.0 g · Grind setting 8"]) {
+    assert.ok(html.includes(text), text);
+  }
+  el._pickerInput("zzz");
+  assert.match(body(el), /No recipe matches\. Change the search or the filters\./);
+
+  const src = fs.readFileSync(CARD, "utf8");
+  const keys = ["recipe", "no_recipe", "title", "close", "search_label", "search_placeholder", "method", "method_all", "method_espresso",
+    "method_pourover", "beans_all", "no_bean", "recent", "empty", "error", "today", "yesterday", "days_ago", "never", "brewed"].map((k) => `picker_${k}`);
+  for (const k of keys) assert.equal([...src.matchAll(new RegExp(`^    ${k}:`, "gm"))].length, 2, `${k} in en and de`);
+
+  const css = Feature.styles + Feature.pickerStyles;
+  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|rgba?\(|--input-fill-color|--mdc-text-field-fill-color/);
+  assert.match(Feature.pickerStyles, /\.chip \{[^}]*min-height: 44px/);
+  assert.match(Feature.pickerStyles, /\.pclose \{[^}]*width: 44px; height: 44px/);
+  assert.match(Feature.pickerStyles, /\.search \{[^}]*height: 44px/);
+  assert.match(Feature.pickerStyles, /\.prow \{[^}]*min-height: 52px/);
+  assert.match(Feature.styles, /\.rbtn \{[^}]*min-height: 56px/);
+  assert.match(Feature.pickerStyles, /@media \(max-width: 600px\) \{ \.picker \{[^}]*height: 100dvh/);
+
+  const e2 = mount(pickHass());
+  let submitted = null;
+  e2._submit = (v) => { submitted = v; };
+  const search = { localName: "input", dataset: { role: "search" }, value: "x" };
+  e2.shadowListeners.keydown({ key: "Enter", target: search, preventDefault() {} });
+  assert.equal(submitted, null);
+  e2.shadowListeners.keydown({ key: "Enter", target: { localName: "input", dataset: {}, value: "Name" }, preventDefault() {} });
+  assert.equal(submitted, "Name");
+  await e2._openPicker();
+  e2.shadowListeners.input({ target: { dataset: { role: "search" }, value: "Soup" } });
+  assert.equal(e2._picker.query, "Soup");
   scenarios++;
 }
 
