@@ -592,11 +592,11 @@ async def test_brew_record_carries_the_recipe(
     stored with the brew, taken with the bean."""
     await _setup_live(hass, hass_storage, entry, recipes={"recipes": [R_ESPRESSO], "active": R_ESPRESSO["id"]})
     autostop = entry.runtime_data.autostop
-    assert autostop.brew_recipe(100.0) == {"name": "Morgen-Espresso", "modified": False}
+    assert autostop.brew_recipe(100.0) == {"id": R_ESPRESSO["id"], "name": "Morgen-Espresso", "modified": False}
     # Changed after the brew started: the brew keeps what it started with.
     await _number(hass, _eid(hass, "number", "target_ratio"), 2.5)
-    assert autostop.brew_recipe(100.0) == {"name": "Morgen-Espresso", "modified": False}
-    assert autostop.brew_recipe(200.0) == {"name": "Morgen-Espresso", "modified": True}
+    assert autostop.brew_recipe(100.0) == {"id": R_ESPRESSO["id"], "name": "Morgen-Espresso", "modified": False}
+    assert autostop.brew_recipe(200.0) == {"id": R_ESPRESSO["id"], "name": "Morgen-Espresso", "modified": True}
     await _select(hass, _eid(hass, "select", "recipe"), "none")
     assert autostop.brew_recipe(300.0) is None
 

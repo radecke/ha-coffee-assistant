@@ -355,9 +355,10 @@ class BrewHistory:
         wins, also one a continued brew brings later. A dose corrected by
         hand (``dose_source: "manual"``) stays.
 
-        ``recipe`` (0.9.0): the recipe chosen at the brew's start ({"name",
-        "modified"}; None: none): stored as ``recipe`` (its name, None for
-        none) and ``recipe_modified: true`` when the settings differed from
+        ``recipe`` (0.9.0): the recipe chosen at the brew's start ({"id",
+        "name", "modified"}; None: none): stored as ``recipe`` (its name, None for
+        none), ``recipe_id`` (1.2.0a6: its id, None for none; brews stored
+        before have no such field) and ``recipe_modified: true`` when the settings differed from
         it. A continued brew keeps its recipe like its bean.
 
         ``grind`` (1.0.0b5): the grind setting at the brew's start, stored
@@ -408,6 +409,7 @@ class BrewHistory:
             "counted_dose": dose or 0.0,
             "bean": bean,
             "recipe": recipe.get("name") if recipe else None,
+            "recipe_id": recipe.get("id") if recipe else None,
             "target": target["target"] if target else None,
             "target_source": target["target_source"] if target else None,
             "switch_latency": switch_latency,
@@ -471,6 +473,7 @@ class BrewHistory:
             # was chosen); ``profile_name`` is that brew profile (``profile``
             # is the curve in every record).
             "recipe": ended.get("recipe"),
+            "recipe_id": recipe.get("id") if recipe else None,
             "profile_name": ended.get("profile_name"),
             "target": None,
             "target_source": None,
@@ -533,6 +536,43 @@ class BrewHistory:
             brew["switch_latency"] = latency
             brew.pop("switch_latency_unknown", None)
         self._async_changed()
+
+    def recipe_usage(
+        self, recipes: list[dict[str, Any]]
+    ) -> dict[str, tuple[int, str | None]]:
+        """How often and when each recipe was used by the stored brews
+        (1.2.0a6): recipe id -> (brews, ISO start of the latest or None).
+
+        A brew with ``recipe_id`` counts for that recipe, whatever its name
+        was then (a renamed recipe keeps its brews). A brew without it (stored
+        before 1.2.0a6) counts for the recipe that has its ``recipe`` name
+        now. A brew whose recipe id is gone (deleted recipe) counts for none.
+        Brews started with a modified recipe count too. The history holds at
+        most ``MAX_STORED_BREWS`` brews, so one pass per call is cheap.
+        """
+        ids = {r["id"] for r in recipes}
+        by_name = {r["name"]: r["id"] for r in recipes}
+        uses: dict[str, int] = dict.fromkeys(ids, 0)
+        latest: dict[str, tuple[datetime, str]] = {}
+        for brew in self.brews:
+            rid = brew.get("recipe_id")
+            if rid is None:
+                rid = by_name.get(brew.get("recipe"))
+            if rid not in ids:
+                continue
+            uses[rid] += 1
+            start = brew.get("start")
+            if not isinstance(start, str):
+                continue
+            try:
+                moment = datetime.fromisoformat(start)
+            except ValueError:
+                continue
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=UTC)
+            if rid not in latest or moment > latest[rid][0]:
+                latest[rid] = (moment, start)
+        return {rid: (uses[rid], latest[rid][1] if rid in latest else None) for rid in ids}
 
     def find_start(self, start: str) -> dict[str, Any] | None:
         """The stored brew that started at ``start`` (ISO, as stored)."""

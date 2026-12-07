@@ -457,6 +457,7 @@ async def test_a_pour_over_recipe_names_recipe_and_profile_an_espresso_recipe_ne
     brew = await _run_one_and_done(clock, station)
     # An espresso recipe is no recipe of a pour-over brew.
     assert brew["recipe"] is None and brew["profile_name"] == "One and Done"
+    assert brew["recipe_id"] is None  # 1.2.0a6
     assert "recipe_modified" not in brew
     assert events[-1]["recipe"] is None and events[-1]["profile"] == "One and Done"
     # A pour-over recipe: its name, and the profile it brews with.
@@ -465,6 +466,7 @@ async def test_a_pour_over_recipe_names_recipe_and_profile_an_espresso_recipe_ne
     recipes.select(saved["id"])
     brew = await _run_one_and_done(clock, station)
     assert brew["recipe"] == "Morning V60" and brew["profile_name"] == "One and Done"
+    assert brew["recipe_id"] == saved["id"]  # 1.2.0a6: the id of the start
     assert events[-1]["recipe"] == "Morning V60" and events[-1]["profile"] == "One and Done"
     assert events[-1]["method"] == "pourover"
     assert espresso["name"] == "Espresso A"

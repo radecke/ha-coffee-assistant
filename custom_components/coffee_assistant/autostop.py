@@ -1013,6 +1013,7 @@ class AutoStop:
             recipe = self.recipes.active
             self._brew_recipe = (
                 {
+                    "id": recipe["id"],
                     "name": recipe["name"],
                     "modified": bool(self.recipes.modified_fields()),
                 }
@@ -1051,7 +1052,7 @@ class AutoStop:
     @callback
     def pour_context(self) -> dict[str, Any]:
         """What a pour-over brew stores of the settings at its start
-        (1.1.0): ``bean`` (name), ``recipe`` ({"name", "modified"}; None
+        (1.1.0): ``bean`` (name), ``recipe`` ({"id", "name", "modified"}; None
         without a pour-over recipe - an espresso recipe chosen next to the
         pour-over profile is no recipe of this brew), ``grind`` and
         ``grind_step`` (None: no grind setting)."""
@@ -1062,7 +1063,11 @@ class AutoStop:
         return {
             "bean": self.active_bean_name,
             "recipe": (
-                {"name": recipe["name"], "modified": bool(self.recipes.modified_fields())}
+                {
+                    "id": recipe["id"],
+                    "name": recipe["name"],
+                    "modified": bool(self.recipes.modified_fields()),
+                }
                 if recipe is not None
                 else None
             ),
@@ -1077,7 +1082,7 @@ class AutoStop:
     @callback
     def brew_recipe(self, start: float | None) -> dict[str, Any] | None:
         """Recipe chosen at the start of the brew that started at ``start``
-        (0.9.0): {"name", "modified"} or None (none chosen). Taken with the
+        (0.9.0): {"id", "name", "modified"} or None (none chosen). Taken with the
         bean (``brew_bean``)."""
         if start is None:
             return None

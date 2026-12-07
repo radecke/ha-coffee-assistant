@@ -43,6 +43,8 @@ async def test_brew_without_pressure_sensor_is_identical_to_1_1_3(
     if os.environ.get("GOLDEN_WRITE"):
         GOLDEN.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
         return
+    # 1.2.0a6 adds ``recipe_id`` (None without a recipe): the only change.
+    assert record.pop("recipe_id", "missing") is None
     assert record == json.loads(GOLDEN.read_text())
     assert not {"pressure", "pressure_lost"} & set(record)
     assert set(record["metrics"]) == {"first_drop", "peak_flow", "mean_flow", "flow_cv"}

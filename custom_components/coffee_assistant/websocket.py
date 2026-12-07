@@ -633,11 +633,21 @@ def ws_recipes(
         return _recipe_values(autostop, library, language, values)
 
     current = recipes.current()
+    usage = station.brews.recipe_usage(recipes.all)
     connection.send_result(
         msg["id"],
         {
             "entry_id": entry.entry_id,
-            "recipes": [_recipe_entry(autostop, library, language, r) for r in recipes.all],
+            "recipes": [
+                {
+                    **_recipe_entry(autostop, library, language, r),
+                    # 1.2.0a6: brews of the stored history and the start of
+                    # the latest one (None: never).
+                    "uses": usage[r["id"]][0],
+                    "last_used": usage[r["id"]][1],
+                }
+                for r in recipes.all
+            ],
             "active": recipes.active_id,
             # 1.1.0: all beans of the station, in the order of the bean
             # select's options.
