@@ -308,7 +308,7 @@ A recipe is a named set of values: a **bean**, a **pump profile** (or pour-over 
 
 - **Choose a recipe** with the select **Recipe** or with the recipe button in the recipe tile. The button opens the **recipe picker**. It is a dialog with a search field, filters and the list of recipes. See [Recipe picker](docs/card.md#recipe-picker). The values of the recipe apply from the next brew.
 - **Modified.** If you change the bean, the profile, the ratio or a setting after you chose a recipe, the recipe shows **modified**. The recipe tile marks the changed row. A recipe never changes automatically.
-- **Attributes for automations.** The *Recipe* select has `modified` (true if a value differs from the recipe) and `modified_fields` (the names of those values). The *Recipe* and *Brew profile* selects have `method` (`espresso` or `pourover`). The numbers *Grind setting* and *Dose* have `in_range`, which is false if the value is outside the range of the number. *Dose* also has `first_step`, the value where the first + of the card starts.
+- **Attributes for automations.** The *Recipe* select has `modified` (true if a value differs from the recipe) and `modified_fields` (the names of those values). The *Recipe* and *Brew profile* selects have `method` (`espresso` or `pourover`). On the *Recipe* select, `method` is empty without a chosen recipe. The numbers *Grind setting* and *Dose* have `in_range`. It is false outside the range of the number and empty without a value. *Dose* also has `first_step`, the value where the first + of the card starts.
 - **Recipe actions** (also available as [services](docs/services.md#recipe-services)): **Save**, **Save as new recipe…**, **Discard changes**, **Rename…** and **Delete…**.
 - **No recipe:** To set no recipe, choose — in the more-info dialog of the *Recipe* select (the option `none`). This does **not** reset values. The target ratio and the profile settings keep their values.
 - You cannot delete a bean or a pump profile that a recipe uses. The error names the recipes.
@@ -362,7 +362,7 @@ A pour-over profile has a name, one to ten **pours**, a default **ratio**, a def
 
 <sub>Real recipe and profile of a station (bean, grind setting 9, built-in profile One and Done). The dose is that of the real brew of 2026-11-30 (15.0 g).</sub>
 
-A pour-over recipe stores the **ratio** and the **temperature** only if you changed them for this recipe. In the recipe tile, the rows **Ratio** and **Temperature** have − and + while a recipe of this profile is chosen. If you choose another profile, the station discards a ratio or temperature that you changed by hand. If you save the chosen pour-over profile with a new default ratio or temperature, it discards the changed value too.
+A pour-over recipe stores the **ratio** and the **temperature** only if you changed them for this recipe. In the recipe tile, the rows **Ratio** and **Temperature** have − and + while a recipe of this profile is chosen. If you choose another profile, the station discards a ratio or temperature that you changed by hand. If you save the chosen pour-over profile with a new default ratio or temperature, it discards only the value whose default changed.
 
 ### How a pour-over brew goes
 

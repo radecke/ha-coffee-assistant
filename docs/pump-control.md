@@ -147,8 +147,10 @@ Both issues close when the cause no longer exists.
 
 A flow phase holds a flow target on the scale flow.
 
-- The start power comes from the pump model. It uses the last steady pair of power and flow of the chosen recipe. Without such a pair, it uses the flow that the scale measures.
-- After a pause, the start power comes from *Flow at 100 %*. Without this setting, a flow phase after a pause starts at 100 %.
+- The start power comes from the pump model. It uses the flow that the scale measures, if that flow is reliable.
+- If not, it uses the last steady pair of power and flow of the chosen recipe.
+- If there is no pair, a flow phase after a pause (or while the flow still rises) uses *Flow at 100 %*.
+- Without this setting, a flow phase starts at 100 % after a pause. Else it starts at the power before.
 - A slow controller then corrects the power and learns the delay of your pump.
 
 Without a measured pump minimum, a flow phase can decrease the pump to a power at which it supplies no water. A measured pump minimum prevents this.
