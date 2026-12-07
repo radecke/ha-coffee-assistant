@@ -122,6 +122,14 @@ async def test_provider_unregistered_before_provider_step(hass: HomeAssistant) -
     assert result["reason"] == "no_scale"
 
 
+_PUMP_DOC = "https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md"
+PUMP_DOC_URLS = {
+    "url_pump_minimum": f"{_PUMP_DOC}#pump-minimum-and-scaled-powers",
+    "url_full_flow": f"{_PUMP_DOC}#how-to-measure-the-flow-at-100-",
+    "url_rest_flow": f"{_PUMP_DOC}#how-to-measure-the-flow-at-pump-minimum",
+}
+
+
 async def test_basic_flow_with_all_entities_and_machine(hass: HomeAssistant) -> None:
     set_scale_entities(hass)
     result = await _start(hass)
@@ -149,8 +157,10 @@ async def test_basic_flow_with_all_entities_and_machine(hass: HomeAssistant) -> 
     )
     # A relay with pump power: the pump values come first (all left empty).
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "pump"
+    assert result["description_placeholders"] == PUMP_DOC_URLS
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "done_pump"
+    assert result["description_placeholders"] == PUMP_DOC_URLS
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["options"] == {

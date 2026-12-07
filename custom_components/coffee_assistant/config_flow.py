@@ -405,6 +405,16 @@ BEAN_SCHEMA = vol.Schema(
 )
 
 
+_PUMP_DOCS = "https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-control.md"
+# Link targets of the steps ``pump`` and ``done_pump`` (hassfest does not allow
+# URLs inside translation strings, so they are passed as placeholders).
+PUMP_DOC_PLACEHOLDERS = {
+    "url_pump_minimum": f"{_PUMP_DOCS}#pump-minimum-and-scaled-powers",
+    "url_full_flow": f"{_PUMP_DOCS}#how-to-measure-the-flow-at-100-",
+    "url_rest_flow": f"{_PUMP_DOCS}#how-to-measure-the-flow-at-pump-minimum",
+}
+
+
 class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up a coffee station."""
 
@@ -748,6 +758,7 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self._async_last_page()
         return self.async_show_form(
             step_id="pump",
+            description_placeholders=PUMP_DOC_PLACEHOLDERS,
             data_schema=vol.Schema(
                 {
                     vol.Optional(CONF_PUMP_MIN_START): _number(
@@ -788,7 +799,11 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
         empty: it says how to measure them."""
         if user_input is not None:
             return await self._create_station()
-        return self.async_show_form(step_id="done_pump", data_schema=vol.Schema({}))
+        return self.async_show_form(
+            step_id="done_pump",
+            data_schema=vol.Schema({}),
+            description_placeholders=PUMP_DOC_PLACEHOLDERS,
+        )
 
     async def async_step_done_no_switch(
         self, user_input: dict[str, Any] | None = None

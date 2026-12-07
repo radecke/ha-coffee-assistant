@@ -285,14 +285,20 @@ def test_four_last_pages_and_the_pump_step_have_texts(lang: str) -> None:
     # Only the page for a relay with an empty pump value has the measuring guide.
     for name in ("done", "done_socket", "done_no_switch"):
         assert "pump-control.md" not in pages[name], name
-    assert pages["done_pump"].count("pump-control.md#") == 3
-    # The pump step links the same guide; every anchor exists in the doc.
+    # The measuring guide is linked through the placeholders of config_flow
+    # (hassfest forbids URLs in strings); each text uses all three, and every
+    # anchor exists in the doc.
+    from custom_components.coffee_assistant.config_flow import PUMP_DOC_PLACEHOLDERS
+
     pump = steps["pump"]["description"]
-    assert pump.count("pump-control.md#") == 3
-    anchors = _anchors()
     for text in (pump, pages["done_pump"]):
-        for anchor in re.findall(r"pump-control\.md#([a-z0-9\-]+)", text):
-            assert anchor in anchors, anchor
+        for key in PUMP_DOC_PLACEHOLDERS:
+            assert text.count("{" + key + "}") == 1, key
+        assert "http" not in text
+    anchors = _anchors()
+    for url in PUMP_DOC_PLACEHOLDERS.values():
+        anchor = url.split("pump-control.md#")[1]
+        assert anchor in anchors, anchor
     # Each field of the step has a name and a description.
     assert set(steps["pump"]["data"]) == set(steps["pump"]["data_description"]) == {
         CONF_PUMP_MIN_START, CONF_FULL_FLOW_START, CONF_REST_FLOW_START,
