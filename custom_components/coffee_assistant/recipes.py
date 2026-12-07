@@ -97,6 +97,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util.ulid import ulid_now
 
+from .brews import recipe_of, usage_from_brews
 from .const import (
     CONF_DOSE_MAX,
     CONF_DOSE_MIN,
@@ -590,6 +591,15 @@ class RecipeManager:
         # this recipe starts. Measured by the flow phases and the Target
         # time throttle, not part of the recipe (not exported).
         self.pairs: dict[str, dict[str, float]] = {}
+        # Lifetime use counter per recipe id (1.2.0a6, decision 0079): ``uses``
+        # (brews started with it, also modified; a continued brew counts once)
+        # and ``last_used`` (ISO start of the latest). Seeded once from the
+        # stored brews (``usage_seeded``); older versions ignore both keys.
+        self.usage: dict[str, dict[str, Any]] = {}
+        self._usage_seeded = False
+        brews = getattr(getattr(autostop, "station", None), "brews", None)
+        if brews is not None:
+            brews.recipe_hooks = self
         self._store: Store[dict[str, Any]] = Store(
             hass, RECIPES_STORAGE_VERSION, RECIPES_STORAGE_KEY.format(entry_id)
         )
@@ -622,6 +632,7 @@ class RecipeManager:
                 power, flow = _number(pair.get("power")), _number(pair.get("flow"))
                 if power is not None and flow is not None and 0 < power <= 100 and 0 < flow <= 20:
                     self.pairs[rid] = {"power": power, "flow": flow}
+        self._load_usage(data)
         stored = data.get("overrides") if isinstance(data, Mapping) else None
         if self.active_id is not None and isinstance(stored, Mapping):
             for key, value in stored.items():
@@ -654,6 +665,79 @@ class RecipeManager:
             # converted from recipes were saved by their own store).
             self._dirty = True
             self._store.async_delay_save(self._data_to_save, 1)
+
+    def _load_usage(self, data: Any) -> None:
+        """The stored use counters; once (no ``usage_seeded`` yet) the start
+        value from the stored brews. The brews are loaded before the recipes,
+        and an import from the DiFluid integration (``async_setup_entry``)
+        wrote both stores before either is loaded."""
+        self.usage = {}
+        stored = data.get("usage") if isinstance(data, Mapping) else None
+        self._usage_seeded = bool(isinstance(data, Mapping) and data.get("usage_seeded"))
+        if self._usage_seeded:
+            known = {r.get(RECIPE_ID) for r in self.recipes}
+            for rid, item in (stored.items() if isinstance(stored, Mapping) else ()):
+                if rid not in known or not isinstance(item, Mapping):
+                    continue
+                uses, last = item.get("uses"), item.get("last_used")
+                if isinstance(uses, int) and not isinstance(uses, bool) and uses > 0:
+                    self.usage[rid] = {
+                        "uses": uses, "last_used": last if isinstance(last, str) else None,
+                    }
+            return
+        brews = getattr(getattr(self.autostop, "station", None), "brews", None)
+        seeded = usage_from_brews(brews.brews if brews is not None else [], self.recipes)
+        self.usage = {rid: u for rid, u in seeded.items() if u["uses"] > 0}
+        self._usage_seeded = True
+        self._dirty = True
+        self._store.async_delay_save(self._data_to_save, 1)
+
+    def usage_of(self, recipe_id: str) -> dict[str, Any]:
+        """``uses`` and ``last_used`` of a recipe (0 and None: never)."""
+        item = self.usage.get(recipe_id)
+        return {"uses": item["uses"], "last_used": item["last_used"]} if item else {
+            "uses": 0, "last_used": None,
+        }
+
+    def _recipe_id_of(self, brew: dict[str, Any]) -> str | None:
+        return recipe_of(
+            brew,
+            {r[RECIPE_ID] for r in self.recipes},
+            {r[RECIPE_NAME]: r[RECIPE_ID] for r in self.recipes},
+        )
+
+    @callback
+    def brew_added(self, brew: dict[str, Any]) -> None:
+        """A new brew was stored (never a continued one): count it."""
+        rid = self._recipe_id_of(brew)
+        if rid is None:
+            return
+        item = self.usage.setdefault(rid, {"uses": 0, "last_used": None})
+        item["uses"] += 1
+        item["last_used"] = brew.get("start")
+        self._dirty = True
+        self._store.async_delay_save(self._data_to_save, 1)
+
+    @callback
+    def brew_deleted(self, brew: dict[str, Any]) -> None:
+        """A brew was deleted (already out of the history): one use less
+        (not below 0). At 0 there is no last use; if the brew was the last
+        use, it is the start of the latest brew that is still stored for the
+        recipe, else it stays."""
+        rid = self._recipe_id_of(brew)
+        item = self.usage.get(rid) if rid else None
+        if item is None:
+            return
+        item["uses"] -= 1
+        if item["uses"] <= 0:
+            del self.usage[rid]
+        elif item["last_used"] == brew.get("start"):
+            brews = self.autostop.station.brews.brews
+            remaining = usage_from_brews(brews, self.recipes)[rid]["last_used"]
+            if remaining is not None:
+                item["last_used"] = remaining
+        self._dirty = True
+        self._store.async_delay_save(self._data_to_save, 1)
 
     @property
     def _pour_store(self) -> Any:
@@ -749,6 +833,8 @@ class RecipeManager:
             "active": self.active_id,
             "overrides": dict(self.overrides),
             "pairs": {k: dict(v) for k, v in self.pairs.items()},
+            "usage": {k: dict(v) for k, v in self.usage.items()},
+            "usage_seeded": self._usage_seeded,
             "pour_overrides": dict(self.pour_overrides),
             "pour_profile": self.pour_profile_id,
             RECIPE_GRIND: self.grind,
@@ -1438,6 +1524,7 @@ class RecipeManager:
             raise RecipeError(ERR_UNKNOWN, recipe=ref)
         self.recipes = [r for r in self.recipes if r[RECIPE_ID] != recipe[RECIPE_ID]]
         self.pairs.pop(recipe[RECIPE_ID], None)
+        self.usage.pop(recipe[RECIPE_ID], None)
         if self.active_id == recipe[RECIPE_ID]:
             self.active_id = None
             self.overrides = {}

@@ -149,7 +149,7 @@ STORAGE_VERSION: Final = 1
 # 1.2 (0.5.0): brews carry ``bean`` and ``metrics``.
 STORAGE_MINOR_VERSION: Final = 2
 STORAGE_KEY: Final = f"{DOMAIN}.brews.{{}}"  # .format(entry_id)
-MAX_STORED_BREWS: Final = 20
+MAX_STORED_BREWS: Final = 200  # 1.2.0a6 (was 20)
 # Learned stop model (tau, c, covariance) and the last cut brew.
 STOP_STORAGE_VERSION: Final = 1
 # 1.2 (0.5.0): ``settings`` (target ratio, target yield, active bean) kept by

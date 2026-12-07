@@ -633,7 +633,6 @@ def ws_recipes(
         return _recipe_values(autostop, library, language, values)
 
     current = recipes.current()
-    usage = station.brews.recipe_usage(recipes.all)
     connection.send_result(
         msg["id"],
         {
@@ -641,10 +640,9 @@ def ws_recipes(
             "recipes": [
                 {
                     **_recipe_entry(autostop, library, language, r),
-                    # 1.2.0a6: brews of the stored history and the start of
-                    # the latest one (None: never).
-                    "uses": usage[r["id"]][0],
-                    "last_used": usage[r["id"]][1],
+                    # 1.2.0a6: the lifetime use counter of the recipe
+                    # (``uses``, ``last_used``: start of the latest brew).
+                    **recipes.usage_of(r["id"]),
                 }
                 for r in recipes.all
             ],

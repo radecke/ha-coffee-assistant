@@ -151,6 +151,53 @@ def brew_summary(brew: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
+def recipe_of(
+    brew: dict[str, Any], ids: set[str], by_name: dict[str, str]
+) -> str | None:
+    """The id of the recipe a stored brew counts for (1.2.0a6): its
+    ``recipe_id``; a brew without one (stored before) counts for the recipe
+    that has its ``recipe`` name now. A brew whose recipe id is gone (deleted
+    recipe) counts for none."""
+    rid = brew.get("recipe_id")
+    if rid is None:
+        rid = by_name.get(brew.get("recipe"))
+    return rid if rid in ids else None
+
+
+def _start_of(brew: dict[str, Any]) -> datetime | None:
+    start = brew.get("start")
+    if not isinstance(start, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(start)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def usage_from_brews(
+    brews: list[dict[str, Any]], recipes: list[dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Start value of the use counters (1.2.0a6): recipe id -> ``{"uses",
+    "last_used"}`` (ISO start of the latest brew as stored, None: none) from
+    the brews that are stored, by ``recipe_of``. Brews started with a modified
+    recipe count too."""
+    ids = {r["id"] for r in recipes}
+    by_name = {r["name"]: r["id"] for r in recipes}
+    usage: dict[str, dict[str, Any]] = {rid: {"uses": 0, "last_used": None} for rid in ids}
+    latest: dict[str, datetime] = {}
+    for brew in brews:
+        rid = recipe_of(brew, ids, by_name)
+        if rid is None:
+            continue
+        usage[rid]["uses"] += 1
+        moment = _start_of(brew)
+        if moment is not None and (rid not in latest or moment > latest[rid]):
+            latest[rid] = moment
+            usage[rid]["last_used"] = brew["start"]
+    return usage
+
+
 class BrewHistory:
     """Keeps the last brews (with profiles) and running totals per entry."""
 
@@ -182,6 +229,10 @@ class BrewHistory:
         # Basic mode: the station ended a brew while the timer entity was still
         # counting; that run is no new brew until the entity was off once.
         self.timer_run_ended = False
+        # The recipe manager (1.2.0a6): told of every new brew and every
+        # deleted brew to keep its use counters (``brew_added``,
+        # ``brew_deleted``); None until it is set.
+        self.recipe_hooks: Any = None
 
     async def async_load(self) -> None:
         """Load stored brews and totals."""
@@ -430,6 +481,8 @@ class BrewHistory:
         brew["throttle"] = throttle
         self.brews.append(brew)
         del self.brews[:-MAX_STORED_BREWS]
+        if self.recipe_hooks is not None:
+            self.recipe_hooks.brew_added(brew)
         self.brew_count += 1
         if dose is not None:
             self.coffee_total += dose - already
@@ -494,6 +547,8 @@ class BrewHistory:
         brew["throttle"] = None
         self.brews.append(brew)
         del self.brews[:-MAX_STORED_BREWS]
+        if self.recipe_hooks is not None:
+            self.recipe_hooks.brew_added(brew)
         self.brew_count += 1
         if dose is not None:
             self.coffee_total += dose
@@ -536,43 +591,6 @@ class BrewHistory:
             brew["switch_latency"] = latency
             brew.pop("switch_latency_unknown", None)
         self._async_changed()
-
-    def recipe_usage(
-        self, recipes: list[dict[str, Any]]
-    ) -> dict[str, tuple[int, str | None]]:
-        """How often and when each recipe was used by the stored brews
-        (1.2.0a6): recipe id -> (brews, ISO start of the latest or None).
-
-        A brew with ``recipe_id`` counts for that recipe, whatever its name
-        was then (a renamed recipe keeps its brews). A brew without it (stored
-        before 1.2.0a6) counts for the recipe that has its ``recipe`` name
-        now. A brew whose recipe id is gone (deleted recipe) counts for none.
-        Brews started with a modified recipe count too. The history holds at
-        most ``MAX_STORED_BREWS`` brews, so one pass per call is cheap.
-        """
-        ids = {r["id"] for r in recipes}
-        by_name = {r["name"]: r["id"] for r in recipes}
-        uses: dict[str, int] = dict.fromkeys(ids, 0)
-        latest: dict[str, tuple[datetime, str]] = {}
-        for brew in self.brews:
-            rid = brew.get("recipe_id")
-            if rid is None:
-                rid = by_name.get(brew.get("recipe"))
-            if rid not in ids:
-                continue
-            uses[rid] += 1
-            start = brew.get("start")
-            if not isinstance(start, str):
-                continue
-            try:
-                moment = datetime.fromisoformat(start)
-            except ValueError:
-                continue
-            if moment.tzinfo is None:
-                moment = moment.replace(tzinfo=UTC)
-            if rid not in latest or moment > latest[rid][0]:
-                latest[rid] = (moment, start)
-        return {rid: (uses[rid], latest[rid][1] if rid in latest else None) for rid in ids}
 
     def find_start(self, start: str) -> dict[str, Any] | None:
         """The stored brew that started at ``start`` (ISO, as stored)."""
@@ -696,6 +714,8 @@ class BrewHistory:
         if brew is None:
             raise LookupError(brew_id)
         self.brews.remove(brew)
+        if self.recipe_hooks is not None:
+            self.recipe_hooks.brew_deleted(brew)
         self._async_changed()
         return brew
 
