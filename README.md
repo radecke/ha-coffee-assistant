@@ -278,7 +278,7 @@ grid_options:
 
 In a sections view, the card must have `rows: auto`. If not, the preview covers part of the next card.
 
-A recipe is a bean, a pump profile with its settings, a brew ratio, a grind setting and a dose (see [Recipes](#recipes)). The tile chooses and shows these values. You set the course of a profile in the [profile editor](#profile-editor). The three `none` actions prevent the more-info dialog of the tile. The *Select options* feature keeps the pump profile dropdown in the tile.
+A recipe is a bean, a pump profile with its settings, a brew ratio, a grind setting and a dose (see [Recipes](#recipes)). The tile chooses and shows these values. You set the course of a profile in the [profile editor](#profile-editor). The three `none` actions prevent the more-info dialog of the tile. The *profile select* feature keeps the pump profile dropdown in the tile.
 
 ### Profile editor
 

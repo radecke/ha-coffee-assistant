@@ -242,12 +242,12 @@ const inner = (el) => el.shadowRoot.children[0];
   bean.hass = hass;
   bean.context = { entity_id: PROFILE_A };
   const sel = bean.shadowRoot.children[0];
-  assert.ok(sel._dropdownIconPath.startsWith("M5.3,18.7A9.5,6.4 -45 1 1 18.7,5.3A9.5,6.4 -45 1 1 5.3,18.7Z"), "own bean");
+  assert.ok(sel._dropdownIconPath.startsWith("M5.28,18.72A9.5,6.4 -45 1 1 18.72,5.28A9.5,6.4 -45 1 1 5.28,18.72Z"), "own bean");
   assert.ok(!sel._dropdownIconPath.startsWith("M2,21V19H20V21H2"), "not the cup");
   assert.equal((sel._dropdownIconPath.match(/Z/g) || []).length, 2, "outline plus groove");
   // N1 fix: the groove is two cubic Beziers (smooth S, tapered ends), no straight segments;
   // nonzero fill (HA's ha-svg-icon has no fill-rule), so the groove must be pinned as is.
-  assert.equal(sel._dropdownIconPath, "M5.3,18.7A9.5,6.4 -45 1 1 18.7,5.3A9.5,6.4 -45 1 1 5.3,18.7ZM6.90,17.10C12.20,18.16 13.92,7.96 17.10,6.90C11.80,5.84 10.08,16.04 6.90,17.10Z", "bean icon path");
+  assert.equal(sel._dropdownIconPath, "M5.28,18.72A9.5,6.4 -45 1 1 18.72,5.28A9.5,6.4 -45 1 1 5.28,18.72ZM6.90,17.10C12.20,18.16 13.92,7.96 17.10,6.90C11.80,5.84 10.08,16.04 6.90,17.10Z", "bean icon path");
   assert.ok(!/L/.test(sel._dropdownIconPath), "no straight segments");
   scenarios++;
 }

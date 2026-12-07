@@ -225,7 +225,7 @@ const inner = (el) => el.shadowRoot.children[0];
   assert.deepEqual(sel.config, { type: "select-options" });
   assert.deepEqual(sel.context, { entity_id: BEAN_A });
   assert.equal(sel.hass, hass);
-  assert.match(sel._dropdownIconPath, /^M5\.3,18\.7A9\.5,6\.4 -45 1 1 18\.7,5\.3/, "the own coffee bean (N1b)");
+  assert.match(sel._dropdownIconPath, /^M5\.28,18\.72A9\.5,6\.4 -45 1 1 18\.72,5\.28/, "the own coffee bean (N1b)");
   assert.ok(sel._dropdownIconPath.endsWith("ZM6.90,17.10C12.20,18.16 13.92,7.96 17.10,6.90C11.80,5.84 10.08,16.04 6.90,17.10Z"), "smooth S groove (N1 fix)");
   assert.deepEqual(sel.style, { display: "block", width: "100%" });
   assert.deepEqual(sel.view(), { value: "Ethiopia", options: BEANS_A, disabled: false, icon: sel._dropdownIconPath });

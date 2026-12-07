@@ -490,6 +490,15 @@ def test_card_recipe_picker_dom() -> None:
 
 
 @pytest.mark.usefixtures("_need_node")
+def test_card_dialog_shadow() -> None:
+    """1.2.0a8: shadow and scrim of the picker, the card dialogs and the menu
+    dialog are black (HA's --shadow-color / --mdc-dialog-scrim-color) in a
+    light and a dark theme and with neither token set, never the text or
+    background colour of the theme."""
+    assert "11 scenarios OK" in _browser_test("card_dialog_shadow_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
 def test_card_perf() -> None:
     """1.2.0a3 (T3): a 40 s espresso with pressure and a 3 min pour-over
     replayed with the CPU throttled x4 cost at least 5 times less script per
