@@ -9127,11 +9127,6 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     return `<span class="rpart">${e(a)} ·</span> <span class="rpart">${e(b)}</span>`;
   }
 
-  _valuesLine(recipe) {
-    const list = this._pickList || this._rl.data || {};
-    return recipeValuesLine(recipe, list.grind_config, list.dose_config, lang(this._hass), this._pickWords());
-  }
-
   // Row 1: the recipe button (1.2.0a6): icon of the method, "Recipe · bean",
   // the short name, "Dose … · Grind setting …", chevron. Without a chosen
   // recipe "No recipe"; while the list is not loaded the name of the select
@@ -9244,7 +9239,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
           const n = recipeUses(r.recipe);
           return `<button class="prow${cur ? " current" : ""}" type="button" data-action="pick" data-id="${e(r.recipe.id)}"${cur ? ' aria-current="true"' : ""}>`
             + `<span class="pbadge ${r.method}" aria-hidden="true">${methodIconSvg(r.method, 18)}</span>`
-            + `<span class="pmid"><span class="pname">${e(r.short)}</span><span class="pvals">${e(this._valuesLine(r.recipe))}</span></span>`
+            + `<span class="pmid"><span class="pname">${e(r.short)}</span><span class="pvals">${this._buttonValuesHtml(r.recipe)}</span></span>`
             + `<span class="pright"><span>${e(formatLastUsed(r.recipe.last_used, now, language, words))}</span><span>${n ? e(this._t("picker_brewed").replace("{n}", String(n))) : "&nbsp;"}</span></span>`
             + `<span class="pcheck" aria-hidden="true">${cur ? `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>` : ""}</span></button>`;
         }).join("") + `</div>`;
@@ -9861,8 +9856,7 @@ CoffeeAssistantRecipeSelect.styles = `
   .rtop { font-size: 12px; color: var(--secondary-text-color); }
   .rname { word-spacing: normal; font-size: 16px; font-weight: var(--ha-font-weight-medium, 500); }
   .rvals { font-size: 13px; color: var(--secondary-text-color); }
-  .pname, .pvals { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .rtop, .rvals, .rname { overflow-wrap: break-word; }
+  .rtop, .rvals, .rname, .pname, .pvals { overflow-wrap: break-word; }
   .rchev { flex: none; color: var(--secondary-text-color); }
   .bar { display: contents; }
   .badge { flex: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; white-space: nowrap; }

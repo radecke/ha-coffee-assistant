@@ -565,5 +565,39 @@ for (const width of [390, 1180]) {
   scenarios++;
 }
 
+// 11. Nothing in a row or card is cut (N1d): the values are two parts that
+//     never break inside (the line wraps only between them), no ellipsis,
+//     names wrap by words. Real recipes, German and English, 390 and 1180.
+for (const width of [390, 1180]) {
+  for (const lang of ["de", "en"]) {
+    const { ctx, page, errors } = await setup(width);
+    const data = { ...LIST, recipes: [...LIST.recipes,
+      rec("g", "19grams Tres Potros Slow soup", ["B3", "19grams Tres Potros"], { grind: 18, dose: 17, uses: 3, last_used: day(2) }),
+      rec("h", "Del Sol One and Done", ["B4", "Del Sol"], { method: "pourover", grind: 75, dose: 15, uses: 2, last_used: day(1) }),
+      rec("i", "Nairo One and Done", null, { method: "pourover", grind: 75, dose: 15, uses: 2, last_used: day(4) })] };
+    await mountFeature(page, { lang, data });
+    await inShadow(page, (root) => root.querySelector("button.rbtn").click());
+    await page.waitForTimeout(150);
+    const info = await inShadow(page, (root) => {
+      const q = (s) => [...root.querySelectorAll(s)];
+      const cut = q(".pname,.pvals,.rc-name,.rc-bean,.rc-last,.pright span,.ghead").filter((e) => e.scrollWidth > e.clientWidth + 1 || getComputedStyle(e).textOverflow === "ellipsis").map((e) => e.textContent);
+      const parts = q(".pvals .rpart").map((e) => ({ t: e.textContent, boxes: e.getClientRects().length, h: Math.round(e.getBoundingClientRect().height), ws: getComputedStyle(e).whiteSpace }));
+      const vals = q(".pvals").map((e) => ({ t: e.textContent, n: e.querySelectorAll(".rpart").length, ws: getComputedStyle(e).whiteSpace, ov: getComputedStyle(e).overflow }));
+      const rowsOk = q(".prow").every((r) => r.scrollWidth <= r.clientWidth + 1);
+      return { cut, parts, vals, rowsOk, rows: q(".prow").length };
+    });
+    const where = `${width} ${lang}`;
+    assert.ok(info.rows >= 9, `${where}: rows ${info.rows}`);
+    assert.deepEqual(info.cut, [], `${where}: nothing cut`);
+    assert.ok(info.vals.every((v) => v.n === 2 && v.ws !== "nowrap" && v.ov === "visible"), `${where}: two parts per values line, the line itself may wrap, no clipping`);
+    assert.ok(info.parts.every((p) => p.boxes === 1 && p.ws === "nowrap" && p.h <= 20), `${where}: each value part is one box on one line: ${JSON.stringify(info.parts.filter((p) => p.boxes !== 1 || p.h > 20))}`);
+    assert.ok(info.parts.some((p) => /Grind|Mahl/.test(p.t)) && info.parts.some((p) => /Dose|Dosis/.test(p.t)));
+    assert.equal(info.rowsOk, true, `${where}: no horizontal overflow`);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+    scenarios++;
+  }
+}
+
 await browser.close();
 console.log(`card recipe picker dom: ${scenarios} scenarios OK`);

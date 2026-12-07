@@ -940,15 +940,15 @@ const click = async (el, action, data = {}) => {
   assert.match(row(html, "r-pit-soup"), /class="prow current"[^>]*aria-current="true"[\s\S]*<path d="M5 12l5 5 9-10"\/>/);
   assert.doesNotMatch(row(html, "r-pit-am"), /aria-current|M5 12l5 5/);
   // The rows: method icon, short name, values, last use, count.
-  assert.match(row(html, "r-pit-am"), /<span class="pname">Americano<\/span><span class="pvals">Dosis 17,0 g · Mahlgrad 8<\/span>/);
+  assert.match(row(html, "r-pit-am"), /<span class="pname">Americano<\/span><span class="pvals"><span class="rpart">Dosis 17,0 g ·<\/span> <span class="rpart">Mahlgrad 8<\/span><\/span>/);
   assert.match(row(html, "r-pit-am"), /<span>heute 08:25<\/span><span>4× gebrüht<\/span>/);
   assert.match(row(html, "r-tres-am"), /<span>gestern<\/span><span>1× gebrüht<\/span>/);
   assert.match(row(html, "r-nairo-od"), /<span>vor 3 Tagen<\/span><span>2× gebrüht<\/span>/);
   // Never brewed, and a list without uses / last_used: "noch nie", no count.
   assert.match(row(html, "r-cai-am"), /<span>noch nie<\/span><span>&nbsp;<\/span>/);
-  assert.match(row(html, "r-cai-am"), /Dosis – · Mahlgrad 8/);
+  assert.match(row(html, "r-cai-am"), /Dosis – ·<\/span> <span class="rpart">Mahlgrad 8/);
   assert.match(row(html, "r-old"), /<span>noch nie<\/span><span>&nbsp;<\/span>/);
-  assert.match(row(html, "r-old"), /Dosis 18,0 g · Mahlgrad –/);
+  assert.match(row(html, "r-old"), /Dosis 18,0 g ·<\/span> <span class="rpart">Mahlgrad –/);
   assert.doesNotMatch(row(html, "r-old"), /gebrüht/);
   assert.match(row(html, "r-aero"), /class="pbadge pourover"[^>]*><svg[^>]*fill="none" stroke="currentColor" stroke-width="1\.8"[^>]*><path d="M5 6h14l-5 8h-4z"\/><path d="M10 14v2M14 14v2M7 20h10"\/>/);
   assert.doesNotMatch(row(html, "r-aero"), /M2,21H20V19/);
@@ -1172,7 +1172,7 @@ const click = async (el, action, data = {}) => {
   await click(el, "pick-open");
   const html = body(el) + chips(el) + el._pickerShellHtml();
   for (const text of ["Choose a recipe", "Search recipe or bean", "Recently used", "All beans", "No bean", "Pour-over",
-    "Search recipes", "today 08:25", "yesterday", "3 days ago", "never", "brewed 4×", "Dose 17.0 g · Grind setting 8"]) {
+    "Search recipes", "today 08:25", "yesterday", "3 days ago", "never", "brewed 4×", "Dose 17.0 g ·</span> <span class=\"rpart\">Grind setting 8"]) {
     assert.ok(html.includes(text), text);
   }
   el._pickerInput("zzz");

@@ -486,7 +486,7 @@ def test_card_recipe_picker_dom() -> None:
     tablet and full screen on a phone, Escape / close button / backdrop close
     it, the search field has the focus only with a fine pointer, touch
     targets of 44 px, filters and choice, colours from the theme tokens."""
-    assert "32 scenarios OK" in _browser_test("card_recipe_picker_dom_test.mjs")
+    assert "36 scenarios OK" in _browser_test("card_recipe_picker_dom_test.mjs")
 
 
 @pytest.mark.usefixtures("_need_node")
