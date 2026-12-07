@@ -45,7 +45,7 @@ In each mode, also in `off`, a *weight ≥* or *ratio ≥* exit in the last phas
 
 CAUTION: Use only a pump that returns to full power **by itself** when Home Assistant or the connection is not available. In `throttle` mode, the integration sets the pump to its maximum at each shot start and end. It also remembers a pump that it left at low power. But it cannot guarantee full power.
 
-- **Each shot starts at full power.** In `throttle` mode, the integration sets the pump to its maximum when the relay turns on and at the end of each shot. It does the same when the integration loads or unloads.
+- **Each shot starts at full power.** In `throttle` mode, the integration sets the pump to its maximum when the relay turns on. It does the same at the end of each shot and when the integration loads or unloads.
 - **After an auto-stop cut,** the restore waits until the machine switch reports `off`. If the auto-stop cannot make the cut (see [Failed cuts](auto-stop.md#failed-cuts)), the pump returns to full power, although the machine can still run.
 - **Pump left low.** The integration remembers a pump that it set below its maximum, also through restarts. If a restore does not work, it tries again when the entity comes back, and at each start.
 - If the relay becomes unavailable or unknown during the shot, the shot ends and the integration sets the pump back.
@@ -147,7 +147,8 @@ Both issues close when the cause no longer exists.
 
 A flow phase holds a flow target on the scale flow.
 
-- The start power comes from the pump model. It uses the last steady pair of power and flow of the chosen recipe. After a pause, it uses *Flow at 100 %*.
+- The start power comes from the pump model. It uses the last steady pair of power and flow of the chosen recipe. Without such a pair, it uses the flow that the scale measures.
+- After a pause, the start power comes from *Flow at 100 %*. Without this setting, a flow phase after a pause starts at 100 %.
 - A slow controller then corrects the power and learns the delay of your pump.
 
 Without a measured pump minimum, a flow phase can decrease the pump to a power at which it supplies no water. A measured pump minimum prevents this.

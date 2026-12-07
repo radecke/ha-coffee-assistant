@@ -189,7 +189,7 @@ A backup is the safe way back.
 - **The integration moves your beans at the first start** to the bean file of Coffee Assistant. You do not have to do anything.
 - **`add_bean`** still accepts the fields `ratio` and `profile` and ignores them. The response does not contain `ratio`, `ratios` and `profile` any more.
 - **The default dose range is 12 to 40 g** (it was 12 to 25 g). An installation that saved the detection options keeps its range.
-- **A new installation has a target ratio of 0.** The auto-stop sets no target until you set the number *Target ratio* or choose a recipe with a ratio.
+- **A new installation has a target ratio of 0.** The auto-stop sets no target. Set the number *Target ratio* or choose a recipe with a ratio.
 
 ### Going back from 1.1.0
 
@@ -262,13 +262,13 @@ What this means for you:
 
 ### Other changes
 
-- **Pump power needs a relay.** If you save the options with a pump power entity and no machine switch of the type *Relay*, the form shows an error. A station that already has this combination loads as before.
+- **Pump power needs a relay.** Without a machine switch of the type *Relay*, the form shows an error for a pump power entity. A station that already has this combination loads as before.
 - **New setup pages.** A new station shows the step *Pump values* and the page *Station ready*. See [Setup](../README.md#setup).
 - **New option step *Pressure sensor*** (**Configure → Pressure sensor**). The option is empty by default. See [Set up the sensor](pressure.md#set-up-the-sensor).
-- **Recipe tile.** The recipe row is now a button that opens a picker. The picker has no choice for "no recipe". To set no recipe, choose `none` in the more-info dialog of the *Recipe* select, or call `select.select_option` with `none`. See [Recipe picker](card.md#recipe-picker).
+- **Recipe tile.** The recipe row is now a button that opens a picker. The picker has no choice for "no recipe". To set no recipe, choose — in the more-info dialog of the *Recipe* select, or call `select.select_option` with `none`. See [Recipe picker](card.md#recipe-picker).
 - **Profile dropdown in the recipe tile (optional).** In your YAML for the recipe tile, replace the feature `select-options` with `custom:coffee-assistant-profile-select`. The dropdown then has a profile icon.
 - **Flow phases and flow exits are faster.** A `flow` exit fires after 0.5 s (before: 1 s). Flow phases correct the pump power sooner. The first brews can differ from 1.1.5. *Reset pump throttle learning* also deletes the new learned values. See [Flow phases](pump-control.md#flow-phases).
-- **Pressure control on the pump device.** If your pump runs the ESPHome component `psm_pump` and you set a pressure sensor, pressure phases and caps run on the ESP32. The new option *Pressure control on the pump device* (**Configure → Pressure sensor**) is on by default. Turn it off to run the control in Home Assistant. See [Device mode](pressure.md#device-mode-pressure-control-on-the-esp32).
+- **Pressure control on the pump device.** Your pump can run the ESPHome component `psm_pump`. If you also set a pressure sensor, pressure phases and caps run on the ESP32. The new option *Pressure control on the pump device* (**Configure → Pressure sensor**) is on by default. Turn it off to run the control in Home Assistant. See [Device mode](pressure.md#device-mode-pressure-control-on-the-esp32).
 - **Live messages (only for your own frontends).** A frontend that reads `throttle.power` from `live_start` or `live_points` must read `power_points` and `power_reset` instead. It must also keep the last value of a key that is absent. See [Websocket API](brews.md#websocket-api).
 - **Brew history.** The station stores the last 200 brews (before: 20).
 - **YAML dashboards.** Change `?v=` in the resource URL to 1.2.0.

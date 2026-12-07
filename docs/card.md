@@ -206,8 +206,8 @@ grid_options:
 
 The three `none` actions prevent the more-info dialog of the tile. The features find the entities of the same station automatically. To use another select, set `entity:` on the bean select feature (YAML only).
 
-- **Recipe button.** The button shows the method (espresso or pour-over), the bean, the name of the recipe, and the dose and grind setting. Without a chosen recipe, it shows *No recipe*. The picker has no choice for "no recipe". To set no recipe, choose `none` in the more-info dialog of the *Recipe* select.
-- **modified.** A badge next to the recipe button shows when the bean, the pump profile, the ratio or a setting is different from the chosen recipe. The changed row is marked. The pump profile dropdown has no mark.
+- **Recipe button.** The button shows the method (espresso or pour-over), the bean, the name of the recipe, and the dose and grind setting. Without a chosen recipe, it shows *No recipe*. The picker has no choice for "no recipe". To set no recipe, choose — (the option `none`) in the more-info dialog of the *Recipe* select.
+- **modified.** A badge shows when a value differs from the chosen recipe. The value can be the bean, the pump profile, the ratio or a setting. The changed row is marked, but the pump profile dropdown is not.
 - **<a id="recipe-picker"></a>Recipe picker.** The recipe button opens a dialog with these items:
   - a **search** field (it finds a recipe by its name or the name of its bean)
   - filters for the method (*All*, *Espresso*, *Pour-over*) and for the bean
@@ -217,7 +217,7 @@ The three `none` actions prevent the more-info dialog of the tile. The features 
 
   A tap on a row sets the recipe and closes the dialog. A new brew with the recipe adds 1 to its number of brews. A deleted brew subtracts 1.
 - **Adjustable values.** Each value of your own profile that you marked *adjustable in recipe* gets a row "Phase · Value" with − and +. The exit that ends the shot is the **Target** row. The rows work while a recipe of the active profile is chosen. A change marks the recipe as **modified** and applies from the next brew. Without a chosen recipe, the rows only show the values.
-- **Pour-over profiles.** If a pour-over profile is chosen, the tile shows the water over time, the rows **Ratio** and **Temperature**, the grind setting and the dose. The last line reads *Final water 225 g · Target time 2:00–2:30*. The rows have − and + only while a recipe of this profile is chosen.
+- **Pour-over profiles.** If a pour-over profile is chosen, the tile shows the water over time, the rows **Ratio** and **Temperature**, the grind setting and the dose. The last line reads *Final water 225 g · Target time 2:00–2:30*. The rows have − and + only with a recipe of this profile.
 - **⋮ menu.**
   - **Save** stores the current settings in the chosen recipe.
   - **Save as new recipe…** opens a dialog with a suggested name (*<bean> <pump profile>*) and the list of the values that the recipe takes.
@@ -279,4 +279,4 @@ grid_options:
 - **Pours** (one to ten): a **start** (`m:ss` or seconds, the first is 0:00) and a **share of the final water** in percent. Optional: the **slowest** and **fastest pace** in g/s. The card shows the grams for a **dose for the preview** that you enter. The share of the last pour is 100 %.
 - a preview of the water over time with the target ramps, the pace ranges and the target time
 
-All colours come from the theme. Texts use the language of Home Assistant (English or German).
+If you save the chosen pour-over profile, the card discards a ratio or temperature that you changed by hand, if its default changed. All colours come from the theme. Texts use the language of Home Assistant (English or German).

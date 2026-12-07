@@ -40,7 +40,7 @@ Each station has a switch **Brew** (`switch.<station>_brew`). The switch is on w
 - **Turn on:** a brew starts immediately. With a *relay* as machine switch, the station also turns on the machine switch. With a *socket*, the switch only starts the recording and never switches the socket: start the machine yourself. Without a timer on the scale, this is the only way to start a brew.
 - **Turn off:** this has the same effect as a stop. With a relay, the station also turns off the machine switch. With a socket, it does not. The brew ends after the station has the drips.
 - **At the target,** the auto-stop turns the switch off.
-- **No weight, no start.** The switch does not turn on and shows an error if the scale is not connected or sent no weight in the last seconds. In basic mode, it also shows an error if the weight sensor has no number in a mass unit. The machine switch stays off. Wake the scale and try again.
+- **No weight, no start.** The switch does not turn on and shows an error if the scale is not connected or sent no weight in the last seconds. In basic mode, the weight sensor must have a number in a mass unit. The machine switch stays off. Wake the scale and try again.
 - **Failed start (relay).** If the machine switch does not turn on, the station ends the brew and discards a very short run. It turns the machine switch **off** again and shows an error.
 - A brew that the switch started ignores the timer of the scale until the brew ends.
 - After a restart or a reload during a brew, the brew continues when the scale sends a weight again. The auto-stop still cuts it at the target.
@@ -116,7 +116,7 @@ Each stored brew has `id`, `start`, `dose`, `yield`, `ratio`, `duration` and the
 | `metrics` | See [Brew metrics](#brew-metrics) |
 | `pressure`, `pressure_lost` | Only with a pressure sensor: the pressure curve in bar, and the brew time of the last good value if the sensor failed |
 | `switch_latency` | Seconds from the switch-off call until the machine switch reported `off` |
-| `relay_offset`, `first_drop_shot`, `shot_time`, `since_last_relay_off` | Timing of a brew that the pump relay started (see [Pump control](pump-control.md)) |
+| `relay_offset`, `first_drop_shot`, `shot_time`, `since_last_relay_off` | Timing of a brew that the pump relay started, in seconds. `relay_offset`: relay on to the timer start of the scale. `first_drop_shot`: relay on to the first drop. `shot_time`: relay on to the end of the brew time. `since_last_relay_off`: since the machine switch last turned off |
 | `throttle` | The record of the pump throttle and of the pump profile |
 
 **Pour-over brews** are in the same list. They have `method: pourover` and these differences:
@@ -138,7 +138,7 @@ The event fires when the station saves a brew. It fires again with `updated: tru
 
 ## Websocket API
 
-Your own frontends can use these commands. Each command accepts an optional `entry_id` or `device_id`. With a single scale, you can omit both.
+Your own frontends can use these commands. Each command accepts an optional `entry_id` or `device_id`. With a single station, you can omit both.
 
 | Command | Result |
 |---|---|

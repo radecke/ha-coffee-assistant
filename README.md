@@ -13,9 +13,9 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
 
 - **Brew history:** The station saves each brew automatically with the dose, yield, ratio, brew time, the flow profile and the shot metrics. Sensors show the latest brew and the totals. An event starts your own automations.
 - **Brew switch:** A switch starts and ends a brew from Home Assistant.
-- **Auto-stop:** The auto-stop turns off the machine switch early, so that the cup has the target weight (a ratio × the dose) after the drips stop. It learns from each shot.
+- **Auto-stop:** The auto-stop turns off the machine switch early. The cup then has the target weight (a ratio × the dose) after the drips stop. It learns from each shot.
 - **Pump profiles and pump throttle:** For machines whose pump power Home Assistant can set. Profiles shape the shot: preinfusion, blooming, allongé, a lever-like decline, or your own profiles. The pump throttle slows a shot that would end too early.
-- **Beans, recipes and grind setting:** A recipe saves a bean, a brew profile, a ratio, a grind setting, a dose and the profile settings under a name. One choice sets all of them.
+- **Beans, recipes and grind setting:** A recipe saves a bean, a brew profile, a ratio, a grind setting, a dose and the profile settings. One choice sets them all.
 - **Pour-over:** The station guides a hand pour on the scale with a countdown, a target for each pour and the time to the next pour. Built-in profiles are *One and Done* and *Two and Done*. You can make your own.
 - **Profile editor:** A dashboard card to make and change your own pump profiles and pour-over profiles, with a live preview.
 - **Brew card:** A dashboard card with the live flow curve, the metrics of each brew and the last 200 brews. Tile features show the profile, bean, recipe and grind setting.
@@ -91,7 +91,7 @@ Each **coffee station** is one entry. It has its own device, entities, brews, le
    - **Entities (basic mode):** Choose the weight sensor. Optionally, choose the flow sensor, the tare button and the timer.
 4. Optional: In **Machine control**, choose the **machine switch** for the [auto-stop](#auto-stop) and its **switch type**. There is no preset type.
 5. Optional: In **Machine control**, choose the **pump power** entity for [pump control](#pump-profiles-and-pump-throttle). This needs a *relay*. Without a machine switch, or with a *socket*, the form shows an error at this field.
-6. Only with a relay and a pump power entity: the step **Pump values** asks for the *Pump minimum*, the *Flow at 100 %* and the *Flow at pump minimum*. All fields are optional. Leave a field empty to measure it later (see [how to measure](docs/pump-control.md#how-to-measure-the-flow-at-100-)).
+6. Only with a relay and a pump power entity: the step **Pump values** asks for three values. They are the *Pump minimum*, the *Flow at 100 %* and the *Flow at pump minimum*. All fields are optional. To measure later, leave a field empty (see [how to measure](docs/pump-control.md#how-to-measure-the-flow-at-100-)).
 7. Read the last page, **Station ready**. It lists the next steps for your choices. An import from DiFluid does not show it.
 8. Add the [brew card](#brew-card) to a dashboard.
 
@@ -165,7 +165,7 @@ The integration includes a dashboard card. It adds the card as a dashboard resou
   <img alt="Brew card showing a real espresso: 16.0 g dose, 48.7 g yield (target 48.0 g from the profile), ratio 1:3.04, 25.6 s shot time, with the recipe chip, the Start brew button, bean, grind setting, pump profile Slow soup, shot metrics, the smoothed flow line and the pump power band" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
 </picture>
 
-<sub>A real brew recorded by the integration with a pump profile: 16.0 g dose, 48.7 g yield (target 48.0 g from the profile), 25.6 s shot time (pump on to off).</sub>
+<sub>A real brew recorded by the integration with a pump profile. The dose is 16.0 g, the yield is 48.7 g (target 48.0 g from the profile) and the shot time is 25.6 s.</sub>
 
 ```yaml
 type: custom:coffee-assistant-brew-card
@@ -215,7 +215,7 @@ More tile features:
   <img alt="Recipe tile for the Brew profile select with all five features: the recipe Tres Potros Turbo with its menu button, the bean 19grams Tres Potros, the pump profile Turbo, its preview (full power until the target 1 : 3 or 30 s), the read-only row Target 1 : 3 (from profile), grind setting 17 and dose 16.0 g and the line Yield 48 g" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-light.png" width="480">
 </picture>
 
-<sub>Real settings of a station: the recipe Tres Potros Turbo with its bean and its own profile Turbo (one phase at full power, stops at 1 : 3). The grind setting is 17 and the dose is 16.0 g.</sub>
+<sub>Real settings of a station: the recipe Tres Potros Turbo with its bean and its own profile Turbo. The profile has one phase at full power and stops at 1 : 3. The grind setting is 17 and the dose is 16.0 g.</sub>
 
 Add the features to a tile card of the select:
 
@@ -282,7 +282,7 @@ The pump must stop immediately when this switch turns off. While a brew runs, th
 
 **No target.** A brew can have no target: no dose for the ratio (or ratio 0) and no *weight ≥* exit. The auto-stop does **not stop** such a brew. The card shows "no target".
 
-**Cup not tared.** The auto-stop does not cut if the cup already holds much more than the target, for example because you did not tare it.
+**Cup not tared.** The auto-stop does not cut if the cup holds much more than the target. An example is a cup that you did not tare.
 
 **Failed switch-off.** If the switch stays on, the auto-stop tries again. A repair issue tells you.
 
@@ -308,8 +308,9 @@ A recipe is a named set of values: a **bean**, a **pump profile** (or pour-over 
 
 - **Choose a recipe** with the select **Recipe** or with the recipe button in the recipe tile. The button opens the **recipe picker**. It is a dialog with a search field, filters and the list of recipes. See [Recipe picker](docs/card.md#recipe-picker). The values of the recipe apply from the next brew.
 - **Modified.** If you change the bean, the profile, the ratio or a setting after you chose a recipe, the recipe shows **modified**. The recipe tile marks the changed row. A recipe never changes automatically.
+- **Attributes for automations.** The *Recipe* select has `modified` (true if a value differs from the recipe) and `modified_fields` (the names of those values). The *Recipe* and *Brew profile* selects have `method` (`espresso` or `pourover`). The numbers *Grind setting* and *Dose* have `in_range`, which is false if the value is outside the range of the number. *Dose* also has `first_step`, the value where the first + of the card starts.
 - **Recipe actions** (also available as [services](docs/services.md#recipe-services)): **Save**, **Save as new recipe…**, **Discard changes**, **Rename…** and **Delete…**.
-- **No recipe:** To set no recipe, choose `none` in the more-info dialog of the *Recipe* select. A choice of `none` does **not** reset values. The target ratio and the profile settings keep their values.
+- **No recipe:** To set no recipe, choose — in the more-info dialog of the *Recipe* select (the option `none`). This does **not** reset values. The target ratio and the profile settings keep their values.
 - You cannot delete a bean or a pump profile that a recipe uses. The error names the recipes.
 - **Grind setting.** The number *Grind setting* holds the current setting of your grinder. A recipe stores it. The brew card shows it after the bean.
 - **Dose.** The number *Dose* is the dose that a brew uses if the station did not weigh a dose. It counts only for a brew that starts with *Prepare brew* on. A flush or rinse without it gets no dose and no ratio target.
@@ -361,7 +362,7 @@ A pour-over profile has a name, one to ten **pours**, a default **ratio**, a def
 
 <sub>Real recipe and profile of a station (bean, grind setting 9, built-in profile One and Done). The dose is that of the real brew of 2026-11-30 (15.0 g).</sub>
 
-A pour-over recipe stores the **ratio** and the **temperature** only if you changed them for this recipe. In the recipe tile, the rows **Ratio** and **Temperature** have − and + while a recipe of this profile is chosen.
+A pour-over recipe stores the **ratio** and the **temperature** only if you changed them for this recipe. In the recipe tile, the rows **Ratio** and **Temperature** have − and + while a recipe of this profile is chosen. If you choose another profile, the station discards a ratio or temperature that you changed by hand. If you save the chosen pour-over profile with a new default ratio or temperature, it discards the changed value too.
 
 ### How a pour-over brew goes
 
@@ -390,7 +391,7 @@ The card during a pour-over brew:
   <img alt="Brew card during a pour-over: LIVE, 82 g poured of the 90 g target of pour 2, the next pour in 26 s, time 0:34, and the chart with the weight against the target ramps" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-live-light.png" width="100%">
 </picture>
 
-<sub>Simulated: the first 33 s of the real One and Done brew of 2026-11-30 (15 g, 224.5 g, 127.1 s) shown as a brew in progress.</sub>
+<sub>Simulated: the first 33 s of the real One and Done brew of 2026-11-30 (15 g, 224.5 g, 127.1 s). The card shows it as a brew in progress.</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-result-dark.png">
@@ -428,7 +429,7 @@ These features need hardware that most machines do not have. All built-in values
 
 CAUTION: Use only a pump that returns to full power **by itself** when Home Assistant or the connection is not available. In `throttle` mode, the integration sets the pump to its maximum at each shot start and end. But it cannot guarantee full power.
 
-**Mode** (select *Pump throttle*): `off` (nothing runs), `observe` (default: a dry run that never writes to the pump) and `throttle` (the integration sets the pump power).
+**Mode** (select *Pump throttle*): `off` (nothing runs), `observe` (default: a dry run that never writes to the pump) and `throttle` (the integration sets the power).
 
 **Brew profile** (select): the profile for the next shot. The built-in profiles are *Standard*, *Soft preinfusion*, *Blooming*, *Allongé*, *Lever approximation* and *Target time*. Their phases are in [Pump control](docs/pump-control.md#built-in-profiles). Create your own profiles in the [profile editor](#profile-editor). You can also import them with the [profile services](docs/services.md#pump-profile-services). The format is a subset of the [GaggiMate profile format](https://docs.gaggimate.eu/docs/profiles/).
 
@@ -504,17 +505,17 @@ Read [Upgrading](docs/upgrading.md) before you update. It lists the changes that
   - A restart during a brew splits a brew that the timer entity started (not the Brew switch). The auto-stop does not stop the second part. Use the Brew switch for the brews that you want to protect.
 - **Two stations with the same pump power entity or machine switch** both write to it. Use one entity for each station.
 - If you reload the integration (or restart) during a brew, the brew gets the bean that is active when it ends.
-- With a scale integration: a reload, restart or connection drop between an auto-stop cut and the timer stop leaves the timer on until you stop it manually.
+- With a scale integration, a reload, restart or connection drop can occur between an auto-stop cut and the timer stop. Then the timer stays on until you stop it manually.
 - **Pour-over:** There is no auto-stop and no control of the water temperature.
 - With bean profiles, there is no "no bean" choice. To brew without a bean, delete all profiles.
-- Very fast shots stay too fast (marked `unreachable`).
+- The pump throttle (profile *Target time*) cannot slow a very fast shot enough. The shot stays too fast and is marked `unreachable`.
 - Pump profiles control the pump power and, with a pressure sensor, the pressure. They do not control temperature or valve.
 - A scale value without a usable weight gives no auto-stop, no throttle and no pump profile. An example is a unit that the station cannot convert to grams.
 - In the recipe tile, the pump profile dropdown has no mark when it differs from the chosen recipe. The **modified** badge shows the difference. The pump minimum and the Allongé flow target have no control in the tile. Change them on their entities.
 
 ## Troubleshooting
 
-- **The setup does not show the scale when I add a station.** The option *Scale integration* appears only while a scale integration with the scale interface is loaded (DiFluid Microbalance 1.0.0 or newer). Else use *Entities*.
+- **The setup does not show the scale.** The option *Scale integration* appears only while a scale integration with the scale interface is loaded (DiFluid Microbalance 1.0.0 or newer). Else use *Entities*.
 - **The card still shows the old version after an update.** Reload the dashboard. For dashboards in YAML mode, update `?v=` in the resource URL.
 - **No dose or ratio.** The scale must show a stable weight in the dose range before the brew (12–40 g by default). If your doses are different, change the range in Configure.
 - **The station records no brew (basic mode).** A brew starts with the timer entity or the Brew switch. Make sure that the weight sensor has the device class `weight` and a value.

@@ -47,7 +47,7 @@ A recipe for a profile with its own target stores the ratio but ignores it.
 
 **No target.** A brew has no target if it has no dose for the ratio (or the ratio is 0) and no *weight ≥* exit. The auto-stop does **not stop** such a brew. The card shows "no target". The saved brew has `target_source: none`. The event `no_target` fires one time. Flushes and rinses have no dose, so they fire it too. The attribute `prepared` tells if *Prepare brew* was on when the brew started. Without a machine switch, the auto-stop is off and reports nothing.
 
-**Cup not tared.** The auto-stop does not cut if the weight is more than 5 g above the target and was never below the target in this brew. The event `cut_skipped` reports this one time for each brew.
+**Cup not tared.** The auto-stop does not cut if the weight is more than 5 g above the target. This applies if the weight was never below the target in this brew. The event `cut_skipped` reports this one time for each brew.
 
 ## Event entity "Auto-stop"
 

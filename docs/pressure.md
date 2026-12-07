@@ -106,7 +106,12 @@ The component creates the entities with these names. You can rename them in Home
 - No connection to Home Assistant: in mode `power`, the pump goes to 100 % at once. In mode `pressure` or `cap`, the device holds the last target or cap.
 - No zero crossing of the mains for 30 ms: the output is on (100 %) in every mode.
 
-**In Home Assistant, during a brew.** If the device is not reachable, the integration writes one warning and sends the next value with the next step of the phase. It does not switch to its own pressure loop in the middle of a shot. If the device refuses the mode `pressure` or `cap`, the integration writes one warning for the shot. At the end of the shot, the integration sets the device back to `power` with no cap. If the call fails, it tries again.
+**In Home Assistant, during a brew:**
+
+- If the device is not reachable, the integration writes one warning. It sends the next value with the next step of the phase.
+- The integration does not switch to its own pressure loop during a shot.
+- If the device refuses the mode `pressure` or `cap`, the integration writes one warning for the shot.
+- At the end of the shot, the integration sets the device back to `power` with no cap. If the call fails, it tries again.
 
 The device uses a fixed start behaviour. A dry puck can take longer to build up pressure than with the control in Home Assistant.
 
