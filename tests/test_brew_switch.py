@@ -484,3 +484,44 @@ async def test_failed_machine_switch_leaves_prepare_brew_off(
     assert not station.brew_tracker.running and not station.brew_ready
     assert shown(hass, switch) == "off"
     assert station._cancel_ready_timeout is None  # noqa: SLF001
+
+
+@pytest.mark.parametrize("kind", ["basic", "provider"])
+async def test_restart_in_the_capture_tail_still_prepares_the_new_brew(
+    hass: HomeAssistant, clock: Clock, tclock: Clock, provider, kind: str
+) -> None:
+    """A real shot is stopped with the Brew switch. Inside its capture tail
+    the Brew switch starts the next brew: the old brew is stored, the new
+    one is prepared (profile applied, set dose), not run at full power."""
+    station, switch, _settle = await _profile_station(hass, clock, kind)
+    Pump(hass)
+    mock_machine(hass)
+    profiles = station.autostop.throttle.profiles
+    await press(hass, switch, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert station.brew_ready
+    if kind == "basic":
+        bench = Bench(hass, clock, station)
+        weight = await pour(bench, 20)
+        await press(hass, switch, False)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        await bench.hold(0.4, weight)
+    else:
+        scale = Scale(station, clock)
+        scale.run(20, lambda r: r * 1.5, 1.5)
+        await hass.async_block_till_done()
+        await press(hass, switch, False)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        scale.run(0.4, 30.0, 0.0)
+        await hass.async_block_till_done()
+    assert station.brew_tracker.active and not station.brew_tracker.running
+    assert station.brews.brew_count == 0  # the old brew is still in its tail
+    hass.states.async_set(PLUG, "off", PLUG_ATTRS)  # the relay start is seen again
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await press(hass, switch, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert station.brews.brew_count == 1  # the old brew is stored
+    assert station.brew_tracker.running and station.brew_ready
+    assert station.autostop._brew_prepared is True  # noqa: SLF001
+    assert profiles.attributes()["last_outcome"] == "applied"
+    assert profiles.last_skip is None

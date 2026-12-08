@@ -37,7 +37,7 @@ To change the thresholds, go to **Settings → Devices & services → Coffee Ass
 
 Each station has a switch **Brew** (`switch.<station>_brew`). The switch is on while a brew runs, independent of how the brew started. Its attribute `start_source` is `switch` or `timer`. The [brew card](card.md#brew-button) has the same control as a button.
 
-- **Turn on:** a brew starts immediately. With a *relay* as machine switch, the station also turns on the machine switch. With a *socket*, the switch only starts the recording and never switches the socket: start the machine yourself. Without a timer on the scale, this is the only way to start a brew.
+- **Turn on:** a brew starts immediately. The station also turns on *Prepare brew* (pump profile, set dose). With a *relay* as machine switch, the station also turns on the machine switch. With a *socket*, the switch only starts the recording and never switches the socket: start the machine yourself. Without a timer on the scale, this is the only way to start a brew.
 - **Turn off:** this has the same effect as a stop. With a relay, the station also turns off the machine switch. With a socket, it does not. The brew ends after the station has the drips.
 - **At the target,** the auto-stop turns the switch off.
 - **No weight, no start.** The switch does not turn on and shows an error in these cases:
@@ -85,7 +85,7 @@ If the station has the same name as the scale, the entity ID of the station butt
 | Brew ratio | Yield ÷ dose of the latest brew |
 | Brew duration | Seconds from the timer start to the end. With the auto-stop, the duration ends at the cut. |
 | Brew count | Total number of brews |
-| Coffee ground total | Sum of all known doses in grams. A dose from the number *Dose* counts only for brews that started with *Prepare brew* on. Flushes and rinses add nothing. |
+| Coffee ground total | Sum of all known doses in grams. A dose from the number *Dose* counts only for brews that *Prepare brew* prepared. Runs that it did not prepare add nothing. An example is a flush that you start with the machine button. A start with the **Brew** switch always counts as a prepared brew. |
 | Dose correction | Number, 1–60 g. Sets the dose of the latest brew. The station calculates the ratio again. |
 | Brew | Switch. See [Brew switch](#brew-switch). |
 | Tare | Button. See [Tare button](#tare-button). |

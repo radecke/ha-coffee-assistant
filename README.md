@@ -149,7 +149,7 @@ All rules and stored fields: [Brews](docs/brews.md).
 
 Each station has a switch **Brew** (`switch.kitchen_brew`). The switch is on while a brew runs, independent of how the brew started.
 
-- Turn the switch on to start a brew from Home Assistant. With a *relay*, the station also turns on the machine switch. With a *socket*, the switch only starts the recording: start the machine itself.
+- Turn the switch on to start a brew from Home Assistant. The station also turns on *Prepare brew* (pump profile, set dose). With a *relay*, the station also turns on the machine switch. With a *socket*, the switch only starts the recording: start the machine itself.
 - Turn the switch off to end the brew. With a relay, the station also turns the machine switch off.
 - At the target, the auto-stop turns the switch off.
 - With a scale that has no timer, use this switch to record brews.
@@ -321,7 +321,7 @@ A recipe is a named set of values: a **bean**, a **pump profile** (or pour-over 
 - **No recipe:** To set no recipe, choose — in the more-info dialog of the *Recipe* select (the option `none`). This does **not** reset values. The target ratio and the profile settings keep their values.
 - You cannot delete a bean or a pump profile that a recipe uses. The error names the recipes.
 - **Grind setting.** The number *Grind setting* holds the current setting of your grinder. A recipe stores it. The brew card shows it after the bean.
-- **Dose.** The number *Dose* is the dose that a brew uses if the station did not weigh a dose. It counts only for a brew that starts with *Prepare brew* on. A flush or rinse without it gets no dose and no ratio target.
+- **Dose.** The number *Dose* is the dose that a brew uses if the station did not weigh a dose. It counts only for a brew that *Prepare brew* prepared. A run that *Prepare brew* did not prepare gets no dose and no ratio target. An example is a flush or rinse that you start with the machine button or the machine switch. A start with the **Brew** switch always counts as a prepared brew, so do not use it to flush.
 
 ### Recipes with your own profiles
 
@@ -441,7 +441,7 @@ CAUTION: Use only a pump that returns to full power **by itself** when Home Assi
 
 **Brew profile** (select): the profile for the next shot. The built-in profiles are *Standard*, *Soft preinfusion*, *Blooming*, *Allongé*, *Lever approximation* and *Target time*. Their phases are in [Pump control](docs/pump-control.md#built-in-profiles). Create your own profiles in the [profile editor](#profile-editor). You can also import them with the [profile services](docs/services.md#pump-profile-services). The format is a subset of the [GaggiMate profile format](https://docs.gaggimate.eu/docs/profiles/).
 
-**Prepare brew gate.** A profile runs only if the **Prepare brew** switch is **on when the pump relay turns on**. If not, the shot runs at full power. Thus flushes and rinses run at full power. Turn on the switch before the shot, manually or from an automation. A shot that you start with the **Brew** switch turns it on by itself. *Target time* does not use the switch.
+**Prepare brew gate.** A profile runs only if the **Prepare brew** switch is **on when the pump relay turns on**. If not, the shot runs at full power. Thus a flush or rinse that *Prepare brew* did not prepare runs at full power. An example is a flush that you start with the machine button or the machine switch. Turn on the switch before the shot, manually or from an automation. The **Brew** switch turns on *Prepare brew* when it starts a shot. Do not use the **Brew** switch to flush. *Target time* does not use the switch.
 
 **Pump throttle (profile *Target time*).** The throttle predicts when the auto-stop will cut. If a shot would end too early, the throttle makes the shot slower. The target shot time comes from the entity *Target shot time* (10–90 s, default 30) or from the bean. The throttle acts only after you measured the pump minimum. If the shot is still too fast, the card shows **grind finer**. See [Pump throttle](docs/pump-control.md#pump-throttle-profile-target-time).
 

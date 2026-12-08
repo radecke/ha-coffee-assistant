@@ -790,6 +790,11 @@ class BrewTracker:
         self._last_timer = None
         return result
 
+    def close_tail(self) -> BrewResult | None:
+        """Close a brew in its capture tail now (its result is returned).
+        Any other state: nothing happens."""
+        return self._finish() if self.state == TAIL else None
+
     def stop_now(self, t: float, tail: bool = True) -> BrewResult | None:
         """End the running brew at ``t`` by hand (Brew switch off, or the
         auto-stop reached its end): the capture tail follows unless ``tail``

@@ -779,6 +779,12 @@ class Station:
         # The switch starts a real brew: "Prepare brew" is on before the brew
         # and the machine switch start, so the pump profile and the set dose
         # apply like for a prepared brew. The brew's end turns it off again.
+        # A brew still in its capture tail is closed first: its end turns
+        # "Prepare brew" off, so it must come before the turn-on below.
+        self._guarded(
+            "brew tracker",
+            lambda: self._handle_brew_result(self.brew_tracker.close_tail()),
+        )
         self.async_set_brew_ready(True)
         self._guarded(
             "brew tracker",
