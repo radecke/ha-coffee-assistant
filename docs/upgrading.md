@@ -10,6 +10,7 @@ This page lists what you must do when you update [Coffee Assistant](../README.md
 - [From 1.1.3 to 1.1.4](#from-113-to-114)
 - [From 1.1.4 to 1.1.5](#from-114-to-115)
 - [From 1.1.5 to 1.2.0](#from-115-to-120)
+- [From 1.2.0 to 1.2.1](#from-120-to-121)
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
@@ -282,3 +283,14 @@ Make a backup before you return to 1.1.5.
 - Restore the backup if 1.1.5 shows a problem with the new brew fields, the pressure options or the learning store.
 - Set a pump device that runs `psm_pump` back to the mode `power` first. The integration does this at the end of each shot.
 - After the return, a station with a socket counts as a relay again. The Brew switch turns the socket on, and the 14 pump entities come back.
+
+## From 1.2.0 to 1.2.1
+
+You do not need to do anything. The entities, the services, the options and the data format do not change.
+
+- **The Brew switch prepares the brew.** *Start brew* in the card turns on *Prepare brew* and then starts the shot. A brew that you start with the Brew switch always runs the pump profile. Its dose counts, also in *Coffee ground total*. To rinse the machine, use the button on the machine or the machine switch. Do not use the Brew switch.
+- **YAML dashboards.** Change `?v=` in the resource URL to 1.2.1.
+
+### Going back to 1.2.0
+
+The data format did not change. Install 1.2.0 over 1.2.1.
