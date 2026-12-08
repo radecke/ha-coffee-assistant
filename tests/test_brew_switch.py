@@ -20,6 +20,8 @@ from test_integration import (  # noqa: E402
     mock_plug,
 )
 
+from unittest.mock import patch  # noqa: E402
+
 from homeassistant.core import HomeAssistant, ServiceCall  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.helpers import issue_registry as ir  # noqa: E402
@@ -37,6 +39,8 @@ from custom_components.coffee_assistant.diagnostics import (  # noqa: E402
 )
 from custom_components.coffee_assistant.issues import stop_switch_issue_id  # noqa: E402
 from scale_sim import DeviceState, Scale  # noqa: E402
+from test_throttle_ha import PUMP, Pump, ThrottleClock  # noqa: E402
+from custom_components.coffee_assistant import throttle as throttle_mod  # noqa: E402
 
 BASIC_SWITCH = "switch.kitchen_brew"
 PROVIDER_SWITCH = "switch.microbalance_brew"
@@ -347,3 +351,136 @@ async def test_machine_switch_failing_on_turn_on_is_safe(
     # The scale data goes on, nothing is stored from the aborted start.
     assert station.brews.brew_count == 0
     monkeypatch.undo()
+
+
+# ----------------------------------------- "Prepare brew" and the Brew switch
+
+
+@pytest.fixture
+def tclock(clock: Clock):
+    """The throttle's (and the profile run's) clock = the test clock."""
+    with patch.object(throttle_mod, "time", ThrottleClock(clock)):
+        yield clock
+
+
+async def _profile_station(
+    hass: HomeAssistant, clock: Clock, kind: str, *, switch_on: bool = True
+):
+    """A station with a machine switch, a pump entity, the throttle mode and
+    a pump profile, its scale weighing a dose. ``kind``: ``basic`` (weight
+    sensor only) or ``provider`` (a scale device). Returns the station, the
+    Brew switch entity and a function that moves the scale one second."""
+    hass.states.async_set(PLUG, "off", PLUG_ATTRS)
+    if kind == "basic":
+        set_scale_entities(hass)
+        entry = no_timer_entry(stop_switch=PLUG, pump_power=PUMP, **DETECTION)
+        entry_switch = BASIC_SWITCH
+    else:
+        entry = MockConfigEntry(
+            domain=DOMAIN, title="Microbalance",
+            options={**OPTIONS, "stop_switch": PLUG, "pump_power": PUMP},
+        )
+        entry_switch = PROVIDER_SWITCH
+    entry.add_to_hass(hass)
+    await _setup(hass, entry)
+    station = entry.runtime_data
+    throttle = station.autostop.throttle
+    throttle.set_mode("throttle")
+    throttle.select_profile("blooming")
+    await hass.async_block_till_done()
+    if kind == "basic":
+        bench = Bench(hass, clock, station)
+        await weigh(bench)
+
+        async def settle() -> None:
+            await bench.hold(1, 0.0)
+    else:
+        scale = Scale(station, clock)
+        scale.weigh_dose(18.0)
+
+        async def settle() -> None:
+            scale.run(1, 0.0)
+            await hass.async_block_till_done()
+
+    return station, entry_switch, settle
+
+
+@pytest.mark.parametrize("kind", ["basic", "provider"])
+async def test_brew_switch_prepares_the_brew_so_the_profile_runs(
+    hass: HomeAssistant, clock: Clock, tclock: Clock, provider, kind: str
+) -> None:
+    """"Prepare brew" is off, a pump profile is chosen: the Brew switch
+    starts a real brew, so the profile runs at the relay start (it was
+    skipped as ``not_prepared`` at full power before)."""
+    station, switch, settle = await _profile_station(hass, clock, kind)
+    Pump(hass)
+    mock_machine(hass)  # the plug follows turn_on: the pump relay goes on
+    profiles = station.autostop.throttle.profiles
+    assert not station.brew_ready
+    await press(hass, switch, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert profiles.attributes()["last_outcome"] == "applied"
+    assert profiles.last_skip is None
+    assert profiles.current is not None
+    assert station.brew_tracker.running and station.brew_ready
+    assert station.autostop._brew_prepared is True  # noqa: SLF001
+    await settle()
+    # The brew's end disarms "Prepare brew" again.
+    await press(hass, switch, False)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    for _ in range(6):  # the capture tail (3 s) runs out
+        await settle()
+    assert not station.brew_tracker.active and not station.brew_ready
+
+
+@pytest.mark.parametrize("kind", ["basic", "provider"])
+async def test_refused_start_leaves_prepare_brew_off(
+    hass: HomeAssistant, clock: Clock, tclock: Clock, provider, kind: str
+) -> None:
+    """A refused start (no scale weight) raises and does not turn "Prepare
+    brew" on."""
+    if kind == "basic":
+        set_scale_entities(hass)
+        hass.states.async_set(WEIGHT, "unavailable")
+        entry = no_timer_entry(stop_switch=PLUG, **DETECTION)
+        switch = BASIC_SWITCH
+    else:
+        entry = MockConfigEntry(
+            domain=DOMAIN, title="Microbalance",
+            options={**OPTIONS, "stop_switch": PLUG},
+        )
+        switch = PROVIDER_SWITCH
+    hass.states.async_set(PLUG, "off", PLUG_ATTRS)
+    entry.add_to_hass(hass)
+    await _setup(hass, entry)
+    on_calls, _off = mock_machine(hass)
+    station = entry.runtime_data
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": switch}, blocking=True
+        )
+    await hass.async_block_till_done()
+    assert not station.brew_ready and not station.brew_tracker.running
+    assert not on_calls and shown(hass, switch) == "off"
+
+
+@pytest.mark.parametrize("kind", ["basic", "provider"])
+async def test_failed_machine_switch_leaves_prepare_brew_off(
+    hass: HomeAssistant, clock: Clock, tclock: Clock, provider, kind: str
+) -> None:
+    """The machine switch cannot be turned on: the brew is ended again and
+    "Prepare brew" is off afterwards (and its backstop timer is gone)."""
+    station, switch, _settle = await _profile_station(hass, clock, kind)
+
+    async def _fail(call: ServiceCall) -> None:
+        raise HomeAssistantError("relay unreachable")
+
+    mock_machine(hass, _fail)
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": switch}, blocking=True
+        )
+    await hass.async_block_till_done()
+    assert not station.brew_tracker.running and not station.brew_ready
+    assert shown(hass, switch) == "off"
+    assert station._cancel_ready_timeout is None  # noqa: SLF001

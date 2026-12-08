@@ -52,7 +52,7 @@ CAUTION: Use only a pump that returns to full power **by itself** when Home Assi
 
 ## Prepare brew gate
 
-A pump profile runs only if the **Prepare brew** switch (`switch.<station>_prepare_brew`) is **on when the pump relay turns on**. If not, the shot runs at full power. Flushes, rinses and cleaning programs run at full power if *Prepare brew* is off during them.
+A pump profile runs only if the **Prepare brew** switch (`switch.<station>_prepare_brew`) is **on when the pump relay turns on**. If not, the shot runs at full power. The **Brew** switch turns *Prepare brew* on when it starts a shot, so a shot from that switch runs the profile. Flushes, rinses and cleaning programs run at full power if *Prepare brew* is off during them.
 
 - Turn on the switch before the shot, manually or from an automation.
 - The switch turns off when the brew ends, or after 10 minutes without a brew start.

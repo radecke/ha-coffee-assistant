@@ -441,7 +441,7 @@ CAUTION: Use only a pump that returns to full power **by itself** when Home Assi
 
 **Brew profile** (select): the profile for the next shot. The built-in profiles are *Standard*, *Soft preinfusion*, *Blooming*, *Allongé*, *Lever approximation* and *Target time*. Their phases are in [Pump control](docs/pump-control.md#built-in-profiles). Create your own profiles in the [profile editor](#profile-editor). You can also import them with the [profile services](docs/services.md#pump-profile-services). The format is a subset of the [GaggiMate profile format](https://docs.gaggimate.eu/docs/profiles/).
 
-**Prepare brew gate.** A profile runs only if the **Prepare brew** switch is **on when the pump relay turns on**. If not, the shot runs at full power. Thus flushes and rinses run at full power. Turn on the switch before the shot, manually or from an automation. *Target time* does not use the switch.
+**Prepare brew gate.** A profile runs only if the **Prepare brew** switch is **on when the pump relay turns on**. If not, the shot runs at full power. Thus flushes and rinses run at full power. Turn on the switch before the shot, manually or from an automation. A shot that you start with the **Brew** switch turns it on by itself. *Target time* does not use the switch.
 
 **Pump throttle (profile *Target time*).** The throttle predicts when the auto-stop will cut. If a shot would end too early, the throttle makes the shot slower. The target shot time comes from the entity *Target shot time* (10–90 s, default 30) or from the bean. The throttle acts only after you measured the pump minimum. If the shot is still too fast, the card shows **grind finer**. See [Pump throttle](docs/pump-control.md#pump-throttle-profile-target-time).
 

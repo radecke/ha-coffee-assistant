@@ -746,7 +746,9 @@ class Station:
     async def async_start_brew(self) -> None:
         """Brew switch on: start a brew without the scale timer, then turn
         the machine switch on (if configured). A running brew: nothing. A
-        pour-over starts its 5 s countdown (never the machine).
+        pour-over starts its 5 s countdown (never the machine). The
+        espresso start also turns "Prepare brew" on (after all refusals), so
+        the pump profile runs; the brew's end turns it off again.
 
         Only with a scale that delivers weight (ADR 0059, 6): otherwise the
         start is refused with an error, the switch stays off and the machine
@@ -774,6 +776,10 @@ class Station:
                     raise self._scale_error("pour_dose_missing")
                 self._guarded("pour-over", self._pour_start_manual)
             return
+        # The switch starts a real brew: "Prepare brew" is on before the brew
+        # and the machine switch start, so the pump profile and the set dose
+        # apply like for a prepared brew. The brew's end turns it off again.
+        self.async_set_brew_ready(True)
         self._guarded(
             "brew tracker",
             lambda: self._handle_brew_result(
