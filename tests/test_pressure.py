@@ -13,6 +13,7 @@ import asyncio
 from collections.abc import Callable
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 import pytest
@@ -333,7 +334,7 @@ async def test_sensor_lost_in_the_shot_is_recorded(
     scale = Scale(station, clock)
     messages: list[dict] = []
     async_dispatcher_connect(
-        hass, SIGNAL_LIVE.format(entry.entry_id), lambda m: messages.append(m)
+        hass, SIGNAL_LIVE.format(entry.entry_id), callback(lambda m: messages.append(m))
     )
     await _shot(hass, scale, clock, pressure=fn)
     brew = station.brews.last
@@ -376,7 +377,7 @@ async def test_silent_sensor_that_shows_a_number_holds_its_value(
     scale = Scale(station, clock)
     messages: list[dict] = []
     async_dispatcher_connect(
-        hass, SIGNAL_LIVE.format(entry.entry_id), lambda m: messages.append(m)
+        hass, SIGNAL_LIVE.format(entry.entry_id), callback(lambda m: messages.append(m))
     )
     await _shot(hass, scale, clock, pressure=fn, seconds=16.0)
     brew = station.brews.last
@@ -516,7 +517,7 @@ async def test_option_empty_changes_nothing(hass: HomeAssistant, entry, clock) -
     assert not station.pressure.configured and station.pressure._unsubs == []  # noqa: SLF001
     messages: list[dict] = []
     async_dispatcher_connect(
-        hass, SIGNAL_LIVE.format(entry.entry_id), lambda m: messages.append(m)
+        hass, SIGNAL_LIVE.format(entry.entry_id), callback(lambda m: messages.append(m))
     )
     scale = Scale(station, clock)
     await _shot(hass, scale, clock)
@@ -539,7 +540,7 @@ async def test_live_stream_carries_pressure_without_duplicates(
     )
     messages: list[dict] = []
     async_dispatcher_connect(
-        hass, SIGNAL_LIVE.format(entry.entry_id), lambda m: messages.append(m)
+        hass, SIGNAL_LIVE.format(entry.entry_id), callback(lambda m: messages.append(m))
     )
     scale = Scale(station, clock)
     await _shot(hass, scale, clock, pressure=_curve)
@@ -768,3 +769,58 @@ async def test_second_station_with_another_sensor_is_independent(
     # The sensor of the fixture is not followed.
     await _put(hass, "9.0")
     assert station.pressure.reading() == pytest.approx(4.5)
+
+
+# ------------------------------------------- the order of the collected stream
+
+
+def test_live_collectors_run_in_the_loop_not_in_an_executor() -> None:
+    """A plain lambda given to ``async_dispatcher_connect`` is an executor job:
+    messages are then appended from pool threads in any order, and a stream
+    that is sent in order looks shuffled on a slow machine (CI failure of the
+    live stream test, 2026-12-11). Every collector here is a ``@callback``,
+    like the subscription of the websocket API."""
+    source = Path(__file__).read_text(encoding="utf-8")
+    targets = re.findall(
+        r"async_dispatcher_connect\(\n\s+hass, SIGNAL_LIVE\.format\(entry\.entry_id\), (.*)\n",
+        source,
+    )
+    assert len(targets) >= 5
+    for target in targets:
+        assert target.startswith("callback("), f"executor job as collector: {target}"
+
+
+async def test_live_stream_stays_ordered_when_ticks_hold_between_readings(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    """The brew tick (holds the shown value) runs between a clock step and the
+    next reading, as it does on a slow machine: a held bucket is replaced by
+    the reading of its bucket before anything is sent, so the stream is
+    ascending without duplicates and equals the stored record."""
+    station = await _station(
+        hass, entry, **{CONF_PRESSURE_SENSOR: SENSOR, CONF_MAX_PRESSURE: 10.0}
+    )
+    messages: list[dict] = []
+    async_dispatcher_connect(
+        hass, SIGNAL_LIVE.format(entry.entry_id), callback(lambda m: messages.append(m))
+    )
+    scale = Scale(station, clock)
+    original_run = scale.run
+
+    def run_then_tick(*args: Any, **kwargs: Any) -> Any:
+        result = original_run(*args, **kwargs)
+        station._async_brew_tick(None)  # noqa: SLF001 - the tick, on the test clock
+        return result
+
+    scale.run = run_then_tick  # type: ignore[method-assign]
+    await _shot(hass, scale, clock, pressure=_curve)
+    sent: list[list[float]] = list(
+        next(m for m in messages if m["type"] == "live_start")["pressure_points"]
+    )
+    for m in messages:
+        if m["type"] == "live_points":
+            sent += m["pressure_points"]
+    ts = [p[0] for p in sent]
+    assert ts == sorted(ts) and len(ts) == len(set(ts))
+    stored = station.brews.last["pressure"]
+    assert sent == stored[: len(sent)] and len(sent) >= len(stored) - 60
