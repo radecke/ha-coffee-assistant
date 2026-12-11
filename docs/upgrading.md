@@ -11,6 +11,7 @@ This page lists what you must do when you update [Coffee Assistant](../README.md
 - [From 1.1.4 to 1.1.5](#from-114-to-115)
 - [From 1.1.5 to 1.2.0](#from-115-to-120)
 - [From 1.2.0 to 1.2.1](#from-120-to-121)
+- [From 1.2.1 to 1.2.2](#from-121-to-122)
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
@@ -294,3 +295,15 @@ You do not need to do anything. The entities, the services, the options and the 
 ### Going back to 1.2.0
 
 The data format did not change. Install 1.2.0 over 1.2.1.
+
+## From 1.2.1 to 1.2.2
+
+You do not need to do anything. The entities, the services, the options and the data format do not change.
+
+- **Pressure curve.** A pressure sensor that sends no new value keeps its last value. The curve and the record continue. The sensor counts as failed only when it shows no number for 2 s. A pump profile still needs a new value every 2 s.
+- **Live chart.** The pressure line moves with the flow and weight lines.
+- **YAML dashboards.** Change `?v=` in the resource URL to 1.2.2.
+
+### Going back to 1.2.1
+
+The data format did not change. Install 1.2.1 over 1.2.2.
