@@ -72,7 +72,7 @@ def test_card_pressure() -> None:
         text=True,
         timeout=60,
     )
-    assert "16 scenarios OK" in out.stdout
+    assert "17 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")

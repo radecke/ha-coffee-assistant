@@ -384,4 +384,36 @@ const stored = (summary, full, max = 9) => (c) => {
   scenarios++;
 }
 
+// 21. Live: the server sends closed buckets only, so flow's shown end can pass the newest pressure
+// point. The line holds the last value up to that end and the marker sits there; not after a loss.
+{
+  const msg = {
+    type: "live_start", start_ts: 0, dose: 16, points: PROFILE.slice(0, 60), weight: 10, flow: 3.2,
+    elapsed: 15, phase: "brewing", stop: null, target: 48,
+    pressure_points: PRESSURE.slice(0, 151), max_pressure: 9, pressure: 9, pressure_lost: null,
+  };
+  const frame = (drawT, lostAt = null) => {
+    const { card, all } = renderCard((c) => { c._onLive({ ...msg, pressure_lost: lostAt }); c._live.drawT = drawT; });
+    const g = card._geometry(card._espBrew());
+    const press = card._espBrew().pressure;
+    const hold = role(all, "pressure-hold")[0];
+    const dot = all.find((e) => e.tag === "circle" && Number(e.attrs.r) === 3.5);
+    return { g, hold, dot, lastP: press[press.length - 1] };
+  };
+  const a = frame(null);
+  const lastT = a.lastP[0];
+  const f = frame(lastT + 0.15);
+  const y = f.g.yP(f.lastP[1]);
+  assert.ok(f.hold && f.hold.attrs.d, "a held piece is drawn");
+  assert.equal(f.hold.attrs.d, `M${f.g.x(lastT).toFixed(1)},${y.toFixed(1)}L${f.g.x(lastT + 0.15).toFixed(1)},${y.toFixed(1)}`, "flat from the last value to the shown end");
+  assert.ok(Math.abs(Number(f.dot.attrs.cx) - f.g.x(lastT + 0.15)) < 1e-6, "the marker sits at the shown end");
+  assert.ok(Math.abs(Number(f.dot.attrs.cy) - y) < 1e-6, "at the held value");
+  const e = frame(lastT);
+  assert.ok(!e.hold || !e.hold.attrs.d, "no piece when the shown end is the newest point");
+  assert.ok(!frame(null).hold.attrs.d, "no piece without a shown end");
+  const g2 = frame(lastT + 0.15, lastT - 1);
+  assert.ok(!g2.hold, "after a sensor loss nothing is held");
+  scenarios++;
+}
+
 console.log(`card_pressure_test: ${scenarios} scenarios OK`);

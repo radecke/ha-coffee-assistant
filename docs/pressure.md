@@ -49,7 +49,7 @@ For a good control, the sensor must report a value every 0.1 s to 0.2 s. A senso
 For an ESPHome sensor:
 
 - Set `update_interval` to 100 ms to 200 ms. The default of 60 s is too slow.
-- Do not use a filter that holds back reports (`delta` or `throttle`). A `delta` filter sends no value while the pressure stays in the band, and the sensor then looks failed.
+- Do not use a filter that holds back reports (`delta` or `throttle`). A `delta` filter sends no value while the pressure stays in the band, and a pump profile then treats the sensor as failed.
 - If you must filter, add `heartbeat: 200ms` as the last filter.
 
 ## What the integration records

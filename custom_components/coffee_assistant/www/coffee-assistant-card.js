@@ -5719,7 +5719,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const band = g.band > 0;
     const pump = band && !!view && view.pump && view.power.length > 0;
     const target = !!view && view.targetT != null && view.targetT > 0 && view.targetT <= g.tMax;
-    const layout = [hasPts, !!g.pAxis, hasPress, pressDot, hasTrend, band, pump, target, !!brew.live, !!(brew.live && hasPts)].map(Number).join("");
+    const layout = [hasPts, !!g.pAxis, hasPress, pressDot, hasTrend, band, pump, target, !!brew.live, !!(brew.live && hasPts), !!(pressDot && hasPts)].map(Number).join("");
     const aria = `${this._t("flow")} / ${this._t("weight")}${g.pAxis ? ` / ${this._t("pressure")}` : ""}`;
     const el = es.els;
     const put = setAttr;
@@ -5790,6 +5790,18 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           "clip-path": "url(#ca-pressure-clip)",
           "data-role": "pressure-line",
         });
+        // Live: the short flat piece from the newest closed value to the shown end
+        // (the sensor holds its value; the server sends closed buckets only).
+        if (pressDot && hasPts) {
+          add("pressHold", "path", {
+            fill: "none",
+            stroke: PRESSURE_COLOR,
+            "stroke-width": 2,
+            "stroke-linecap": "round",
+            "clip-path": "url(#ca-pressure-clip)",
+            "data-role": "pressure-hold",
+          });
+        }
         if (pressDot) {
           add("pressDot", "circle", {
             r: 3.5,
@@ -5965,13 +5977,21 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const lastP = press[press.length - 1];
       const endT = brew.drawT == null || !hasPts ? Infinity : brew.drawT;
       const cut = endT < lastP[0] - 1e-9;
+      // Beyond the newest closed value (not after a loss, not without a shown end)
+      // the line holds that value up to the shown end; a short extra segment, so
+      // the curve path is not rebuilt per frame.
+      const hold = pressDot && hasPts && lost == null && brew.drawT != null && endT > lastP[0] + 1e-9;
+      if (E.pressHold) {
+        put(E.pressHold, "d", hold ? `M${g.x(lastP[0]).toFixed(1)},${g.yP(lastP[1]).toFixed(1)}L${g.x(endT).toFixed(1)},${g.yP(lastP[1]).toFixed(1)}` : "");
+      }
       put(E.pressRect, "width", cut ? Math.min(g.plotW, Math.max(0, g.x(Math.max(0, endT)) - PAD.left)) : g.plotW);
       if (pressDot) {
         const pp = press;
         let k = pp.length;
         while (k > 0 && pp[k - 1][0] > endT) k--;
         let q = null;
-        if (k > 0) {
+        if (hold) q = [endT, lastP[1]];
+        else if (k > 0) {
           q = pp[k - 1];
           if (k < pp.length) {
             const a = pp[k - 1];
