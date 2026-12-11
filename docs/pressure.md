@@ -38,9 +38,11 @@ The integration converts the unit of the sensor to bar. If the sensor has no uni
 
 ## Report rate of the sensor
 
-The sensor must report a value at least every 2 s. For a good control, it must report a value every 0.1 s to 0.2 s.
+For a good control, the sensor must report a value every 0.1 s to 0.2 s. A sensor that reports only when the value changes also works for the curve on the card.
 
-- If the sensor reports no value for 2 s in a brew, the integration treats it as failed for the rest of the brew.
+- If the sensor shows no value (`unavailable`, `unknown`) for 2 s in a brew, the integration treats it as failed for the rest of the brew.
+- If the sensor shows a value but sends no new one, the curve on the card continues with the last value.
+- A pump profile that uses the pressure needs a new value at least every 2 s. If no new value comes for 2 s, the control treats the sensor as failed for the rest of the brew (see [If the sensor fails during a brew](#if-the-sensor-fails-during-a-brew)).
 - With one value each second, a low pressure target does not settle, and a pressure exit can fire on one old value.
 - A value that is the same as the last value counts as a new report.
 
@@ -117,12 +119,20 @@ The device uses a fixed start behaviour. A dry puck can take longer to build up 
 
 ## If the sensor fails during a brew
 
-The sensor counts as failed when it reports no new value for 2 s. It stays failed for the rest of this brew.
+The sensor counts as failed in two cases. It stays failed for the rest of this brew.
+
+- **Curve and record:** The sensor shows no value (`unavailable`, `unknown`) for 2 s. A sensor that shows a value but sends no new one is not failed. The curve continues with the last value.
+- **Pump profile:** No new value comes for 2 s. The control cannot use an old value.
+
+If the curve and record fail:
 
 - The line on the card ends at the last good value. The note under the time says *pressure sensor lost at x s*.
+- The brew record has the field `pressure_lost` with the time of the last good value.
+
+If the pump profile fails:
+
 - A pressure phase keeps the last power. In device mode, the device keeps its last target.
 - A cap does not act. Pressure exits do not fire. Duration, weight and ratio exits work as before.
-- The brew record has the field `pressure_lost` with the time of the last good value.
 
 ## Without a sensor
 

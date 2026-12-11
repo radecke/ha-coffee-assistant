@@ -353,4 +353,35 @@ const stored = (summary, full, max = 9) => (c) => {
   scenarios++;
 }
 
+// 20. Live: the pressure line is shown up to the same end as flow and weight (drawT), its marker is
+// interpolated there; once drawT reaches the newest point the clip is the whole plot again.
+{
+  const msg = {
+    type: "live_start", start_ts: 0, dose: 16, points: PROFILE.slice(0, 60), weight: 10, flow: 3.2,
+    elapsed: 15, phase: "brewing", stop: null, target: 48,
+    pressure_points: PRESSURE.slice(0, 151), max_pressure: 9, pressure: 9, pressure_lost: null,
+  };
+  const frame = (drawT) => {
+    const { card, all } = renderCard((c) => { c._onLive(msg); c._live.drawT = drawT; });
+    const clip = all.find((e) => e.attrs.id === "ca-pressure-clip");
+    const rect = clip.children[0];
+    const dot = all.find((e) => e.tag === "circle" && Number(e.attrs.r) === 3.5);
+    return { card, rect, dot };
+  };
+  const shown = frame(10);
+  const full = frame(null);
+  const w = (f) => Number(f.rect.attrs.width);
+  assert.ok(w(shown) < w(full), "the line is cut at the shown end while it is revealed");
+  const cx = (f) => Number(f.dot.attrs.cx);
+  const x10 = frame(10).card._geometry(frame(10).card._espBrew()).x(10);
+  assert.ok(Math.abs(cx(shown) - x10) < 1e-6, "the marker sits at the shown end");
+  assert.ok(cx(shown) < cx(full), "the marker moves on with the shown end");
+  // Between two points the marker is interpolated: the ramp 0 to 5 s rises 1.8 bar/s.
+  const mid = frame(2.55);
+  const cy = Number(mid.dot.attrs.cy);
+  const gm = mid.card._geometry(mid.card._espBrew());
+  assert.ok(Math.abs(cy - gm.yP(2.55 * 1.8)) < 0.1, "marker value interpolated between points");
+  scenarios++;
+}
+
 console.log(`card_pressure_test: ${scenarios} scenarios OK`);

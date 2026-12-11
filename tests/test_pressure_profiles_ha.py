@@ -500,6 +500,10 @@ async def test_stored_brew_record_has_the_pressure_phases_and_the_loss(
     assert record["pressure_phases"][0] == {
         "phase": 0, "target": 3.0, "start_power": pytest.approx(6.7, abs=0.1), "source": "seed"}
     assert 7.0 <= record["pressure_lost_shot_time"] <= 12.0
-    assert brew["pressure_lost"] == pytest.approx(7.4, abs=0.5)
-    assert max(p[0] for p in brew["pressure"]) <= brew["pressure_lost"] + 0.11
+    # The sensor is silent but shows a number: the control freezes (above), the
+    # stored curve holds the last value to the end of the brew (D6).
+    assert "pressure_lost" not in brew
+    assert max(p[0] for p in brew["pressure"]) >= brew["duration"] - 0.5
+    held = [p[1] for p in brew["pressure"] if p[0] > 8.0]
+    assert held and set(held) == {3.0}
     assert pump.calls

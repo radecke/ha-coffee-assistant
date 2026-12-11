@@ -22,9 +22,17 @@ points (negative before it, as the power trace), at most PRESSURE_MAX_POINTS
 (older half thinned beyond). The values of a flush (relay on, no brew) are
 dropped when the relay goes off.
 
-Loss: no value for PRESSURE_LOST_AFTER s while a shot runs means the sensor
-is lost for that shot (``pressure_lost``: the time of the last good value;
-final for that shot: nothing recorded after it, the profile run freezes).
+Held value: a sensor that reports only on change is silent while the
+pressure does not change. As long as the entity shows a number, the last value
+holds: the captured curve goes on with it up to now (one point per bucket, the
+same storage limits) and the live ``pressure`` shows it.
+
+Loss: the sensor is lost for a shot when the entity shows no number
+(unavailable, unknown, no finite number) for PRESSURE_LOST_AFTER s while the
+shot runs (``pressure_lost``: the time of the last good value; final for that
+shot: nothing recorded after it). The profile run steers on a different rule:
+it needs a real value not older than PRESSURE_LOST_AFTER s (``silent_for``);
+held points are never a fresh value for it.
 """
 
 from __future__ import annotations
@@ -61,10 +69,11 @@ _LOGGER = logging.getLogger(__name__)
 PRESSURE_BUCKET = 0.1
 # Points kept per shot (150 s at the bucket); beyond, the older half is thinned.
 PRESSURE_MAX_POINTS = 1500
-# No value for this long while a shot runs: the sensor is lost for that shot.
-# ESPHome sensors report every 0.06-1 s in practice; 2 s is at least twice the
-# slowest useful rate (a curve from fewer values is no curve) and short enough
-# that the controller does not steer on a dead reading for long.
+# For the profile control: a real value older than this is no value to steer
+# on, and the run freezes (``silent_for``). For the capture: this long without
+# a number (unavailable, unknown, other) while a shot runs: the sensor is lost
+# for that shot. A silent sensor that still shows a number is not lost for the
+# capture (its last value holds).
 PRESSURE_LOST_AFTER = 2.0
 # Values before the brew start that are kept (the relay starts before the
 # scale timer; the same window as the relay match, ``throttle.RELAY_BEFORE``).
@@ -173,16 +182,32 @@ class Session:
         self._sum = 0.0
         self._n = 0
         self.lost_at: float | None = None  # abs time of the last good value
-        self.last_value_at: float | None = None
+        self.last_value_at: float | None = None  # a real or held value (abs)
         self.capturing = True
+        self._held = False  # the bucket in progress holds a value, no reading
 
     def add(self, now: float, bar: float) -> None:
         key = _bucket_key(now)
         if self._key is not None and key != self._key:
             self._close()
+        if self._held and key == self._key:
+            self._sum, self._n = 0.0, 0  # a reading replaces the held value
+        self._held = False
         self._key = key
         self._sum += bar
         self._n += 1
+        self.last_value_at = now
+
+    def hold(self, now: float, bar: float) -> None:
+        """The sensor shows ``bar`` but is silent: the value holds up to
+        ``now``. A bucket that has a value is left alone, so a held value
+        never fills the store more than a sensor that reports every bucket."""
+        key = _bucket_key(now)
+        if self._key == key:
+            return
+        if self._key is not None:
+            self._close()
+        self._key, self._sum, self._n, self._held = key, bar, 1, True
         self.last_value_at = now
 
     def _close(self) -> None:
@@ -192,6 +217,7 @@ class Session:
             )
             self.points = thin(self.points)
         self._key, self._sum, self._n = None, 0.0, 0
+        self._held = False
 
     def finished(self) -> list[list[float]]:
         """All buckets including the one in progress (not consumed)."""
@@ -261,6 +287,10 @@ class PressureMonitor:
         # the entity shows a number now (False: unavailable/unknown/other).
         self.latest: float | None = None
         self.latest_at: float | None = None
+        # The number the entity shows now (also one that came before this
+        # monitor followed it); None while it shows none. It holds in a
+        # silent sensor's capture and in the live value; never steers.
+        self.current_bar: float | None = None
         # When the monitor (re)started following the sensor (brew clock):
         # silence is never counted from before it (a reload or an option
         # change within a shot gives the sensor a fresh window, F3).
@@ -295,6 +325,7 @@ class PressureMonitor:
         self.sensor = sensor_of(options)
         self.max_pressure = max_pressure_of(options)
         self.latest = self.latest_at = None
+        self.current_bar = None
         self.started_at = self._now()
         self.current_ok = False
         self.unit_state = UNIT_OK
@@ -337,7 +368,7 @@ class PressureMonitor:
         if (state := event.data.get("new_state")) is not None:
             self._read(state)
         else:
-            self.current_ok = False
+            self._not_knowing()
 
     @callback
     def _reported(self, event: Event[Any]) -> None:
@@ -352,17 +383,15 @@ class PressureMonitor:
             self.unit_state = status
             self._set_issue(unit if status != UNIT_OK else None, status)
             self._changed_feature()
-        if status != UNIT_OK:
-            self.current_ok = False
-            return
-        if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-            self.current_ok = False
+        if status != UNIT_OK or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            self._not_knowing()
             return
         bar = to_bar(state.state, unit)
         if bar is None:
-            self.current_ok = False
+            self._not_knowing()
             return
         self.current_ok = True
+        self.current_bar = bar
         if not ingest:
             return
         now = self._now()
@@ -376,6 +405,26 @@ class PressureMonitor:
                 callback_()
             except Exception:  # noqa: BLE001 - the reading never depends on its consumer
                 _LOGGER.exception("%s: following the pressure value failed", self.entry_id)
+
+    def _not_knowing(self) -> None:
+        """The entity shows no number now. The value that held up to this
+        moment is the last good one of the capture."""
+        self._hold_capture()
+        self.current_ok = False
+        self.current_bar = None
+
+    def _hold_capture(self) -> None:
+        """Extend the capture with the shown value up to now (silent sensor)."""
+        session = self.session
+        bar = self.current_bar
+        if (
+            bar is not None
+            and self.current_ok
+            and session is not None
+            and session.capturing
+            and session.lost_at is None
+        ):
+            session.hold(self._now(), bar)
 
     def _changed_feature(self) -> None:
         if self.on_change is not None:
@@ -499,13 +548,15 @@ class PressureMonitor:
             session.capturing = True
         elif session is not None and session.start is not None and session.capturing:
             # The brew ended (a session only armed by the relay goes on).
+            self._hold_capture()
             session.closed_before(self._now() + 1.0)
             session.capturing = False
 
     @callback
     def check(self) -> None:
-        """Brew tick: the sensor is lost for this shot when no value came
-        for PRESSURE_LOST_AFTER s (the time of the last good value)."""
+        """Brew tick: a sensor that shows a number holds its value in the
+        capture up to now. The sensor is lost for this shot when it shows no
+        number for PRESSURE_LOST_AFTER s (the time of the last good value)."""
         session = self.session
         if (
             not self.active
@@ -514,13 +565,21 @@ class PressureMonitor:
             or session.lost_at is not None
         ):
             return
+        if self.current_ok and self.current_bar is not None:
+            self._hold_capture()
+            return
         since = session.start if session.start is not None else session.armed_at
-        if self.silent_for(since) > PRESSURE_LOST_AFTER:
+        ref = since
+        if session.last_value_at is not None:
+            ref = max(ref, session.last_value_at)
+        if self.started_at is not None:
+            ref = max(ref, self.started_at)
+        if self._now() - ref > PRESSURE_LOST_AFTER:
             last = session.last_value_at
             session.lost_at = last if last is not None else since
             session.closed_before(self._now() + 1.0)
             _LOGGER.warning(
-                "%s: pressure sensor %s lost during the shot (no value for %.0f s)",
+                "%s: pressure sensor %s lost during the shot (no number for %.0f s)",
                 self.entry_id, self.sensor, PRESSURE_LOST_AFTER,
             )
 
@@ -555,9 +614,7 @@ class PressureMonitor:
         if not self.active:
             return None
         session = self.session
-        bar = self.latest if self.active and self.current_ok else None
-        if self.latest_at is not None and self._now() - self.latest_at > PRESSURE_LOST_AFTER:
-            bar = None
+        bar = self.current_bar if self.current_ok else None
         return {
             "pressure": None if bar is None else round(bar, 2),
             "pressure_lost": self.lost()

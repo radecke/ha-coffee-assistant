@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
-const CARD_VERSION = "1.2.1";
+const CARD_VERSION = "1.2.2b1";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -5957,6 +5957,35 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         put(E.dot, "cy", g.yF(q[2]));
         put(E.dot, "display", "inline");
       } else put(E.dot, "display", "none");
+    }
+
+    // The live pressure line is shown up to the same end as flow and weight
+    // (a clip), its marker sits on it at that end.
+    if (brew.live && hasPress) {
+      const lastP = press[press.length - 1];
+      const endT = brew.drawT == null || !hasPts ? Infinity : brew.drawT;
+      const cut = endT < lastP[0] - 1e-9;
+      put(E.pressRect, "width", cut ? Math.min(g.plotW, Math.max(0, g.x(Math.max(0, endT)) - PAD.left)) : g.plotW);
+      if (pressDot) {
+        const pp = press;
+        let k = pp.length;
+        while (k > 0 && pp[k - 1][0] > endT) k--;
+        let q = null;
+        if (k > 0) {
+          q = pp[k - 1];
+          if (k < pp.length) {
+            const a = pp[k - 1];
+            const b = pp[k];
+            const r = (endT - a[0]) / (b[0] - a[0] || 1);
+            q = [endT, a[1] + (b[1] - a[1]) * r];
+          }
+        }
+        if (q && q[0] >= 0 && q[1] <= g.pAxis.top) {
+          put(E.pressDot, "cx", g.x(q[0]));
+          put(E.pressDot, "cy", g.yP(q[1]));
+          put(E.pressDot, "display", "inline");
+        } else put(E.pressDot, "display", "none");
+      }
     }
 
     // ---- the picked point of a stored brew

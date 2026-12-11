@@ -118,7 +118,8 @@ With a [pressure sensor](pressure.md), the card shows the pressure of a brew in 
 - **Line:** A raspberry line in the main chart with its own scale at the right edge, in bar. The scale ends at the *Maximum machine pressure* of the options.
 - **Tile Pressure:** In the history, it shows the peak pressure and the mean pressure of the main phase. Live, it shows the current pressure and the maximum so far.
 - **Detail line:** *peak pressure x bar* after the metrics.
-- **Sensor loss:** The line ends at the last good value. The card shows *pressure sensor lost at x s*.
+- **Silent sensor:** If the sensor shows a value but sends no new one, the line continues with the last value.
+- **Sensor loss:** If the sensor shows no value (`unavailable`, `unknown`) for 2 s, the line ends at the last good value. The card shows *pressure sensor lost at x s*.
 
 The theme variable `coffee-assistant-pressure-color` changes the colour of the line.
 

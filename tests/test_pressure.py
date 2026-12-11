@@ -362,6 +362,79 @@ async def test_sensor_unavailable_all_shot_is_lost_at_the_start(
     assert brew["metrics"]["mean_pressure"] is None
 
 
+async def test_silent_sensor_that_shows_a_number_holds_its_value(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    """A sensor that reports only on change is silent in a calm phase (5 s here):
+    it is not lost; the curve goes on with the held value to the end of the
+    brew and the live value shows it (D3)."""
+
+    def fn(s: float) -> float | str | None:
+        return _curve(s) if s < 10.0 else None  # 9 bar on the sensor, then silent
+
+    station = await _station(hass, entry, **{CONF_PRESSURE_SENSOR: SENSOR})
+    scale = Scale(station, clock)
+    messages: list[dict] = []
+    async_dispatcher_connect(
+        hass, SIGNAL_LIVE.format(entry.entry_id), lambda m: messages.append(m)
+    )
+    await _shot(hass, scale, clock, pressure=fn, seconds=16.0)
+    brew = station.brews.last
+    assert "pressure_lost" not in brew
+    pts = brew["pressure"]
+    assert max(p[0] for p in pts) >= brew["duration"] - 0.5
+    assert {p[1] for p in pts if p[0] > 10.0} == {9.0}
+    # Not more points than a sensor that reports every bucket would give.
+    assert len(pts) <= (brew["duration"] + 1.0) / pressure_mod.PRESSURE_BUCKET + 2
+    live = [m for m in messages if "pressure" in m]
+    assert live[-1]["pressure"] == 9.0 and live[-1].get("pressure_lost") is None
+    assert not any(m.get("pressure_lost") is not None for m in messages)
+
+
+async def test_sensor_unavailable_after_a_held_stretch_is_lost_at_the_last_number(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    """Silent with a number from 8 s (held), then ``unavailable`` at 12 s: lost
+    for the shot at the time it last showed a number, nothing recorded after."""
+
+    def fn(s: float) -> float | str | None:
+        if s < 8.0:
+            return _curve(s)
+        return "unavailable" if 12.0 <= s < 12.1 else None
+
+    station = await _station(hass, entry, **{CONF_PRESSURE_SENSOR: SENSOR})
+    scale = Scale(station, clock)
+    await _shot(hass, scale, clock, pressure=fn)
+    brew = station.brews.last
+    lost = brew["pressure_lost"]
+    assert 11.0 <= lost <= 12.0  # shot time 12 s minus the timer's 0.6 s
+    assert max(p[0] for p in brew["pressure"]) <= lost + 0.11
+    assert any(8.5 < p[0] <= lost and p[1] == 9.0 for p in brew["pressure"])
+
+
+async def test_held_points_do_not_feed_the_profile_control(
+    hass: HomeAssistant, entry, clock
+) -> None:
+    """The control keeps its rule: a value older than PRESSURE_LOST_AFTER s is no
+    value. Held capture points change neither ``latest_at`` nor ``silent_for``
+    and tell nobody about a new value."""
+    await _midshot(hass, entry, clock)
+    monitor = entry.runtime_data.pressure
+    session = monitor.session
+    assert session is not None and session.start is not None
+    told: list[int] = []
+    monitor.on_value = lambda: told.append(1)
+    latest_at, latest = monitor.latest_at, monitor.latest
+    count = len(session.finished())
+    clock.t += pressure_mod.PRESSURE_LOST_AFTER + 0.5
+    monitor.check()
+    assert session.lost_at is None  # the capture holds ...
+    assert len(session.finished()) > count
+    assert monitor.latest_at == latest_at and monitor.latest == latest  # ... the control does not
+    assert monitor.silent_for(session.start) > pressure_mod.PRESSURE_LOST_AFTER
+    assert not told
+
+
 @pytest.mark.parametrize(
     ("unit", "scale_to_unit"),
     [("psi", 14.5038), ("kPa", 100.0), ("mbar", 1000.0), ("bar", 1.0)],
@@ -589,7 +662,12 @@ async def test_reload_in_the_shot_does_not_lose_the_sensor_at_once(
     assert monitor.silent_for(session.start) < 1.0
     monitor.check()
     assert session.lost_at is None and monitor.lost() is None
-    # A sensor that stays silent is still lost after PRESSURE_LOST_AFTER s.
+    # A sensor that stays silent but shows a number holds its value (D2) ...
+    clock.t += pressure_mod.PRESSURE_LOST_AFTER + 0.5
+    monitor.check()
+    assert session.lost_at is None
+    # ... one that shows no number for PRESSURE_LOST_AFTER s is lost.
+    await _put(hass, "unavailable")
     clock.t += pressure_mod.PRESSURE_LOST_AFTER + 0.5
     monitor.check()
     assert session.lost_at is not None
