@@ -100,7 +100,7 @@ Each **coffee station** is one entry. It has its own device, entities, brews, le
 **Options.** To change the options later, go to **Settings → Devices & services → Coffee Assistant → Configure**:
 
 - **Scale source:** Change between scale integration and entities, or choose other entities.
-- **Brew detection and machine switch:** The brew detection thresholds, the **machine switch** with its **switch type**, and the **pump power** entity.
+- **Brew detection and machine switch:** The brew detection thresholds, the **machine switch** with its **switch type**, the **pump power** entity and the **steam switch**. The steam switch is for [Heat for steam after brew](#heat-for-steam-after-brew).
 - **Grind setting range:** The minimum, maximum and step of the number *Grind setting*.
 - **Pressure sensor:** See [Pressure sensor](#pressure-sensor).
 - **Add / Edit / Delete bean profile:** See [Bean profiles](#bean-profiles).
@@ -316,12 +316,31 @@ A recipe is a named set of values: a **bean**, a **pump profile** (or pour-over 
 <sub>The recipe picker with the real recipes and beans of a station.</sub>
 
 - **Modified.** If you change the bean, the profile, the ratio or a setting after you chose a recipe, the recipe shows **modified**. The recipe tile marks the changed row. A recipe never changes automatically.
-- **Attributes for automations.** The *Recipe* select has `modified` (true if a value differs from the recipe) and `modified_fields` (the names of those values). The *Recipe* and *Brew profile* selects have `method` (`espresso` or `pourover`). On the *Recipe* select, `method` is empty without a chosen recipe. The numbers *Grind setting* and *Dose* have `in_range`. It is false outside the range of the number and empty without a value. *Dose* also has `first_step`, the value where the first + of the card starts.
+- **Attributes for automations.** The *Recipe* select has `modified` (true if a value differs from the recipe) and `modified_fields` (the names of those values). The *Recipe* and *Brew profile* selects have `method` (`espresso` or `pourover`). On the *Recipe* select, `method` is empty without a chosen recipe. The *Recipe* select also has `steam_switch` (the entity ID of the steam switch, or empty without one), `steam_after_brew` (the value that the next brew uses) and `steam_recipe` (the value stored in the recipe). The last two are empty without a chosen espresso recipe. `modified_fields` contains `steam_after_brew` if the two values differ. The numbers *Grind setting* and *Dose* have `in_range`. It is false outside the range of the number and empty without a value. *Dose* also has `first_step`, the value where the first + of the card starts.
 - **Recipe actions** (also available as [services](docs/services.md#recipe-services)): **Save**, **Save as new recipe…**, **Discard changes**, **Rename…** and **Delete…**.
 - **No recipe:** To set no recipe, choose — in the more-info dialog of the *Recipe* select (the option `none`). This does **not** reset values. The target ratio and the profile settings keep their values.
 - You cannot delete a bean or a pump profile that a recipe uses. The error names the recipes.
 - **Grind setting.** The number *Grind setting* holds the current setting of your grinder. A recipe stores it. The brew card shows it after the bean.
 - **Dose.** The number *Dose* is the dose that a brew uses if the station did not weigh a dose. It counts only for a brew that *Prepare brew* prepared. A run that *Prepare brew* did not prepare gets no dose and no ratio target. An example is a flush or rinse that you start with the machine button or the machine switch. A start with the **Brew** switch always counts as a prepared brew, so do not use it to flush.
+
+### Heat for steam after brew
+
+An espresso recipe can turn on a switch that heats the machine for steam. The machine is then hot for steam when the cup is out.
+
+1. Go to **Settings → Devices & services → Coffee Assistant → Configure**.
+2. In the step for brew detection, choose the **Steam switch**. It is a switch entity. Leave the field empty to turn the function off.
+3. Choose an espresso recipe. The recipe tile shows the new last row **Heat for steam after brew** with a checkbox.
+4. Select the checkbox. Select **Save** in the ⋮ menu to store the value in the recipe.
+
+- The value belongs to the recipe. A recipe that you did not change has the checkbox off.
+- A change applies from the next brew. It marks the recipe as **modified**, like the other values. **Discard changes** or a new choice of the recipe sets the stored value again.
+- **Save as new recipe…** stores the value that the checkbox shows.
+- The checkbox shows only with a steam switch in the options and with an espresso recipe chosen. A pour-over recipe has no such value.
+- The station reads the value when the brew starts. A change during the brew applies from the next brew.
+
+If the value is on, the station turns on the steam switch at the end of every brew. This includes the auto-stop, a stop with the **Brew** switch, the end of a pump profile and a stop of the scale timer by hand. A manual stop before the target weight also turns the steam on. If the machine switch does not start a brew, the station does not turn the steam on.
+
+The station never turns the steam switch off. If the switch is missing or `unavailable`, or if the call does not finish in 10 seconds, the station writes a warning to the log. It does not try again. The brew is saved as usual.
 
 ### Recipes with your own profiles
 

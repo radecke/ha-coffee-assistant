@@ -153,10 +153,32 @@ Your own frontends can use these commands. Each command accepts an optional `ent
 | `coffee_assistant/subscribe_live` | The live data of the brew or pour-over in progress |
 | `coffee_assistant/recipes` | The recipes of the scale, the chosen recipe and its modified fields |
 | `coffee_assistant/recipe/set_param` | Sets an adjustable value of the chosen recipe (`key`, `value`) |
+| `coffee_assistant/recipe/set_steam` | Sets *Heat for steam after brew* for the chosen espresso recipe (`value`, a boolean) |
 | `coffee_assistant/profile` | The definition of a pump profile |
 | `coffee_assistant/profile/list`, `get`, `validate`, `preview`, `save`, `duplicate`, `delete` | The commands of the pump profile editor |
 | `coffee_assistant/pourover_profile/list`, `save`, `rename`, `duplicate`, `delete` | The commands of the pour-over profile editor |
 | `coffee_assistant/pourover/finish` | Ends the pour-over in progress as "Done" |
+
+**`coffee_assistant/recipe/set_steam`.** The parameter `value` must be a boolean (`true` or `false`). Add `entity_id` (any entity of the station), `entry_id` or `device_id` to choose the station. The value applies from the next brew and does not change the stored recipe. The command needs a steam switch in the options and a chosen espresso recipe.
+
+| Part | Content |
+|---|---|
+| Result | `entry_id`, `value` (the value that was set), `steam_after_brew` (the value that the next brew uses), `steam_recipe` (the value stored in the recipe), `modified_fields` |
+| Error `recipe_steam_no_switch` | The options have no steam switch |
+| Error `recipe_steam_no_recipe` | No espresso recipe is chosen |
+| Error `invalid_format` | `value` is not a boolean |
+
+The answer of `coffee_assistant/recipes` has the same keys `steam_switch`, `steam_after_brew` and `steam_recipe` as the attributes below. Each espresso recipe in its list has `steam_after_brew`. A pour-over recipe does not have this key.
+
+The *Recipe* select has these attributes for the same function:
+
+| Attribute | Content |
+|---|---|
+| `steam_switch` | The entity ID of the steam switch. Empty if the options have none. |
+| `steam_after_brew` | The value that a brew that starts now uses. Empty without a chosen espresso recipe. |
+| `steam_recipe` | The value stored in the chosen recipe. Empty without a chosen espresso recipe. |
+
+`modified_fields` contains `steam_after_brew` if `steam_after_brew` and `steam_recipe` differ. If the value is on, the station turns on the steam switch at the end of every brew. This includes a manual stop before the target. See [Heat for steam after brew](../README.md#heat-for-steam-after-brew).
 
 The station sends the full field lists of these commands in its answers. Read the answers of a command to see its fields.
 
