@@ -576,8 +576,9 @@ def _recipe_entry(
         "name": recipe["name"],
         **_recipe_values(autostop, library, language, recipe),
     }
-    if entry["method"] != METHOD_POUROVER:
-        # 1.3.0: only an espresso recipe carries "heat for steam after brew".
+    if entry["method"] != METHOD_POUROVER and autostop.steam_entity is not None:
+        # 1.3.0: only an espresso recipe carries "heat for steam after brew",
+        # and only where a steam switch is set up.
         entry["steam_after_brew"] = recipe.get("steam_after_brew") is True
     if entry["method"] == METHOD_POUROVER:
         profile = autostop.pourover_profiles.get_any_id(recipe["profile"])
@@ -668,10 +669,17 @@ def ws_recipes(
             "modified_fields": recipes.modified_fields(),
             # 1.3.0 (decision 0081): the steam switch (None: feature off),
             # the value a brew started now runs with and the chosen
-            # recipe's own; both None without a chosen espresso recipe.
+            # recipe's own; both None without a chosen espresso recipe or without a
+            # steam switch.
             "steam_switch": autostop.steam_entity,
-            "steam_after_brew": recipes.steam_value(),
-            "steam_recipe": recipes.steam_recipe_value(),
+            "steam_after_brew": (
+                recipes.steam_value() if autostop.steam_entity is not None else None
+            ),
+            "steam_recipe": (
+                recipes.steam_recipe_value()
+                if autostop.steam_entity is not None
+                else None
+            ),
             "current": _named(
                 {
                     **current,

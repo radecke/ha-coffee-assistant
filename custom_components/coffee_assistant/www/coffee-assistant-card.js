@@ -10501,8 +10501,8 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
   }
 
   // The steam row: a checkbox "Heat for steam after brew", directly below
-  // the dose row (the yield hint line stays the last element), marked like a recipe row when it differs from the chosen
-  // recipe. No row without a configured steam switch or an espresso recipe.
+  // the dose row (the yield hint line stays the last element), marked like
+  // a recipe row when it differs from the chosen recipe. No row without a configured steam switch or an espresso recipe.
   // The value is an attribute of the recipe select, so it always belongs to
   // the chosen recipe (no value of another one while anything loads).
   _steamRowHtml(modifiedFields) {
@@ -10669,6 +10669,8 @@ CoffeeAssistantGrindSelect.styles = `
   .grind .recipe-hint { margin: 0; font-family: var(--ha-font-family-body, inherit); font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
   .grind .check { flex: none; display: flex; align-items: center; justify-content: center; width: ${PREVIEW_ROW_H}px; height: ${PREVIEW_ROW_H}px; border-radius: var(--feature-border-radius, 12px); }
   .grind .row.steam .row-label { cursor: pointer; }
+  /* The real ha-checkbox is the box plus an empty label slot that still takes the flex gap (20px + 8px wide): pinned to the box size, the box sits in the middle of .check, so the outline is centred around it. */
+  .grind .check ha-checkbox { flex: none; width: var(--ha-checkbox-size, 20px); height: var(--ha-checkbox-size, 20px); }
   .grind .row.modified .check { outline: 1px solid ${WARN_COLOR}; outline-offset: -1px; }
   .grind .row.modified .row-label { color: ${WARN_COLOR}; }
   .grind .row.modified .row-label::after { content: " ●"; }

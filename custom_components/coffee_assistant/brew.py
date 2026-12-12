@@ -631,7 +631,6 @@ def _is_lift(weight: float, last: float | None, high: float | None) -> bool:
     return high is not None and weight > high + TAIL_JUMP_GRAMS
 
 
-
 def run_discard_code(cfg: "BrewConfig", duration: float, yield_g: float) -> str | None:
     """Why a run with this duration (s) and yield (g) is dropped instead of
     booked as a brew (``DISCARD_TOO_SHORT``, ``DISCARD_LOW_YIELD``), None when
@@ -846,16 +845,23 @@ class BrewTracker:
 
     def qualifies_now(self) -> bool:
         """Would the active run be booked as a brew if it ended now (at its
-        timer stop while in the capture tail)? The same criteria as the drop
-        decision (``run_discard_code``), judged with what is known at this
-        moment: the run time up to the last sample (up to the stop in the
-        tail) and the weight of the last sample. False without a sample."""
+        timer stop while in the capture tail)? Derived exactly like
+        ``_finish`` does, from the points so far: the lift cut
+        (``_lift_cut``, without changing the brew), the yield of the last
+        point after it and the duration up to the possibly pulled-back stop,
+        then ``run_discard_code``. False without a sample or point."""
         sample = self.last_sample
         if not self.active or sample is None:
             return False
-        end = self._stop_t if self.state == TAIL else sample[0]
-        duration = round(end - self._t0, 1)
-        return run_discard_code(self.config, duration, round(sample[1], 1)) is None
+        tail = self.state == TAIL
+        stop_t = self._stop_t if tail else sample[0]
+        end = stop_t + (self._tail_seconds if tail else 0.0)
+        points = [p for _, p in sorted(self._buckets.items()) if p[0] <= end - self._t0]
+        points, stop_t = self._lift_cut(points, stop_t, self._stop_ref_t if tail else None)
+        if not points:
+            return False
+        duration = round(stop_t - self._t0, 1)
+        return run_discard_code(self.config, duration, round(points[-1][1], 1)) is None
 
     @property
     def stop_elapsed(self) -> float | None:
@@ -1231,7 +1237,7 @@ class BrewTracker:
         """First frame after a gap that held the stop and the whole tail.
 
         Its weight is the yield (drips done), recorded at the tail end; a
-        lift is cut off by ``_cut_at_lift`` as usual.
+        lift is cut off by ``_lift_cut`` as usual.
         """
         end = self._stop_t + self._tail_seconds
         if t > end:
@@ -1556,7 +1562,7 @@ class BrewTracker:
         cfg = self.config
         end = self._stop_t + (0.0 if truncated else self._tail_seconds)
         points = [p for _, p in sorted(self._buckets.items()) if p[0] <= end - self._t0]
-        points = self._cut_at_lift(points)
+        points, self._stop_t = self._lift_cut(points, self._stop_t, self._stop_ref_t)
         duration = round(self._stop_t - self._t0, 1)
         result: BrewResult | None = None
         if not points:
@@ -1623,20 +1629,26 @@ class BrewTracker:
         return result
 
 
-    def _cut_at_lift(
-        self, points: list[tuple[float, float, float]]
-    ) -> list[tuple[float, float, float]]:
-        """Drop everything from the first sign of a lifted cup after the stop.
+    def _lift_cut(
+        self,
+        points: list[tuple[float, float, float]],
+        stop_t: float,
+        ref_t: float | None,
+    ) -> tuple[list[tuple[float, float, float]], float]:
+        """Drop everything from the first sign of a lifted cup after the stop;
+        returns the kept points and the stop time (pulled back to the lift).
+        Changes nothing on the tracker: ``_finish`` and ``qualifies_now``
+        share it.
 
         The stop is often noticed late (stall check), so a lift can already
         be recorded as brewing: scanning from one count before the last
-        moment the timer still ran, a sample below zero or more than TAIL_DROP_GRAMS under the
-        running maximum, or more than TAIL_JUMP_GRAMS above it, ends the
-        brew; the yield is the weight before it.
+        moment the timer still ran (``ref_t``, ``stop_t`` when None), a sample
+        below zero or more than TAIL_DROP_GRAMS under the running maximum, or
+        more than TAIL_JUMP_GRAMS above it, ends the brew; the yield is the
+        weight before it.
         """
-        ref_t = self._stop_ref_t
         if ref_t is None:
-            ref_t = self._stop_t
+            ref_t = stop_t
         # The last observed count can itself be late (BLE), so the scan
         # starts one count earlier: a lift right after the stop is caught
         # even if it was recorded before that count arrived.
@@ -1649,11 +1661,10 @@ class BrewTracker:
                 high = weight if high is None else max(high, weight)
                 continue
             if _is_lift(weight, peak, high):
-                self._stop_t = min(self._stop_t, self._t0 + rel)
-                return points[:i]
+                return points[:i], min(stop_t, self._t0 + rel)
             peak = weight if peak is None else max(peak, weight)
             high = weight if high is None else max(high, weight)
-        return points
+        return points, stop_t
 
     # ------------------------------------------------------- persistence
 

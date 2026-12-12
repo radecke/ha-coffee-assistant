@@ -168,15 +168,15 @@ Your own frontends can use these commands. Each command accepts an optional `ent
 | Error `recipe_steam_no_recipe` | No espresso recipe is chosen |
 | Error `invalid_format` | `value` is not a boolean |
 
-The answer of `coffee_assistant/recipes` has the same keys `steam_switch`, `steam_after_brew` and `steam_recipe` as the attributes below. Each espresso recipe in its list has `steam_after_brew`. A pour-over recipe does not have this key.
+The answer of `coffee_assistant/recipes` has the same keys `steam_switch`, `steam_after_brew` and `steam_recipe` as the attributes below. Each espresso recipe in its list has `steam_after_brew`. A pour-over recipe does not have this key. Without a steam switch in the options, `steam_after_brew` and `steam_recipe` are empty and the recipes in the list do not have the key. A value that is stored in a recipe is kept.
 
 The *Recipe* select has these attributes for the same function:
 
 | Attribute | Content |
 |---|---|
 | `steam_switch` | The entity ID of the steam switch. Empty if the options have none. |
-| `steam_after_brew` | The value that a brew that starts now uses. Empty without a chosen espresso recipe. |
-| `steam_recipe` | The value stored in the chosen recipe. Empty without a chosen espresso recipe. |
+| `steam_after_brew` | The value that a brew that starts now uses. Empty without a chosen espresso recipe and without a steam switch. |
+| `steam_recipe` | The value stored in the chosen recipe. Empty without a chosen espresso recipe and without a steam switch. |
 
 `modified_fields` contains `steam_after_brew` if `steam_after_brew` and `steam_recipe` differ. If the value is on, the station turns on the steam switch at the end of every real brew. This includes a manual stop of a real brew before the target. A run that is too short or has too little coffee to be saved as a brew (a flush or a rinse, a timer without flow) does not turn it on. See [Heat for steam after brew](../README.md#heat-for-steam-after-brew).
 

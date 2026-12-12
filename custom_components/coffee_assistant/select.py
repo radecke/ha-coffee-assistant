@@ -184,7 +184,7 @@ class StationRecipeSelect(StationThrottleEntity, SelectEntity):
     ``steam_switch`` (the steam switch's entity id, None: feature off),
     ``steam_after_brew`` (the value a brew started now runs with) and
     ``steam_recipe`` (the chosen recipe's own value); both None while no
-    espresso recipe is chosen, and "steam_after_brew" is in
+    espresso recipe is chosen or without a steam switch, and "steam_after_brew" is in
     ``modified_fields`` when they differ."""
 
     _unrecorded_attributes = frozenset(
@@ -248,14 +248,16 @@ class StationRecipeSelect(StationThrottleEntity, SelectEntity):
         recipes = self.station.autostop.recipes
         recipe = recipes.active
         fields = recipes.modified_fields()
+        # Without a steam switch the feature does not show: no values.
+        steam = self.station.autostop.steam_entity is not None
         return {
             "modified": bool(fields),
             "modified_fields": fields,
             "recipe_id": recipe["id"] if recipe else None,
             "method": recipes.method_of(recipe),
             "steam_switch": self.station.autostop.steam_entity,
-            "steam_after_brew": recipes.steam_value(),
-            "steam_recipe": recipes.steam_recipe_value(),
+            "steam_after_brew": recipes.steam_value() if steam else None,
+            "steam_recipe": recipes.steam_recipe_value() if steam else None,
         }
 
     async def async_select_option(self, option: str) -> None:

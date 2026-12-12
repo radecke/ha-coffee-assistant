@@ -1332,6 +1332,95 @@ def test_manual_brew_is_exported_and_restored_parked() -> None:
     assert other.tracker.state == "parked"
 
 
+class _EndSim(Sim):
+    """Records the steam decision (``qualifies_now``) at the end signal: the
+    moment the tracker stops running, or its result when it closes at once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._was = False
+        self.steam: bool | None = None
+
+    def _collect(self, result) -> None:
+        tr = self.tracker
+        if tr.running:
+            self._was = True
+        elif self._was:
+            self._was = False
+            self.steam = True if result is not None else tr.qualifies_now()
+        super()._collect(result)
+
+
+def _timer_shot(lift: float | None, cup: float | None = None) -> _EndSim:
+    """BLE scale with timer counts, no machine switch, timer stopped by hand.
+    ``lift``: seconds after the stop until the cup is lifted (-320 g);
+    ``cup``: dry run, a 250 g cup put on that long after the stop."""
+    sim = _EndSim()
+    if cup is None:
+        weigh_dose(sim, 18.0)
+        sim.timer_go()
+        sim.run(25.05, lambda r: min(36.0, round(r * 1.6, 1)), 1.6)
+        sim.timer_stop()
+        stop = sim.t
+        sim.run(12, lambda r: 36.0 if sim.t < stop + lift else -320.0)
+    else:
+        sim.timer_go()
+        sim.run(8, 0.0)
+        sim.timer_stop()
+        stop = sim.t
+        sim.run(12, lambda r: 0.0 if sim.t < stop + cup else 250.0)
+    return sim
+
+
+def test_qualifies_now_follows_the_lift_cut_like_the_booking() -> None:
+    for lift in (0.5, 1.0, 1.4, 2.0, 2.4, 3.0):
+        sim = _timer_shot(lift)
+        assert [r.yield_g for r in sim.results] == [36.0], lift
+        assert sim.steam is True, lift
+
+
+def test_qualifies_now_ignores_a_cup_put_on_after_a_dry_run() -> None:
+    for cup in (0.5, 1.0, 2.0, 3.0):
+        sim = _timer_shot(None, cup)
+        assert sim.results == [] and sim.discards == ["yield 0.0g < 5.0g"], cup
+        assert sim.steam is False, cup
+
+
+def test_qualifies_now_agrees_with_the_booking() -> None:
+    runs = [_timer_shot(lift) for lift in (0.5, 1.4, 2.0, 5.0)]
+    runs += [_timer_shot(None, cup) for cup in (0.5, 1.0, 3.0, 8.0)]
+    for dry in (1.0, 3.0, 8.0):
+        sim = _EndSim()
+        sim.timer_go()
+        sim.run(dry, 0.0)
+        sim.timer_stop()
+        sim.run(12, 0.0)
+        runs.append(sim)
+    for grams in (2.0, 10.0):
+        for secs in (3.0, 9.0):
+            sim = _EndSim()
+            sim.timer_go()
+            sim.run(secs, lambda r, g=grams, s=secs: g * r / s, 0.5)
+            sim.timer_stop()
+            sim.run(12, grams)
+            runs.append(sim)
+    for sim in runs:  # steam None: no run was ever tracked (1 s dry)
+        assert bool(sim.steam) == bool(sim.results)
+    assert any(s.steam for s in runs) and any(s.steam is False for s in runs)
+
+
+def test_qualifies_now_uses_the_timer_stop_not_the_sample_time() -> None:
+    # 4 s on the timer with enough weight: too short. The stall check notices
+    # the stop 1.5 s later; the sample time then would pass the minimum (5 s).
+    sim = _EndSim()
+    sim.timer_go()
+    sim.run(4.0, lambda r: min(10.0, 10.0 * r / 3.0), 0.5)
+    sim.timer_stop()
+    sim.run(12, 10.0)
+    assert sim.results == [] and sim.steam is False
+    assert sim.discards and sim.discards[0].startswith("duration")
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for test in tests:

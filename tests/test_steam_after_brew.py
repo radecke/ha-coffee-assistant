@@ -412,8 +412,14 @@ async def test_ws_set_steam_without_the_option_is_refused(
     assert listed["steam_switch"] is None
     attrs = hass.states.get(select).attributes
     assert attrs["steam_switch"] is None
-    # What the recipe holds is still reported (the option may come back).
-    assert listed["steam_recipe"] is True
+    # Without a steam switch the feature does not show anywhere, although the
+    # stored recipe says "on" (the option may come back; data untouched).
+    assert attrs["steam_after_brew"] is None and attrs["steam_recipe"] is None
+    assert listed["steam_after_brew"] is None and listed["steam_recipe"] is None
+    assert all("steam_after_brew" not in r for r in listed["recipes"])
+    assert listed["modified_fields"] == []
+    assert station.autostop.recipes.recipes[0]["steam_after_brew"] is True
+    assert station.autostop.recipes.steam_recipe_value() is True
 
 
 # ------------------------------------------------------------- the switching

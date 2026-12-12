@@ -254,6 +254,9 @@ const refresh = (el, hass, attrs = {}, state) => {
   // Same mark as the recipe rows.
   assert.match(Grind.styles, /\.row\.modified \.row-label \{ color: var\(/);
   assert.match(Grind.styles, /\.row\.modified \.check \{ outline: 1px solid var\(/);
+  // The real ha-checkbox is 20px + the 8px gap of its empty label slot wide
+  // (source reading, decision D19): pinned to the box so it centres in .check.
+  assert.match(Grind.styles, /\.check ha-checkbox \{ flex: none; width: var\(--ha-checkbox-size, 20px\); height: var\(--ha-checkbox-size, 20px\); \}/);
   scenarios++;
 }
 
