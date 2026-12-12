@@ -1056,6 +1056,10 @@ class AutoStop:
             saved = self._brew_prep
             if saved is not None and saved.get("start") == start:
                 self._brew_prepared = bool(saved.get("prepared"))
+                # A brew resumed after a reload keeps its steam value too
+                # (an older store has none: read again from the recipe).
+                if isinstance(saved.get("steam"), bool):
+                    self._brew_steam = saved["steam"]
                 dose = saved.get("dose")
                 self._brew_fallback_dose = (
                     float(dose)
@@ -1155,6 +1159,7 @@ class AutoStop:
             "start": start,
             "prepared": self._brew_prepared,
             "dose": self._brew_fallback_dose,
+            "steam": self._brew_steam,
         }
         self._dirty = True
         self._save_soon()
@@ -2296,11 +2301,12 @@ class AutoStop:
 
     @callback
     def brew_ended(self, start: float | None) -> None:
-        """The brew that started at ``start`` ended (1.3.0, decision 0081): the
-        machine switch was told to go off (auto-stop, Brew switch off, end of
-        the pump profile) or the tracker saw the end (stop by hand, a brew
-        parked by a gap). Once per brew, at whichever comes first, never after
-        the capture tail or the booking. Turns the steam switch on when it was
+        """Heat for steam after the brew that started at ``start`` (1.3.0,
+        decision 0081): called at the auto-stop's cut (an auto-stopped run is
+        a real brew) and by the station for every run that is booked as a
+        brew, before the booking. A run the tracker drops (a flush or rinse
+        with the Brew switch, a timer without flow: too short, no weight)
+        never gets here. Once per brew. Turns the steam switch on when it was
         asked for at the brew's start; the call runs in the background and
         cannot hold up the brew's end."""
         if start is None or self._steam_done_for == start or self.station.unloading:
@@ -2390,7 +2396,6 @@ class AutoStop:
             self.throttle.on_cut(start)
         except Exception:
             _LOGGER.exception("%s: error ending the pump throttle", self.station.address)
-        self.brew_ended(start)
         self.station.config_entry.async_create_background_task(
             self.hass, self._async_hand_stop_timer(), "coffee_assistant hand stop timer"
         )
@@ -2426,7 +2431,6 @@ class AutoStop:
             _LOGGER.exception("%s: error ending the pump profile", self.station.address)
         if start is None or not tracker.running:
             return
-        self.brew_ended(start)
         self.station.config_entry.async_create_background_task(
             self.hass, self._async_hand_stop_timer(), "coffee_assistant profile end timer"
         )
@@ -3039,6 +3043,7 @@ class AutoStop:
                 "prepared": bool(prep.get("prepared")),
                 "dose": prep.get("dose"),
                 "carried": bool(prep.get("carried")),
+                **({"steam": prep["steam"]} if isinstance(prep.get("steam"), bool) else {}),
             }
         # A failed cut handed over by the previous instance (unloaded while
         # it was retried): resumed once the switch is followed.

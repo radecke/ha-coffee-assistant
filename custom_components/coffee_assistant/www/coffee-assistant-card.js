@@ -10484,8 +10484,8 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     let rows = "";
     if (grindSt) rows += this._rowHtml(grindSpec, grindSt, this._ctrl, modifiedFields);
     if (doseSt) rows += this._rowHtml(doseSpec, doseSt, this._doseCtrl, modifiedFields);
-    rows += this._recipeHintHtml(doseSt);
     rows += this._steamRowHtml(modifiedFields);
+    rows += this._recipeHintHtml(doseSt);
     const html = `<style>${CoffeeAssistantGrindSelect.styles}</style>${rows}`;
     if (html === this._grindHtml) return;
     this._grindHtml = html;
@@ -10500,8 +10500,8 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     return rst && isKnownState(rst) && steamAdapter.read(rst) !== null ? rst : null;
   }
 
-  // The steam row: a checkbox "Heat for steam after brew", the LAST element
-  // of the tile, marked like a recipe row when it differs from the chosen
+  // The steam row: a checkbox "Heat for steam after brew", directly below
+  // the dose row (the yield hint line stays the last element), marked like a recipe row when it differs from the chosen
   // recipe. No row without a configured steam switch or an espresso recipe.
   // The value is an attribute of the recipe select, so it always belongs to
   // the chosen recipe (no value of another one while anything loads).

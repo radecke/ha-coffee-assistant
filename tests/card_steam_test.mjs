@@ -1,7 +1,7 @@
 // Node-only test of the "Heat for steam after brew" row (decision 0081): a
-// checkbox as the LAST row of the grind tile feature (below the dose, no new
-// feature), only with a configured steam switch and a chosen espresso recipe;
-// acts at once (recipe/set_param), "modified" like the recipe rows, a value
+// checkbox row of the grind tile feature directly below the dose row (the
+// yield hint line stays the last element; no new feature), only with a configured steam switch and a chosen espresso recipe;
+// acts at once (recipe/set_steam), "modified" like the recipe rows, a value
 // from outside wins, never the value of another recipe,
 // German and English, theme tokens only. The values are attributes of the
 // recipe select (steam_switch, steam_after_brew, steam_recipe); written with
@@ -181,7 +181,7 @@ const refresh = (el, hass, attrs = {}, state) => {
 };
 
 // 1. Visible only with a steam switch and a value (a chosen espresso recipe);
-//    the LAST element of the tile, below the dose and the hint line.
+//    directly below the dose row; the hint line stays the last element.
 {
   const hass = makeHass();
   const el = mount(hass);
@@ -191,17 +191,19 @@ const refresh = (el, hass, attrs = {}, state) => {
   assert.match(steamRow(el), /<span class="row-label" data-role="steam-label">Heat for steam after brew<\/span>/);
   assert.match(steamRow(el), /<ha-checkbox /);
   assert.equal(checked(el), false);
-  assert.ok(html(el).trimEnd().endsWith(steamRow(el)), "the steam row is the last element");
+  assert.ok(html(el).trimEnd().endsWith(steamRow(el)), "without a hint line the steam row ends the tile");
   assert.equal(Grind.getStubConfig().type, "custom:coffee-assistant-grind-select");
   assert.equal(customElements.get("coffee-assistant-steam-select"), undefined);
-  // With the hint line present, the row is still after it.
+  // With the hint line present, the row is directly after the dose row and the hint is last.
   hass.states[PROFILE].attributes.method = "espresso";
   const hinted = mount(hass);
   hinted._recipeHintHtml = () => '<p class="recipe-hint" data-role="recipe-hint">Yield 36 g</p>';
   hinted._grindHtml = null;
   hinted._render();
-  assert.ok(html(hinted).indexOf('data-role="recipe-hint"') < html(hinted).indexOf('data-role="steam-row"'));
-  assert.ok(html(hinted).trimEnd().endsWith(steamRow(hinted)));
+  assert.ok(html(hinted).indexOf('data-role="dose-row"') < html(hinted).indexOf('data-role="steam-row"'));
+  assert.ok(html(hinted).indexOf('data-role="steam-row"') < html(hinted).indexOf('data-role="recipe-hint"'));
+  assert.ok(html(hinted).trimEnd().endsWith("Yield 36 g</p>"), "the hint line is the last element");
+  assert.match(html(hinted), /data-role="dose-row"[\s\S]*?<\/div><\/div><div class="row steam/);
   // Switch not set up: no row, no space.
   const off = mount(makeHass({ configured: false }));
   assert.doesNotMatch(html(off), /steam/);

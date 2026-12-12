@@ -329,16 +329,16 @@ An espresso recipe can turn on a switch that heats the machine for steam. The ma
 
 1. Go to **Settings → Devices & services → Coffee Assistant → Configure**.
 2. In the step for brew detection, choose the **Steam switch**. It is a switch entity. Leave the field empty to turn the function off.
-3. Choose an espresso recipe. The recipe tile shows the new last row **Heat for steam after brew** with a checkbox.
+3. Choose an espresso recipe. The recipe tile shows the new row **Heat for steam after brew** below the dose with a checkbox.
 4. Select the checkbox. Select **Save** in the ⋮ menu to store the value in the recipe.
 
-- The value belongs to the recipe. A recipe that you did not change has the checkbox off.
+- The value belongs to the recipe. A recipe from before this function (without the setting) has the checkbox off.
 - A change applies from the next brew. It marks the recipe as **modified**, like the other values. **Discard changes** or a new choice of the recipe sets the stored value again.
 - **Save as new recipe…** stores the value that the checkbox shows.
 - The checkbox shows only with a steam switch in the options and with an espresso recipe chosen. A pour-over recipe has no such value.
 - The station reads the value when the brew starts. A change during the brew applies from the next brew.
 
-If the value is on, the station turns on the steam switch at the end of every brew. This includes the auto-stop, a stop with the **Brew** switch, the end of a pump profile and a stop of the scale timer by hand. A manual stop before the target weight also turns the steam on. If the machine switch does not start a brew, the station does not turn the steam on.
+If the value is on, the station turns on the steam switch at the end of every brew that the station saves. This includes the auto-stop, a stop with the **Brew** switch, the end of a pump profile and a stop of the scale timer by hand. A manual stop of a real brew before the target weight also turns the steam on. A run that the station does not save as a brew does not turn the steam on. This is, for example, a flush or a rinse with the **Brew** switch, or a scale timer that runs a few seconds without flow. If the machine switch does not start a brew, the station does not turn the steam on.
 
 The station never turns the steam switch off. If the switch is missing or `unavailable`, or if the call does not finish in 10 seconds, the station writes a warning to the log. It does not try again. The brew is saved as usual.
 

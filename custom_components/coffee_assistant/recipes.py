@@ -860,7 +860,7 @@ class RecipeManager:
             "usage": {k: dict(v) for k, v in self.usage.items()},
             "usage_seeded": self._usage_seeded,
             "pour_overrides": dict(self.pour_overrides),
-            "steam_override": self.steam_override,
+            **({"steam_override": self.steam_override} if self.steam_override is not None else {}),
             "pour_profile": self.pour_profile_id,
             RECIPE_GRIND: self.grind,
             RECIPE_DOSE: self.dose,
@@ -1198,8 +1198,14 @@ class RecipeManager:
         fields = modified_fields(recipe, current, keys, ratio=ratio)
         # 1.3.0: "heat for steam after brew" set by hand differs from the
         # recipe's value (an override equal to it is never kept).
+        # Without a steam switch in the options the setting is not offered:
+        # a pending override is ignored (the recipe's value stays as it is).
         base = self.steam_recipe_value()
-        if base is not None and self.steam_override not in (None, base):
+        if (
+            base is not None
+            and self.autostop.steam_entity is not None
+            and self.steam_override not in (None, base)
+        ):
             fields.append(FIELD_STEAM)
         if pour_chosen:
             fields = [FIELD_TARGET_RATIO if f == FIELD_RATIO else f for f in fields]
@@ -1293,7 +1299,9 @@ class RecipeManager:
         base = self.steam_recipe_value()
         if base is None:
             return None
-        return base if self.steam_override is None else self.steam_override
+        if self.steam_override is None or self.autostop.steam_entity is None:
+            return base  # no steam switch set up: no override counts
+        return self.steam_override
 
     @callback
     def set_steam(self, value: bool) -> bool:

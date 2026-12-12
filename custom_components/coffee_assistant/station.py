@@ -162,8 +162,6 @@ class Station:
         # Start of the running brew that the Brew switch started: when it
         # ends without a cut or hand stop the machine switch is turned off.
         self._manual_start: float | None = None
-        # Start of the run the steam switch was last told about (1.3.0).
-        self._running_start: float | None = None
         # Brew clock (audit A8): wall time for stored starts, but durations
         # inside a brew follow the monotonic clock (see ``_now``).
         self._clock_anchor: tuple[float, float] | None = None
@@ -597,11 +595,6 @@ class Station:
         (``on_sample``: once per frame, after the auto-stop)."""
         if self._unloading:
             return
-        # 1.3.0: the end of the run (the tracker stopped, before the capture
-        # tail and before the brew is booked below) is the moment the steam
-        # switch is handled; the auto-stop and the hand stop got there first
-        # when they switched the machine off.
-        self._track_brew_end()
         try:
             self._handle_brew_step(result)
         finally:
@@ -618,18 +611,6 @@ class Station:
                 self._guarded("next dose", self._refresh_next_dose)
 
     @callback
-    def _track_brew_end(self) -> None:
-        """A run that was going (brewing or parked) is not any more: tell the
-        auto-stop (``brew_ended``, once per brew)."""
-        tracker = self.brew_tracker
-        if tracker.running:
-            self._running_start = tracker.start
-            return
-        start, self._running_start = self._running_start, None
-        if start is not None:
-            self._guarded("steam switch", self.autostop.brew_ended, start)
-
-    @callback
     def _handle_brew_step(self, result: BrewResult | None) -> None:
         tracker = self.brew_tracker
         self.autostop.brew_finished(result, tracker.last_discard_reason is not None)
@@ -639,6 +620,10 @@ class Station:
         elif tracker.last_discard_reason:
             self._guarded("pump throttle", throttle.brew_discarded)
         if result is not None:
+            # 1.3.0: a run that is booked as a brew is a real one: the steam
+            # switch is handled now, before the booking (one that the
+            # tracker drops never switches it).
+            self._guarded("steam switch", self.autostop.brew_ended, result.start)
             brew = self.brews.async_add_result(
                 result,
                 bean=self.autostop.brew_bean(result.start),

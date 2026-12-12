@@ -282,9 +282,9 @@ async def test_field_survives_restart_and_override_too(
     assert recipes.modified_fields() == ["steam_after_brew"]
     recipes.select("Espresso")
     await entry.runtime_data.autostop.async_flush()
-    assert hass_storage[RECIPES_STORAGE_KEY.format(entry.entry_id)]["data"][
-        "steam_override"
-    ] is None
+    assert "steam_override" not in hass_storage[RECIPES_STORAGE_KEY.format(entry.entry_id)][
+        "data"
+    ]
 
 
 @pytest.mark.parametrize("steam", STEAMS)
@@ -445,10 +445,12 @@ async def test_brew_switch_off_turns_steam_on_in_the_capture_tail(
     await press(hass, BASIC_SWITCH, False)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert [c.data["entity_id"] for c in off_calls] == [PLUG]
-    assert len(seen) == 1 and seen[0]["brews"] == 0  # not after the booking
+    assert not seen  # the run is booked (a real brew) after its capture tail
     await bench.hold(6, weight + 0.3)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert station.brews.brew_count == 1 and len(seen) == 1  # once per brew
+    # Once, before the booking.
+    assert station.brews.brew_count == 1 and len(seen) == 1
+    assert seen[0]["brews"] == 0
 
 
 @pytest.mark.parametrize("steam", STEAMS)
@@ -467,11 +469,11 @@ async def test_a_stop_the_tracker_sees_turns_steam_on_at_the_end_of_the_run(
     await put(hass, TIMER, "off")
     await bench.hold(2, weight)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert len(seen) == 1
-    assert seen[0] == {"brews": 0, "tracker": "tail"}
+    assert not seen  # still in the capture tail: not booked yet
     await bench.hold(8, weight)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert station.brews.brew_count == 1 and len(seen) == 1
+    assert seen[0]["brews"] == 0  # before the booking
 
 
 async def test_feature_off_in_the_recipe_switches_nothing(
@@ -637,3 +639,163 @@ async def test_a_slow_steam_call_never_holds_up_the_booking(
     release.set()
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(STEAMS[0]).state == "on"
+
+
+# ------------------------------------------------------------- fix round 1
+
+
+async def test_an_unsaved_override_switches_steam_on_the_next_brew(
+    hass: HomeAssistant, clock: Clock
+) -> None:
+    """The value set by hand (not saved) is what a brew started now runs
+    with, not the recipe's stored one."""
+    _entry, station, bench, seen, _on, off_calls = await station_for(
+        hass, clock, STEAMS[0], steam_on=False
+    )
+    recipes = station.autostop.recipes
+    recipes.set_steam(True)
+    assert recipes.steam_recipe_value() is False and recipes.steam_value() is True
+    await weigh(bench)
+    await run_until_cut(hass, clock, bench, off_calls, station)
+    assert len(seen) == 1 and hass.states.get(STEAMS[0]).state == "on"
+
+
+async def test_an_override_is_ignored_once_the_steam_switch_option_is_empty(
+    hass: HomeAssistant, clock: Clock
+) -> None:
+    entry, station, _bench, _seen, _on, _off = await station_for(
+        hass, clock, STEAMS[0], steam_on=False
+    )
+    recipes = station.autostop.recipes
+    recipes.set_steam(True)
+    assert recipes.modified_fields() == ["steam_after_brew"]
+    hass.config_entries.async_update_entry(entry, options={**DETECTION})
+    await hass.async_block_till_done()
+    recipes = entry.runtime_data.autostop.recipes
+    assert entry.runtime_data.autostop.steam_entity is None
+    assert recipes.modified_fields() == []
+    assert recipes.steam_value() is False
+    # Saving does not write the pending override; the recipe stays as it was.
+    recipes.save()
+    assert "steam_after_brew" not in recipes.active
+    assert recipes.modified_fields() == []
+
+
+async def test_the_override_is_stored_only_when_set(
+    hass: HomeAssistant, clock: Clock, hass_storage: dict[str, Any]
+) -> None:
+    entry, station, _bench, _seen, _on, _off = await station_for(
+        hass, clock, STEAMS[0], steam_on=False
+    )
+    recipes = station.autostop.recipes
+    key = RECIPES_STORAGE_KEY.format(entry.entry_id)
+    await station.autostop.async_flush()
+    assert "steam_override" not in hass_storage[key]["data"]
+    recipes.set_steam(True)
+    await station.autostop.async_flush()
+    assert hass_storage[key]["data"]["steam_override"] is True
+    recipes.set_steam(False)
+    await station.autostop.async_flush()
+    assert "steam_override" not in hass_storage[key]["data"]
+
+
+async def test_the_end_of_the_pump_profile_turns_steam_on(
+    hass: HomeAssistant, clock: Clock
+) -> None:
+    """``profile_end`` ends a real brew like a stop by hand: steam once, at
+    its booking (after the capture tail), before it is stored."""
+    _entry, station, bench, seen, _on, off_calls = await station_for(
+        hass, clock, STEAMS[0]
+    )
+    await weigh(bench)
+    await press(hass, BASIC_SWITCH, True)
+    weight = await pour(bench, 6)
+    assert not seen and station.brew_tracker.running
+    station.autostop.profile_end()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [c.data["entity_id"] for c in off_calls] == [PLUG]
+    assert not seen
+    await bench.hold(8, weight)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert station.brews.brew_count == 1 and len(seen) == 1
+    assert seen[0]["brews"] == 0
+
+
+async def test_an_end_reported_for_another_start_switches_nothing(
+    hass: HomeAssistant, clock: Clock
+) -> None:
+    """The steam value belongs to the brew it was taken for: a stale end of
+    another start never switches."""
+    _entry, station, bench, seen, _on, _off = await station_for(hass, clock, STEAMS[0])
+    await weigh(bench)
+    await press(hass, BASIC_SWITCH, True)
+    await pour(bench, 6)
+    autostop = station.autostop
+    assert autostop._brew_steam is True  # noqa: SLF001
+    autostop.brew_ended(station.brew_tracker.start + 100.0)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not seen
+
+
+async def test_the_steam_value_of_a_brew_survives_a_reload(
+    hass: HomeAssistant, clock: Clock
+) -> None:
+    """A reload in the middle of a brew: the value at its start still
+    decides, although the recipe says something else by then."""
+    steam = STEAMS[0]
+    entry, station, bench, seen, _on, off_calls = await station_for(
+        hass, clock, steam, steam_on=False
+    )
+    station.autostop.recipes.set_steam(True)  # by hand, at the brew's start
+    await weigh(bench)
+    await press(hass, BASIC_SWITCH, True)
+    weight = await pour(bench, 6)
+    assert station.autostop._brew_steam is True  # noqa: SLF001
+    # The recipe is chosen again meanwhile: the override is gone, so a value
+    # read again after the reload would be "off".
+    station.autostop.recipes.select("Espresso")
+    assert station.autostop.recipes.steam_value() is False
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    station = entry.runtime_data
+    assert station.brew_tracker.manual
+    assert station.autostop.recipes.steam_value() is False
+    seen = track_steam(hass, station, steam)
+    bench = Bench(hass, clock, station)
+    weight = await pour(bench, 10, weight)
+    await press(hass, BASIC_SWITCH, False)
+    await bench.hold(6, weight + 0.3)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(seen) == 1
+
+
+async def test_a_flush_with_the_brew_switch_switches_no_steam(
+    hass: HomeAssistant, clock: Clock
+) -> None:
+    """Brew switch on for 4 s with nothing on the scale, then off: the run is
+    dropped (no samples / too short), so no steam."""
+    _entry, station, bench, seen, _on, _off = await station_for(hass, clock, STEAMS[0])
+    await weigh(bench)
+    await press(hass, BASIC_SWITCH, True)
+    await bench.hold(4, 0.0)
+    await press(hass, BASIC_SWITCH, False)
+    await bench.hold(8, 0.0)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert station.brews.brew_count == 0 and not seen
+    assert hass.states.get(STEAMS[0]).state == "off"
+
+
+async def test_a_timer_run_without_flow_switches_no_steam(
+    hass: HomeAssistant, clock: Clock
+) -> None:
+    """The scale timer on and off after 2 s with no flow: dropped, no steam."""
+    _entry, station, bench, seen, _on, _off = await station_for(
+        hass, clock, STEAMS[0], plug=False, timer=True
+    )
+    await weigh(bench)
+    await put(hass, TIMER, "on")
+    await bench.hold(2, 0.0)
+    await put(hass, TIMER, "off")
+    await bench.hold(10, 0.0)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert station.brews.brew_count == 0 and not seen
