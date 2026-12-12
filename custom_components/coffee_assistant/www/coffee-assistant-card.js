@@ -314,6 +314,7 @@ const STRINGS = {
     grind_out_of_range: "Outside the range {min}–{max}",
     grind_unset: "Not set",
     recipe_dose: "Dose",
+    recipe_steam: "Heat for steam after brew",
     dose_dec: "Lower dose",
     dose_inc: "Higher dose",
     dose_clear: "Clear dose",
@@ -540,6 +541,7 @@ const STRINGS = {
     grind_out_of_range: "Außerhalb des Bereichs {min}–{max}",
     grind_unset: "Nicht gesetzt",
     recipe_dose: "Dosis",
+    recipe_steam: "Nach Bezug für Dampf aufheizen",
     dose_dec: "Dosis verringern",
     dose_inc: "Dosis erhöhen",
     dose_clear: "Dosis leeren",
@@ -7023,6 +7025,8 @@ function pourListKey(hass, context) {
 class RecipeListLoader {
   constructor(onChange) {
     this.data = null;
+    this.dataKey = null; // the key ``data`` was fetched for (null: none yet)
+    this.rev = 0; // counts the answers received
     this.key = null;
     this.rid = null;
     this.token = 0;
@@ -7035,6 +7039,8 @@ class RecipeListLoader {
     if (rid !== this.rid) {
       this.rid = rid;
       this.data = null;
+      this.dataKey = null;
+      this.rev++;
       this.key = null;
       this.token++;
     }
@@ -7052,6 +7058,12 @@ class RecipeListLoader {
     }
   }
 
+  // Whether ``data`` belongs to the recipe state of the last sync (not an
+  // earlier recipe's answer, not one still on its way).
+  fresh() {
+    return this.data != null && this.key != null && this.dataKey === this.key;
+  }
+
   async _fetch(hass, rid, language, key) {
     const token = ++this.token;
     this.retryAt = null;
@@ -7065,6 +7077,8 @@ class RecipeListLoader {
     if (res && Array.isArray(res.recipes)) {
       this.failures = 0;
       this.data = res;
+      this.dataKey = key;
+      this.rev++;
       this.onChange(res);
     } else {
       this.failures++;
@@ -10266,6 +10280,23 @@ function grindController(entity, hass) {
 // Forget all controllers (tests: a fresh module state per scenario).
 grindController.clear = () => GRIND_CONTROLLERS.clear();
 
+// Heat for steam after brew (decision 0081): one checkbox row, last in the
+// tile. The payload keys and the way a value is sent are here and nowhere
+// else. Provisional shape (to be matched to the backend): the ``recipes``
+// answer carries ``steam_configured`` and ``current.steam_after_brew``; the
+// value is sent with ``recipe/set_param`` (key ``steam_after_brew``, a
+// boolean; the answer's ``value`` is the stored one); "modified" is
+// ``modified_fields`` of the recipe select like the other fields.
+const STEAM_FIELD = "steam_after_brew";
+const steamAdapter = {
+  field: STEAM_FIELD,
+  configured: (list) => !!list && list.steam_configured === true,
+  value: (list) => !!(list && list.current && list.current.steam_after_brew === true),
+  send: (hass, entityId, value) =>
+    hass.callWS({ type: `${DOMAIN}/recipe/set_param`, entity_id: entityId, key: STEAM_FIELD, value }),
+  sent: (res, value) => (res && typeof res.value === "boolean" ? res.value : value),
+};
+
 // The rows of the grind feature: the grind setting and (1.0.0b8) the dose,
 // each a number of the scale with − / value / +. ``field``: its key in the
 // recipe select's ``modified_fields``; ``unit``: shown after the value
@@ -10288,6 +10319,13 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     this._ctrl = null; // the grind setting's controller
     this._doseEntity = null;
     this._doseCtrl = null; // the dose's controller (1.0.0b8)
+    // The steam row: our own tap(s) on their way, the value just stored
+    // (kept until a newer answer replaces it), whether the setting was
+    // configured the last time it was known (reserves the row's height
+    // while the answer loads).
+    this._steamTap = null; // {value, inflight}
+    this._steamHold = null; // {value, rev: the answer it replaces}
+    this._steamKnown = null; // {rid, configured}
     // 1.1.0b2: the pour-over profile's definition (the hint line below the dose).
     this._rl = new RecipeListLoader(() => {
       this._grindHtml = null;
@@ -10314,6 +10352,9 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
       },
       begin: (btn) => this._pressAct(btn),
     });
+    // The steam checkbox: its own change, or a tap on its label.
+    this.shadowRoot.addEventListener("change", (ev) => this._onSteamChange(ev));
+    this.shadowRoot.addEventListener("click", (ev) => this._onSteamLabel(ev));
   }
 
   static getStubConfig() {
@@ -10454,14 +10495,112 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     }
     const host = this._host();
     const modifiedFields = recipeModified(this._hass, this._context);
+    // The recipes answer (pour-over hint, steam row) for both methods.
+    const ctxId = this._context && this._context.entity_id;
+    if (ctxId) {
+      const lg = (this._hass.locale && this._hass.locale.language) || this._hass.language;
+      this._rl.sync(this._hass, ctxId, lg, () => true, pourListKey(this._hass, this._context));
+    }
     let rows = "";
     if (grindSt) rows += this._rowHtml(grindSpec, grindSt, this._ctrl, modifiedFields);
     if (doseSt) rows += this._rowHtml(doseSpec, doseSt, this._doseCtrl, modifiedFields);
+    rows += this._steamRowHtml(modifiedFields);
     rows += this._recipeHintHtml(doseSt);
     const html = `<style>${CoffeeAssistantGrindSelect.styles}</style>${rows}`;
     if (html === this._grindHtml) return;
     this._grindHtml = html;
     host.innerHTML = html;
+  }
+
+  // Whether the tile shows an espresso recipe (a recipe chosen, a pump
+  // profile): the only case the steam row exists. null: not (or not known).
+  _steamTarget() {
+    const h = this._hass;
+    const rid = findRecipeSelect(h, this._context);
+    const rst = rid ? h.states[rid] : null;
+    const pid = this._context && this._context.entity_id;
+    const pst = pid ? h.states[pid] : null;
+    if (!rst || !pst || !isKnownState(rst) || !isKnownState(pst)) return null;
+    if (!(rst.attributes || {}).recipe_id || (pst.attributes || {}).method === "pourover") return null;
+    return { entity: pid };
+  }
+
+  // The steam row: a checkbox "Heat for steam after brew", marked like a
+  // recipe row when it differs from the chosen recipe. No row without a
+  // configured steam switch or an espresso recipe. While the answer loads
+  // (another recipe: not the earlier one's value) the row's height stays
+  // when the setting was known as configured, with no value shown.
+  _steamRowHtml(modifiedFields) {
+    const target = this._steamTarget();
+    if (!target) return "";
+    const h = this._hass;
+    const id = target.entity;
+    if (!this._steamKnown || this._steamKnown.rid !== id) this._steamKnown = { rid: id, configured: false };
+    const fresh = this._rl.fresh();
+    if (fresh) this._steamKnown.configured = steamAdapter.configured(this._rl.data);
+    if (!fresh) {
+      return this._steamKnown.configured
+        ? '<div class="row steam reserve" data-role="steam-row" data-reserve="" aria-hidden="true"><span class="row-label">&nbsp;</span><div class="check"></div></div>'
+        : "";
+    }
+    if (!steamAdapter.configured(this._rl.data)) return "";
+    if (this._steamHold && this._steamHold.rev !== this._rl.rev) this._steamHold = null;
+    const value = this._steamShown();
+    const modified = modifiedFields.has(steamAdapter.field);
+    const mark = modified ? ` data-modified="true" title="${escapeHtml(this._t("recipe_modified_hint"))}"` : "";
+    return `<div class="row steam${modified ? " modified" : ""}" data-role="steam-row"${mark}>`
+      + `<span class="row-label" data-role="steam-label">${escapeHtml(this._t("recipe_steam"))}</span>`
+      + `<div class="check"><ha-checkbox data-role="steam-check" aria-label="${escapeHtml(this._t("recipe_steam"))}"${value ? " checked" : ""}></ha-checkbox></div>`
+      + `</div>`;
+  }
+
+  _steamShown() {
+    if (this._steamTap && this._steamTap.rid === this._rl.rid) return this._steamTap.value;
+    if (this._steamHold && this._steamHold.rev === this._rl.rev) return this._steamHold.value;
+    return steamAdapter.value(this._rl.data);
+  }
+
+  _onSteamChange(ev) {
+    const t = ev && ev.target;
+    if (!t || !t.dataset || t.dataset.role !== "steam-check") return;
+    this._setSteam(!!t.checked);
+  }
+
+  _onSteamLabel(ev) {
+    const t = ev && ev.target && ev.target.closest ? ev.target.closest('[data-role="steam-label"]') : null;
+    if (!t) return;
+    this._setSteam(!this._steamShown());
+  }
+
+  // Acts at once, like a recipe row: shown now, sent now; a refused value
+  // goes back to what the answer says, with a message.
+  _setSteam(value) {
+    const target = this._hass && this._steamTarget();
+    if (!target || !this._rl.fresh() || !steamAdapter.configured(this._rl.data)) return;
+    if (value === this._steamShown()) return;
+    const tap = this._steamTap || (this._steamTap = { value, inflight: 0, rid: this._rl.rid });
+    tap.value = value;
+    tap.inflight++;
+    this._grindHtml = null;
+    this._render();
+    const finish = (stored, error) => {
+      tap.inflight--;
+      if (tap.inflight > 0) return;
+      this._steamTap = null;
+      // A stored value is shown until a newer answer arrives (which wins).
+      if (!error) this._steamHold = { value: stored, rev: this._rl.rev };
+      if (error) this._toast(this._errorText(error));
+      this._rl.key = null; // fetch the answer again: modified, outside changes
+      this._grindHtml = null;
+      this._render();
+    };
+    let call;
+    try {
+      call = Promise.resolve(steamAdapter.send(this._hass, target.entity, value));
+    } catch (err) {
+      call = Promise.reject(err);
+    }
+    call.then((res) => finish(steamAdapter.sent(res, value), null), (err) => finish(null, err || {}));
   }
 
   // One small line as the last element of the tile, the same for both methods
@@ -10560,6 +10699,10 @@ CoffeeAssistantGrindSelect.styles = `
   .grind .button:focus-visible { outline: 2px solid var(--control-number-buttons-focus-color, var(--secondary-text-color)); outline-offset: -2px; border-radius: var(--feature-border-radius, 12px); }
   .grind .recipe-hint.reserve { visibility: hidden; }
   .grind .recipe-hint { margin: 0; font-family: var(--ha-font-family-body, inherit); font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+  .grind .row.steam.reserve { visibility: hidden; }
+  .grind .check { flex: none; display: flex; align-items: center; justify-content: center; width: ${PREVIEW_ROW_H}px; height: ${PREVIEW_ROW_H}px; border-radius: var(--feature-border-radius, 12px); }
+  .grind .row.steam .row-label { cursor: pointer; }
+  .grind .row.modified .check { outline: 1px solid ${WARN_COLOR}; outline-offset: -1px; }
   .grind .row.modified .row-label { color: ${WARN_COLOR}; }
   .grind .row.modified .row-label::after { content: " ●"; }
   .grind .row.modified .number { outline: 1px solid ${WARN_COLOR}; outline-offset: -1px; }
