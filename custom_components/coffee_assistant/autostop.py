@@ -139,6 +139,7 @@ from .const import (
     CONF_FULL_FLOW_START,
     CONF_PUMP_MIN_START,
     CONF_REST_FLOW_START,
+    CONF_STEAM_SWITCH,
     CONF_STOP_SWITCH,
     SWITCH_TYPE_RELAY,
     machine_switch_kind,
@@ -265,6 +266,9 @@ CUT_RETRY_WINDOW = 120.0  # s
 # pump restore. The call itself is not cancelled (it runs on): a late success
 # still turns the machine off, and its ``off`` report ends the retries.
 CUT_CALL_TIMEOUT = SWITCH_LATENCY_TIMEOUT  # s
+# The steam switch's turn_on call (1.3.0): given up after this, with a warning
+# (the brew is booked as usual; the call never blocks the brew end).
+STEAM_CALL_TIMEOUT = 10.0  # s
 # ``Cut.source`` of a cut made by the Brew switch (off by hand): no target.
 SOURCE_HAND = "hand"
 # ``Cut.source`` of a cut made by the pump profile: its last phase ended
@@ -707,6 +711,12 @@ class AutoStop:
         # (1.0.0b5; None: not set).
         self._brew_grind: float | None = None
         self._brew_grind_step: float | None = None
+        # "Heat for steam after brew" valid at the brew's start (1.3.0,
+        # decision 0081) and the start it was taken for; the start the steam
+        # switch was handled for (once per brew, whatever end comes first).
+        self._brew_steam = False
+        self._brew_steam_start: float | None = None
+        self._steam_done_for: float | None = None
         # The dose set at the brew's start (1.0.0b8; None: not set, or the
         # brew was not prepared, 1.0.0b9): the brew's dose when none was
         # weighed; and whether "Prepare brew" was on at its start.
@@ -729,6 +739,11 @@ class AutoStop:
     def switch_entity(self) -> str | None:
         """The configured machine switch (options flow), None = feature off."""
         return self.station.config_entry.options.get(CONF_STOP_SWITCH) or None
+
+    @property
+    def steam_entity(self) -> str | None:
+        """The configured steam switch (options flow), None = feature off."""
+        return self.station.config_entry.options.get(CONF_STEAM_SWITCH) or None
 
     @property
     def switch_is_relay(self) -> bool:
@@ -1021,6 +1036,12 @@ class AutoStop:
                 else None
             )
             self._brew_grind = self.recipes.grind
+            # 1.3.0: the value valid now decides at the brew's end, whatever
+            # is set meanwhile (only an espresso recipe has one).
+            self._brew_steam = (
+                self.steam_entity is not None and self.recipes.steam_value() is True
+            )
+            self._brew_steam_start = start
             self._brew_grind_step = (
                 grind_config(self.station.config_entry.options)[2]
                 if self._brew_grind is not None
@@ -1813,6 +1834,7 @@ class AutoStop:
             self.throttle.on_cut(start)
         except Exception:
             _LOGGER.exception("%s: error ending the pump throttle", self.station.address)
+        self.brew_ended(start)
         _LOGGER.debug(
             "%s: auto-stop at %.1f g, flow %.2f g/s, predicted +%.2f g, "
             "lead %.2f s (target %.1f)",
@@ -2273,6 +2295,62 @@ class AutoStop:
         )
 
     @callback
+    def brew_ended(self, start: float | None) -> None:
+        """The brew that started at ``start`` ended (1.3.0, decision 0081): the
+        machine switch was told to go off (auto-stop, Brew switch off, end of
+        the pump profile) or the tracker saw the end (stop by hand, a brew
+        parked by a gap). Once per brew, at whichever comes first, never after
+        the capture tail or the booking. Turns the steam switch on when it was
+        asked for at the brew's start; the call runs in the background and
+        cannot hold up the brew's end."""
+        if start is None or self._steam_done_for == start or self.station.unloading:
+            return
+        self._steam_done_for = start
+        switch = self.steam_entity
+        if switch is None or not self._brew_steam or self._brew_steam_start != start:
+            return
+        self.station.config_entry.async_create_background_task(
+            self.hass, self._async_steam_on(switch), "coffee_assistant steam switch"
+        )
+
+    @callback
+    def brew_ended_skip(self, start: float | None) -> None:
+        """The brew that started at ``start`` never really ran (the machine
+        switch could not be turned on): its end switches no steam."""
+        if start is not None:
+            self._steam_done_for = start
+
+    async def _async_steam_on(self, switch: str) -> None:
+        """Turn the steam switch on. A missing or unavailable switch, an error
+        and a call that does not answer within ``STEAM_CALL_TIMEOUT`` are
+        logged as a warning only: no repair issue, the brew is booked as
+        usual."""
+        state = self.hass.states.get(switch)
+        if state is None or state.state == STATE_UNAVAILABLE:
+            _LOGGER.warning(
+                "%s: the steam switch %s is missing or unavailable; not turned on",
+                self.station.address, switch,
+            )
+            return
+        try:
+            async with asyncio.timeout(STEAM_CALL_TIMEOUT):
+                await self.hass.services.async_call(
+                    SWITCH_DOMAIN,
+                    SERVICE_TURN_ON,
+                    {ATTR_ENTITY_ID: switch},
+                    blocking=True,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001 - a steam switch may raise anything
+            if isinstance(err, TimeoutError):
+                err = f"no answer within {STEAM_CALL_TIMEOUT:.0f} s"
+            _LOGGER.warning(
+                "%s: could not turn on the steam switch %s: %s",
+                self.station.address, switch, err,
+            )
+
+    @callback
     def machine_off_backstop(self, start: float) -> None:
         """A brew the Brew switch started ended without the machine switch
         having been told to go off (the park grace period, a lost scale: no
@@ -2312,6 +2390,7 @@ class AutoStop:
             self.throttle.on_cut(start)
         except Exception:
             _LOGGER.exception("%s: error ending the pump throttle", self.station.address)
+        self.brew_ended(start)
         self.station.config_entry.async_create_background_task(
             self.hass, self._async_hand_stop_timer(), "coffee_assistant hand stop timer"
         )
@@ -2347,6 +2426,7 @@ class AutoStop:
             _LOGGER.exception("%s: error ending the pump profile", self.station.address)
         if start is None or not tracker.running:
             return
+        self.brew_ended(start)
         self.station.config_entry.async_create_background_task(
             self.hass, self._async_hand_stop_timer(), "coffee_assistant profile end timer"
         )

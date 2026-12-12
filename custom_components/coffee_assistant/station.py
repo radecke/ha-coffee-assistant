@@ -162,6 +162,8 @@ class Station:
         # Start of the running brew that the Brew switch started: when it
         # ends without a cut or hand stop the machine switch is turned off.
         self._manual_start: float | None = None
+        # Start of the run the steam switch was last told about (1.3.0).
+        self._running_start: float | None = None
         # Brew clock (audit A8): wall time for stored starts, but durations
         # inside a brew follow the monotonic clock (see ``_now``).
         self._clock_anchor: tuple[float, float] | None = None
@@ -595,6 +597,11 @@ class Station:
         (``on_sample``: once per frame, after the auto-stop)."""
         if self._unloading:
             return
+        # 1.3.0: the end of the run (the tracker stopped, before the capture
+        # tail and before the brew is booked below) is the moment the steam
+        # switch is handled; the auto-stop and the hand stop got there first
+        # when they switched the machine off.
+        self._track_brew_end()
         try:
             self._handle_brew_step(result)
         finally:
@@ -609,6 +616,18 @@ class Station:
             # A brew that started or ended took or released its dose.
             if refresh_dose:
                 self._guarded("next dose", self._refresh_next_dose)
+
+    @callback
+    def _track_brew_end(self) -> None:
+        """A run that was going (brewing or parked) is not any more: tell the
+        auto-stop (``brew_ended``, once per brew)."""
+        tracker = self.brew_tracker
+        if tracker.running:
+            self._running_start = tracker.start
+            return
+        start, self._running_start = self._running_start, None
+        if start is not None:
+            self._guarded("steam switch", self.autostop.brew_ended, start)
 
     @callback
     def _handle_brew_step(self, result: BrewResult | None) -> None:
@@ -796,6 +815,8 @@ class Station:
             return
         if await self.autostop.async_machine_switch_on():
             return
+        # The brew never ran: no steam (``brew_ended`` is once per brew).
+        self.autostop.brew_ended_skip(self.brew_tracker.start)
         self.end_brew(tail=False)
         raise self._scale_error("machine_switch_on_failed")
 

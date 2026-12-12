@@ -22,6 +22,9 @@ CONF_STOP_SWITCH: Final = "stop_switch"
 # Pump throttle (0.6.0): number entity (0-100 %) that sets the pump power
 # (e.g. an ESPHome PSM dimmer); none = the throttle can only observe.
 CONF_PUMP_POWER: Final = "pump_power"
+# Steam switch (1.3.0): a switch turned on at the end of a brew whose recipe
+# has "heat for steam after brew" on (none = feature off, no recipe field).
+CONF_STEAM_SWITCH: Final = "steam_switch"
 # Kind of the machine switch (onboarding): ``relay`` = a relay in the brew
 # circuit that starts and stops the brew (the Brew switch turns it on, the
 # auto-stop and pump profiles use it); ``socket`` = a smart plug that can only

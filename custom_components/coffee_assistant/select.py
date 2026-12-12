@@ -180,9 +180,16 @@ class StationRecipeSelect(StationThrottleEntity, SelectEntity):
     ``modified_fields`` (which: "bean", "profile", "ratio", "temperature"
     or a parameter key such as "target_shot_time"), ``recipe_id``,
     ``method`` (``espresso`` / ``pourover``: the chosen recipe's brew
-    method; None while no recipe is chosen)."""
+    method; None while no recipe is chosen). 1.3.0 (decision 0081):
+    ``steam_switch`` (the steam switch's entity id, None: feature off),
+    ``steam_after_brew`` (the value a brew started now runs with) and
+    ``steam_recipe`` (the chosen recipe's own value); both None while no
+    espresso recipe is chosen, and "steam_after_brew" is in
+    ``modified_fields`` when they differ."""
 
-    _unrecorded_attributes = frozenset({"modified_fields", "recipe_id"})
+    _unrecorded_attributes = frozenset(
+        {"modified_fields", "recipe_id", "steam_switch", "steam_after_brew", "steam_recipe"}
+    )
 
     def __init__(self, station: Any, description: SelectEntityDescription) -> None:
         """Initialize; the state is written only when it changes."""
@@ -206,6 +213,9 @@ class StationRecipeSelect(StationThrottleEntity, SelectEntity):
             self.current_option,
             tuple(recipes.modified_fields()),
             recipes.method_of(recipes.active),
+            recipes.steam_value(),
+            recipes.steam_recipe_value(),
+            self.station.autostop.steam_entity,
         )
 
     @callback
@@ -243,6 +253,9 @@ class StationRecipeSelect(StationThrottleEntity, SelectEntity):
             "modified_fields": fields,
             "recipe_id": recipe["id"] if recipe else None,
             "method": recipes.method_of(recipe),
+            "steam_switch": self.station.autostop.steam_entity,
+            "steam_after_brew": recipes.steam_value(),
+            "steam_recipe": recipes.steam_recipe_value(),
         }
 
     async def async_select_option(self, option: str) -> None:

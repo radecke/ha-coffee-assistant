@@ -70,6 +70,7 @@ async def async_get_config_entry_diagnostics(
             "stop_by_hand": manual_stop(autostop.stop_profile()),
             "stop_switch": autostop.switch_entity,
             "stop_switch_type": machine_switch_kind(station.config_entry.options),
+            "steam_switch": autostop.steam_entity,
             "settings": autostop.settings(),
             "active_bean": autostop.active_bean_name,
             "model": {

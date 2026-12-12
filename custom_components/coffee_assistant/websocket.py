@@ -82,6 +82,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_profile)
     websocket_api.async_register_command(hass, ws_recipes)
     websocket_api.async_register_command(hass, ws_recipe_set_param)
+    websocket_api.async_register_command(hass, ws_recipe_set_steam)
     websocket_api.async_register_command(hass, ws_pourover_finish)
 
 
@@ -575,6 +576,9 @@ def _recipe_entry(
         "name": recipe["name"],
         **_recipe_values(autostop, library, language, recipe),
     }
+    if entry["method"] != METHOD_POUROVER:
+        # 1.3.0: only an espresso recipe carries "heat for steam after brew".
+        entry["steam_after_brew"] = recipe.get("steam_after_brew") is True
     if entry["method"] == METHOD_POUROVER:
         profile = autostop.pourover_profiles.get_any_id(recipe["profile"])
         # The recipe stores its ratio override as ``pour_ratio`` (D110); the
@@ -662,6 +666,12 @@ def ws_recipes(
             "pourover_running": recipes.pour_values() or None,
             "pourover_limits": _pourover_limits(),
             "modified_fields": recipes.modified_fields(),
+            # 1.3.0 (decision 0081): the steam switch (None: feature off),
+            # the value a brew started now runs with and the chosen
+            # recipe's own; both None without a chosen espresso recipe.
+            "steam_switch": autostop.steam_entity,
+            "steam_after_brew": recipes.steam_value(),
+            "steam_recipe": recipes.steam_recipe_value(),
             "current": _named(
                 {
                     **current,
@@ -740,6 +750,59 @@ def ws_recipe_set_param(
             "entry_id": entry.entry_id,
             "key": msg["key"],
             "value": value,
+            "modified_fields": recipes.modified_fields(),
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/recipe/set_steam",
+        vol.Optional("entity_id"): cv.entity_id,
+        # A real boolean (the schema rejects anything else).
+        vol.Required("value"): bool,
+        **_TARGET,
+    }
+)
+@callback
+def ws_recipe_set_steam(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Set "heat for steam after brew" for the chosen espresso recipe (1.3.0,
+    decision 0081): ``value`` true / false, the value the next brew runs with;
+    ``modified_fields`` then contains ``steam_after_brew`` when it differs
+    from the recipe's, until "save recipe" takes it or the recipe is chosen
+    again. The scale is found by ``entity_id`` or entry_id / device_id.
+    Result: ``entry_id``, ``value``, ``steam_after_brew``, ``steam_recipe``,
+    ``modified_fields``. Errors: ``recipe_steam_no_switch`` (no steam switch
+    in the options), ``recipe_steam_no_recipe`` (no espresso recipe chosen);
+    code and message are the translation key."""
+    entry = _entry_of(hass, msg)
+    if entry is None:
+        _not_found(connection, msg["id"])
+        return
+    recipes = entry.runtime_data.autostop.recipes
+    try:
+        value = recipes.set_steam(msg["value"])
+    except RecipeError as err:
+        connection.send_error(
+            msg["id"],
+            err.key,
+            err.key,
+            translation_key=err.key,
+            translation_domain=DOMAIN,
+            translation_placeholders=err.placeholders or None,
+        )
+        return
+    connection.send_result(
+        msg["id"],
+        {
+            "entry_id": entry.entry_id,
+            "value": value,
+            "steam_after_brew": recipes.steam_value(),
+            "steam_recipe": recipes.steam_recipe_value(),
             "modified_fields": recipes.modified_fields(),
         },
     )

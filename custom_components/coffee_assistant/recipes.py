@@ -149,6 +149,9 @@ RECIPE_RATIO = "ratio"
 RECIPE_PARAMS = "params"
 RECIPE_GRIND = "grind"  # 1.0.0b5, only when set
 RECIPE_DOSE = "dose"  # 1.0.0b8, only when set
+# 1.3.0 (decision 0081): "heat for steam after brew" (an espresso recipe
+# only; stored only when on, absent = off, so no migration).
+RECIPE_STEAM = "steam_after_brew"
 # 1.1.0b2 (decision 0062): a recipe whose ``profile`` is a pour-over profile
 # stores ratio / temperature only as an override of the profile's standard
 # (key absent: the profile's own value). The ratio override has a key of its
@@ -177,6 +180,7 @@ FIELD_RATIO = "ratio"
 FIELD_TARGET_RATIO = "target_ratio"
 FIELD_GRIND = "grind"
 FIELD_DOSE = "dose"
+FIELD_STEAM = "steam_after_brew"
 
 NAME_MAX = 60  # also in the error texts (strings/translations)
 RATIO_MAX = 20.0  # what the target ratio number allows
@@ -200,6 +204,9 @@ ERR_PARAM_RANGE = "recipe_param_range"
 # Pour-over profiles (1.1.0b2): the step of ratio / temperature.
 ERR_PARAM_STEP = "recipe_param_step"
 ERR_PROFILE_UNKNOWN = "recipe_profile_unknown"
+# set_steam (1.3.0).
+ERR_STEAM_NO_SWITCH = "recipe_steam_no_switch"
+ERR_STEAM_NO_RECIPE = "recipe_steam_no_recipe"
 
 # Options flow errors for the grind range (1.0.0b5).
 ERR_GRIND_RANGE = "grind_range"  # min >= max
@@ -341,6 +348,10 @@ def parse_recipe(raw: Any) -> dict[str, Any] | None:
                 recipe[stored_key] = validate_value(key, value)
             except PourProfileError:
                 pass
+    # 1.3.0: only a real ``true`` counts; anything else (absent, false, junk)
+    # is off. (A pour-over recipe never gets it written; it is ignored there.)
+    if raw.get(RECIPE_STEAM) is True:
+        recipe[RECIPE_STEAM] = True
     return recipe
 
 
@@ -413,11 +424,13 @@ def make_recipe(
     dose: float | None = None,
     temperature: float | None = None,
     pour_ratio: float | None = None,
+    steam: bool = False,
 ) -> dict[str, Any]:
     """A recipe as stored (``ratio`` None: a profile that ends the shot by
     itself, 1.0.0b3, or a pour-over profile, 1.1.0b2; ``grind`` None: no
     grind setting, 1.0.0b5; ``dose`` None: no dose, 1.0.0b8; ``temperature``
-    / ``pour_ratio`` None: the pour-over profile's own, 1.1.0b2)."""
+    / ``pour_ratio`` None: the pour-over profile's own, 1.1.0b2; ``steam``
+    1.3.0: stored only when on)."""
     recipe = {
         RECIPE_ID: recipe_id,
         RECIPE_NAME: name.strip(),
@@ -434,6 +447,8 @@ def make_recipe(
         recipe[RECIPE_TEMPERATURE] = round(float(temperature), 2)
     if pour_ratio is not None:
         recipe[RECIPE_POUR_RATIO] = round(float(pour_ratio), 2)
+    if steam:
+        recipe[RECIPE_STEAM] = True
     return recipe
 
 
@@ -586,6 +601,11 @@ class RecipeManager:
         # The current dose (1.0.0b8; None: not set): the dose a brew gets
         # when none was weighed.
         self.dose: float | None = None
+        # The current "heat for steam after brew" set by hand over the chosen
+        # espresso recipe's value (1.3.0, decision 0081; None: the recipe's
+        # own). Like ``overrides``: kept only while the recipe stays chosen,
+        # shown as modified, taken by "save", dropped by choosing a recipe.
+        self.steam_override: bool | None = None
         # The last steady pair (physical pump power %, scale flow g/s) per
         # recipe id (1.1.3b7, decision 0068): where a flow phase of a brew with
         # this recipe starts. Measured by the flow phases and the Target
@@ -618,6 +638,7 @@ class RecipeManager:
         self.recipes, self.active_id = parse_recipes(data)
         self.overrides = {}
         self.pour_overrides = {}
+        self.steam_override = None
         grind = _number(data.get(RECIPE_GRIND)) if isinstance(data, Mapping) else None
         self.grind = round_grind(grind) if grind is not None else None
         dose = _number(data.get(RECIPE_DOSE)) if isinstance(data, Mapping) else None
@@ -639,6 +660,9 @@ class RecipeManager:
                 value = _number(value)
                 if isinstance(key, str) and OWN_PARAM_RE.match(key) and value is not None:
                     self.overrides[key] = _round(value)
+        stored = data.get("steam_override") if isinstance(data, Mapping) else None
+        if self.active_id is not None and isinstance(stored, bool):
+            self.steam_override = stored
         pour_profile = data.get("pour_profile") if isinstance(data, Mapping) else None
         self.pour_profile_id = (
             pour_profile
@@ -836,6 +860,7 @@ class RecipeManager:
             "usage": {k: dict(v) for k, v in self.usage.items()},
             "usage_seeded": self._usage_seeded,
             "pour_overrides": dict(self.pour_overrides),
+            "steam_override": self.steam_override,
             "pour_profile": self.pour_profile_id,
             RECIPE_GRIND: self.grind,
             RECIPE_DOSE: self.dose,
@@ -1171,6 +1196,11 @@ class RecipeManager:
             or self.autostop.profile_sets_target(current[RECIPE_PROFILE])
         )
         fields = modified_fields(recipe, current, keys, ratio=ratio)
+        # 1.3.0: "heat for steam after brew" set by hand differs from the
+        # recipe's value (an override equal to it is never kept).
+        base = self.steam_recipe_value()
+        if base is not None and self.steam_override not in (None, base):
+            fields.append(FIELD_STEAM)
         if pour_chosen:
             fields = [FIELD_TARGET_RATIO if f == FIELD_RATIO else f for f in fields]
         # 1.0.2b2: a value set for an own parameter the recipe has no value
@@ -1246,6 +1276,44 @@ class RecipeManager:
             return
         self.dose = value
         self._changed()
+
+    def steam_recipe_value(self) -> bool | None:
+        """The chosen espresso recipe's "heat for steam after brew" (absent
+        = off); None without a chosen espresso recipe (none chosen, a
+        pour-over recipe, or a pour-over profile as the brew profile)."""
+        recipe = self.active
+        if recipe is None or self.is_pour(recipe) or self.pour_profile is not None:
+            return None
+        return recipe.get(RECIPE_STEAM) is True
+
+    def steam_value(self) -> bool | None:
+        """The value a brew started now runs with: the one set by hand, else
+        the recipe's; None where there is no such setting (see
+        ``steam_recipe_value``)."""
+        base = self.steam_recipe_value()
+        if base is None:
+            return None
+        return base if self.steam_override is None else self.steam_override
+
+    @callback
+    def set_steam(self, value: bool) -> bool:
+        """Set "heat for steam after brew" for the chosen espresso recipe
+        (1.3.0, decision 0081): the value the next brew runs with, shown as
+        modified (``modified_fields``, field ``steam_after_brew``) when it
+        differs from the recipe's until the recipe is saved (which takes it)
+        or chosen again (which discards it). Needs a steam switch in the
+        options (``recipe_steam_no_switch``) and a chosen espresso recipe
+        (``recipe_steam_no_recipe``). Returns the value set."""
+        if self.autostop.steam_entity is None:
+            raise RecipeError(ERR_STEAM_NO_SWITCH)
+        base = self.steam_recipe_value()
+        if base is None:
+            raise RecipeError(ERR_STEAM_NO_RECIPE)
+        override = None if value == base else value
+        if override != self.steam_override:
+            self.steam_override = override
+            self._changed()
+        return value
 
     @callback
     def set_param(self, key: str, value: Any) -> float:
@@ -1326,6 +1394,7 @@ class RecipeManager:
                 self.active_id = None
                 self.overrides = {}
                 self.pour_overrides = {}
+                self.steam_override = None
                 self._changed()
             return None
         recipe = self.find(ref)
@@ -1354,6 +1423,7 @@ class RecipeManager:
         self.active_id = recipe[RECIPE_ID]
         self.overrides = own
         self.pour_overrides = {}
+        self.steam_override = None
         self._changed()
         return recipe
 
@@ -1461,6 +1531,8 @@ class RecipeManager:
                 pour_ratio = running["ratio"]
             if _round(running["temperature"]) != _round(pour["temperature"]):
                 temperature = running["temperature"]
+        # 1.3.0: the steam value of an espresso recipe (never a pour-over one).
+        steam = pour is None and bool(self.steam_value())
         if name is None:
             recipe = self.active
             if recipe is None:
@@ -1469,11 +1541,13 @@ class RecipeManager:
                 recipe[RECIPE_ID], recipe[RECIPE_NAME], current[RECIPE_BEAN],
                 current[RECIPE_PROFILE], ratio, current[RECIPE_PARAMS],
                 current[RECIPE_GRIND], current[RECIPE_DOSE], temperature, pour_ratio,
+                steam,
             )
             self.recipes = [new if r[RECIPE_ID] == new[RECIPE_ID] else r for r in self.recipes]
             self._keep_target_time(new)
             self.overrides = _own_of(new)
             self.pour_overrides = {}
+            self.steam_override = None
             self._changed()
             return new, False
         name = name.strip()
@@ -1482,12 +1556,13 @@ class RecipeManager:
         new = make_recipe(
             ulid_now(), name, current[RECIPE_BEAN], current[RECIPE_PROFILE],
             ratio, current[RECIPE_PARAMS], current[RECIPE_GRIND],
-            current[RECIPE_DOSE], temperature, pour_ratio,
+            current[RECIPE_DOSE], temperature, pour_ratio, steam,
         )
         self.recipes = [*self.recipes, new]
         self.active_id = new[RECIPE_ID]
         self.overrides = _own_of(new)
         self.pour_overrides = {}
+        self.steam_override = None
         self._keep_target_time(new)
         self._changed()
         return new, True
@@ -1529,6 +1604,7 @@ class RecipeManager:
             self.active_id = None
             self.overrides = {}
             self.pour_overrides = {}
+            self.steam_override = None
         self._changed()
         return recipe
 

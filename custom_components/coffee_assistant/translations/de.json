@@ -193,6 +193,12 @@
     "recipe_no_profile": {
       "message": "Es ist kein Brühprofil aktiv, das gespeichert werden könnte."
     },
+    "recipe_steam_no_switch": {
+      "message": "Es ist kein Dampf-Schalter eingerichtet: Richte ihn in den Optionen (Bezugserkennung) ein, um dies zu nutzen."
+    },
+    "recipe_steam_no_recipe": {
+      "message": "Es ist kein Espresso-Rezept gewählt: Wähle eines, um einzustellen, ob nach dem Bezug für Dampf aufgeheizt wird."
+    },
     "recipe_param_no_recipe": {
       "message": "Es ist kein Rezept gewählt: Wähle ein Rezept, um seine Werte einzustellen."
     },
@@ -376,7 +382,8 @@
           "dose_lookback_minutes": "Dosis höchstens so lange vor dem Bezug",
           "stop_switch": "Maschinen-Schalter",
           "stop_switch_type": "Schalterart",
-          "pump_power": "Pumpenleistung"
+          "pump_power": "Pumpenleistung",
+          "steam_switch": "Dampf-Schalter"
         },
         "data_description": {
           "tail_seconds": "Mit Auto-Stopp: Nach dem Abschalten läuft der Timer der Waage weiter, bis das Gewicht ruhig ist, und dann noch so lange für späte Tropfen; erst dann wird der Timer angehalten, und das Gewicht in diesem Moment ist das Endgewicht (und das, woraus der Auto-Stopp lernt). Abheben der Tasse beendet das sofort. Ohne Auto-Stopp (Timer von Hand oder von der Waage gestoppt) wird nach dem Timer-Stopp ebenfalls so lange weiter aufgezeichnet, aber die angehaltene Waage sendet kein Gewicht, Tropfen nach dem Stopp zählen also nicht: Stoppe den Timer erst, wenn die Tropfen drin sind.",
@@ -389,7 +396,8 @@
           "dose_lookback_minutes": "Nur Gewichtsplateaus, die höchstens so lange vor dem Bezug lagen, können seine Dosis werden; ältere werden ignoriert.",
           "stop_switch": "Optional. Der Schalter, der die Espressomaschine oder ihre Pumpe mit Strom versorgt (er schaltet die Maschine aus; der Bezug endet erst, wenn das Nachtropfen erfasst ist). Die Art wählst du unten: Mit Relais schaltet der Schalter „Bezug“ ihn außerdem ein, um einen Bezug zu starten; eine Steckdose schaltet er nie. Während eines Bezugs schaltet die Integration ihn so früh aus, dass die Tasse nach dem Nachtropfen beim Ziel landet, und lernt Verzögerung und Nachtropfen der Maschine aus jedem Bezug. Das Ziel ist die Entität „Zielverhältnis“ × Dosis oder ein Ausstieg „Gewicht ≥“ / „Verhältnis ≥“ in der letzten Phase des Brühprofils. Ein Bezug ohne Ziel wird nicht abgeschaltet und über das Ereignis „Auto-Stopp“ gemeldet („Kein Ziel“). Leer lassen, um den Auto-Stopp abzuschalten.",
           "stop_switch_type": "Relais: Der Schalter **Bezug** startet den Bezug, Pumpenprofile arbeiten. Steckdose: Den Bezug startest du an der Maschine; Pumpenprofile steuern die Pumpe nicht.",
-          "pump_power": "Optional. Eine Number-Entität, die die Pumpenleistung setzt. Nur wenn deine Maschine die Pumpenleistung regeln kann, z. B. mit einem Dimmer im Pumpenkreis. Ihr Bereich (min bis max) gilt als 0–100 %. Braucht ein Relais als Maschinen-Schalter: mit ihm kann die Pumpendrosselung einen Bezug bremsen, der zu früh fertig würde (Entität „Pumpendrosselung“: Aus, Beobachten, Drosseln). Die Pumpe muss ohne Home Assistant selbst auf volle Leistung zurückfallen. Sonst leer lassen."
+          "pump_power": "Optional. Eine Number-Entität, die die Pumpenleistung setzt. Nur wenn deine Maschine die Pumpenleistung regeln kann, z. B. mit einem Dimmer im Pumpenkreis. Ihr Bereich (min bis max) gilt als 0–100 %. Braucht ein Relais als Maschinen-Schalter: mit ihm kann die Pumpendrosselung einen Bezug bremsen, der zu früh fertig würde (Entität „Pumpendrosselung“: Aus, Beobachten, Drosseln). Die Pumpe muss ohne Home Assistant selbst auf volle Leistung zurückfallen. Sonst leer lassen.",
+          "steam_switch": "Optional. Ein Schalter, der die Maschine für Dampf aufheizt, z. B. indem er den Kessel auf Dampf stellt. Damit bekommt jedes Espresso-Rezept die Option „Nach Bezug für Dampf aufheizen“: Ist sie an, wird dieser Schalter am Ende jedes Bezugs eingeschaltet (auch nach einem Auto-Stopp oder einem Stopp von Hand), sodass die Maschine für Dampf heiß ist, wenn die Tasse fertig ist. Die Integration schaltet ihn nie aus. Leer lassen, um die Funktion abzuschalten."
         }
       },
       "grind": {

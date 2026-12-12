@@ -88,6 +88,7 @@ from .const import (
     CONF_PROVIDER_DEVICE,
     CONF_PUMP_MIN_START,
     CONF_PUMP_POWER,
+    CONF_STEAM_SWITCH,
     CONF_REST_FLOW_START,
     CONF_SCALE_MODE,
     CONF_STABILITY_SECONDS,
@@ -311,6 +312,9 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Optional(CONF_STOP_SWITCH_TYPE): _STOP_SWITCH_TYPE_SELECTOR,
         # Pump throttle: the pump power (0-100 %); empty = observe only.
         vol.Optional(CONF_PUMP_POWER): _PUMP_POWER_SELECTOR,
+        # Heat for steam (1.3.0): turned on at the end of a brew whose recipe
+        # asks for it; empty = feature off.
+        vol.Optional(CONF_STEAM_SWITCH): _STOP_SWITCH_SELECTOR,
     }
 )
 
