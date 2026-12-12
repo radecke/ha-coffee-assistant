@@ -184,8 +184,8 @@ class StationRecipeSelect(StationThrottleEntity, SelectEntity):
     ``steam_switch`` (the steam switch's entity id, None: feature off),
     ``steam_after_brew`` (the value a brew started now runs with) and
     ``steam_recipe`` (the chosen recipe's own value); both None while no
-    espresso recipe is chosen or without a steam switch, and "steam_after_brew" is in
-    ``modified_fields`` when they differ."""
+    espresso recipe is chosen or without a steam switch, and "steam_after_brew"
+    is in ``modified_fields`` when they differ."""
 
     _unrecorded_attributes = frozenset(
         {"modified_fields", "recipe_id", "steam_switch", "steam_after_brew", "steam_recipe"}

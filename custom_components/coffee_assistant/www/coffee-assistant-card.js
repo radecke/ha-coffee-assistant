@@ -10502,7 +10502,8 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
 
   // The steam row: a checkbox "Heat for steam after brew", directly below
   // the dose row (the yield hint line stays the last element), marked like
-  // a recipe row when it differs from the chosen recipe. No row without a configured steam switch or an espresso recipe.
+  // a recipe row when it differs from the chosen recipe. No row without a
+  // configured steam switch or an espresso recipe.
   // The value is an attribute of the recipe select, so it always belongs to
   // the chosen recipe (no value of another one while anything loads).
   _steamRowHtml(modifiedFields) {

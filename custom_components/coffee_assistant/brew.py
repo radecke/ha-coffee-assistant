@@ -857,7 +857,8 @@ class BrewTracker:
         stop_t = self._stop_t if tail else sample[0]
         end = stop_t + (self._tail_seconds if tail else 0.0)
         points = [p for _, p in sorted(self._buckets.items()) if p[0] <= end - self._t0]
-        points, stop_t = self._lift_cut(points, stop_t, self._stop_ref_t if tail else None)
+        ref = self._stop_ref_t if tail else self._stop_ref(stop_t)
+        points, stop_t = self._lift_cut(points, stop_t, ref)
         if not points:
             return False
         duration = round(stop_t - self._t0, 1)
@@ -1413,8 +1414,14 @@ class BrewTracker:
         self._probe = None
         # The stop may be set back up to one count; the timer surely still
         # ran at its last observed advance, so the cup was still on then.
+        self._stop_ref_t = self._stop_ref(self._stop_t)
+
+    def _stop_ref(self, stop_t: float) -> float:
+        """Last moment the timer surely still ran when stopping at ``stop_t``
+        (scan reference of ``_lift_cut``); shared by ``_stop`` and
+        ``qualifies_now`` so the steam decision cannot drift from the booking."""
         ref = self._last_timer_change
-        self._stop_ref_t = self._stop_t if ref is None else min(ref, self._stop_t)
+        return stop_t if ref is None else min(ref, stop_t)
 
     def _put(self, point: tuple[float, float, float]) -> None:
         """Store a sample (point relative to the start) in its bucket."""

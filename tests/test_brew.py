@@ -1350,6 +1350,15 @@ class _EndSim(Sim):
             self.steam = True if result is not None else tr.qualifies_now()
         super()._collect(result)
 
+    def hand_stop(self) -> None:
+        """Brew switch off / auto-stop end while still brewing: the steam
+        decision is taken before the tracker leaves BREWING."""
+        tr = self.tracker
+        if tr.running:
+            self._was = False
+            self.steam = tr.qualifies_now()
+        self._collect(tr.stop_now(self.t, True))
+
 
 def _timer_shot(lift: float | None, cup: float | None = None) -> _EndSim:
     """BLE scale with timer counts, no machine switch, timer stopped by hand.
@@ -1407,6 +1416,79 @@ def test_qualifies_now_agrees_with_the_booking() -> None:
     for sim in runs:  # steam None: no run was ever tracked (1 s dry)
         assert bool(sim.steam) == bool(sim.results)
     assert any(s.steam for s in runs) and any(s.steam is False for s in runs)
+
+
+def _hand_stop_shot(
+    dry: float, before: float, weight: float, timer_before: float | None = None
+) -> _EndSim:
+    """Flush with the timer running, ``dry`` seconds at 0 g, then ``weight``
+    on the scale ``before`` seconds before the Brew switch is turned off
+    (``timer_before``: the scale timer was stopped that long before it)."""
+    sim = _EndSim()
+    sim.timer_go()
+    sim.run(dry, 0.0)
+    if timer_before is None:
+        sim.run(before, weight)
+    else:
+        sim.run(before - timer_before, weight)
+        sim.timer_stop()
+        sim.run(timer_before, weight)
+    sim.hand_stop()
+    sim.timer_stop()
+    sim.run(12, weight)
+    return sim
+
+
+def test_hand_stop_ignores_a_cup_put_on_shortly_before_the_stop() -> None:
+    for before in (1.5, 2.0):
+        sim = _hand_stop_shot(5.0, before, 250.0)
+        assert sim.results == [] and sim.discards, before
+        assert sim.steam is False, before
+
+
+def test_hand_stop_after_the_timer_stopped_agrees_with_the_booking() -> None:
+    for gap in (1.5, 2.0):
+        for cup in (0.0, 0.2):
+            sim = _EndSim()
+            sim.timer_go()
+            sim.run(8, 0.0)
+            sim.timer_stop()
+            stop = sim.t
+            sim.run(gap, lambda r, s=stop, c=cup: 0.0 if sim.t < s + c else 250.0)
+            sim.hand_stop()
+            sim.run(12, 250.0)
+            assert bool(sim.steam) == bool(sim.results), (gap, cup)
+            assert sim.results == [], (gap, cup)
+
+
+def test_hand_stop_agrees_with_the_booking_for_real_runs() -> None:
+    for before in (0.5, 1.0, 1.5, 2.0):
+        for weight in (0.0, 36.0, 250.0):
+            sim = _hand_stop_shot(5.0, before, weight)
+            assert bool(sim.steam) == bool(sim.results), (before, weight)
+    sim = _EndSim()
+    weigh_dose(sim, 18.0)
+    sim.timer_go()
+    sim.run(25.05, lambda r: min(36.0, round(r * 1.6, 1)), 1.6)
+    sim.hand_stop()
+    sim.timer_stop()
+    sim.run(12, 36.0)
+    assert sim.steam is True and [r.yield_g for r in sim.results] == [36.0]
+
+
+def test_qualifies_now_tail_scans_from_the_timer_stop_reference() -> None:
+    # A 250 g cup put on 1.2 to 1.8 s before the timer stopped: a jump before
+    # the stop - 1 s that only the scan from the last timer advance (one count
+    # earlier) sees; a scan from the stop time itself would book a 250 g shot.
+    for early in (1.2, 1.5, 1.8):
+        sim = _EndSim()
+        sim.timer_go()
+        sim.run(8.0 - early, 0.0)
+        sim.run(early, 250.0)
+        sim.timer_stop()
+        sim.run(12, 250.0)
+        assert sim.results == [], early
+        assert sim.steam is False, early
 
 
 def test_qualifies_now_uses_the_timer_stop_not_the_sample_time() -> None:
