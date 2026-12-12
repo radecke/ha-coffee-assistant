@@ -16,6 +16,7 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
 - **Auto-stop:** The auto-stop turns off the machine switch early. The cup then has the target weight (a ratio × the dose) after the drips stop. It learns from each shot.
 - **Pump profiles and pump throttle:** For machines whose pump power Home Assistant can set. Profiles shape the shot: preinfusion, blooming, allongé, a lever-like decline, or your own profiles. The pump throttle slows a shot that would end too early.
 - **Beans, recipes and grind setting:** A recipe saves a bean, a brew profile, a ratio, a grind setting, a dose and the profile settings. One choice sets them all. A picker with search and filters finds a recipe.
+- **Steam after brew (optional):** An espresso recipe can turn on a steam switch at the end of each brew. The machine is then hot for steam when the cup is out.
 - **Pour-over:** The station guides a hand pour on the scale with a countdown, a target for each pour and the time to the next pour. Built-in profiles are *One and Done* and *Two and Done*. You can make your own.
 - **Profile editor:** A dashboard card to make and change your own pump profiles and pour-over profiles, with a live preview.
 - **Brew card:** A dashboard card with the live flow curve, the metrics of each brew and the last 200 brews. Tile features show the profile, bean, recipe and grind setting.
@@ -207,15 +208,15 @@ More tile features:
 
 - **Bean select:** Only the bean changes. It has a bean icon.
 - **Recipe select:** The *Recipe* as a button in the first row, with a ⋮ menu. The button opens the recipe picker.
-- **Grind select:** The *Grind setting* and the *Dose* as rows with − and +.
+- **Grind select:** The *Grind setting* and the *Dose* as rows with − and +. With a steam switch in the options, it also has the checkbox [Heat for steam after brew](#heat-for-steam-after-brew).
 - **Profile select:** The dropdown of the profile, with a profile icon.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-dark.png">
-  <img alt="Recipe tile with the recipe button, the bean and profile selects with icons, the profile preview, and the rows Target, Grind setting and Dose" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-light.png" width="480">
+  <img alt="Recipe tile with the recipe button, the bean and profile selects with icons, the profile preview, and the rows Target, Grind setting, Dose and Heat for steam after brew" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-light.png" width="480">
 </picture>
 
-<sub>Real settings of a station: the recipe Pacandé El Pital Lever with its bean and its own pump profile. The target is 1 : 2.7, the grind setting is 8 and the dose is 17.0 g.</sub>
+<sub>Simulated: the recipe Pacandé El Pital Lever with its bean and its own pump profile. The target is 1 : 2.7, the grind setting is 8, the dose is 17.0 g and the steam checkbox is on.</sub>
 
 Add the features to a tile card of the select:
 
@@ -387,7 +388,7 @@ A pour-over profile has a name, one to ten **pours**, a default **ratio**, a def
   <img alt="Recipe tile with the pour-over recipe Pacandé Caicedonia Pourover chosen: its bean, the profile One and Done with the water over time and the three pour targets, the Ratio and Temperature rows, grind setting 9, dose 15.0 g and the line with final water 225 g, target time 2:00 to 2:30" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-tile-light.png" width="480">
 </picture>
 
-<sub>Real recipe and profile of a station (bean, grind setting 9, built-in profile One and Done). The dose is that of the real brew of 2026-11-30 (15.0 g).</sub>
+<sub>Simulated: the recipe Pacandé Caicedonia Pourover with the built-in profile One and Done, grind setting 9 and a dose of 15.0 g.</sub>
 
 A pour-over recipe stores the **ratio** and the **temperature** only if you changed them for this recipe. In the recipe tile, the rows **Ratio** and **Temperature** have − and + while a recipe of this profile is chosen. If you choose another profile, the station discards a ratio or temperature that you changed by hand. If you save the chosen pour-over profile with a new default ratio or temperature, it discards only the value whose default changed.
 

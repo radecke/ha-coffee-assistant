@@ -180,7 +180,7 @@ A tile feature for the **Brew profile** select (`custom:coffee-assistant-recipe-
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="profile-tile-dark.png">
-  <img alt="Recipe tile with the recipe button, the bean and profile selects with icons, the profile preview, and the rows Target, Grind setting and Dose" src="profile-tile-light.png" width="480">
+  <img alt="Recipe tile with the recipe button, the bean and profile selects with icons, the profile preview, and the rows Target, Grind setting, Dose and Heat for steam after brew" src="profile-tile-light.png" width="480">
 </picture>
 
 ```yaml

@@ -12,6 +12,7 @@ This page lists what you must do when you update [Coffee Assistant](../README.md
 - [From 1.1.5 to 1.2.0](#from-115-to-120)
 - [From 1.2.0 to 1.2.1](#from-120-to-121)
 - [From 1.2.1 to 1.2.2](#from-121-to-122)
+- [From 1.2.2 to 1.3.0](#from-122-to-130)
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
@@ -307,3 +308,14 @@ You do not need to do anything. The entities, the services, the options and the 
 ### Going back to 1.2.1
 
 The data format did not change. Install 1.2.1 over 1.2.2.
+
+## From 1.2.2 to 1.3.0
+
+You do not need to do anything. The entities, the services and the existing options do not change.
+
+- **Heat for steam after brew.** New optional station option **Steam switch**. With it, each espresso recipe gets a checkbox that turns on the steam switch at the end of each brew. See [Heat for steam after brew](../README.md#heat-for-steam-after-brew). Without a steam switch, you see nothing of this function.
+- **YAML dashboards.** Change `?v=` in the resource URL to 1.3.0.
+
+### Going back to 1.2.2
+
+Install 1.2.2 over 1.3.0. Version 1.2.2 does not use the value *Heat for steam after brew* of a recipe. It can remove the value when it saves the recipes.
