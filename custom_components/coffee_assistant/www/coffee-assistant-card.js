@@ -7025,8 +7025,6 @@ function pourListKey(hass, context) {
 class RecipeListLoader {
   constructor(onChange) {
     this.data = null;
-    this.dataKey = null; // the key ``data`` was fetched for (null: none yet)
-    this.rev = 0; // counts the answers received
     this.key = null;
     this.rid = null;
     this.token = 0;
@@ -7039,8 +7037,6 @@ class RecipeListLoader {
     if (rid !== this.rid) {
       this.rid = rid;
       this.data = null;
-      this.dataKey = null;
-      this.rev++;
       this.key = null;
       this.token++;
     }
@@ -7058,12 +7054,6 @@ class RecipeListLoader {
     }
   }
 
-  // Whether ``data`` belongs to the recipe state of the last sync (not an
-  // earlier recipe's answer, not one still on its way).
-  fresh() {
-    return this.data != null && this.key != null && this.dataKey === this.key;
-  }
-
   async _fetch(hass, rid, language, key) {
     const token = ++this.token;
     this.retryAt = null;
@@ -7077,8 +7067,6 @@ class RecipeListLoader {
     if (res && Array.isArray(res.recipes)) {
       this.failures = 0;
       this.data = res;
-      this.dataKey = key;
-      this.rev++;
       this.onChange(res);
     } else {
       this.failures++;
@@ -10281,19 +10269,21 @@ function grindController(entity, hass) {
 grindController.clear = () => GRIND_CONTROLLERS.clear();
 
 // Heat for steam after brew (decision 0081): one checkbox row, last in the
-// tile. The payload keys and the way a value is sent are here and nowhere
-// else. Provisional shape (to be matched to the backend): the ``recipes``
-// answer carries ``steam_configured`` and ``current.steam_after_brew``; the
-// value is sent with ``recipe/set_param`` (key ``steam_after_brew``, a
-// boolean; the answer's ``value`` is the stored one); "modified" is
-// ``modified_fields`` of the recipe select like the other fields.
+// tile. The attribute names and the write call are here and nowhere else.
+// The recipe select carries ``steam_switch`` (entity id, null: feature off),
+// ``steam_after_brew`` (what the next brew runs with, null without a chosen
+// espresso recipe) and ``steam_recipe``; "modified" is in ``modified_fields``.
+// Written with ``recipe/set_steam`` (answer ``value``).
 const STEAM_FIELD = "steam_after_brew";
 const steamAdapter = {
   field: STEAM_FIELD,
-  configured: (list) => !!list && list.steam_configured === true,
-  value: (list) => !!(list && list.current && list.current.steam_after_brew === true),
+  // The value of the row, or null: no row (feature off, no espresso recipe).
+  read: (st) => {
+    const a = (st && st.attributes) || {};
+    return a.steam_switch != null && typeof a.steam_after_brew === "boolean" ? a.steam_after_brew : null;
+  },
   send: (hass, entityId, value) =>
-    hass.callWS({ type: `${DOMAIN}/recipe/set_param`, entity_id: entityId, key: STEAM_FIELD, value }),
+    hass.callWS({ type: `${DOMAIN}/recipe/set_steam`, entity_id: entityId, value }),
   sent: (res, value) => (res && typeof res.value === "boolean" ? res.value : value),
 };
 
@@ -10319,13 +10309,9 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     this._ctrl = null; // the grind setting's controller
     this._doseEntity = null;
     this._doseCtrl = null; // the dose's controller (1.0.0b8)
-    // The steam row: our own tap(s) on their way, the value just stored
-    // (kept until a newer answer replaces it), whether the setting was
-    // configured the last time it was known (reserves the row's height
-    // while the answer loads).
+    // The steam row: our own tap(s) on their way; the value just stored.
     this._steamTap = null; // {value, inflight}
-    this._steamHold = null; // {value, rev: the answer it replaces}
-    this._steamKnown = null; // {rid, configured}
+    this._steamHold = null; // {value, from: the state's value before}
     // 1.1.0b2: the pour-over profile's definition (the hint line below the dose).
     this._rl = new RecipeListLoader(() => {
       this._grindHtml = null;
@@ -10495,56 +10481,32 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
     }
     const host = this._host();
     const modifiedFields = recipeModified(this._hass, this._context);
-    // The recipes answer (pour-over hint, steam row) for both methods.
-    const ctxId = this._context && this._context.entity_id;
-    if (ctxId) {
-      const lg = (this._hass.locale && this._hass.locale.language) || this._hass.language;
-      this._rl.sync(this._hass, ctxId, lg, () => true, pourListKey(this._hass, this._context));
-    }
     let rows = "";
     if (grindSt) rows += this._rowHtml(grindSpec, grindSt, this._ctrl, modifiedFields);
     if (doseSt) rows += this._rowHtml(doseSpec, doseSt, this._doseCtrl, modifiedFields);
-    rows += this._steamRowHtml(modifiedFields);
     rows += this._recipeHintHtml(doseSt);
+    rows += this._steamRowHtml(modifiedFields);
     const html = `<style>${CoffeeAssistantGrindSelect.styles}</style>${rows}`;
     if (html === this._grindHtml) return;
     this._grindHtml = html;
     host.innerHTML = html;
   }
 
-  // Whether the tile shows an espresso recipe (a recipe chosen, a pump
-  // profile): the only case the steam row exists. null: not (or not known).
-  _steamTarget() {
+  // The recipe select's state when it carries a steam value, else null.
+  _steamState() {
     const h = this._hass;
     const rid = findRecipeSelect(h, this._context);
     const rst = rid ? h.states[rid] : null;
-    const pid = this._context && this._context.entity_id;
-    const pst = pid ? h.states[pid] : null;
-    if (!rst || !pst || !isKnownState(rst) || !isKnownState(pst)) return null;
-    if (!(rst.attributes || {}).recipe_id || (pst.attributes || {}).method === "pourover") return null;
-    return { entity: pid };
+    return rst && isKnownState(rst) && steamAdapter.read(rst) !== null ? rst : null;
   }
 
-  // The steam row: a checkbox "Heat for steam after brew", marked like a
-  // recipe row when it differs from the chosen recipe. No row without a
-  // configured steam switch or an espresso recipe. While the answer loads
-  // (another recipe: not the earlier one's value) the row's height stays
-  // when the setting was known as configured, with no value shown.
+  // The steam row: a checkbox "Heat for steam after brew", the LAST element
+  // of the tile, marked like a recipe row when it differs from the chosen
+  // recipe. No row without a configured steam switch or an espresso recipe.
+  // The value is an attribute of the recipe select, so it always belongs to
+  // the chosen recipe (no value of another one while anything loads).
   _steamRowHtml(modifiedFields) {
-    const target = this._steamTarget();
-    if (!target) return "";
-    const h = this._hass;
-    const id = target.entity;
-    if (!this._steamKnown || this._steamKnown.rid !== id) this._steamKnown = { rid: id, configured: false };
-    const fresh = this._rl.fresh();
-    if (fresh) this._steamKnown.configured = steamAdapter.configured(this._rl.data);
-    if (!fresh) {
-      return this._steamKnown.configured
-        ? '<div class="row steam reserve" data-role="steam-row" data-reserve="" aria-hidden="true"><span class="row-label">&nbsp;</span><div class="check"></div></div>'
-        : "";
-    }
-    if (!steamAdapter.configured(this._rl.data)) return "";
-    if (this._steamHold && this._steamHold.rev !== this._rl.rev) this._steamHold = null;
+    if (!this._steamState()) return "";
     const value = this._steamShown();
     const modified = modifiedFields.has(steamAdapter.field);
     const mark = modified ? ` data-modified="true" title="${escapeHtml(this._t("recipe_modified_hint"))}"` : "";
@@ -10554,10 +10516,18 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
       + `</div>`;
   }
 
+  // Our own tap on its way, else the value just stored until the state
+  // moves on (anything the state says then wins), else the state's value.
   _steamShown() {
-    if (this._steamTap && this._steamTap.rid === this._rl.rid) return this._steamTap.value;
-    if (this._steamHold && this._steamHold.rev === this._rl.rev) return this._steamHold.value;
-    return steamAdapter.value(this._rl.data);
+    const st = this._steamState();
+    const attr = st ? steamAdapter.read(st) : null;
+    if (this._steamTap) return this._steamTap.value;
+    const hold = this._steamHold;
+    if (hold) {
+      if (attr === hold.value || attr !== hold.from) this._steamHold = null;
+      else return hold.value;
+    }
+    return attr;
   }
 
   _onSteamChange(ev) {
@@ -10573,12 +10543,12 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
   }
 
   // Acts at once, like a recipe row: shown now, sent now; a refused value
-  // goes back to what the answer says, with a message.
+  // goes back to what the state says, with a message.
   _setSteam(value) {
-    const target = this._hass && this._steamTarget();
-    if (!target || !this._rl.fresh() || !steamAdapter.configured(this._rl.data)) return;
-    if (value === this._steamShown()) return;
-    const tap = this._steamTap || (this._steamTap = { value, inflight: 0, rid: this._rl.rid });
+    const st = this._hass && this._steamState();
+    if (!st || value === this._steamShown()) return;
+    const from = steamAdapter.read(st);
+    const tap = this._steamTap || (this._steamTap = { value, inflight: 0 });
     tap.value = value;
     tap.inflight++;
     this._grindHtml = null;
@@ -10587,16 +10557,14 @@ class CoffeeAssistantGrindSelect extends HTMLElement {
       tap.inflight--;
       if (tap.inflight > 0) return;
       this._steamTap = null;
-      // A stored value is shown until a newer answer arrives (which wins).
-      if (!error) this._steamHold = { value: stored, rev: this._rl.rev };
       if (error) this._toast(this._errorText(error));
-      this._rl.key = null; // fetch the answer again: modified, outside changes
+      else this._steamHold = { value: stored, from };
       this._grindHtml = null;
       this._render();
     };
     let call;
     try {
-      call = Promise.resolve(steamAdapter.send(this._hass, target.entity, value));
+      call = Promise.resolve(steamAdapter.send(this._hass, st.entity_id, value));
     } catch (err) {
       call = Promise.reject(err);
     }
@@ -10699,7 +10667,6 @@ CoffeeAssistantGrindSelect.styles = `
   .grind .button:focus-visible { outline: 2px solid var(--control-number-buttons-focus-color, var(--secondary-text-color)); outline-offset: -2px; border-radius: var(--feature-border-radius, 12px); }
   .grind .recipe-hint.reserve { visibility: hidden; }
   .grind .recipe-hint { margin: 0; font-family: var(--ha-font-family-body, inherit); font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-  .grind .row.steam.reserve { visibility: hidden; }
   .grind .check { flex: none; display: flex; align-items: center; justify-content: center; width: ${PREVIEW_ROW_H}px; height: ${PREVIEW_ROW_H}px; border-radius: var(--feature-border-radius, 12px); }
   .grind .row.steam .row-label { cursor: pointer; }
   .grind .row.modified .check { outline: 1px solid ${WARN_COLOR}; outline-offset: -1px; }
