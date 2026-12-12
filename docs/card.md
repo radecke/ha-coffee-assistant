@@ -4,7 +4,7 @@ This page describes the dashboard cards and tile features of [Coffee Assistant](
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="brew-card-dark.png">
-  <img alt="Brew card showing a real espresso: 16.0 g dose, 48.7 g yield (target 48.0 g from the profile), ratio 1:3.04, 25.6 s shot time, with the recipe chip, the Start brew button, bean, grind setting, pump profile Slow soup, shot metrics, the smoothed flow line and the pump power band" src="brew-card-light.png" width="720">
+  <img alt="Brew card showing a real espresso: 15.9 g dose, 51.1 g yield (target 50.9 g from the profile), ratio 1:3.21, 30.4 s shot time, 2.2 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Slow soup, shot metrics, the smoothed flow line, the pump power band and the pressure line" src="brew-card-light.png" width="720">
 </picture>
 
 ## Contents

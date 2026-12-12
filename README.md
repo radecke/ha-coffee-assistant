@@ -163,10 +163,10 @@ The integration includes a dashboard card. It adds the card as a dashboard resou
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-dark.png">
-  <img alt="Brew card showing a real espresso: 16.0 g dose, 48.7 g yield (target 48.0 g from the profile), ratio 1:3.04, 25.6 s shot time, with the recipe chip, the Start brew button, bean, grind setting, pump profile Slow soup, shot metrics, the smoothed flow line and the pump power band" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
+  <img alt="Brew card showing a real espresso: 15.9 g dose, 51.1 g yield (target 50.9 g from the profile), ratio 1:3.21, 30.4 s shot time, 2.2 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Slow soup, shot metrics, the smoothed flow line, the pump power band and the pressure line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
 </picture>
 
-<sub>A real brew recorded by the integration with a pump profile. The dose is 16.0 g, the yield is 48.7 g (target 48.0 g from the profile) and the shot time is 25.6 s.</sub>
+<sub>A real brew recorded by the integration with a pump profile and a pressure sensor. The dose is 15.9 g, the yield is 51.1 g (target 50.9 g from the profile), the shot time is 30.4 s and the peak pressure is 2.2 bar. The pressure line is on the right axis.</sub>
 
 ```yaml
 type: custom:coffee-assistant-brew-card
