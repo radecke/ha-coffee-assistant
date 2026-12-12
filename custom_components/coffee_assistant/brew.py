@@ -631,6 +631,19 @@ def _is_lift(weight: float, last: float | None, high: float | None) -> bool:
     return high is not None and weight > high + TAIL_JUMP_GRAMS
 
 
+
+def run_discard_code(cfg: "BrewConfig", duration: float, yield_g: float) -> str | None:
+    """Why a run with this duration (s) and yield (g) is dropped instead of
+    booked as a brew (``DISCARD_TOO_SHORT``, ``DISCARD_LOW_YIELD``), None when
+    it qualifies. The one place of the criteria: the tracker's drop decision
+    and the steam decision at the end of a run (``qualifies_now``) use it."""
+    if duration < cfg.min_duration:
+        return DISCARD_TOO_SHORT
+    if yield_g < cfg.min_yield:
+        return DISCARD_LOW_YIELD
+    return None
+
+
 class BrewTracker:
     """Turns a stream of samples and timer states into brews."""
 
@@ -830,6 +843,19 @@ class BrewTracker:
             return self.dose_candidate
         plateau = self.plateau.peek(t)
         return plateau.weight if plateau else None
+
+    def qualifies_now(self) -> bool:
+        """Would the active run be booked as a brew if it ended now (at its
+        timer stop while in the capture tail)? The same criteria as the drop
+        decision (``run_discard_code``), judged with what is known at this
+        moment: the run time up to the last sample (up to the stop in the
+        tail) and the weight of the last sample. False without a sample."""
+        sample = self.last_sample
+        if not self.active or sample is None:
+            return False
+        end = self._stop_t if self.state == TAIL else sample[0]
+        duration = round(end - self._t0, 1)
+        return run_discard_code(self.config, duration, round(sample[1], 1)) is None
 
     @property
     def stop_elapsed(self) -> float | None:
@@ -1537,11 +1563,12 @@ class BrewTracker:
             self._discard(DISCARD_NO_SAMPLES, "no samples")
         else:
             yield_g = round(points[-1][1], 1)
-            if duration < cfg.min_duration:
+            code = run_discard_code(cfg, duration, yield_g)
+            if code == DISCARD_TOO_SHORT:
                 self._discard(
                     DISCARD_TOO_SHORT, f"duration {duration}s < {cfg.min_duration}s"
                 )
-            elif yield_g < cfg.min_yield:
+            elif code == DISCARD_LOW_YIELD:
                 self._discard(DISCARD_LOW_YIELD, f"yield {yield_g}g < {cfg.min_yield}g")
             else:
                 plateau = self._dose_plateau

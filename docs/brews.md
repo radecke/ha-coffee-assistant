@@ -178,7 +178,7 @@ The *Recipe* select has these attributes for the same function:
 | `steam_after_brew` | The value that a brew that starts now uses. Empty without a chosen espresso recipe. |
 | `steam_recipe` | The value stored in the chosen recipe. Empty without a chosen espresso recipe. |
 
-`modified_fields` contains `steam_after_brew` if `steam_after_brew` and `steam_recipe` differ. If the value is on, the station turns on the steam switch at the end of every brew that the station saves. This includes a manual stop of a real brew before the target. A run that is not saved as a brew (a flush or a rinse, a timer without flow) does not turn it on. See [Heat for steam after brew](../README.md#heat-for-steam-after-brew).
+`modified_fields` contains `steam_after_brew` if `steam_after_brew` and `steam_recipe` differ. If the value is on, the station turns on the steam switch at the end of every real brew. This includes a manual stop of a real brew before the target. A run that is too short or has too little coffee to be saved as a brew (a flush or a rinse, a timer without flow) does not turn it on. See [Heat for steam after brew](../README.md#heat-for-steam-after-brew).
 
 The station sends the full field lists of these commands in its answers. Read the answers of a command to see its fields.
 

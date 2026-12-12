@@ -445,12 +445,10 @@ async def test_brew_switch_off_turns_steam_on_in_the_capture_tail(
     await press(hass, BASIC_SWITCH, False)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert [c.data["entity_id"] for c in off_calls] == [PLUG]
-    assert not seen  # the run is booked (a real brew) after its capture tail
+    assert len(seen) == 1 and seen[0]["brews"] == 0  # not after the booking
     await bench.hold(6, weight + 0.3)
     await hass.async_block_till_done(wait_background_tasks=True)
-    # Once, before the booking.
-    assert station.brews.brew_count == 1 and len(seen) == 1
-    assert seen[0]["brews"] == 0
+    assert station.brews.brew_count == 1 and len(seen) == 1  # once per brew
 
 
 @pytest.mark.parametrize("steam", STEAMS)
@@ -469,11 +467,11 @@ async def test_a_stop_the_tracker_sees_turns_steam_on_at_the_end_of_the_run(
     await put(hass, TIMER, "off")
     await bench.hold(2, weight)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert not seen  # still in the capture tail: not booked yet
+    assert len(seen) == 1
+    assert seen[0] == {"brews": 0, "tracker": "tail"}
     await bench.hold(8, weight)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert station.brews.brew_count == 1 and len(seen) == 1
-    assert seen[0]["brews"] == 0  # before the booking
 
 
 async def test_feature_off_in_the_recipe_switches_nothing(
@@ -702,8 +700,9 @@ async def test_the_override_is_stored_only_when_set(
 async def test_the_end_of_the_pump_profile_turns_steam_on(
     hass: HomeAssistant, clock: Clock
 ) -> None:
-    """``profile_end`` ends a real brew like a stop by hand: steam once, at
-    its booking (after the capture tail), before it is stored."""
+    """``profile_end`` ends a real brew like a stop by hand: steam once, right
+    at the end (before the booking), and the tracker's end afterwards does not
+    switch again."""
     _entry, station, bench, seen, _on, off_calls = await station_for(
         hass, clock, STEAMS[0]
     )
@@ -713,12 +712,11 @@ async def test_the_end_of_the_pump_profile_turns_steam_on(
     assert not seen and station.brew_tracker.running
     station.autostop.profile_end()
     await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(seen) == 1 and seen[0]["brews"] == 0
     assert [c.data["entity_id"] for c in off_calls] == [PLUG]
-    assert not seen
     await bench.hold(8, weight)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert station.brews.brew_count == 1 and len(seen) == 1
-    assert seen[0]["brews"] == 0
 
 
 async def test_an_end_reported_for_another_start_switches_nothing(
@@ -797,5 +795,20 @@ async def test_a_timer_run_without_flow_switches_no_steam(
     await bench.hold(2, 0.0)
     await put(hass, TIMER, "off")
     await bench.hold(10, 0.0)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert station.brews.brew_count == 0 and not seen
+
+
+async def test_a_long_enough_run_with_too_little_yield_switches_no_steam(
+    hass: HomeAssistant, clock: Clock
+) -> None:
+    """Borderline: the run lasts longer than the minimum duration but the cup
+    holds less than the minimum yield at the stop: dropped, no steam."""
+    _entry, station, bench, seen, _on, _off = await station_for(hass, clock, STEAMS[0])
+    await weigh(bench)
+    await press(hass, BASIC_SWITCH, True)
+    await bench.hold(8, 2.0)  # 8 s, 2 g (minimum: 5 s and 5 g)
+    await press(hass, BASIC_SWITCH, False)
+    await bench.hold(8, 2.0)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert station.brews.brew_count == 0 and not seen

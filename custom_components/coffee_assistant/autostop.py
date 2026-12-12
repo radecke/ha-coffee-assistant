@@ -2303,12 +2303,10 @@ class AutoStop:
     def brew_ended(self, start: float | None) -> None:
         """Heat for steam after the brew that started at ``start`` (1.3.0,
         decision 0081): called at the auto-stop's cut (an auto-stopped run is
-        a real brew) and by the station for every run that is booked as a
-        brew, before the booking. A run the tracker drops (a flush or rinse
-        with the Brew switch, a timer without flow: too short, no weight)
-        never gets here. Once per brew. Turns the steam switch on when it was
-        asked for at the brew's start; the call runs in the background and
-        cannot hold up the brew's end."""
+        a real brew) and by ``brew_ending`` at the other end signals. Once
+        per brew. Turns the steam switch on when it was asked for at the
+        brew's start; the call runs in the background and cannot hold up the
+        brew's end."""
         if start is None or self._steam_done_for == start or self.station.unloading:
             return
         self._steam_done_for = start
@@ -2318,6 +2316,17 @@ class AutoStop:
         self.station.config_entry.async_create_background_task(
             self.hass, self._async_steam_on(switch), "coffee_assistant steam switch"
         )
+
+    @callback
+    def brew_ending(self, start: float | None) -> None:
+        """A run ends by hand, with the end of its pump profile or at the
+        tracker's end signal: steam only if it qualifies as a brew right now
+        (the tracker's criteria, ``BrewTracker.qualifies_now``), so that a
+        flush or rinse, or a timer without flow, never switches it. The
+        moment stays the end of the run, not the booking."""
+        if start is None or not self.station.brew_tracker.qualifies_now():
+            return
+        self.brew_ended(start)
 
     @callback
     def brew_ended_skip(self, start: float | None) -> None:
@@ -2396,6 +2405,7 @@ class AutoStop:
             self.throttle.on_cut(start)
         except Exception:
             _LOGGER.exception("%s: error ending the pump throttle", self.station.address)
+        self.brew_ending(start)
         self.station.config_entry.async_create_background_task(
             self.hass, self._async_hand_stop_timer(), "coffee_assistant hand stop timer"
         )
@@ -2431,6 +2441,7 @@ class AutoStop:
             _LOGGER.exception("%s: error ending the pump profile", self.station.address)
         if start is None or not tracker.running:
             return
+        self.brew_ending(start)
         self.station.config_entry.async_create_background_task(
             self.hass, self._async_hand_stop_timer(), "coffee_assistant profile end timer"
         )
