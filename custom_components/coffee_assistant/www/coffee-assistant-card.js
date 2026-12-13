@@ -938,7 +938,16 @@ function cloneShown(el, cancel) {
 // An element made anew goes on with the old one's running animations.
 function carryAnims(from, to, anims) {
   for (const a of anims || from.getAnimations().filter((x) => !x.animationName && x.playState === "running")) {
-    const b = to.animate(a.effect.getKeyframes(), a.effect.getTiming());
+    const e = a.effect;
+    const kf = e.getKeyframes();
+    // (The animation itself moves to the new node, so its clock, its place among the others and its way of combining stay: a copy made while the first is still waiting for its start would begin at 0 again at every rewrite, and one that lost its "add" would wipe out the others on the node.)
+    try {
+      a.effect = new KeyframeEffect(to, kf, { ...e.getTiming(), composite: e.composite });
+      continue;
+    } catch (err) {
+      // (No settable effect: a copy that goes on from the same time.)
+    }
+    const b = to.animate(kf, { ...e.getTiming(), composite: e.composite });
     b.currentTime = a.currentTime;
   }
 }
@@ -1965,6 +1974,8 @@ class PourChart {
       const kept = new Set();
       const fresh = Array.from(node.children);
       const freshKeys = keysOf(fresh);
+      const now = performance.now();
+      const steps = new Map();
       for (const el of fresh) {
         const o = oldBy.get(freshKeys.get(el)) || null;
         if (o) {
@@ -1973,15 +1984,24 @@ class PourChart {
           carryAnims(null, el, running.get(o));
           if (!motion) continue;
           const r = el.getBoundingClientRect();
-          const dx = seen.get(o).left - r.left;
-          const dy = seen.get(o).top - r.top;
-          if (Math.hypot(dx, dy) >= 12) {
+          const mx = seen.get(o).left - r.left;
+          const my = seen.get(o).top - r.top;
+          // (A piece that is rewritten every frame while the chart's scale glides moves a little each time; that is its way, not a hop. Only what it moves beyond its last step is a move to glide: the same step again goes on by itself.)
+          const was = E[`${htmlKey}Mv`] && E[`${htmlKey}Mv`].get(freshKeys.get(el));
+          const ex = was && now - was.t < 80 ? was.x : 0;
+          const ey = was && now - was.t < 80 ? was.y : 0;
+          const dx = mx - ex;
+          const dy = my - ey;
+          const hop = Math.hypot(dx, dy) >= 12;
+          steps.set(freshKeys.get(el), { x: hop ? ex : mx, y: hop ? ey : my, t: now });
+          if (hop) {
             animateM(el, [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0px, 0px)" }], { duration: MOTION.MOVE_MS, easing: MOTION.EASE_MOVE, composite: "add", fill: "backwards" });
           }
         } else if (motion && modeChanged) {
           animateM(el, [{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.ENTER_MS, easing: MOTION.EASE_ENTER });
         }
       }
+      E[`${htmlKey}Mv`] = steps;
       if (!motion) return;
       if (modeChanged) {
         const stale = svgEl("g", { "data-layer": "copy", "aria-hidden": "true" });
