@@ -96,16 +96,21 @@ lift the maximum of mode `cap`.
 - `power`: the pump runs at the power you set. Nothing else.
 - `pressure`: a PI controller holds `Target pressure` by changing the pump power.
   It works in the logarithm of the power on the relative error, with
-  anti-windup and a fill guard for a dry puck that has not yet built up pressure.
+  anti-windup. Far below the target the pump runs at 100 % from the first sample.
+  The controller takes over when the pressure, with its rise, is within half of the
+  target value. The integral part works only there, so a dry puck that fills
+  does not wind it up.
 - `cap`: the pump runs at your power, limited so that the pressure stays under
-  `Pressure cap` (0 = no limit).
+  `Pressure cap` (0 = no limit). It starts at your power; the limit starts to act
+  when the pressure, with its rise, is within half of the cap value.
 
 The controller is the same method and uses the same start values as the Coffee
 Assistant integration (`custom_components/coffee_assistant/pressure_model.py`),
 but it runs on every ADC sample on the device. The start values are untuned;
 change them under `controller:` (`kp`, `ki`, `tolerance`, `max_pressure`,
 `lead`, `integral_limit`, `setpoint_weight`, `setpoint_exponent`, `fill_fraction`,
-`fill_boost`, `cap_kp`, `cap_ki`, `cap_ki_over`, `cap_lead`).
+`fill_boost`, `cap_kp`, `cap_ki`, `cap_ki_over`, `cap_lead`). The options
+`fill_fraction` and `fill_boost` have no effect any more.
 
 Same as the integration (1.2.0a3): every sample goes through the low pass, the
 loop acts on the pressure `lead` (200 ms) ahead at its rise, the integral part
@@ -114,9 +119,8 @@ moves the power ahead of the error by `setpoint_weight` (0.3) of what
 `setpoint_exponent` (1.6, power over pressure) says. The integration learns that
 exponent and a start power per machine; the device uses the fixed exponent. The
 start power the integration chose is written to your power number before it
-switches to `pressure`: if the mode is entered from `power`, the pressure is
-below 1 bar and the number is between the loop minimum and 100 %, the loop
-starts from that value. Otherwise it uses its own seed.
+switches to `pressure`. The loop uses it only when the pressure is already near
+the target at the start; far below the target the pump runs at 100 %.
 
 ### Failsafe
 

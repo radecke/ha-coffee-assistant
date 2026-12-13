@@ -2721,7 +2721,9 @@ class ProfileRun:
                 if learned is not None:
                     # The machine's learned map (power at a steady pressure).
                     seed, source = learned, "learned"
-            self._ploop.start(seed, t)
+            # No start time: the first update steps at once (a loop far below its
+            # target saturates from the first step, ``PressureLoop`` hand-over).
+            self._ploop.start(seed, None)
         self._ploop.sp_exp = self._lag_model().pressure_exp
         self._pplateau = None
         self._ptarget_now = self._pfrom

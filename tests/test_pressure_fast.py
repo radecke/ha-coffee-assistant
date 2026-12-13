@@ -10,6 +10,8 @@ steady pressures and seeds the next pressure phase. The before/after tables are
 from __future__ import annotations
 
 import math
+
+import pytest
 from pathlib import Path
 import sys
 
@@ -193,10 +195,12 @@ def test_a_steady_pressure_is_learned_and_seeds_the_next_shot() -> None:
     assert 20.0 < entry["start_power"] < model.pressure_pair[0]
 
 
-def test_the_dry_puck_rise_is_shorter_with_the_learned_map_at_the_same_overshoot() -> None:
-    """Dry puck (15 mL until it holds back), 10 Hz and 5 Hz sensors: the second
-    shot of a row (the map learned) reaches 9 bar sooner; the overshoot stays
-    within that of a first shot (tables: ``pressure_sim.py dry``)."""
+def test_the_dry_puck_rise_is_the_same_with_the_learned_map() -> None:
+    """Dry puck (15 mL until it holds back), 10 Hz and 5 Hz sensors. 1.2.x: the
+    second shot of a row (the map learned) reached 9 bar sooner (< 0.9 x). 1.3.1:
+    both shots start at full power, the learned map no longer shortens the rise
+    (it is within 10 % of the first shot's); the overshoot stays within that of a
+    first shot (tables: ``pressure_sim.py dry``)."""
     for rate in ("hz10", "hz5"):
         rise_first, rise_learned, over_first, over_learned = [], [], [], []
         for puck in pressure_sim.PUCKS:
@@ -208,5 +212,95 @@ def test_the_dry_puck_rise_is_shorter_with_the_learned_map_at_the_same_overshoot
                 rise_learned.append(learned["rise"])
                 over_first.append(first["over"])
                 over_learned.append(learned["over"])
-        assert sum(rise_learned) < 0.9 * sum(rise_first), (rate, rise_first, rise_learned)
+        assert sum(rise_learned) <= 1.1 * sum(rise_first), (rate, rise_first, rise_learned)
         assert max(over_learned) <= max(over_first) + 0.1, (rate, over_first, over_learned)
+
+
+# --- 1.3.1: the start at the wanted power, the hand-over near the cap or target ---
+
+
+def _rising(rate: float, seconds: float, dt: float = pm.PRESSURE_DT):
+    """(t, pressure) of a pressure that rises at ``rate`` bar/s from 0."""
+    return [(round(i * dt, 6), rate * i * dt) for i in range(int(seconds / dt) + 1)]
+
+
+@pytest.mark.parametrize("cap", [3.0, 6.0, 9.0])
+@pytest.mark.parametrize("max_pressure", [9.0, 12.0])
+@pytest.mark.parametrize("wanted", [100.0, 60.0])
+def test_cap_starts_at_the_wanted_power_until_the_hand_over(cap, max_pressure, wanted) -> None:
+    """A power phase with a cap commands the wanted power from the first
+    step (1.2.x: a soft start from a share of the cap) and until the pressure,
+    seen CAP_LEAD s ahead, is within the hand-over band of the cap; then the
+    loop takes over and cuts the power."""
+    loop = pm.CapLoop()
+    rate = cap / 3.0  # reaches the cap after 3 s
+    far_below = (1.0 - pm.PRESSURE_HANDOVER_BAND) * cap - pm.CAP_LEAD * rate - 0.3
+    series = _rising(rate, 4.0)
+    commands, near = [], []
+    for t, pressure in series:
+        out = loop.update(t, cap, pressure, wanted, max_pressure)
+        commands.append(out)
+        if pressure >= cap:
+            near.append(out)
+    assert commands[0] >= 0.95 * wanted, commands[0]
+    # While far below the cap (with the lead) every step is the wanted power.
+    below = [out for out, (_, pressure) in zip(commands, series, strict=True) if pressure < far_below]
+    assert below and min(below) >= 0.95 * wanted, (min(below), far_below)
+    assert near and min(near) < 0.95 * wanted, "the loop took over near the cap"
+
+
+@pytest.mark.parametrize("target", [3.0, 6.0, 9.0])
+@pytest.mark.parametrize("seed", [20.0, 40.0])
+def test_pressure_phase_starts_at_full_power_until_the_hand_over(target, seed) -> None:
+    """A pressure phase commands 100 % while the pressure, seen ahead, is far
+    below the target (1.2.x: the start value, the fill guard kept it at 2x
+    that); the start value no longer matters there."""
+    loop = pm.PressureLoop()
+    loop.start(seed, None)
+    rate = target / 3.0  # reaches the target after 3 s
+    far_below = (1.0 - pm.PRESSURE_HANDOVER_BAND) * target - pm.PRESSURE_HANDOVER_LEAD * rate - 0.3
+    series = _rising(rate, 4.0)
+    outs = []
+    for t, pressure in series:
+        outs.append(loop.update(t, target, pressure, hi=100.0, lead=pm.PRESSURE_LEAD))
+    assert outs[0] >= 95.0
+    below = [out for out, (_, pressure) in zip(outs, series, strict=True) if pressure < far_below]
+    assert below and min(below) >= 95.0, (min(below), far_below)
+    assert min(outs[-20:]) < 95.0, "the loop took over near the target"
+
+
+def test_hand_over_has_no_wind_up_and_no_kick() -> None:
+    """Far below the target the loop holds no integral part and no kick: 10 s
+    of a dry puck (pressure near 0) leave its state at the saturated power, and
+    the first step in the band does not jump."""
+    loop = pm.PressureLoop()
+    loop.start(20.0, None)
+    t = 0.0
+    for _ in range(100):
+        t += pm.PRESSURE_DT
+        assert loop.update(t, 9.0, 0.2, hi=100.0, lead=pm.PRESSURE_LEAD) == 100.0
+        assert loop.u == math.log(100.0)
+    # The puck holds: the pressure is at the target at once. A wound-up integral
+    # would keep the power at 100 %; the P part brakes (no jump up either).
+    out = [loop.update(t + (i + 1) * pm.PRESSURE_DT, 9.0, 9.0, hi=100.0, lead=pm.PRESSURE_LEAD) for i in range(10)]
+    assert out[0] <= 100.0 and out[-1] < out[0]
+
+
+def test_hand_over_follows_the_flow_limit_ceiling_and_reports_it() -> None:
+    """The saturated power is the highest allowed: ``hi`` (the flow limit's
+    ceiling) caps it, and ``limited`` tells the flow limit the loop wants more."""
+    loop = pm.PressureLoop()
+    loop.start(20.0, None)
+    assert loop.update(0.0, 9.0, 0.2, hi=55.0) == 55.0 and loop.limited
+    free = pm.PressureLoop()
+    free.start(20.0, None)
+    assert free.update(0.0, 9.0, 0.2, hi=100.0) == 100.0 and not free.limited
+
+
+def test_hand_over_off_keeps_the_old_loop() -> None:
+    """``handover_band=0``: the loop acts at every pressure (the unit tests of
+    its single terms use it)."""
+    loop = pm.PressureLoop(handover_band=0.0)
+    loop.start(20.0, None)
+    first = loop.update(0.0, 9.0, 0.2, hi=100.0)
+    assert first < 100.0

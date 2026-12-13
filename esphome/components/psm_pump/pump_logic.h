@@ -209,6 +209,11 @@ struct ControlParams {
   float seed_share{0.2f};
   float seed_min_pressure{1.0f};  // bar
   float max_pressure{9.0f};       // bar, reference of the seed power
+  // Hand-over (PRESSURE_HANDOVER_*): far below the target the loop saturates
+  // at the highest power; it acts within this share of the target (or cap) of
+  // it, seen ``handover_lead`` s ahead at the rise. The fill guard below is off.
+  float handover_band{0.5f};
+  float handover_lead{0.5f};      // s
   float fill_fraction{0.25f};
   float fill_min{0.5f};           // bar
   float fill_boost{2.0f};
@@ -309,7 +314,8 @@ class PressureLoop {
  public:
   PressureLoop() = default;
   PressureLoop(const ControlParams *prm, float kp, float ki, float ki_over, float step_max_per_s, bool fill_guard,
-               float int_max, float filter_tau, float sp_weight = 0.0f, float sp_exp = 0.0f)
+               float int_max, float filter_tau, float sp_weight = 0.0f, float sp_exp = 0.0f,
+               float handover_lead = -1.0f)
       : prm_(prm),
         kp_(kp),
         ki_(ki),
@@ -319,7 +325,8 @@ class PressureLoop {
         int_max_(int_max),
         filter_tau_(filter_tau),
         sp_weight_(sp_weight),
-        sp_exp_(sp_exp) {
+        sp_exp_(sp_exp),
+        handover_lead_(handover_lead < 0.0f ? prm->handover_lead : handover_lead) {
     this->u_ = std::log(prm->p_min);
     this->power_ = prm->p_min;
   }
@@ -376,10 +383,26 @@ class PressureLoop {
     // The pressure as it will be ``lead`` s ahead (never below the filtered
     // one: a falling pressure is not anticipated).
     const float ahead = this->filtered_ + lead * std::max(0.0f, this->rise_now_);
+    const float ref = std::max(target, c.ref_min);
+    if (c.handover_band > 0.0f) {
+      const float reach = this->filtered_ + std::max(lead, this->handover_lead_) * std::max(0.0f, this->rise_now_);
+      if (target - reach > c.handover_band * ref) {
+        // Far below the target: saturate at the highest power allowed. No
+        // integral part, no kick; the state follows the output, so the loop
+        // takes over from it without a step.
+        this->measured_prev_ = ahead / ref;
+        this->prev_valid_ = true;
+        this->target_prev_ = target;
+        this->target_prev_valid_ = true;
+        this->limited_ = top < 100.0f - 1e-6f;
+        this->u_ = std::log(top);
+        this->power_ = top;
+        return top;
+      }
+    }
     float err_bar = target - ahead;
     if (std::fabs(err_bar) <= c.tolerance)
       err_bar = 0.0f;
-    const float ref = std::max(target, c.ref_min);
     const float err = err_bar / ref;
     const float measured = ahead / ref;
     const float kick = this->prev_valid_ ? -this->kp_ * (measured - this->measured_prev_) : 0.0f;
@@ -437,6 +460,7 @@ class PressureLoop {
   float int_max_{0.25f};
   float filter_tau_{0.15f};
   float sp_weight_{0.0f}, sp_exp_{0.0f};
+  float handover_lead_{0.5f};
   bool holding_{false};
   float slow_{0.0f};
   bool slow_valid_{false};
@@ -466,7 +490,7 @@ class CapLoop {
   void reset() {
     this->loop_ = PressureLoop(this->prm_, this->prm_->cap_kp, this->prm_->cap_ki, this->prm_->cap_ki_over,
                                this->prm_->cap_step_max_per_s, false, this->prm_->cap_int_max,
-                               this->prm_->filter_tau);
+                               this->prm_->filter_tau, 0.0f, 0.0f, 0.0f);  // the lead is in its input
     this->has_ceiling_ = false;
     this->ceiling_ = 100.0f;
     this->rise_.reset();
@@ -476,13 +500,9 @@ class CapLoop {
   float update(double t, float dt, float cap, float pressure, float wanted) {
     const ControlParams &c = *this->prm_;
     if (!this->has_ceiling_) {
-      float start = wanted * (1.0f + c.cap_headroom);
-      if (pressure < std::max(c.fill_min, c.fill_fraction * cap)) {
-        // Nothing has built up yet: start at the share a pressure phase of
-        // that value starts with, not at the wanted power.
-        start = std::min(start, std::max(c.p_min, c.seed_share * 100.0f * cap / std::max(c.max_pressure, 1.0f)));
-      }
-      this->loop_.start(std::min(100.0f, start));
+      // Starts at the wanted power (plus headroom): far below the cap the loop
+      // saturates there (PressureLoop hand-over).
+      this->loop_.start(std::min(100.0f, wanted * (1.0f + c.cap_headroom)));
       this->ceiling_ = this->loop_.power();
       this->has_ceiling_ = true;
     }
@@ -613,7 +633,7 @@ class PumpController {
  protected:
   void reset_loops_() {
     this->loop_ = PressureLoop(&this->prm_, this->prm_.kp, this->prm_.ki, this->prm_.ki, this->prm_.step_max_per_s,
-                               true, this->prm_.int_max, this->prm_.filter_tau, this->prm_.sp_weight,
+                               false, this->prm_.int_max, this->prm_.filter_tau, this->prm_.sp_weight,
                                this->prm_.sp_exp);
     this->started_ = false;
     this->seed_from_power_ = false;

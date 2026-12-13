@@ -66,8 +66,8 @@ Brews that you recorded without a sensor have no pressure data.
 
 In the [profile editor](card.md#profile-editor-card), these items appear only with a sensor.
 
-- **Pressure phase.** *Pressure* is a pump kind next to Power, Flow and Pause. The integration steers the pump power to a pressure target of 0.1–16 bar in steps of 0.1 bar. An optional **Max. flow** (above 0 and up to 10 g/s) limits the scale flow from the first drop. The value `0`, or no value, means no flow limit. A transition into a pressure phase moves the target with the curve of the transition. The integration learns the start power of your machine from earlier brews.
-- **Pressure cap.** A power phase and a flow phase can have a cap in bar (**Max. pressure**, 0.1–16 bar). If the pressure reaches the cap, the integration reduces the power until the pressure is below the cap. The value `0` means no cap. While no pressure has built up, a phase with a cap starts at a lower power, so that the pressure does not exceed the cap. Such a phase builds up more slowly at the start.
+- **Pressure phase.** *Pressure* is a pump kind next to Power, Flow and Pause. The integration steers the pump power to a pressure target of 0.1–16 bar in steps of 0.1 bar. An optional **Max. flow** (above 0 and up to 10 g/s) limits the scale flow from the first drop. The value `0`, or no value, means no flow limit. A transition into a pressure phase moves the target with the curve of the transition. The pump starts at 100 %. The integration controls the power when the pressure, with its rise, is near the target (within half of the target value). The integration learns the power that holds the target on your machine from earlier brews, but the start does not depend on it. A rise that is faster than the pump and the control can follow can go over the target for a short time.
+- **Pressure cap.** A power phase and a flow phase can have a cap in bar (**Max. pressure**, 0.1–16 bar). If the pressure reaches the cap, the integration reduces the power until the pressure is below the cap. The value `0` means no cap. The phase starts at its own power. Far below the cap the integration does not limit the power. It starts to limit when the pressure, with its rise, is near the cap (within half of the cap value). A rise that is faster than the pump and the control can follow can go over the cap for a short time.
 - **Pressure exit.** A phase can end when the pressure is at or above (`≥`) or at or below (`≤`) a value for 0.3 s. It ends only the phase, never the brew.
 - **Recipes.** The pressure target and the pressure exit can be [adjustable in a recipe](../README.md#recipes-with-your-own-profiles). The flow limit and the caps cannot.
 
@@ -115,7 +115,7 @@ The component creates the entities with these names. You can rename them in Home
 - If the device refuses the mode `pressure` or `cap`, the integration writes one warning for the shot.
 - At the end of the shot, the integration sets the device back to `power` with no cap. If the call fails, it tries again.
 
-The device uses a fixed start behaviour. A dry puck can take longer to build up pressure than with the control in Home Assistant.
+The device starts in the same way as the control in Home Assistant: full power (or the power of the phase for a cap) until the pressure is near the target or the cap.
 
 ## If the sensor fails during a brew
 

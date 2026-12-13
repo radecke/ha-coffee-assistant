@@ -17,20 +17,23 @@ the output (anti-windup by back-calculation). Measurement noise and pump
 vibration are filtered by a first-order low pass (PRESSURE_FILTER), errors
 within PRESSURE_TOLERANCE bar are not corrected (a noise tolerance, no delay).
 
-Fill guard (review F4): on a dry puck no pressure builds while the water
-fills it, and an integral part that keeps raising the power for 5-30 mL
-overshoots when the puck suddenly holds back. As long as the pressure has
-never yet reached a share of the target (PRESSURE_FILL_FRACTION, at least
-PRESSURE_FILL_MIN bar), the power may not rise above PRESSURE_FILL_BOOST times
-its start value (the ceiling itself rises slowly, PRESSURE_FILL_RAMP in ln
-units per second, so a very slow fill still gets there); the first time the
-pressure reaches that share the guard is off for good (until the next start).
+Hand-over (1.3.1): far below the target the loop does not act. Its output
+saturates at the highest power allowed (100 %, or the flow limit's ceiling),
+from the first step, with no integral part and no proportional kick; the
+pump builds the pressure as fast as it can. The loop takes over when the
+pressure, seen PRESSURE_HANDOVER_LEAD s ahead at its rise, is within
+PRESSURE_HANDOVER_BAND of the target (a share of the target, at least
+PRESSURE_REF_MIN bar); there it starts from the saturated power. The integral
+part works only inside that band, so the headspace fill of a dry puck cannot
+wind it up. This replaces the soft start and the fill guard of 1.2.x (the
+guard's code and constants stay, it is off, ``fill_guard``).
 
 ``CapLoop``: the same loop with the cap as target, active only where it
 limits: its output is a ceiling for the wanted power (the lower of both
-is commanded) and follows the wanted power while the pressure is below the
-cap, so it takes over at once when the pressure reaches the cap and gives
-the power back when the pressure falls under it.
+is commanded). Far below the cap the ceiling is the wanted power plus
+headroom (the phase runs at the wanted power from the first step); in the
+hand-over band it takes over, and it gives the power back when the pressure
+falls under it.
 
 All gains are UNTUNED starting values chosen in the pressure simulation
 only (``tests/sim/pressure_sim.py``, ``tests/sim/pressure_stage2.md``),
@@ -83,7 +86,13 @@ PRESSURE_SEED_SHARE = 0.2
 # With a measured pressure above this (bar) the start power follows from the
 # power commanded before and the pressure it made (linear guess).
 PRESSURE_SEED_MIN_PRESSURE = 1.0
-# Fill guard (module doc): the share of the target the pressure has to reach
+# Hand-over (module doc): the loop acts only where the pressure (PRESSURE_
+# HANDOVER_LEAD s ahead at its rise) is within this share of the target (or
+# cap) of it; the lead is the cap's (it covers the command's dead time and the
+# pump's lag of 0.3-0.6 s, so the loop is in time for a fast rise).
+PRESSURE_HANDOVER_BAND = 0.5
+PRESSURE_HANDOVER_LEAD = 0.5
+# Fill guard (off since 1.3.1, module doc): the share of the target the pressure has to reach
 # once (bar: at least the minimum) before the power may rise freely, the factor
 # on the start power it may rise to meanwhile and how fast that ceiling grows.
 PRESSURE_FILL_FRACTION = 0.25
@@ -161,10 +170,15 @@ class PressureLoop:
 
     def __init__(
         self, kp: float = PRESSURE_KP, ki: float = PRESSURE_KI, ki_over: float | None = None,
-        step_max: float = PRESSURE_STEP_MAX, fill_guard: bool = True,
+        step_max: float = PRESSURE_STEP_MAX, fill_guard: bool = False,
+        handover_band: float | None = None, handover_lead: float | None = None,
     ) -> None:
         self.step_max = step_max
         self.fill_guard = fill_guard
+        # Hand-over (module doc): band share (0 = the loop always acts) and
+        # the lead its test uses (at least the loop's own).
+        self.handover_band = PRESSURE_HANDOVER_BAND if handover_band is None else handover_band
+        self.handover_lead = PRESSURE_HANDOVER_LEAD if handover_lead is None else handover_lead
         self.holding = False  # the pressure reached its share once (fill guard)
         self._slow: float | None = None
         self.u_dry = math.inf
@@ -254,10 +268,22 @@ class PressureLoop:
         # The pressure as it will be ``lead`` s ahead (never below the
         # filtered one: a falling pressure is not anticipated).
         ahead = self.filtered + lead * max(0.0, self.rise)
+        ref = max(target, PRESSURE_REF_MIN)
+        if self.handover_band > 0.0:
+            reach = self.filtered + max(lead, self.handover_lead) * max(0.0, self.rise)
+            if target - reach > self.handover_band * ref:
+                # Far below the target: saturate at the highest power allowed.
+                # No integral part, no kick; the state follows the output, so
+                # the loop takes over from it, without a step.
+                self.measured_prev = ahead / ref
+                self._target_prev = target
+                self.limited = top < 100.0 - 1e-9
+                self.u = math.log(top)
+                self.power = top
+                return top
         err_bar = target - ahead
         if abs(err_bar) <= PRESSURE_TOLERANCE:
             err_bar = 0.0
-        ref = max(target, PRESSURE_REF_MIN)
         err = err_bar / ref
         # Proportional part on the filtered measurement (a rise of the
         # pressure is damped at once, never kicked by the error); integral part
@@ -301,12 +327,18 @@ class CapLoop:
     """The loop of a pressure cap (module doc): a ceiling for the power."""
 
     def __init__(self) -> None:
-        self.loop = PressureLoop(CAP_KP, CAP_KI, CAP_KI_OVER, CAP_STEP_MAX, fill_guard=False)
+        self.loop = self._new_loop()
         self.ceiling: float | None = None  # profile %, None = not limiting
         self._rise = RiseEstimator()
 
+    @staticmethod
+    def _new_loop() -> PressureLoop:
+        # The loop sees the pressure with the cap's lead already added, so its
+        # hand-over test adds none.
+        return PressureLoop(CAP_KP, CAP_KI, CAP_KI_OVER, CAP_STEP_MAX, fill_guard=False, handover_lead=0.0)
+
     def reset(self) -> None:
-        self.loop = PressureLoop(CAP_KP, CAP_KI, CAP_KI_OVER, CAP_STEP_MAX, fill_guard=False)
+        self.loop = self._new_loop()
         self.ceiling = None
         self._rise.reset()
 
@@ -319,20 +351,12 @@ class CapLoop:
         max_pressure: float = 9.0,
     ) -> float:
         """The power (profile %) to command: ``wanted`` limited by the cap.
-        ``max_pressure``: the machine's maximum (bar), for the soft start."""
+        ``max_pressure`` is not used any more (the soft start is gone); it
+        stays so callers keep working."""
         if self.ceiling is None:
-            start = wanted * (1.0 + CAP_HEADROOM)
-            if pressure < max(PRESSURE_FILL_MIN, PRESSURE_FILL_FRACTION * cap):
-                # Nothing has built up yet: the ceiling does not start at the
-                # wanted power (100 % into a stiff line rises faster than the
-                # command's dead time lets any loop react, review F5) but at
-                # the share a pressure phase of that target starts with and
-                # climbs from there with the loop's own speed.
-                start = min(
-                    start,
-                    max(PRESSURE_P_MIN, PRESSURE_SEED_SHARE * 100.0 * cap / max(max_pressure, 1.0)),
-                )
-            self.loop.start(min(100.0, start), None)
+            # Starts at the wanted power (plus headroom): far below the cap
+            # the loop saturates there (``PressureLoop`` hand-over).
+            self.loop.start(min(100.0, wanted * (1.0 + CAP_HEADROOM)), None)
             self.ceiling = self.loop.power
         # The ceiling never runs further above the wanted power than the
         # headroom: tracking, so it limits as soon as the cap is reached.

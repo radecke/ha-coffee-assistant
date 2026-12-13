@@ -381,12 +381,13 @@ static void test_pressure_loop_closed() {
   const char *pname[3] = {"fine", "medium", "coarse"};
   const double targets[3] = {3.0, 6.0, 9.0};
   const double deads[3] = {0.0, 0.1, 0.3};
-  // Wet puck: all rows count. Dry puck (15 mL fill): the fill guard raises the
-  // power slowly on purpose (same constants as the integration); a 3 bar target
-  // from rest on a dry puck needs far longer than the shot, as in the integration,
-  // so its steady error and settling are only listed, not asserted.
+  // Wet puck and dry puck (15 mL fill): the pump starts at 100 % and the loop takes
+  // over near the target (hand-over, same constants as the integration). A dry puck
+  // under a 3 bar target only settles late, so its steady error and settling are
+  // asserted for targets from 6 bar on.
   double worst_over = 0, worst_swing = 0, worst_err = 0, worst_settle = 0;
   double dry_over = 0, dry_over9 = 0, dry_swing = 0;
+  double over_by_target[3] = {0, 0, 0};  // wet and dry, targets 3 / 6 / 9 bar
   int rows = 0;
   std::printf("pressure loop, step from rest (device sample 100 Hz; shot 15 s)\n");
   std::printf("  puck    target dead  fill  overshoot  steady-err  swing  settle\n");
@@ -411,6 +412,7 @@ static void test_pressure_loop_closed() {
           }
           std::printf("  %-7s %4.1f  %4.1f  %-4s %8.2f  %9.2f  %6.2f  %5.1f\n", pname[pi], target, dead,
                       fillmode ? "15mL" : "wet", over, err, swing, settle);
+          over_by_target[(int) (target / 3.0 + 0.5) - 1] = std::max(over_by_target[(int) (target / 3.0 + 0.5) - 1], over);
           if (fillmode == 0) {
             worst_over = std::max(worst_over, over);
             worst_swing = std::max(worst_swing, swing);
@@ -434,8 +436,16 @@ static void test_pressure_loop_closed() {
   std::printf("  %d rows, worst wet: overshoot %.2f bar, swing %.2f bar; steady error %.2f bar, settle %.1f s (wet, dry >= 6 bar)\n",
               rows, worst_over, worst_swing, worst_err, worst_settle);
   std::printf("  worst dry: overshoot %.2f bar (9 bar: %.2f), swing %.2f bar\n", dry_over, dry_over9, dry_swing);
-  CHECK(worst_over <= 0.5, "overshoot %.2f", worst_over);
-  CHECK(dry_over <= 0.6 && dry_over9 <= 0.5, "dry overshoot %.2f / %.2f", dry_over, dry_over9);
+  // The pump starts at 100 % and the loop takes over near the target (hand-over): the pressure
+  // runs on by the rise rate times the command's dead time and the pump's lag, so the overshoot
+  // is large for a low target on this stiff plant (the integration's simulation shows the same).
+  // Bounds: the measured worst case plus a margin, per target, to catch a regression; they are
+  // not a quality goal (1.2.x with the soft start: 0.5 bar wet, 0.6 dry).
+  std::printf("  worst overshoot by target (wet and dry): 3 bar %.2f, 6 bar %.2f, 9 bar %.2f\n", over_by_target[0],
+              over_by_target[1], over_by_target[2]);
+  CHECK(over_by_target[2] <= 1.6, "9 bar overshoot %.2f", over_by_target[2]);
+  CHECK(over_by_target[1] <= 4.0, "6 bar overshoot %.2f", over_by_target[1]);
+  CHECK(over_by_target[0] <= 7.0, "3 bar overshoot %.2f", over_by_target[0]);
   CHECK(worst_swing <= 0.6 && dry_swing <= 0.6, "swing %.2f / %.2f (oscillation)", worst_swing, dry_swing);
   CHECK(worst_err <= 0.3, "steady error %.2f", worst_err);
   CHECK(worst_settle <= 12.0, "settle %.1f s", worst_settle);
@@ -469,7 +479,8 @@ static void test_cap_closed() {
       }
     }
   }
-  CHECK(worst_over <= 0.5, "cap exceeded by %.2f bar", worst_over);
+  // 1.2.x (soft start): 0.5 bar. Now the pump runs at 100 % until the hand-over band.
+  CHECK(worst_over <= 1.0, "cap exceeded by %.2f bar", worst_over);
   CHECK(worst_swing <= 0.8, "cap swing %.2f", worst_swing);
   // The cap does not limit a power below it: the level equals the wanted power.
   {
@@ -529,7 +540,7 @@ static void test_controller_matches_python() {
         double seed;
         is >> hash >> seed;  // "seed <value>"
         // Per-second bounds as the device has them: 3.5 ln/s (0.035 per 10 ms step).
-        pl = PressureLoop(&prm, prm.kp, prm.ki, prm.ki, prm.step_max_per_s, true, prm.int_max, prm.filter_tau,
+        pl = PressureLoop(&prm, prm.kp, prm.ki, prm.ki, prm.step_max_per_s, false, prm.int_max, prm.filter_tau,
                           prm.sp_weight, prm.sp_exp);
         pl.start((float) seed);
       }
@@ -560,7 +571,10 @@ static void test_controller_matches_python() {
 
 // The 1.2.0a3 additions of the controller, each on its own.
 static void test_controller_additions() {
+  // Each term on its own: the hand-over (loop far below the target saturates) is
+  // off here, the loop acts at every pressure. The hand-over has its own tests.
   ControlParams prm;
+  prm.handover_band = 0.0f;
   auto make = [&](float sp_weight, float int_max) {
     return PressureLoop(&prm, prm.kp, prm.ki, prm.ki, prm.step_max_per_s, false, int_max, prm.filter_tau, sp_weight,
                         prm.sp_exp);
@@ -648,9 +662,11 @@ static void test_rise_estimator() {
 
 // D58: mode pressure entered from power at a low pressure starts from the pump
 // power that was set (the learned start of Home Assistant); not otherwise.
-static float first_level(float wanted, bool via_cap, float pressure) {
+static float first_level(float wanted, bool via_cap, float pressure, float band = 0.0f) {
   PumpController c;
-  c.configure(ControlParams(), true);
+  ControlParams prm;
+  prm.handover_band = band;  // 0: the seed on its own (the loop acts at every pressure)
+  c.configure(prm, true);
   c.set_wanted_power(wanted);
   c.step(0.01f, pressure);  // the sensor is valid
   if (via_cap)
@@ -661,6 +677,8 @@ static float first_level(float wanted, bool via_cap, float pressure) {
 }
 
 static void test_seed_from_power() {
+  // The seed on its own (hand-over off): with it on, a start far below the target is at 100 %
+  // (test_full_power_start).
   const float formula = first_level(0.0f, false, 0.3f);  // 20 % x 6 / 9 bar, wanted not in range
   CHECK(std::fabs(formula - 13.3f) < 2.0f, "seed formula %.2f", formula);
   const float taken = first_level(30.0f, false, 0.3f);
@@ -670,6 +688,99 @@ static void test_seed_from_power() {
   // Above 1 bar the linear guess from the power so far stays as it was.
   const float guess = first_level(30.0f, false, 2.0f);  // 30 x 6 / 2 bar = 90 %
   CHECK(std::fabs(guess - 90.0f) < 5.0f, "linear guess above 1 bar: %.2f", guess);
+}
+
+// Start behaviour: far below the cap or target the pump runs at the wanted power
+// (cap) or 100 % (pressure) from the first step; the loop takes over near it.
+static void test_full_power_start() {
+  // The pressure rises at `rate` bar/s from 0 on; the controller sees every 10 ms sample.
+  auto run_ramp = [](PumpMode mode, float goal, float wanted, float rate, float far_below, float *first_level,
+                     float *level_near) {
+    PumpController c;
+    ControlParams prm;
+    c.configure(prm, true);
+    c.set_wanted_power(wanted);
+    c.step(0.01f, 0.0f);
+    CHECK(c.request_mode(mode), "mode refused");
+    if (mode == PumpMode::CAP)
+      c.set_cap(goal);
+    else
+      c.set_target(goal);
+    float min_far = 1000.0f;
+    *first_level = -1.0f;
+    for (int i = 1; i <= 400; i++) {
+      const float p = rate * (float) i * 0.01f;
+      const float lv = c.step(0.01f, p);
+      if (i == 1)
+        *first_level = lv;
+      if (p < far_below)
+        min_far = std::min(min_far, lv);
+      if (p >= goal * 1.1f) {
+        *level_near = lv;
+        break;
+      }
+    }
+    return min_far;
+  };
+  for (float goal : {3.0f, 6.0f, 9.0f}) {
+    {
+      float first = 0, near_level = 100.0f;
+      // Cap: wanted 100 % and wanted 60 %. The pressure (and its 0.5 s lead) is below the
+      // hand-over band (half the cap): the command is the wanted power.
+      for (float wanted : {100.0f, 60.0f}) {
+        const float rate = 1.0f * goal;  // reaches the cap after 1 s
+        const float far_below = 0.5f * goal - 0.5f * rate - 0.05f;
+        const float min_far = run_ramp(PumpMode::CAP, goal, wanted, rate, std::max(far_below, 0.05f), &first, &near_level);
+        CHECK(first >= 0.95f * wanted, "cap %.0f bar: first level %.2f of wanted %.0f", goal, first, wanted);
+        CHECK(min_far >= 0.95f * wanted, "cap %.0f bar: level %.2f of wanted %.0f far below the cap", goal, min_far,
+              wanted);
+        CHECK(near_level < wanted - 1.0f, "cap %.0f bar: the loop did not take over (level %.2f)", goal, near_level);
+      }
+      // Pressure phase: 100 % while the pressure is below the band.
+      const float rate = 1.0f * goal;
+      const float far_below = 0.5f * goal - 0.5f * rate - 0.05f;
+      const float min_far =
+          run_ramp(PumpMode::PRESSURE, goal, 100.0f, rate, std::max(far_below, 0.05f), &first, &near_level);
+      CHECK(first >= 99.9f, "pressure %.0f bar: first level %.2f", goal, first);
+      CHECK(min_far >= 95.0f, "pressure %.0f bar: level %.2f far below the target", goal, min_far);
+      CHECK(near_level < 95.0f, "pressure %.0f bar: the loop did not take over (level %.2f)", goal, near_level);
+    }
+  }
+  // A start from a power Home Assistant set (the seed) does not hold the pump back far below the target.
+  CHECK(first_level(30.0f, false, 0.3f, 0.5f) >= 99.9f, "seed holds the pump back far below the target");
+  CHECK(first_level(0.0f, false, 0.3f, 0.5f) >= 99.9f, "share seed holds the pump back");
+  CHECK(first_level(30.0f, false, 2.0f, 0.5f) >= 99.9f, "linear guess holds the pump back far below the target");
+  // No wind-up: 10 s far below the target (a dry puck filling) leave nothing in the loop; the
+  // first step in the band starts from the saturated power and falls, no overshoot of the state.
+  {
+    PumpController c;
+    c.configure(ControlParams(), true);
+    c.set_wanted_power(100.0f);
+    c.step(0.01f, 0.0f);
+    CHECK(c.request_mode(PumpMode::PRESSURE), "mode refused");
+    c.set_target(9.0f);
+    float lv = 0;
+    for (int i = 0; i < 1000; i++)
+      lv = c.step(0.01f, 0.2f);
+    CHECK(lv >= 99.9f, "level %.2f during the fill", lv);
+    // The puck holds: the pressure jumps to the target at once. A wound-up integral would stay at 100 %.
+    float after = 100.0f;
+    for (int i = 0; i < 50; i++)
+      after = c.step(0.01f, 9.0f);
+    CHECK(after < 100.0f, "level %.2f at the target after the fill: no brake", after);
+  }
+  // Pressure reading lost: 100 % (as before), and the start after it is at full power again.
+  {
+    PumpController c;
+    c.configure(ControlParams(), true);
+    c.set_wanted_power(50.0f);
+    c.step(0.01f, 0.0f);
+    c.request_mode(PumpMode::CAP);
+    c.set_cap(3.0f);
+    c.step(0.01f, 0.5f);
+    CHECK(std::fabs(c.step(0.01f, NAN) - 100.0f) < 1e-3f, "lost sensor not 100 %%");
+    CHECK(std::fabs(c.step(0.01f, 0.5f) - 50.0f) < 0.1f, "restart not at the wanted power");
+  }
 }
 
 static void test_failsafe() {
@@ -893,6 +1004,7 @@ int main() {
   test_cap_closed();
   test_failsafe();
   test_seed_from_power();
+  test_full_power_start();
   test_open_pin();
   std::printf("\n%d checks, %d failed\n", g_checks, g_fail);
   std::printf(g_fail == 0 ? "ALL PASSED\n" : "FAILED\n");
