@@ -1,0 +1,632 @@
+// Browser test (Playwright; Chromium and WebKit) of the espresso brew card's
+// motion system, on the real brew of 2026-12-13, in every hardware stage and
+// with expand_when_active on and off:
+//   a  stored -> Prepare brew          b  ready -> brew start
+//   c  brew end -> morph, hold, collapse (provisional -> detail swap inside)
+//   d  replay start                    e  replay end (natural, and the Stop button)
+//   interruptions: Prepare on -> off; replay start -> stop
+// Per scenario, in every frame of the slowed motion (Card.motion.scale = 4,
+// the mockup's 0.25x): 0 pops (opacity step > 0.3), 0 jumps of HTML pieces
+// (> 14 px), of axis labels and of the chart scales (> 6 %), 0 console errors,
+// tick labels on the flow grid, time labels and marks exact. The same with
+// reduced motion (only opacity animates; the axes snap under a crossfade).
+// After each transition settles, the card equals a freshly mounted card in
+// that state. Then a real-time pass (scale 1) counts frames >= 50 ms.
+//
+// The animations run on a driver that sets WAAPI to the fake clock (see
+// motion_harness.mjs); waiting is on the fake clock only.
+// Run: node tests/card_motion_test.mjs   (skips without Playwright)
+//   MOTION_QUICK=1     stage 1 and 4 only, no reduced-motion runs of stage 2/3
+//   MOTION_BROWSERS=chromium,webkit
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadPlaywright } from "./pw_helper.mjs";
+import { openMotion, analyse, tickChecks, POP, JUMP_PX, SCALE_JUMP } from "./motion_harness.mjs";
+
+const pw = loadPlaywright();
+if (!pw) {
+  console.log("card motion: SKIP (Playwright not available)");
+  process.exit(0);
+}
+const here = path.dirname(fileURLToPath(import.meta.url));
+const REAL = JSON.parse(fs.readFileSync(path.join(here, "fixtures/brew_espresso_2026-12-13.json"), "utf8"));
+const SCALE = 4;
+const QUICK = !!process.env.MOTION_QUICK;
+const WANT = (process.env.MOTION_BROWSERS || "chromium,webkit").split(",");
+// Each browser runs in its own process: two engines rasterising at the same
+// time make the pixel check of Chromium unstable.
+if (!process.env.MOTION_BROWSERS && WANT.length > 1) {
+  const { spawnSync } = await import("node:child_process");
+  let code = 0;
+  for (const b of WANT) {
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { stdio: "inherit", env: { ...process.env, MOTION_BROWSERS: b } });
+    code = code || r.status || 0;
+  }
+  process.exit(code);
+}
+
+// ---- the real brew in the four hardware stages -------------------------
+function real(stage) {
+  const b = structuredClone(REAL);
+  const th = b.throttle;
+  if (stage === 1) {
+    th.pump = false;
+    th.mode = "observe";
+    delete th.power;
+    delete th.power_measured;
+    delete b.pressure;
+    delete b.max_pressure;
+  } else if (stage === 2) {
+    th.pump = true;
+    delete th.power_measured;
+    delete b.pressure;
+    delete b.max_pressure;
+  } else if (stage === 3) {
+    th.pump = true;
+    delete th.power_measured;
+  } else {
+    assert.ok(Array.isArray(th.power_measured) && th.power_measured.length, "stage 4 has the measured power");
+  }
+  return b;
+}
+
+// ---- results -----------------------------------------------------------
+let groups = 0;
+const failures = []; // { run, check, detail }
+const counts = {}; // browser -> { groups, failed }
+function check(run, name, ok, detail) {
+  groups++;
+  const pb = (counts[run.split(" ")[0]] ||= { groups: 0, failed: 0 });
+  pb.groups++;
+  if (!ok) pb.failed++;
+  if (!ok) failures.push({ run, check: name, detail: typeof detail === "function" ? detail() : detail });
+}
+
+// ---- fingerprint of a card's end state and its pixels ------------------
+function fingerprint(live) {
+  const mh = window.__mh;
+  const c = mh.card;
+  const r = c.shadowRoot;
+  const norm = (t) => (t || "").replace(/\s+/g, " ").trim();
+  const inLayer = (el) => !!el.closest(".m-layer");
+  // What a person sees of a piece: nothing when it is not rendered (its stale
+  // classes and text are then of no interest), else look and text.
+  const look = (el) => {
+    if (!el) return null;
+    if (!el.getClientRects().length) return { hidden: true };
+    const cs = getComputedStyle(el);
+    const b = el.getBoundingClientRect();
+    const o = c.getBoundingClientRect();
+    const q = (v) => Math.round(v * 100) / 100;
+    return { rect: [q(b.left - o.left), q(b.top - o.top), q(b.width), q(b.height)], cls: [...el.classList].sort().join(" "), o: cs.opacity, tr: cs.transform, fi: cs.filter, text: norm(el.textContent) };
+  };
+  const one = (sel) => look([...r.querySelectorAll(sel)].find((e) => !inLayer(e)));
+  const fp = {};
+  for (const s of [".badge", ".nav", ".recipe-chip", ".brew-switch", ".when", ".detail", ".note", ".title-text", ".basic-hint", ".message", ".legend"]) fp[s] = one(s);
+  const ch = [...r.querySelectorAll(".chart")].find((e) => !inLayer(e));
+  fp.chart = ch ? { ...look(ch), text: "", svgs: ch.querySelectorAll("svg").length, kids: ch.children.length } : null;
+  fp.navButtons = [...r.querySelectorAll(".nav button")].filter((e) => !inLayer(e)).map((e) => ({ k: e.className, ...look(e) }));
+  fp.stats = [...r.querySelectorAll(".stat")].filter((e) => !inLayer(e)).map((e) => {
+    const l = look(e);
+    // (A live card's numbers run with its clock; its labels are compared.)
+    if (live && l.text) l.text = l.text.replace(/[\d.:]+/g, "#");
+    return l;
+  });
+  fp.legend = [...r.querySelectorAll(".legend .key")].filter((e) => !inLayer(e)).map(look);
+  const es = c._es;
+  const E = (es && es.els) || {};
+  const d = (k) => (E[k] && E[k].getAttribute ? E[k].getAttribute("d") : null);
+  fp.paths = live ? null : { flow: d("flow"), weight: d("weight"), trend: d("trend"), press: d("press"), pumpLine: d("pumpLine"), area: d("area") };
+  fp.frame = es && es.svg ? [...es.svg.querySelectorAll('[data-layer="frame"] text')].map((t) => `${t.getAttribute("data-role") || ""}:${t.getAttribute("x")},${t.getAttribute("y")}:${t.textContent}:${t.getAttribute("opacity") || ""}`).sort() : null;
+  fp.layers = es && es.svg ? ["ghost", "exit", "out"].map((k) => es.svg.querySelectorAll(`[data-layer="${k}"]`).length) : null;
+  fp.copies = { mLayer: r.querySelectorAll(".m-layer > *").length, haCards: r.querySelectorAll("ha-card").length };
+  fp.state = { x: c._xPhase, expanded: !!c._expanded, live: !!c._live, ready: !!c._ready, chartH: c._chartH };
+  const sh = c._geo && c._geo.shown;
+  fp.shown = sh ? { t: +sh.tMax.toFixed(6), f: +sh.fMax.toFixed(6), w: +sh.wMax.toFixed(6), h: +sh.chartH.toFixed(3) } : null;
+  return fp;
+}
+
+function diffFp(a, b, pre = "") {
+  const out = [];
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) out.push(...diffFp(a[k], b[k], pre + "." + k));
+  } else if (typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= 0.05) {
+    // (Layout positions differ by hundredths of a pixel between two layouts in WebKit.)
+  } else if (JSON.stringify(a) !== JSON.stringify(b)) {
+    const f = (v) => String(JSON.stringify(v)).slice(0, 90);
+    out.push(`${pre}: ${f(a)} vs ${f(b)}`);
+  }
+  return out;
+}
+
+// The chart area as pixels; null when the card is in the expanded layer.
+// (The chart, not the header: Chromium rasterises the rim of the Start brew
+// pill differently from one fresh mount to the next, by up to 17 pixels.)
+async function shoot(M) {
+  const box = await M.ev(() => {
+    const c = window.__mh.card;
+    if (c._expanded) return null;
+    const r = c.shadowRoot.querySelector(".chart").getBoundingClientRect();
+    return { x: Math.floor(r.left), y: Math.floor(r.top), width: Math.ceil(r.width), height: Math.ceil(r.height) };
+  });
+  if (!box) return null;
+  return (await M.page.screenshot({ clip: box })).toString("base64");
+}
+
+// Differing pixels of two PNGs (base64), counted in the page.
+async function pixelDiff(M, a, b) {
+  return M.ev(
+    async ({ a, b }) => {
+      const load = async (s) => {
+        const bytes = Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
+        const bmp = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+        const cv = document.createElement("canvas");
+        cv.width = bmp.width;
+        cv.height = bmp.height;
+        const cx = cv.getContext("2d");
+        cx.drawImage(bmp, 0, 0);
+        return { w: bmp.width, h: bmp.height, d: cx.getImageData(0, 0, bmp.width, bmp.height).data };
+      };
+      const A = await load(a);
+      const B = await load(b);
+      if (A.w !== B.w || A.h !== B.h) return { size: [A.w, A.h, B.w, B.h] };
+      let n = 0;
+      let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+      for (let i = 0; i < A.d.length; i += 4) {
+        if (A.d[i] !== B.d[i] || A.d[i + 1] !== B.d[i + 1] || A.d[i + 2] !== B.d[i + 2] || A.d[i + 3] !== B.d[i + 3]) {
+          n++;
+          const p = i / 4;
+          const x = p % A.w;
+          const y = Math.floor(p / A.w);
+          x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+        }
+      }
+      return { n, box: n ? [x0, y0, x1, y1] : null };
+    },
+    { a, b }
+  );
+}
+
+// ---- scenarios ---------------------------------------------------------
+// run(M) sets the start state up, starts the probe, plays the transition and
+// returns { from } (the sample before the trigger). ``end``: the fresh state
+// the settled card must equal (null: none); ``pixels``: compare the card area.
+const probeFrom = async (M) => (await M.ev(() => window.__mh.probe.samples.length)) - 1;
+// (60 frames after the last animation: the reduced crossfade is 150 ms x scale 4 = 38 frames, and the tick fades are not WAAPI.)
+// Probe on, two idle frames, then the trigger: the sample before it is the baseline.
+async function armed(M, opts, trigger) {
+  await M.startProbe(opts);
+  await M.step(2);
+  const from = await probeFrom(M);
+  await trigger();
+  return from;
+}
+const finish = async (M) => {
+  await M.until(() => !window.__mh.busy(), null, 3000);
+  await M.step(Number(process.env.MOTION_EXTRA || 60));
+  await M.until(() => !window.__mh.busy(), null, 3000);
+};
+
+const SCENARIOS = {
+  a: {
+    label: "a stored -> Prepare brew",
+    end: "ready",
+    async run(M) {
+      await M.mount("stored");
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.setSwitch(true)));
+      await M.stepMs(250);
+      await finish(M);
+      return { from };
+    },
+  },
+  b: {
+    label: "b ready -> brew start",
+    end: "live",
+    async run(M) {
+      await M.mount("ready");
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.startStream(0)));
+      await M.stepMs(5000);
+      // The live view stays; the feed stops so the end state can be compared.
+      const liveT = await M.ev(() => {
+        const st = window.__mh.stream && window.__mh.stream.st;
+        window.__mh.stop();
+        return st ? st.t : null;
+      });
+      await M.until(() => !window.__mh.busy(), null, 3000);
+      await M.step(120);
+      return { from, liveT };
+    },
+  },
+  c: {
+    label: "c brew end -> morph, hold, collapse",
+    end: "stored-new",
+    pixels: true,
+    async run(M) {
+      await M.mount("live@37");
+      await M.ev(() => window.__mh.stop());
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.startStream(37)));
+      await M.until(() => !window.__mh.stream, null, 2000);
+      // The brew's end, then the provisional -> detail swap, hold and collapse.
+      await M.until(() => window.__mh.liveDone() && window.__mh.loaded() && !window.__mh.busy(), null, 4000);
+      await finish(M);
+      return { from };
+    },
+  },
+  d: {
+    label: "d replay start",
+    end: null,
+    async run(M) {
+      await M.mount("stored-new");
+      const before = await M.ev(() => {
+        const g = window.__mh.card._geo;
+        return g ? { shown: { ...g.shown }, target: { ...g.target } } : null;
+      });
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.clickReplay()));
+      await M.stepMs(3500);
+      await M.until(() => !window.__mh.busy(), null, 3000);
+      return { from, before };
+    },
+  },
+  eNatural: {
+    label: "e replay end (natural)",
+    end: "stored-new",
+    pixels: true,
+    async run(M) {
+      await M.mount("stored-new");
+      await M.ev(() => window.__mh.clickReplay());
+      await M.stepMs(700);
+      await M.ev(() => window.__mh.replaySeek(37.2));
+      await M.stepMs(200);
+      const from = await armed(M, {}, async () => {});
+      await M.until(() => window.__mh.replayDone(), null, 3000);
+      await finish(M);
+      return { from, replayEnd: true };
+    },
+  },
+  eStop: {
+    label: "e replay end (Stop button)",
+    end: "stored-new",
+    pixels: true,
+    async run(M) {
+      await M.mount("stored-new");
+      await M.ev(() => window.__mh.clickReplay());
+      await M.stepMs(700);
+      await M.ev(() => window.__mh.replaySeek(16));
+      await M.stepMs(300);
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.clickReplay()));
+      await M.stepMs(250);
+      await finish(M);
+      return { from, replayEnd: true };
+    },
+  },
+  cancel: {
+    label: "a-cancel Prepare on -> off",
+    end: "stored",
+    pixels: true,
+    async run(M) {
+      await M.mount("stored");
+      const from = await armed(M, { curves: true }, () => M.ev(() => window.__mh.setSwitch(true)));
+      await M.stepMs(200 * SCALE);
+      const cancelAt = await probeFrom(M);
+      await M.ev(() => window.__mh.setSwitch(false));
+      await M.stepMs(250);
+      await finish(M);
+      return { from, cancelAt };
+    },
+  },
+  flip: {
+    label: "d-flip replay start -> stop",
+    end: "stored-new",
+    pixels: true,
+    async run(M) {
+      await M.mount("stored-new");
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.clickReplay()));
+      await M.stepMs(150 * SCALE);
+      await M.ev(() => window.__mh.clickReplay());
+      await M.stepMs(250);
+      await finish(M);
+      return { from };
+    },
+  },
+};
+
+// ---- fresh cards (end-state references) --------------------------------
+const freshCache = new Map();
+const openRefs = [];
+function fresh(browser, key, stage, expand, reduced, withPixels) {
+  const id = [browser.browserType().name(), key, stage, expand, reduced].join("|");
+  if (!freshCache.has(id)) {
+    freshCache.set(
+      id,
+      (async () => {
+        const M = await openMotion({ browser, brew: real(stage), expand, reduced, scale: SCALE });
+        try {
+          // "live": the brew after a number of ticks; the others: the state itself.
+          const m = /^live(\d+)$/.exec(key);
+          await M.mount(m ? `live@${m[1]}` : key);
+          await M.step(120);
+          await M.until(() => !window.__mh.busy(), null, 3000);
+          const fp = await M.ev(fingerprint, /^live/.test(key));
+          // (A pixel reference keeps its page open, for a second look on a mismatch.)
+          if (withPixels) openRefs.push(M);
+          return { fp, png: withPixels ? await shoot(M) : null, M: withPixels ? M : null, errors: M.errors.slice() };
+        } finally {
+          if (!withPixels) await M.close();
+        }
+      })()
+    );
+  }
+  return freshCache.get(id);
+}
+
+// ---- one run -----------------------------------------------------------
+async function runOne(bname, browser, key, stage, expand, reduced) {
+  const sc = SCENARIOS[key];
+  const run = `${bname} stage${stage} expand=${expand ? "on" : "off"}${reduced ? " reduced" : ""} ${key}`;
+  let M;
+  try {
+    M = await openMotion({ browser, brew: real(stage), expand, reduced, scale: SCALE });
+  } catch (err) {
+    check(run, "opens", false, String(err.message).split("\n")[0]);
+    return;
+  }
+  try {
+    const res = await sc.run(M);
+    const out = await M.stopProbe();
+    const samples = out.samples;
+    check(run, "probe ran without error", !out.err && samples.length > 10, out.err || `${samples.length} samples`);
+    const a = analyse(samples, Math.max(0, res.from), samples[0] ? samples[0].t : 0);
+    const tk = tickChecks(samples, Math.max(0, res.from));
+    const show = (list, n = 3) => JSON.stringify(list.slice(0, n)) + (list.length > n ? ` (+${list.length - n} more)` : "");
+    check(run, `0 pops (opacity step > ${POP})`, a.pops.length === 0, () => `${a.pops.length}: ${show(a.pops)}`);
+    check(run, "0 console / page errors", M.errors.length === 0, () => show(M.errors));
+    check(run, "tick labels on the flow grid (pressure, weight)", tk.pressureOff < 1e-6 && tk.weightOff < 1e-6, `pressure ${tk.pressureOff} weight ${tk.weightOff}`);
+    check(run, "time labels exact, marks at the label's x and opacity", tk.timeBad.length === 0 && tk.markBad.length === 0, () => show([...tk.timeBad, ...tk.markBad]));
+    check(run, "time labels were seen", tk.timeLabels > 0, "none");
+    if (!reduced) {
+      check(run, `0 position jumps (> ${JUMP_PX} px)`, a.pos.length === 0, () => `${a.pos.length}: ${show(a.pos)}`);
+      check(run, "0 axis-label jumps", a.axis.length === 0, () => `${a.axis.length}: ${show(a.axis)}`);
+      check(run, `0 scale jumps (> ${SCALE_JUMP * 100} %)`, a.scale.length === 0, () => `${a.scale.length}: ${show(a.scale)}`);
+    } else {
+      // Reduced motion: only opacity animates; the scales snap (no glide).
+      const bad = out.anims.filter((x) => x.props.some((p) => p !== "opacity"));
+      check(run, "reduced: only opacity animations", bad.length === 0, () => `${bad.length}: ${show(bad.map((x) => `${x.tag}.${x.cls} ${x.props}`))}`);
+      const off = samples.filter((s) => s.shown && s.target && ["tMax", "fMax", "wMax", "chartH", "ratio", "wRatio", "band", "padRight"].some((k) => Math.abs(s.shown[k] - s.target[k]) > 1e-6 * Math.max(1, Math.abs(s.target[k]))));
+      check(run, "reduced: scales snap (drawn scale = target in every frame)", off.length === 0, () => `${off.length} frames, first ${JSON.stringify(off[0] && { shown: off[0].shown, target: off[0].target })}`);
+    }
+
+    // ---- specific assertions
+    const after = samples.slice(Math.max(0, res.from));
+    if (key === "d") {
+      const rep = after.filter((s) => s.mode === "replay" && s.shown);
+      check(run, "replay start: replay ran", rep.length > 20, `${rep.length} replay frames`);
+      // The stored axes stay: the drawn scales never move during the replay start ...
+      const sk = ["tMax", "fMax", "wMax", "ratio", "wRatio"];
+      const movedS = res.before ? rep.filter((s) => sk.some((k) => Math.abs(s.shown[k] - res.before.shown[k]) > 0.01)) : rep;
+      check(run, "replay start: stored axes unchanged (card._geo.shown)", !!res.before && movedS.length === 0, () => (res.before ? `${movedS.length} frames, e.g. ${JSON.stringify(sk.map((k) => [k, res.before.shown[k], movedS[0].shown[k]]).filter((x) => Math.abs(x[1] - x[2]) > 0.01))}` : "the card has no _geo"));
+      // ... and so does everything else of the geometry (the pump band, the right padding, the height).
+      const tk = sk.concat(["band", "padRight"], expand ? [] : ["chartH"]);
+      const movedT = res.before ? rep.filter((s) => tk.some((k) => Math.abs(s.target[k] - res.before.target[k]) > 1e-6)) : rep;
+      check(run, "replay start: target geometry unchanged (pump band stays)", !!res.before && movedT.length === 0, () => {
+        if (!res.before) return "the card has no _geo";
+        const bands = rep.map((s) => s.shown.band);
+        return `${movedT.length} frames, first ${JSON.stringify(tk.map((k) => [k, res.before.target[k], movedT[0].target[k]]).filter((x) => Math.abs(x[1] - x[2]) > 1e-6))}; drawn band min ${Math.min(...bands).toFixed(2)} (stored ${res.before.shown.band})`;
+      });
+      const g = rep.map((s) => s.ghostO).filter((o) => o != null);
+      const last = g[g.length - 1];
+      check(run, "replay start: stored curves become a 0.2 ghost", g.length > 5 && Math.abs(last - 0.2) < 0.01 && (reduced || Math.min(...g) >= 0.2 - 0.01), () => `ghost frames ${g.length}, last ${last}, min ${Math.min(...g)}`);
+      // (Reduced: the whole chart crossfades, so the ghost's seen opacity rises with it.)
+      if (!reduced) check(run, "replay start: ghost only fades down", g.every((o, i) => i === 0 || o <= g[i - 1] + 1e-3), "ghost opacity went up");
+          }
+    if (res.replayEnd) {
+      // The first frame back in the stored view on.
+      const i0 = after.findIndex((s, i) => i > 0 && after[i - 1].mode === "replay" && s.mode !== "replay");
+      const st = i0 < 0 ? [] : after.slice(i0);
+      const f = st.map((s) => s.flowO).filter((o) => o != null);
+      check(run, "replay end: the replay ended", i0 >= 0, "mode never left replay");
+      if (i0 >= 0) {
+        check(run, "replay end: stored curve starts at the ghost and rises to 1", f.length > 3 && f[0] <= 0.5 && Math.abs(f[f.length - 1] - 1) < 0.01, () => `flow opacity first ${f[0]}, last ${f[f.length - 1]}, frames ${f.length}`);
+        check(run, "replay end: stored curve only rises", f.every((o, k) => k === 0 || o >= f[k - 1] - 1e-3), "flow opacity went down");
+        const ex = st.map((s) => s.exitO).filter((o) => o != null);
+        const od = st.map((s) => s.outO).filter((o) => o != null);
+        const nonInc = (arr) => arr.every((o, k) => k === 0 || o <= arr[k - 1] + 1e-3);
+        if (!reduced) check(run, "replay end: replay lines fade above it, dots fade", ex.length > 0 && nonInc(ex) && (od.length === 0 || nonInc(od)), () => `exit frames ${ex.length}, dots frames ${od.length}`);
+      }
+    }
+    if (key === "cancel") {
+      // Prepare cancelled right away: the stored curve is never visible at a
+      // scale other than its final one (from the cancel on).
+      const fin = (await M.ev(() => {
+        const E = window.__mh.card._es && window.__mh.card._es.els;
+        return E ? { flow: E.flow && E.flow.getAttribute("d"), weight: E.weight && E.weight.getAttribute("d") } : null;
+      })) || {};
+      const wrong = [];
+      samples.slice(res.cancelAt).forEach((s, i) => {
+        for (const c of s.curves || []) if (c.d !== fin[c.k]) wrong.push({ frame: i, kind: c.k, o: c.o, shown: s.shown && { t: +s.shown.tMax.toFixed(2), f: +s.shown.fMax.toFixed(2), w: +s.shown.wMax.toFixed(2), h: +s.shown.chartH.toFixed(1) } });
+      });
+      check(run, "cancel: stored curve never visible off its final scale", wrong.length === 0, () => `${wrong.length} curve frames: ${show(wrong, 4)}`);
+    }
+
+    // ---- the end state
+    if (sc.end) {
+      const isLive = sc.end === "live";
+      const fp = await M.ev(fingerprint, isLive);
+      let ref;
+      if (sc.end === "live") {
+        // The live view of a fresh card started at the stream's position.
+        ref = await fresh(browser, `live${res.liveT}`, stage, expand, reduced, false);
+      } else {
+        ref = await fresh(browser, sc.end, stage, expand, reduced, !!sc.pixels);
+      }
+      const d = diffFp(fp, ref.fp);
+      check(run, "end state equals a fresh card (stats, legend, classes, paths, labels, nav)", d.length === 0, () => `${d.length} differences: ${d.slice(0, 4).join(" | ")}`);
+      if (sc.pixels && ref.png) {
+        let png = await shoot(M);
+        let refPng = ref.png;
+        let px = png ? await pixelDiff(M, png, refPng) : { n: -1 };
+        if (png && px.n !== 0) {
+          // A mismatch: two more frames, then both cards are shot again. Only a
+          // second mismatch fails (Chromium sometimes rasterises a few pixels
+          // differently under load).
+          await M.step(2);
+          await ref.M.step(2);
+          png = await shoot(M);
+          refPng = await shoot(ref.M);
+          px = await pixelDiff(M, png, refPng);
+        }
+        if (px.n !== 0 && process.env.MOTION_SAVE) {
+          const base = path.join(process.env.MOTION_SAVE, run.replace(/\W+/g, "_"));
+          fs.writeFileSync(`${base}-after.png`, Buffer.from(png, "base64"));
+          fs.writeFileSync(`${base}-fresh.png`, Buffer.from(refPng, "base64"));
+        }
+        check(run, "end state pixel-identical to a fresh stored card (chart area)", px.n === 0, () => `${JSON.stringify(px)}`);
+      }
+    }
+  } catch (err) {
+    check(run, "ran to the end", false, String(err.stack || err).split("\n").slice(0, 3).join(" / "));
+  } finally {
+    await M.close().catch(() => {});
+  }
+}
+
+// ---- real-time pass: long frames ---------------------------------------
+async function longFrames(bname, browser) {
+  const stage = 4;
+  const win = 1500;
+  const runs = [
+    ["a Prepare brew", "ready0", async (M) => M.ev(() => window.__mh.setSwitch(true))],
+    ["b brew start", "ready", async (M) => M.ev(() => window.__mh.startStream(0))],
+    ["d replay start", "stored-new", async (M) => M.ev(() => window.__mh.clickReplay())],
+  ];
+  for (const [name, mount, trig] of runs) {
+    for (const expand of [true, false]) {
+      const run = `${bname} real-time ${name} expand=${expand ? "on" : "off"}`;
+      let M;
+      try {
+        M = await openMotion({ browser, brew: real(stage), expand, scale: 1, fake: false });
+        await M.page.evaluate((m) => window.__mh.mount(m), mount === "ready0" ? "stored" : mount);
+        await M.page.waitForFunction(() => window.__mh.loaded(), null, { polling: "raf", timeout: 15000 });
+        const measure = (ms, fn) =>
+          M.page.evaluate(
+            ({ ms, fn }) =>
+              new Promise((res) => {
+                const gaps = [];
+                const lo = [];
+                let po = null;
+                try {
+                  po = new PerformanceObserver((l) => {
+                    for (const e of l.getEntries()) if (e.duration >= 50) lo.push(Math.round(e.duration));
+                  });
+                  po.observe({ type: "long-animation-frame", buffered: false });
+                } catch (_e) {
+                  // not supported here
+                }
+                const t0 = performance.now();
+                let last = t0;
+                const loop = () => {
+                  const n = performance.now();
+                  if (n - last >= 50) gaps.push(Math.round(n - last));
+                  last = n;
+                  if (n - t0 < ms) requestAnimationFrame(loop);
+                  else {
+                    if (po) po.disconnect();
+                    res({ gaps, lo });
+                  }
+                };
+                requestAnimationFrame(loop);
+                if (fn) new Function(fn)();
+              }),
+            { ms, fn }
+          );
+        await measure(1500, null); // settle (the card's own start-up)
+        const t = await (async () => {
+          const p = measure(win, null);
+          await trig(M);
+          return p;
+        })();
+        check(run, "0 long frames (rAF gaps >= 50 ms) in 1.5 s after the trigger", t.gaps.length === 0, `gaps ${JSON.stringify(t.gaps)}`);
+        check(run, "0 long animation frames reported (>= 50 ms)", t.lo.length === 0, `loaf ${JSON.stringify(t.lo)}`);
+        if (name === "d replay start") {
+          const p = measure(win, null);
+          await M.ev(() => window.__mh.clickReplay());
+          const s = await p;
+          check(run + " + stop", "0 long frames after the replay's Stop", s.gaps.length === 0 && s.lo.length === 0, `gaps ${JSON.stringify(s.gaps)} loaf ${JSON.stringify(s.lo)}`);
+        }
+        check(run, "0 console / page errors", M.errors.length === 0, () => JSON.stringify(M.errors.slice(0, 3)));
+      } catch (err) {
+        check(run, "ran to the end", false, String(err.stack || err).split("\n").slice(0, 3).join(" / "));
+      } finally {
+        if (M) await M.close().catch(() => {});
+      }
+    }
+  }
+}
+
+// ---- main --------------------------------------------------------------
+const started = Date.now();
+const browsers = [];
+for (const name of WANT) {
+  const bt = pw[name];
+  if (!bt) {
+    console.log(`card motion [${name}]: SKIP (not installed)`);
+    continue;
+  }
+  try {
+    browsers.push([name, await bt.launch({ headless: true })]);
+  } catch (err) {
+    console.log(`card motion [${name}]: SKIP (${String(err).split("\n")[0]})`);
+  }
+}
+if (!browsers.length) {
+  console.log("card motion: SKIP (no browser)");
+  process.exit(0);
+}
+
+const matrix = [];
+async function perBrowser([bname, browser]) {
+  // Is there a motion system at all? (The base card has none.)
+  const probeM = await openMotion({ browser, brew: real(4), expand: true, scale: SCALE });
+  const hasMotion = !probeM.noMotion;
+  await probeM.close();
+  check(`${bname}`, "the card has a motion system (Card.motion)", hasMotion, "Card.motion is missing");
+  const stages = QUICK ? [1, 4] : [1, 2, 3, 4];
+  const jobs = [];
+  for (const stage of stages) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, false]);
+  // Reduced motion: the same matrix, stage 1 and 4 (stage 2 and 3 differ only in the chart's pieces).
+  for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, true]);
+  const only = process.env.MOTION_ONLY; // e.g. "stage1 expand=on c" (a run's name contains it)
+  const name = ([key, stage, expand, reduced]) => `${bname} stage${stage} expand=${expand ? "on" : "off"}${reduced ? " reduced" : ""} ${key}`;
+  const queue = jobs.filter((j) => !only || (only !== "long" && name(j).includes(only)));
+  const worker = async () => {
+    for (let j = queue.shift(); j; j = queue.shift()) {
+      const [key, stage, expand, reduced] = j;
+      matrix.push(name(j));
+      await runOne(bname, browser, key, stage, expand, reduced);
+    }
+  };
+  await Promise.all([worker(), worker()]);
+  if (!only || only === "long") await longFrames(bname, browser);
+  await browser.close();
+}
+await Promise.all(browsers.map(perBrowser));
+
+for (const M of openRefs) await M.close().catch(() => {});
+
+// ---- report ------------------------------------------------------------
+const byCheck = new Map();
+for (const f of failures) {
+  const k = f.check;
+  if (!byCheck.has(k)) byCheck.set(k, []);
+  byCheck.get(k).push(f);
+}
+const secs = ((Date.now() - started) / 1000).toFixed(0);
+console.log(`card motion: ${matrix.length} scenario runs, ${groups} assertion groups, ${failures.length} failed, ${secs} s`);
+for (const [b, c] of Object.entries(counts)) console.log(`  ${b}: ${c.groups} groups, ${c.groups - c.failed} passed, ${c.failed} failed`);
+for (const [k, list] of byCheck) {
+  console.log(`FAIL ${k}: ${list.length}x`);
+  for (const f of list.slice(0, Number(process.env.MOTION_LINES || 6))) console.log(`   [${f.run}] ${f.detail}`);
+}
+if (failures.length) process.exit(1);
+console.log("card motion: OK");

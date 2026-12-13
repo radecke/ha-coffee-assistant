@@ -19,9 +19,18 @@ export function loadPlaywright() {
   for (const root of roots) {
     try {
       const req = createRequire(path.join(root, "x.js"));
-      const { chromium } = req("playwright");
-      // (A package whose Chromium build is not installed is no use.)
-      if (chromium && fs.existsSync(chromium.executablePath())) return { chromium };
+      const { chromium, webkit } = req("playwright");
+      // (A package whose Chromium build is not installed is no use; WebKit is
+      // returned when its build is installed, for the tests that also run there.)
+      if (chromium && fs.existsSync(chromium.executablePath())) {
+        let wk = null;
+        try {
+          if (webkit && fs.existsSync(webkit.executablePath())) wk = webkit;
+        } catch (_err) {
+          // no WebKit build
+        }
+        return { chromium, webkit: wk };
+      }
     } catch (_err) {
       // try the next place
     }
@@ -37,8 +46,15 @@ export function pageHtml(width = 600) {
 body{margin:0;font-family:Helvetica,Arial,sans-serif} ha-card{display:block;background:var(--card-background-color);border-radius:12px} #box{width:${width}px;margin:20px}</style></head><body><div id="box"></div></body></html>`;
 }
 
-export async function makePage(browser, width = 600) {
-  const ctx = await browser.newContext({ viewport: { width: width + 100, height: 1400 }, deviceScaleFactor: 1 });
+// ``opts``: reducedMotion (prefers-reduced-motion: reduce), init (a script
+// that runs in the page before anything else, e.g. an animation recorder).
+export async function makePage(browser, width = 600, opts = {}) {
+  const ctx = await browser.newContext({
+    viewport: { width: width + 100, height: 1400 },
+    deviceScaleFactor: 1,
+    ...(opts.reducedMotion ? { reducedMotion: "reduce" } : {}),
+  });
+  if (opts.init) await ctx.addInitScript(opts.init);
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));

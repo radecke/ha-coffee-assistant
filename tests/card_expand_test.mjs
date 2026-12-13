@@ -64,6 +64,27 @@ class FakeEl {
     this.title = "";
     this._html = "";
   }
+  cloneNode() {
+    const c = new FakeEl(this.localName);
+    c.style = { ...this.style };
+    c.classList = new FakeClassList();
+    return c;
+  }
+  setAttribute() {}
+  removeAttribute() {}
+  appendChild(el) {
+    return el;
+  }
+  remove() {}
+  querySelector() {
+    return null;
+  }
+  querySelectorAll() {
+    return [];
+  }
+  getAnimations() {
+    return [];
+  }
   setAttribute() {}
   addEventListener(ev, fn, opts) {
     (this.listeners ??= []).push({ ev, fn, opts });
@@ -110,7 +131,7 @@ class FakeShadowRoot {
     for (const s of [".title-text", ".badge", ".badge-text", ".note", ".when", ".detail", ".nav", ".prev",
       ".replay", ".replay path", ".next", ".pos", ".message", ".stats", ".legend", ".chart", ".head",
       ".backdrop", ".delete", ".confirm", ".confirm-text", ".confirm-error", ".confirm-cancel",
-      ".confirm-ok"]) {
+      ".confirm-ok", ".m-layer"]) {
       els[s] = new FakeEl("div");
     }
     els[".stats"].isStats = true;
@@ -125,10 +146,17 @@ class FakeShadowRoot {
       const c = cardRect(card);
       return { left: c.left + 16, top: c.top + 180, width: c.width - 32, height: px(chart.style.height) };
     };
+    // (The layout the fill height is read from.)
+    card.clientTop = 0;
+    Object.defineProperty(card, "offsetHeight", { get: () => cardRect(card).height });
+    Object.defineProperty(chart, "offsetTop", { get: () => 180 });
     this.els = els;
   }
   querySelector(s) {
     return this.els[s] || null;
+  }
+  appendChild(el) {
+    return el;
   }
 }
 
@@ -159,7 +187,7 @@ globalThis.setInterval = () => 0;
 globalThis.clearInterval = () => {};
 globalThis.innerHeight = 716;
 globalThis.innerWidth = 1470;
-globalThis.document = { documentElement: { clientWidth: 1470, clientHeight: 716 } };
+globalThis.document = { documentElement: { clientWidth: 1470, clientHeight: 716 }, createElement: (tag) => new FakeEl(tag) };
 // (``matches`` is live, like a browser's media query list.)
 globalThis.matchMedia = (q) => ({ get matches() { return reduced && q.includes("reduce"); } });
 globalThis.getComputedStyle = (el) => ({ opacity: "1", display: "block", visibility: "visible", ...(el.cs || {}) });
@@ -231,8 +259,20 @@ function settle(card, ready = false) {
   card._onLive({ type: "live_ready", ready });
 }
 
+// A brew's end: the result is held large, then the card collapses (the hold's timer is captured).
+const endBrew = (card, msg) => {
+  const timers = [];
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms) => (timers.push([fn, ms]), timers.length);
+  card._onLive(msg);
+  globalThis.setTimeout = real;
+  const hold = timers.find(([, ms]) => ms === Card.motion.MOVE_MS + Card.motion.HOLD_MS);
+  return hold ? hold[0] : null;
+};
 const anims = (card, target) => allAnims.filter((a) => a.effect.target === target);
 const running = () => allAnims.filter((a) => a.playState === "running");
+// The expand layer's own animations (surface, backdrop); the pieces of the card change on their own.
+const layerRunning = (card) => running().filter((a) => a.effect.target === card._backdrop || a.keyframes.some((k) => k.clipPath));
 const finishAll = () => {
   for (let i = 0; i < 10 && running().length; i++) running().forEach((a) => a.finish());
 };
@@ -291,7 +331,8 @@ let scenarios = 0;
   assert.equal(card._expanded, false);
   card._onLive({ type: "live_start", start_ts: 1, dose: 18, points: [], weight: 0, flow: 0 });
   assert.equal(card._expanded, false);
-  assert.equal(allAnims.length, 0, "no animation");
+  // (Pieces of the card still change calmly; the card itself does not expand.)
+  assert.equal(allAnims.filter((a) => a.keyframes.some((k) => k.clipPath)).length, 0, "no surface animation");
   assert.equal(card.style.height, undefined, "host untouched");
   assert.equal(card._chartH, 200, "chart height unchanged");
   scenarios++;
@@ -321,23 +362,23 @@ let scenarios = 0;
   const r = card._expandRect;
   assert.deepEqual([r.left, r.top, r.width, r.height], [288, 80, 1150, 612]);
   const [surface] = anims(card, card._card);
-  assert.equal(surface.opts.duration, 380);
-  assert.equal(surface.opts.easing, "cubic-bezier(0.2, 0, 0, 1)");
+  assert.equal(surface.opts.duration, 340);
+  assert.equal(surface.opts.easing, "cubic-bezier(0.77, 0, 0.175, 1)");
   // Slot 600,300 400x420 inside 288,80 1150x612.
   assert.equal(surface.keyframes[0].clipPath, "inset(220px 438px 0px 312px round 12px)");
   assert.equal(surface.keyframes[1].clipPath, "inset(0px 0px 0px 0px round 12px)");
   const [backdrop] = anims(card, card._backdrop);
   assert.deepEqual(backdrop.keyframes.map((k) => k.opacity), [0, 1]);
-  // Content enters after the surface, done <= 300 ms later.
-  const content = allAnims.filter((a) => ![card._card, card._backdrop].includes(a.effect.target));
+  // Content enters after the surface, done <= 450 ms later.
+  const content = allAnims.filter((a) => [card._head, card._els.stats, card._els.legend, card._chartBox].includes(a.effect.target) && a.opts.delay >= 340);
   assert.deepEqual(
     content.map((a) => a.effect.target),
     [card._head, card._els.stats, card._els.legend, card._chartBox],
     "stable containers, not the replaced stat children"
   );
   for (const a of content) {
-    assert.ok(a.opts.delay >= 380, "after the surface");
-    assert.ok(a.opts.delay + a.opts.duration - 380 <= 300, "within 300 ms");
+    assert.ok(a.opts.delay >= 340, "after the surface");
+    assert.ok(a.opts.delay + a.opts.duration - 340 <= 450, "within 450 ms");
     assert.equal(a.opts.fill, "backwards");
   }
   assert.ok(card._card.classList.contains("fill"), "large live figures");
@@ -348,10 +389,11 @@ let scenarios = 0;
   assert.equal(card._xPhase, "expanded");
   finishAll();
   // A brew starts: stays expanded, no new surface animation.
-  const before = allAnims.length;
+  const surfaceCount = () => allAnims.filter((a) => a.keyframes.some((k) => k.clipPath)).length;
+  const before = surfaceCount();
   card._onLive({ type: "live_start", start_ts: 1, dose: 18, points: [], weight: 0, flow: 0 });
   assert.equal(card._xPhase, "expanded");
-  assert.equal(allAnims.length, before);
+  assert.equal(surfaceCount(), before);
   // Resize: re-laid out to the new viewport.
   document.documentElement.clientWidth = 1000;
   for (const fn of listeners.get("resize")) fn();
@@ -364,13 +406,22 @@ let scenarios = 0;
   // The integration turns "Prepare brew" off before live_end.
   card._onLive({ type: "live_ready", ready: false });
   assert.equal(card._xPhase, "expanded", "the brew is still active");
+  // The result is shown large first (the end morph and a hold), then the card collapses.
+  const timers = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms) => (timers.push([fn, ms]), timers.length);
   card._onLive({ type: "live_end", brew_id: "b1", brew: { id: "b1", start: 0, dose: 18, yield: 36 } });
+  globalThis.setTimeout = realSetTimeout;
+  assert.equal(card._xPhase, "expanded", "held open for the result");
+  assert.doesNotMatch(card._els.stats.innerHTML, /LIVE/, "the result is already there, large");
+  const hold = timers.find(([, ms]) => ms === Card.motion.MOVE_MS + Card.motion.HOLD_MS);
+  assert.ok(hold, "the hold ends after the morph and the hold time");
+  hold[0]();
   assert.equal(card._xPhase, "collapsing");
   assert.equal(card._renderHeld, true);
-  assert.match(card._els.stats.innerHTML, /LIVE/, "render deferred during the collapse");
   const collapse = anims(card, card._card).at(-1);
   assert.equal(collapse.opts.delay, 120);
-  assert.equal(collapse.opts.duration, 300);
+  assert.equal(collapse.opts.duration, 340);
   assert.equal(collapse.keyframes[0].clipPath, "inset(0px 0px 0px 0px round 12px)");
   assert.equal(collapse.keyframes[1].clipPath, "inset(220px 438px 0px 312px round 12px)");
   const fades = allAnims.filter((a) => a.playState === "running" && a.opts.duration === 120);
@@ -471,7 +522,7 @@ let scenarios = 0;
   assert.equal(card._xPhase, "expanding");
   card._connected = false;
   card.disconnectedCallback();
-  assert.equal(running().length, 0, "all animations cancelled");
+  assert.equal(layerRunning(card).length, 0, "all layer animations cancelled");
   assertCollapsed(card, "disconnected");
   // Disconnected while collapsing, too.
   const c2 = makeCard();
@@ -483,12 +534,12 @@ let scenarios = 0;
   assert.equal(c2._xPhase, "collapsing");
   c2._connected = false;
   c2.disconnectedCallback();
-  assert.equal(running().length, 0);
+  assert.equal(layerRunning(card).length, 0);
   assertCollapsed(c2, "disconnected while collapsing");
   scenarios++;
 }
 
-// 7. Reduced motion: switches instantly, no animation at all.
+// 7. Reduced motion: switches at once; the only animations are short opacity crossfades.
 {
   reset();
   reduced = true;
@@ -498,8 +549,12 @@ let scenarios = 0;
   assert.equal(card._xPhase, "expanded");
   assert.ok(card._card.classList.contains("expanded"));
   card._onLive({ type: "live_ready", ready: false });
+  finishAll(); // (the backdrop fades out first)
   assertCollapsed(card, "reduced motion");
-  assert.equal(allAnims.length, 0, "no animation");
+  for (const a of allAnims) {
+    for (const k of a.keyframes) assert.deepEqual(Object.keys(k).filter((x) => x !== "offset"), ["opacity"], "opacity only");
+    assert.equal(a.opts.duration, Card.motion.REDUCED_MS, "a short crossfade");
+  }
   scenarios++;
 }
 
@@ -512,8 +567,10 @@ let scenarios = 0;
   assert.equal(card._xPhase, "expanded", "snapshot: instant");
   assert.equal(allAnims.length, 0);
   card._onLive({ type: "live_ready", ready: false });
-  card._onLive({ type: "live_end", brew_id: "b2", brew: { id: "b2", start: 0 } });
-  assert.equal(card._xPhase, "collapsing", "later changes animate");
+  const hold2 = endBrew(card, { type: "live_end", brew_id: "b2", brew: { id: "b2", start: 0 } });
+  assert.equal(card._xPhase, "expanded", "later changes animate: held first");
+  hold2();
+  assert.equal(card._xPhase, "collapsing");
   finishAll();
   assertCollapsed(card, "after load-time brew");
   // Replay of a stored brew.
@@ -657,7 +714,7 @@ let scenarios = 0;
   assert.equal(card._xPhase, "expanding");
   for (const fn of [...listeners.get("resize")]) fn();
   assert.equal(card._xPhase, "expanded");
-  assert.equal(running().length, 0, "expand finished");
+  assert.equal(layerRunning(card).length, 0, "expand finished");
   assert.ok(card._card.classList.contains("expanded"));
   card._onLive({ type: "live_ready", ready: false });
   assert.equal(card._xPhase, "collapsing");

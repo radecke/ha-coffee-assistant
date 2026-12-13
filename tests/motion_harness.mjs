@@ -1,0 +1,740 @@
+// Shared helper of the card motion tests: a real brew card in a fake Home
+// Assistant, a live stream feeder, and a deterministic animation driver.
+//
+// Why a driver: the card animates with WAAPI, and WAAPI runs on the browser's
+// real timeline, not on Playwright's fake clock. The page script recorded
+// here (installed before the card loads) wraps Element.animate and the
+// Animation.currentTime setter, and on every fake animation frame sets every
+// unfinished animation to its own accumulated fake time (finishing it, with
+// its onfinish / oncancel handler called at once, when it reached its end).
+// The frame's probe runs in the same fake requestAnimationFrame, so one
+// frame costs one round trip: step(n) = clock.runFor(n frames).
+//
+// Used by tests/card_motion_test.mjs. The page side is the function pageLib.
+import { makePage } from "./pw_helper.mjs";
+
+export const FRAME_MS = 16; // the fake clock's requestAnimationFrame spacing
+export const TICK_MS = 250; // the integration's live push
+
+// ---------------------------------------------------------------- page side
+// Runs in the page, before the card's script. ``opts.record``: wrap the
+// animation methods (off for the real-time pass).
+function pageLib(opts) {
+  const mh = (window.__mh = { opts, recs: [], anims: [], probe: { on: false, samples: [], ids: new WeakMap(), n: 0, events: [], state: null, mark: 0 }, frames: 0 });
+  const SWITCH = "switch.coffee_station_brew";
+  const TICK = 250;
+
+  // ---- animation recorder
+  const byAnim = new WeakMap();
+  const curDesc = Object.getOwnPropertyDescriptor(Animation.prototype, "currentTime");
+  const origCancel = Animation.prototype.cancel;
+  if (opts.record) {
+    const origAnimate = Element.prototype.animate;
+    Element.prototype.animate = function () {
+      const a = origAnimate.apply(this, arguments);
+      const rec = { a, base: performance.now() };
+      byAnim.set(a, rec);
+      mh.recs.push(rec);
+      // Held: the animation moves only when the driver sets its time (it
+      // would drift on the real timeline otherwise); it reports "running".
+      a.pause();
+      // What every animation animates (for the reduced-motion check).
+      try {
+        const props = new Set();
+        for (const k of a.effect.getKeyframes()) for (const p of Object.keys(k)) if (!["offset", "easing", "composite", "computedOffset"].includes(p)) props.add(p);
+        mh.anims.push({ t: performance.now(), tag: this.localName, cls: String(this.getAttribute("class") || this.getAttribute("data-layer") || "").slice(0, 40), props: [...props], dur: a.effect.getTiming().duration });
+      } catch (_e) {
+        // an effect without keyframes
+      }
+      return a;
+    };
+    Object.defineProperty(Animation.prototype, "currentTime", {
+      configurable: true,
+      enumerable: curDesc.enumerable,
+      get() {
+        return curDesc.get.call(this);
+      },
+      set(v) {
+        const r = byAnim.get(this);
+        if (r && v != null) r.base = performance.now() - Number(v);
+        curDesc.set.call(this, v);
+      },
+    });
+    // The cancel event comes on the browser's next real frame; the card's
+    // oncancel handler runs now instead (a removed copy is gone at once).
+    const psDesc = Object.getOwnPropertyDescriptor(Animation.prototype, "playState");
+    mh.realPlayState = (a) => psDesc.get.call(a);
+    Object.defineProperty(Animation.prototype, "playState", {
+      configurable: true,
+      enumerable: psDesc.enumerable,
+      get() {
+        const ps = psDesc.get.call(this);
+        return ps === "paused" && byAnim.has(this) && !byAnim.get(this).userPaused ? "running" : ps;
+      },
+    });
+    Animation.prototype.cancel = function () {
+      const h = this.oncancel;
+      const was = this.playState !== "idle";
+      origCancel.call(this);
+      if (was && h) {
+        this.oncancel = null;
+        h.call(this, { type: "cancel", target: this });
+      }
+    };
+  }
+  const sync = () => {
+    if (!opts.record) return;
+    const t = performance.now();
+    // CSS transitions run on the real timeline too (the card has a few, e.g.
+    // on a button's colours): they join the driven animations.
+    if (typeof CSSTransition === "function") {
+      for (const a of document.getAnimations()) {
+        if (a instanceof CSSTransition && !byAnim.has(a)) {
+          const rec = { a, base: t - (Number(curDesc.get.call(a)) || 0) };
+          byAnim.set(a, rec);
+          mh.recs.push(rec);
+          a.pause();
+        }
+      }
+    }
+    const list = mh.recs.splice(0);
+    const keep = [];
+    for (const r of list) {
+      const a = r.a;
+      const ps = a.playState;
+      if (ps === "finished" || ps === "idle") continue;
+      if (ps === "paused") {
+        keep.push(r);
+        continue;
+      }
+      let end;
+      try {
+        end = a.effect.getComputedTiming().endTime;
+      } catch (_e) {
+        continue;
+      }
+      const cur = (t - r.base) * (a.playbackRate || 1);
+      if (cur >= end) {
+        curDesc.set.call(a, end);
+        const h = a.onfinish;
+        a.onfinish = null;
+        a.finish();
+        if (h) h.call(a, { type: "finish", target: a, currentTime: end });
+      } else {
+        curDesc.set.call(a, Math.max(0, cur));
+        keep.push(r);
+      }
+    }
+    mh.recs.push(...keep);
+  };
+  mh.sync = sync;
+
+  // ---- the brew and the fake Home Assistant
+  const lerpAt = (pts, t) => {
+    if (!pts.length || t < pts[0][0]) return null;
+    let k = 0;
+    while (k < pts.length - 1 && pts[k + 1][0] <= t) k++;
+    if (k >= pts.length - 1) return pts[pts.length - 1].slice();
+    const a = pts[k];
+    const b = pts[k + 1];
+    const r = (t - a[0]) / (b[0] - a[0] || 1);
+    return a.map((v, i) => (i === 0 ? t : +(v + (b[i] - v) * r).toFixed(2)));
+  };
+  const summaryOf = (b) => {
+    const s = Object.assign({}, b, { points: b.profile.length, pressure_points: (b.pressure || []).length });
+    delete s.profile;
+    delete s.pressure;
+    s.throttle = Object.assign({}, b.throttle);
+    delete s.throttle.power_measured;
+    return s;
+  };
+
+  mh.init = (cfg) => {
+    mh.NEW = cfg.brew;
+    mh.PREV = Object.assign(JSON.parse(JSON.stringify(cfg.brew)), { id: "01PREVIOUSBREW0000000000000", start: new Date(Date.parse(cfg.brew.start) - 26 * 3600 * 1000).toISOString() });
+    mh.expand = cfg.expand;
+    mh.maxPressure = cfg.maxPressure;
+    mh.detailDelay = 450; // the stored brew's detail after live_end (provisional -> detail)
+    mh.switchOn = false;
+    mh.liveCb = null;
+    mh.stream = null;
+    mh.card = null;
+  };
+  mh.hass = () => ({
+    language: "en",
+    locale: { language: "en", number_format: "language" },
+    states: { [SWITCH]: { entity_id: SWITCH, state: mh.switchOn ? "on" : "off", attributes: { friendly_name: "Brew" } } },
+    entities: { [SWITCH]: { entity_id: SWITCH, platform: "coffee_assistant", translation_key: "brew" } },
+    devices: {},
+    connection: {
+      subscribeMessage: async (cb, msg) => {
+        if (/subscribe_live$/.test(msg.type)) {
+          mh.liveCb = cb;
+          Promise.resolve().then(() => mh.onSubscribe && mh.onSubscribe());
+        }
+        return () => {};
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    callWS: async (m) => {
+      if (/\/brews$/.test(m.type)) return { brews: mh.brews.map(summaryOf), pressure: mh.maxPressure != null ? { max_pressure: mh.maxPressure } : {} };
+      if (/\/brew$/.test(m.type)) {
+        const b = mh.details[m.brew_id];
+        if (b === mh.NEW && mh.detailDelay) await new Promise((r) => setTimeout(r, mh.detailDelay));
+        return { brew: b };
+      }
+      return {};
+    },
+    callService: async (domain, service) => {
+      if (domain === "switch") mh.setSwitch(service === "turn_on");
+    },
+  });
+  mh.pushHass = () => {
+    if (mh.card) mh.card.hass = mh.hass();
+  };
+  mh.send = (msg) => {
+    if (mh.liveCb) mh.liveCb(msg);
+  };
+  mh.readyMsg = (ready) =>
+    ready
+      ? { type: "live_ready", ready: true, dose: mh.NEW.dose, target: mh.NEW.target, target_source: mh.NEW.target_source, basic_mode: false }
+      : { type: "live_ready", ready: false, dose: null, basic_mode: false };
+  mh.setSwitch = (on) => {
+    mh.switchOn = on;
+    mh.pushHass();
+    // The integration answers the switch with live_ready.
+    setTimeout(() => mh.send(mh.readyMsg(on)), 40);
+  };
+
+  // A fresh card in a given state (its subscription starts with that
+  // snapshot, so nothing animates): stored | stored-new | ready | live@<t>.
+  mh.mount = (stage) => {
+    mh.stop();
+    const liveAt = /^live@([\d.]+)$/.exec(stage);
+    mh.brews = stage === "stored-new" ? [mh.NEW, mh.PREV] : [mh.PREV];
+    mh.details = { [mh.PREV.id]: mh.PREV, [mh.NEW.id]: mh.NEW };
+    mh.switchOn = stage === "ready" || !!liveAt;
+    mh.onSubscribe = () => {
+      if (liveAt) mh.startStream(Number(liveAt[1]));
+      else mh.send({ type: "live_idle" });
+      mh.send(mh.readyMsg(mh.switchOn));
+    };
+    if (mh.card) mh.card.remove();
+    const c = document.createElement("coffee-assistant-brew-card");
+    c.setConfig({ type: "custom:coffee-assistant-brew-card", grid_options: { columns: "full", rows: "auto" }, expand_when_active: mh.expand });
+    mh.card = c;
+    document.getElementById("box").appendChild(c);
+    window.__card = c;
+    c.hass = mh.hass();
+  };
+  // The stored list and the brew's detail are in.
+  mh.loaded = () => {
+    const c = mh.card;
+    if (!c || !c._brews || !c._brews.length) return false;
+    const d = c._cache.get(c._brews[c._index].id);
+    return !!d && !d.provisional;
+  };
+  mh.stop = () => {
+    if (mh.stream) clearInterval(mh.stream.timer);
+    mh.stream = null;
+  };
+
+  // live_start (everything up to t0), then live_points every tick, then the end.
+  mh.startStream = (t0) => {
+    const NEW = mh.NEW;
+    const prof = NEW.profile;
+    const press = NEW.pressure || [];
+    const power = (NEW.throttle && NEW.throttle.power) || [];
+    const meas = (NEW.throttle && NEW.throttle.power_measured) || [];
+    const tEnd = prof[prof.length - 1][0] + 0.5;
+    const st = { t: t0, sent: 0, sentP: 0, sentPow: 0, sentMeas: 0, throttleSent: false };
+    const take = (arr, key, t) => {
+      const out = [];
+      while (st[key] < arr.length && arr[st[key]][0] <= t) out.push(arr[st[key]++]);
+      return out;
+    };
+    const current = (t) => {
+      const now = lerpAt(prof, t) || [t, 0, 0];
+      const tail = t >= NEW.duration;
+      const pq = lerpAt(press, t);
+      return {
+        weight: now[1],
+        flow: now[2],
+        timer: tail ? NEW.duration : t,
+        elapsed: tail ? NEW.duration : t,
+        phase: tail ? "tail" : "brewing",
+        stop: tail ? NEW.duration : null,
+        cut: null,
+        target: NEW.target,
+        target_source: NEW.target_source,
+        // (No pressure keys at all without a pressure sensor: their presence turns the pressure axis on.)
+        ...(NEW.pressure ? { pressure: pq ? pq[1] : null, pressure_lost: null } : {}),
+      };
+    };
+    const liveThrottle = () => {
+      const th = Object.assign({}, NEW.throttle, { relay_offset: NEW.relay_offset });
+      delete th.power;
+      delete th.power_measured;
+      return th;
+    };
+    const hasPump = !!(NEW.throttle && NEW.throttle.pump);
+    const msgAt = (t, first) => {
+      const m = Object.assign({}, current(t));
+      const pts = take(prof, "sent", t);
+      const next = prof[st.sent];
+      m.open_point = next && next[0] <= t + TICK / 1000 ? lerpAt(prof, t) : null;
+      if (NEW.pressure) m.pressure_points = take(press, "sentP", t);
+      if (hasPump && t >= 0.5) {
+        // The pump throttle's record arrives with the relay start (a moment in).
+        if (!st.throttleSent) {
+          m.throttle = liveThrottle();
+          st.throttleSent = true;
+          m.power_points = take(power, "sentPow", t);
+          m.power_reset = true;
+          if (meas.length) {
+            m.measured_points = take(meas, "sentMeas", t);
+            m.measured_reset = true;
+          }
+        } else {
+          m.power_points = take(power, "sentPow", t);
+          if (meas.length) m.measured_points = take(meas, "sentMeas", t);
+        }
+      } else if (first) {
+        m.throttle = null;
+        m.power_points = [];
+        m.power_reset = true;
+      }
+      if (first) {
+        Object.assign(m, { type: "live_start", live_format: 2, start: NEW.start, start_ts: Date.parse(NEW.start) / 1000, dose: NEW.dose, points: pts, ...(mh.maxPressure != null ? { max_pressure: mh.maxPressure } : {}), flow_phases: [], pressure_phases: [] });
+      } else {
+        m.type = "live_points";
+        m.points = pts;
+      }
+      return m;
+    };
+    mh.send(msgAt(t0, true));
+    const timer = setInterval(() => {
+      st.t += TICK / 1000;
+      if (st.t >= tEnd) {
+        clearInterval(timer);
+        mh.stream = null;
+        mh.endBrew();
+        return;
+      }
+      mh.send(msgAt(st.t, false));
+    }, TICK);
+    mh.stream = { timer, st };
+  };
+  // The brew's end as the integration sends it: the switch off, live_ready
+  // false, live_end with the stored summary.
+  mh.endBrew = () => {
+    mh.brews = [mh.NEW, mh.PREV];
+    mh.switchOn = false;
+    mh.pushHass();
+    mh.send(mh.readyMsg(false));
+    mh.send({ type: "live_end", brew_id: mh.NEW.id, brew: summaryOf(mh.NEW) });
+  };
+  mh.clickReplay = () => mh.card.shadowRoot.querySelector(".nav .replay").click();
+  mh.clickStop = () => mh.card.shadowRoot.querySelector(".nav .replay").click();
+  // Skip a running replay forward to t s (the replay runs on the card's clock).
+  mh.replaySeek = (t) => {
+    const l = mh.card._live;
+    if (!l || !l.replay) return;
+    l.startedAt = performance.now() - t * 1000;
+    mh.card._replayTick();
+    l.drawT = Math.max(0, t - 0.6);
+  };
+  mh.replayDone = () => !(mh.card && mh.card._live && mh.card._live.replay);
+  mh.liveDone = () => !(mh.card && mh.card._live);
+
+  // Nothing moves any more: no running animation, no glide, no surface morph.
+  mh.busy = () => {
+    sync();
+    const c = mh.card;
+    if (mh.recs.some((r) => r.a.playState === "running" || r.a.playState === "pending")) return true;
+    if (!c) return false;
+    return !!(c._geoTw || c._ticksAnimating || c._xPhase === "expanding" || c._xPhase === "collapsing" || c._holdExpanded);
+  };
+
+  // ---- the per-frame probe (one sample per animation frame)
+  const HTML_SEL = [".badge", ".recipe-chip", ".brew-switch", ".nav .delete", ".nav .replay", ".nav .prev", ".nav .next", ".nav .pos", ".when", ".detail", ".note", ".title-text", ".stat", ".legend .key", ".basic-hint", ".message", ".chart"];
+  const norm = (t) => (t || "").replace(/\s+/g, " ").trim();
+  const probe = () => {
+    const card = mh.card;
+    if (!card || !card.shadowRoot) return;
+    const root = card.shadowRoot;
+    // What the eye sees of an element: its own opacity times its ancestors'
+    // up to ha-card (SVG opacity attributes included); 0 when not rendered.
+    const eff = (el) => {
+      let o = 1;
+      for (let n = el; n && n !== root; n = n.parentNode || n.host) {
+        if (n.nodeType !== 1) continue;
+        const cs = getComputedStyle(n);
+        if (cs.display === "none") return 0;
+        if (n === el && cs.visibility === "hidden") return 0;
+        o *= parseFloat(cs.opacity);
+        const op = n.getAttribute && n.getAttribute("opacity");
+        if (op != null && n instanceof SVGElement) o *= parseFloat(op);
+        if (n.localName === "ha-card") break;
+      }
+      return o;
+    };
+    const keyOf = (el) => {
+      for (const s of HTML_SEL) {
+        if (el.matches(s)) {
+          if (s === ".stat") return "tile:" + norm(el.querySelector(".label") && el.querySelector(".label").textContent);
+          if (s === ".chart") return "chart";
+          if (s.startsWith(".nav")) return "nav:" + s.slice(5);
+          return s + ":" + norm(el.textContent).slice(0, 60);
+        }
+      }
+      return null;
+    };
+    const svgKey = (el) => {
+      if (el.closest("defs,clipPath")) return null;
+      if (el.closest('[data-layer="hover"]')) return null;
+      const a = (n) => el.getAttribute(n) || "";
+      if (el.tagName === "text") return "text:" + a("fill").slice(0, 20) + ":" + a("text-anchor") + ":" + norm(el.textContent);
+      if (el.tagName === "line" && !a("data-role") && !a("stroke-dasharray")) return null; // grid lines (their labels carry them)
+      if (a("data-role") === "time-mark" || a("data-role") === "time-mark-low") return a("data-role") + ":" + a("data-v");
+      return [el.tagName, a("stroke"), a("fill"), a("stroke-width"), a("stroke-dasharray"), a("data-role"), a("r")].join("|");
+    };
+    const now = performance.now();
+    const items = {};
+    const pos = [];
+    const add = (key, o, r, kind) => {
+      if (!key) return;
+      const it = items[key] || (items[key] = { o: 0 });
+      if (o > it.o) {
+        it.o = o;
+        it.x = r.left;
+        it.y = r.top;
+        it.kind = kind;
+      }
+    };
+    // The real card and any copy of it fading out: what the eye sees.
+    const cards = Array.from(root.querySelectorAll("ha-card"));
+    const all = (sel) => cards.flatMap((c) => Array.from(c.querySelectorAll(sel)));
+    for (const el of all(HTML_SEL.join(","))) {
+      const k = keyOf(el);
+      const r = el.getBoundingClientRect();
+      const o = eff(el);
+      add(k, o, r, "html");
+      if (o > 0.05 && k) pos.push({ el, k, x: r.left, y: r.top });
+    }
+    for (const el of all(".chart svg text, .chart svg path, .chart svg circle, .chart svg line")) {
+      const k = svgKey(el);
+      if (!k) continue;
+      add("svg:" + k, eff(el), el.getBoundingClientRect(), el.tagName === "text" ? "label" : "svg");
+    }
+    for (const c of cards) add("card", eff(c), c.getBoundingClientRect(), "html");
+    const g = card._geo && card._geo.shown;
+    const sample = { t: now, items, geo: g ? { t: g.tMax, f: g.fMax, w: g.wMax, h: g.chartH } : null };
+    sample.shown = g ? { ...g } : null;
+    sample.target = card._geo ? { ...card._geo.target } : null;
+    const P = mh.probe;
+    const st = `${card._xPhase}|${card._live ? (card._live.replay ? "replay" : "live") : "none"}`;
+    sample.state = st;
+    sample.xPhase = card._xPhase;
+    sample.mode = card._live ? (card._live.replay ? "replay" : "live") : card._ready ? "ready" : "stored";
+    if (st !== P.state) {
+      P.events.push({ t: now, from: P.state, to: st });
+      P.state = st;
+    }
+    // The same element: its position per instance (a jump is judged afterwards).
+    sample.inst = {};
+    for (const p of pos) {
+      let id = P.ids.get(p.el);
+      if (!id) P.ids.set(p.el, (id = ++P.n));
+      sample.inst[id] = [p.k, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10];
+    }
+    // Pressure and weight ticks on the flow grid: |label y - base - nearest
+    // horizontal grid line y| in SVG units, for every label at opacity > 0.5.
+    // (base: the flow label's own offset to its line, as the stored view has it.)
+    for (const [role, offKey, nKey] of [["pressure-tick", "tickOff", "tickN"], ["weight-tick", "wOff", "wN"]]) {
+      sample[offKey] = null;
+      sample[nKey] = 0;
+      for (const el of all(`.chart svg text[data-role="${role}"]`)) {
+        if (eff(el) <= 0.5) continue;
+        const fr = el.closest('g[data-layer="frame"]') || el.parentNode;
+        const lines = [...fr.querySelectorAll("line:not([data-role])")].filter((l) => l.getAttribute("y1") === l.getAttribute("y2") && l.getAttribute("stroke") === "var(--divider-color)").map((l) => parseFloat(l.getAttribute("y1")));
+        const left = [...fr.querySelectorAll("text:not([data-role])")].filter((t) => t.getAttribute("text-anchor") === "end");
+        if (!lines.length || !left.length) continue;
+        const base = parseFloat(left[0].getAttribute("y")) - lines[0];
+        const ly = parseFloat(el.getAttribute("y")) - base;
+        sample[nKey]++;
+        sample[offKey] = Math.max(sample[offKey] || 0, Math.min(...lines.map((y) => Math.abs(ly - y))));
+      }
+    }
+    // Time labels: the text is the tick value + "s", x = the drawn scale's
+    // x(v); each visible label has its upper mark at the same x and opacity
+    // (and the lower one with a pump band).
+    sample.tN = 0;
+    sample.tBad = [];
+    sample.mN = 0;
+    sample.mBad = [];
+    const esSvg = card._es && card._es.svg;
+    const gs = card._geo;
+    if (esSvg && gs) {
+      const plotW = Math.max(10, gs.width - 36 - gs.shown.padRight);
+      const labels = [...esSvg.querySelectorAll('text[data-role="time-tick"]')];
+      const marks = [...esSvg.querySelectorAll('line[data-role="time-mark"]')];
+      const marksLow = [...esSvg.querySelectorAll('line[data-role="time-mark-low"]')];
+      const op = (el) => (el.hasAttribute("opacity") ? +el.getAttribute("opacity") : 1);
+      const bottom = gs.shown.chartH - 24 - gs.shown.band;
+      for (const el of labels) {
+        if (eff(el) <= 0.01) continue;
+        const v = parseFloat(el.getAttribute("data-v"));
+        const want = card._fmt(v, 0) + "s";
+        const xWant = 36 + (v / gs.shown.tMax) * plotW;
+        const x = parseFloat(el.getAttribute("x"));
+        sample.tN++;
+        if (el.textContent !== want || !Number.isInteger(v) || Math.abs(x - xWant) > 0.01) sample.tBad.push({ v, text: el.textContent, x: +x.toFixed(2), xWant: +xWant.toFixed(2) });
+        sample.mN++;
+        const dv = el.getAttribute("data-v");
+        const m = marks.find((q) => q.getAttribute("data-v") === dv && q.closest("svg") === el.closest("svg"));
+        const off = m ? Math.abs(+m.getAttribute("x1") - x) : Infinity;
+        const len = m ? +m.getAttribute("y2") - +m.getAttribute("y1") : 0;
+        if (!m || off > 1e-9 || m.getAttribute("x1") !== m.getAttribute("x2") || Math.abs(op(m) - op(el)) > 1e-9 || Math.abs(len - 5) > 1e-9 || Math.abs(+m.getAttribute("y2") - bottom) > 0.01)
+          sample.mBad.push({ v, mark: !!m, off, len, y2: m ? +m.getAttribute("y2") : null, bottom: +bottom.toFixed(2) });
+        if (gs.shown.band > 0.5) {
+          const lo = marksLow.find((q) => q.getAttribute("data-v") === dv && q.closest("svg") === el.closest("svg"));
+          // (A lower mark with a pump band: same x, same opacity.)
+          if (lo && (Math.abs(+lo.getAttribute("x1") - x) > 1e-9 || Math.abs(op(lo) - op(el)) > 1e-9)) sample.mBad.push({ v, lower: true, off: Math.abs(+lo.getAttribute("x1") - x) });
+        }
+      }
+      for (const m of marks) {
+        if (eff(m) <= 0.01) continue;
+        const v = m.getAttribute("data-v");
+        if (!labels.some((q) => q.getAttribute("data-v") === v && q.closest("svg") === m.closest("svg") && eff(q) > 0.01)) sample.mBad.push({ v: +v, orphanMark: true });
+      }
+    }
+    // Replay pieces and the stored curves (for the specific assertions).
+    const es = card._es;
+    const gh = es && es.ghost && es.ghost.isConnected ? es.ghost : null;
+    sample.ghostO = gh ? eff(gh) : null;
+    sample.flowO = es && es.els && es.els.flow && es.els.flow.isConnected ? eff(es.els.flow) : null;
+    const exitG = esSvg && esSvg.querySelector('[data-layer="exit"]');
+    sample.exitO = exitG ? eff(exitG) : null;
+    const outG = esSvg && esSvg.querySelector('[data-layer="out"]');
+    sample.outO = outG ? eff(outG) : null;
+    // Every visible flow / weight curve in any layer (copies included): its path.
+    if (P.curves) {
+      sample.curves = [];
+      for (const el of all(".chart svg path")) {
+        const k = el.getAttribute("stroke-width") === "2.25" ? "flow" : el.getAttribute("stroke-dasharray") === "4 3" ? "weight" : null;
+        if (!k) continue;
+        const o = eff(el);
+        if (o > 0.05) sample.curves.push({ k, o: +o.toFixed(3), d: el.getAttribute("d") });
+      }
+    }
+    P.samples.push(sample);
+  };
+  mh.probeOnce = probe;
+
+  // ---- the frame loop (fake requestAnimationFrame)
+  const loop = () => {
+    mh.frames++;
+    sync();
+    if (mh.probe.on) {
+      try {
+        probe();
+      } catch (e) {
+        mh.probe.err = mh.probe.err || String(e && e.stack || e);
+      }
+    }
+    requestAnimationFrame(loop);
+  };
+  mh.startLoop = () => {
+    if (!mh.looping) {
+      mh.looping = true;
+      requestAnimationFrame(loop);
+    }
+  };
+  mh.reset = () => {
+    const P = mh.probe;
+    P.samples = [];
+    P.events = [];
+    P.state = null;
+    P.mark = 0;
+    mh.anims = [];
+  };
+}
+
+// ---------------------------------------------------------------- node side
+// The summary shape the card's list holds is built in the page; this opens a
+// page with the card's script and the harness.
+//   o.browser   a Playwright browser (chromium or webkit)
+//   o.brew      the stored brew (detail) the stream and the list are made from
+//   o.expand    expand_when_active
+//   o.reduced   prefers-reduced-motion: reduce
+//   o.scale     Card.motion.scale (4 = the mockup's 0.25x)
+//   o.fake      fake clock (default); false = real time, no animation driver
+export async function openMotion(o) {
+  const fake = o.fake !== false;
+  const init = `(${pageLib.toString()})(${JSON.stringify({ record: fake })})`;
+  const { ctx, page, errors } = await makePage(o.browser, 900, { reducedMotion: !!o.reduced, init });
+  if (fake) {
+    await page.clock.install({ time: 0 });
+    // Paused: time moves only when the test plays frames (else it flows with real time).
+    await page.clock.pauseAt(1000);
+  }
+  // The slot is as wide as the expanded layer (a full-width dashboard card,
+  // 16 px inset): the surface morphs in place, as the card does on a tablet.
+  await page.setViewportSize({ width: o.width || 1180, height: o.height || 820 });
+  await page.evaluate((w) => {
+    document.getElementById("box").style.cssText = `width:${w - 32}px;margin:16px`;
+  }, o.width || 1180);
+  const page2 = page;
+  const errs = errors;
+  const has = await page2.evaluate(() => !!(window.__mh && customElements.get("coffee-assistant-brew-card")));
+  if (!has) throw new Error("the card or the page harness did not load");
+  const motionOk = await page2.evaluate((scale) => {
+    const C = customElements.get("coffee-assistant-brew-card");
+    if (!C.motion) return false;
+    C.motion.scale = scale;
+    return true;
+  }, o.scale || 1);
+  // (A card without .motion is the base card: it runs on, flagged, so a test
+  // reports what it does instead of crashing.)
+  await page2.evaluate((cfg) => {
+    window.__mh.init(cfg);
+  }, { brew: o.brew, expand: !!o.expand, maxPressure: Array.isArray(o.brew.pressure) ? 9 : null });
+  if (fake) await page2.evaluate(() => window.__mh.startLoop());
+
+  const M = {
+    page: page2,
+    ctx,
+    errors: errs,
+    noMotion: !motionOk,
+    fake,
+    frames: 0,
+    ev: (fn, arg) => page2.evaluate(fn, arg),
+    // Plays n animation frames (the fake clock); the loop in the page syncs
+    // the animations and probes in each one.
+    async step(n = 1) {
+      M.frames += n;
+      await page2.clock.runFor(FRAME_MS * n);
+    },
+    // Plays frames until pred (a page function) is true; at most max frames, then throws.
+    async until(pred, arg, max = 3000, batch = 2) {
+      for (let i = 0; i < max; i += batch) {
+        if (await page2.evaluate(pred, arg)) return i;
+        await M.step(batch);
+      }
+      throw new Error(`until: not reached in ${max} frames: ${String(pred).replace(/\s+/g, " ").slice(0, 120)}`);
+    },
+    async mount(stage) {
+      await page2.evaluate((s) => window.__mh.mount(s), stage);
+      await M.until(() => window.__mh.loaded(), null, 400);
+      await M.step(6);
+      await M.settle();
+    },
+    // Until nothing moves any more.
+    async settle(max = 3000) {
+      return M.until(() => !window.__mh.busy(), null, max);
+    },
+    async stepMs(ms) {
+      await M.step(Math.max(1, Math.round(ms / FRAME_MS)));
+    },
+    async startProbe(opts = {}) {
+      await page2.evaluate((opts) => {
+        const P = window.__mh.probe;
+        P.on = true;
+        P.curves = !!opts.curves;
+        P.samples = [];
+        P.events = [];
+        P.state = null;
+        window.__mh.anims = [];
+      }, opts);
+    },
+    async stopProbe() {
+      return page2.evaluate(() => {
+        const P = window.__mh.probe;
+        P.on = false;
+        return { samples: P.samples, events: P.events, err: P.err || null, anims: window.__mh.anims };
+      });
+    },
+    async close() {
+      await ctx.close();
+    },
+  };
+  return M;
+}
+
+// ---------------------------------------------------------------- analysis
+export const POP = 0.3; // opacity step per frame that counts as a pop
+export const JUMP_PX = 14; // px per frame at 0.25x that counts as a jump
+export const SCALE_JUMP = 0.06; // relative scale step per frame at 0.25x
+
+// A jump: a step far bigger than the steps around it (a glide's steps are
+// smooth, even at its fastest).
+function spikes(series, min) {
+  const out = [];
+  for (let i = 0; i < series.length; i++) {
+    const d = series[i].d;
+    if (d <= min) continue;
+    const around = Math.max(i > 0 ? series[i - 1].d : 0, i + 1 < series.length ? series[i + 1].d : 0);
+    if (d > 3 * around + 2) out.push(series[i]);
+  }
+  return out;
+}
+
+// Pops, position jumps, axis-label jumps and scale jumps in a run of samples.
+// ``from``: index of the first sample that counts (the one before the trigger).
+export function analyse(samples, from = 0, t0 = 0) {
+  const pops = [];
+  const axis = [];
+  const scale = [];
+  const pos = [];
+  const lab = {};
+  const inst = {};
+  const geo = { t: [], f: [], w: [], h: [] };
+  for (let i = Math.max(1, from + 1); i < samples.length; i++) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    const fr = i - from;
+    const keys = new Set([...Object.keys(a.items), ...Object.keys(b.items)]);
+    for (const k of keys) {
+      const oa = a.items[k] ? a.items[k].o : 0;
+      const ob = b.items[k] ? b.items[k].o : 0;
+      if (Math.abs(ob - oa) > POP) pops.push({ frame: fr, ms: Math.round(b.t - t0), key: k.slice(0, 90), from: +oa.toFixed(2), to: +ob.toFixed(2) });
+      const ia = a.items[k];
+      const ib = b.items[k];
+      if (ia && ib && ia.kind === "label" && ia.o > 0.5 && ib.o > 0.5) {
+        (lab[k] || (lab[k] = [])).push({ frame: fr, key: k.slice(0, 60), d: Math.round(Math.hypot(ib.x - ia.x, ib.y - ia.y) * 10) / 10 });
+      } else if (lab[k]) lab[k].push({ d: 0 });
+    }
+    for (const id of Object.keys(b.inst || {})) {
+      const pa = a.inst && a.inst[id];
+      const pb = b.inst[id];
+      if (!pa) continue;
+      (inst[id] || (inst[id] = [])).push({ frame: fr, key: pb[0], d: Math.round(Math.hypot(pb[1] - pa[1], pb[2] - pa[2]) * 10) / 10, from: [pa[1], pa[2]], to: [pb[1], pb[2]] });
+    }
+    if (a.geo && b.geo) {
+      for (const ax of ["t", "f", "w", "h"]) {
+        geo[ax].push({ frame: fr, axis: ax, from: +a.geo[ax].toFixed(2), to: +b.geo[ax].toFixed(2), d: Math.abs(b.geo[ax] - a.geo[ax]) / Math.max(1e-6, a.geo[ax]) });
+      }
+    }
+  }
+  for (const k of Object.keys(lab)) axis.push(...spikes(lab[k], JUMP_PX));
+  for (const id of Object.keys(inst)) pos.push(...spikes(inst[id], JUMP_PX));
+  for (const ax of Object.keys(geo)) scale.push(...spikes(geo[ax], SCALE_JUMP));
+  return { pops, axis, scale, pos };
+}
+
+// The tick, time-label and mark checks over a run of samples.
+export function tickChecks(samples, from = 0) {
+  const ss = samples.slice(Math.max(0, from));
+  const bad = (f) => ss.flatMap((s, i) => f(s).map((b) => ({ frame: i, ...b })));
+  return {
+    pressureOff: ss.reduce((m, s) => (s.tickOff != null ? Math.max(m, s.tickOff) : m), 0),
+    pressureLabels: ss.reduce((n, s) => n + s.tickN, 0),
+    weightOff: ss.reduce((m, s) => (s.wOff != null ? Math.max(m, s.wOff) : m), 0),
+    weightLabels: ss.reduce((n, s) => n + s.wN, 0),
+    timeLabels: ss.reduce((n, s) => n + s.tN, 0),
+    timeBad: bad((s) => s.tBad),
+    markBad: bad((s) => s.mBad),
+  };
+}

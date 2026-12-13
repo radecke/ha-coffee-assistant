@@ -216,7 +216,7 @@ const stored = (summary, full, max = 9) => (c) => {
     assert.equal(role(all, "pressure-line").length, 0);
     assert.equal(role(all, "pressure-tick").length, 0);
     assert.equal(role(all, "pressure-unit").length, 0);
-    assert.equal(all.filter((e) => e.tag === "clipPath").length, 0);
+    assert.equal(all.filter((e) => e.tag === "clipPath" && e.attrs.id !== "ca-plot").length, 0, "no pressure or reveal clip");
     assert.ok(!/pressure|Pressure/.test(card._els.stats.innerHTML + card._els.detail.innerHTML + card._els.legend.innerHTML));
     assert.ok(!card._els.stats.classList.contains("p5"));
     assert.ok(!card._els.detail.classList.contains("p3"));

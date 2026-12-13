@@ -179,7 +179,8 @@ function readChart(page) {
     const roleTexts = (role) => [...svg.querySelectorAll(`text[data-role="${role}"]`)].map((t) => ({ x: num(t, "x"), y: num(t, "y"), v: Number(t.getAttribute("data-v")), s: t.textContent }));
     const marks = (role) => [...svg.querySelectorAll(`line[data-role="${role}"]`)].map((l) => ({ x1: num(l, "x1"), x2: num(l, "x2"), y1: num(l, "y1"), y2: num(l, "y2"), v: Number(l.getAttribute("data-v")), stroke: l.getAttribute("stroke") }));
     // Document order of the layers and the curves.
-    const kids = [...svg.children];
+    const plot = svg.querySelector('[data-layer="plot"]');
+    const kids = [...(plot || svg).children];
     const idx = (pred) => kids.findIndex(pred);
     const order = {
       area: idx((n) => n.tagName === "path" && n.getAttribute("fill-opacity") === "0.12"),
