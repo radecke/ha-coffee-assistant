@@ -36,18 +36,6 @@ const POUR = JSON.parse(fs.readFileSync(path.join(here, "fixtures/pourover_repla
 const SCALE = 4;
 const QUICK = !!process.env.MOTION_QUICK;
 const WANT = (process.env.MOTION_BROWSERS || "chromium,webkit").split(",");
-// Each browser runs in its own process: two engines rasterising at the same
-// time make the pixel check of Chromium unstable.
-if (!process.env.MOTION_BROWSERS && WANT.length > 1) {
-  const { spawnSync } = await import("node:child_process");
-  let code = 0;
-  for (const b of WANT) {
-    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { stdio: "inherit", env: { ...process.env, MOTION_BROWSERS: b } });
-    code = code || r.status || 0;
-  }
-  process.exit(code);
-}
-
 // ---- layouts -----------------------------------------------------------
 // full: the slot is as wide as the expanded layer (the card morphs in place).
 // The others: a phone viewport (the slot is the full width), and a slot of 360
@@ -165,6 +153,20 @@ async function shoot(M) {
     return { x: Math.floor(r.left), y: Math.floor(r.top), width: Math.ceil(r.width), height: Math.ceil(r.height) };
   });
   if (!box) return null;
+  // Repaint the chart first: under CPU load Chromium sometimes keeps tile
+  // content of an earlier frame (50-60 antialiased edge pixels, <= 30/255 off)
+  // although DOM, styles and animations are identical (proven by a dump of both
+  // pages); hiding the chart for two frames rasterises it from the current DOM.
+  await M.ev(() => {
+    const ch = window.__mh.card.shadowRoot.querySelector(".chart");
+    ch.style.visibility = "hidden";
+    void ch.offsetHeight;
+  });
+  await M.step(2);
+  await M.ev(() => {
+    window.__mh.card.shadowRoot.querySelector(".chart").style.visibility = "";
+  });
+  await M.step(3);
   return (await M.page.screenshot({ clip: box })).toString("base64");
 }
 
