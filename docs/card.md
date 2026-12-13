@@ -17,6 +17,8 @@ This page describes the dashboard cards and tile features of [Coffee Assistant](
 - [Pour-over guidance](#pour-over-guidance)
 - [Full screen while active](#full-screen-while-active)
 - [Stored brews](#stored-brews)
+- [Chart](#chart)
+- [Transitions](#transitions)
 - [Pressure](#pressure)
 - [Pump power band](#pump-power-band)
 - [Profile preview (tile feature)](#profile-preview-tile-feature)
@@ -108,14 +110,42 @@ With `expand_when_active: true`, the card covers the dashboard view while it is 
 - **Recipe chip.** If a recipe was chosen at the start of the brew, the card shows its name as a chip next to the title.
 - **Detail line.** The line below the date shows the bean, the grind setting, the pump profile and the [metrics](brews.md#brew-metrics). Example: `Kenya · Grind setting 14 · Allongé · first drop 8.8 s · peak flow 3.3 g/s · Ø 2.8 g/s ±19 %`.
 - **Target.** Below the yield, the card shows the stored target, for example "target 48.6 g (profile)", or "profile end".
-- **Replay.** The play button plays a stored brew in real time. The stop button ends the replay. While a replay runs, the card hides the **Start brew** button; it comes back when the replay ends. A pour-over brew replays in the pour-over view with the badge *Replay*.
+- **Replay.** The play button plays a stored brew in real time. The stop button ends the replay. While a replay runs, the card hides the **Start brew** button. It comes back when the replay ends. A pour-over brew replays in the pour-over view with the badge *Replay*.
 - **Delete.** Select the bin icon and confirm the message in the card. If the auto-stop learned from the brew, the message tells that the auto-stop removes the sample. The totals do not decrease. See [`delete_brew`](services.md#coffee_assistantdelete_brew).
+
+## Chart
+
+The espresso chart has one shared grid. The flow lines are the grid lines. The pressure scale and the weight scale have no lines of their own. Their labels sit on the flow lines.
+
+- **Scales.** The card divides the flow axis into equal intervals. It chooses the smallest pressure step (1, 2, 3, 4 or 5 bar) and the smallest whole-gram weight step that cover the brew. Each pressure label and each weight label is on a flow line.
+- **Time axis.** The time axis uses only exact steps (1, 2, 5, 10, 15, 30 and 60 s) and has at most 9 intervals. A short tick marks each time label. The tick points up from the 0 line. With a pump band, a second tick points up from the bottom line of the band.
+- **Units.** The chart shows no unit except *s* on the time axis. The legend names the units.
+- **Dose tile.** In the live, ready and replay views, the Dose tile looks like the Time tile.
+
+The chart works with each hardware stage:
+
+- **Scale only.** The chart has no pump band and no pressure axis.
+- **Pump power.** The chart has the pump band. It has no pressure axis.
+- **Pressure sensor.** The chart has the pressure axis.
+- **Device mode.** The chart is the same as with a pressure sensor.
+
+## Transitions
+
+The card changes between its states in calm transitions. Nothing jumps.
+
+- **Prepare brew.** The axes move to the range of the live view. The tiles change to the live tiles.
+- **Brew start.** The *Live* badge, the detail line and the legend appear. The first lines draw in.
+- **Brew end.** The card shows the result large for one second. Then the card collapses.
+- **Replay start.** The stored curves stay as a faint trace under the replay. The axes keep the stored scale.
+- **Replay end.** The stored curves return to full strength. The tiles and the navigation come back.
+
+If a new state starts during a transition, the card continues from what is on screen. With the system setting *Reduce motion*, the card only crossfades, and the axes change at once. With `expand_when_active` off, the same transitions run in the space of the card.
 
 ## Pressure
 
 With a [pressure sensor](pressure.md), the card shows the pressure of a brew in the history, live and in the replay. Without pressure data, none of these items shows.
 
-- **Line:** A raspberry line in the main chart with its own scale at the right edge, in bar. The scale ends at the *Maximum machine pressure* of the options.
+- **Line:** A raspberry line in the main chart. It uses the [shared grid](#chart). The scale covers at least the *Maximum machine pressure* of the options.
 - **Tile Pressure:** In the history, it shows the peak pressure and the mean pressure of the main phase. Live, it shows the current pressure and the maximum so far.
 - **Detail line:** *peak pressure x bar* after the metrics.
 - **Silent sensor:** If the sensor shows a value but sends no new one, the line continues with the last value.

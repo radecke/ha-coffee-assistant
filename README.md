@@ -167,7 +167,7 @@ The integration includes a dashboard card. It adds the card as a dashboard resou
   <img alt="Brew card of a real espresso: 16.9 g dose, 50.4 g yield (target 50.7 g from the profile), ratio 1:2.98, 34.2 s shot time, 5.3 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Lever approximation with preinfusion, shot metrics, the smoothed flow line, the pump power band that shows the measured pump power, and the pressure line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
 </picture>
 
-<sub>A real brew recorded by the integration with a pump profile, a pressure sensor and a pump device that reports its power. The dose is 16.9 g, the yield is 50.4 g (target 50.7 g from the profile), the ratio is 1:2.98, the shot time is 34.2 s and the peak pressure is 5.3 bar. The pressure line is on the right axis. The pump band shows the measured pump power.</sub>
+<sub>A real brew recorded by the integration with a pump profile, a pressure sensor and a pump device that reports its power. The dose is 16.9 g, the yield is 50.4 g (target 50.7 g from the profile), the ratio is 1:2.98, the shot time is 34.2 s and the peak pressure is 5.3 bar. The pump band shows the measured pump power.</sub>
 
 ```yaml
 type: custom:coffee-assistant-brew-card
@@ -181,6 +181,7 @@ flow_smoothing: 3                       # optional: seconds (0–10), 0 = raw sc
 - **Live:** When a brew starts, the card shows that brew with the auto-stop target below the weight.
 - **Ready:** While **Prepare brew** is on and no brew runs, the card shows the weighed dose and the target for the next brew.
 - **Stored brews:** Each brew shows a smoothed flow line, the bean, the metrics, the target and the recipe. **Replay** plays the brew again in real time. **Delete** removes the brew after a confirmation.
+- **Chart:** The pressure scale and the weight scale share the flow grid. The chart shows no unit except *s* on the time axis. The card changes between states with calm transitions. See [Chart](docs/card.md#chart) and [Transitions](docs/card.md#transitions).
 - **Pump control:** A band below the chart shows the pump power (with a *Pump power* entity). If the pump device reports its controller power, the band shows that measured power. Otherwise it shows the commanded power.
 
 For a dashboard in YAML mode, add the resource manually. Add the version of the integration as `?v=`. Change this value at each update.
