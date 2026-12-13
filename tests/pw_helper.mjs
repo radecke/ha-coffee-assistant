@@ -29,7 +29,7 @@ export function loadPlaywright() {
   return null;
 }
 
-export const CARD_PATH = path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
+export const CARD_PATH = process.env.CARD_PATH_OVERRIDE || path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
 
 // A page with the theme tokens the card needs and ``ha-card`` defined.
 export function pageHtml(width = 600) {

@@ -34,7 +34,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CARD = path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
 await import(CARD);
 const Card = customElements.get("coffee-assistant-brew-card");
-const { pressureAxis, pressureAt } = Card.math;
+const { sharedPressureAxis, pressureAt } = Card.math;
 let scenarios = 0;
 
 const PROFILE = [];
@@ -96,15 +96,18 @@ const stored = (summary, full, max = 9) => (c) => {
   c._cache.set(summary.id, full);
 };
 
-// 1. Helpers: the axis is fixed (0 to the machine maximum, sensible steps, a 10 % buffer).
+// 1. Helpers: the pressure scale sits on the flow grid (the smallest of 1-5 bar per flow interval).
 {
-  const a = pressureAxis(9);
-  assert.deepEqual(a.ticks, [0, 3, 6, 9]);
-  assert.ok(Math.abs(a.top - 9.9) < 1e-9);
-  assert.deepEqual(pressureAxis(16).ticks, [0, 4, 8, 12, 16]);
-  assert.deepEqual(pressureAxis(6).ticks, [0, 2, 4, 6]);
-  assert.deepEqual(pressureAxis(12).ticks, [0, 3, 6, 9, 12]);
-  assert.deepEqual(pressureAxis(2).ticks, [0, 0.5, 1, 1.5, 2]);
+  const grid = (n, step = 1) => ({ max: n * step, step });
+  assert.equal(sharedPressureAxis(grid(3), 9).step, 3);
+  assert.equal(sharedPressureAxis(grid(4), 9).step, 3);
+  assert.equal(sharedPressureAxis(grid(3), 12).step, 4);
+  assert.equal(sharedPressureAxis(grid(2), 9).step, 5);
+  assert.equal(sharedPressureAxis(grid(6), 9).step, 2);
+  assert.equal(sharedPressureAxis(grid(2), 40).step, 5, "never above 5 bar per interval");
+  const a = sharedPressureAxis(grid(3, 1), 9);
+  assert.equal(a.ratio, 1 / 3, "flow per bar");
+  assert.equal(a.top, 9, "bar at the plot top");
   // Value at a time: interpolated, none before / after / past a loss / across a gap.
   const pts = [[1, 2], [2, 4], [5, 4]];
   assert.equal(pressureAt(pts, 1.5, null), 3);
@@ -124,15 +127,15 @@ const stored = (summary, full, max = 9) => (c) => {
   assert.equal(line[0].attrs.stroke, "var(--coffee-assistant-pressure-color, var(--color-36))");
   assert.equal(line[0].attrs["clip-path"], "url(#ca-pressure-clip)");
   const ticks = role(all, "pressure-tick").map((e) => e.textContent);
-  assert.deepEqual(ticks, ["0", "3", "6", "9"], "labels of the fixed axis");
-  assert.equal(role(all, "pressure-unit")[0].textContent, "bar");
+  assert.equal(role(all, "pressure-unit").length, 0, "no unit on the chart");
   const g = card._geometry(card._chartBrew());
-  assert.ok(g.pAxis && Math.abs(g.pAxis.top - 9.9) < 1e-9);
+  assert.deepEqual(ticks, g.fAxis.ticks.map((f) => String(Math.round(f / g.fAxis.step) * g.pAxis.step)), "labels on the flow grid");
+  assert.ok(g.pAxis && g.pAxis.step * g.pAxis.n >= 9);
   assert.equal(g.plotW, 400 - 36 - 72, "room for the second right axis");
-  // 9 bar sits at 9/9.9 of the plot height; 0 bar at the bottom.
+  // 0 bar is at the bottom; the label k * step is on the flow line k * fStep.
   const base = 10 + g.plotH;
   assert.ok(Math.abs(g.yP(0) - base) < 1e-9);
-  assert.ok(Math.abs(g.yP(9) - (base - (9 / 9.9) * g.plotH)) < 1e-9);
+  assert.ok(Math.abs(g.yP(g.pAxis.step) - g.yF(g.fAxis.step)) < 1e-9);
   const stats = card._els.stats.innerHTML;
   assert.match(stats, /class="stat pressure"/);
   assert.match(plain(stats), /Pressure\s*9\.0bar\s*max · Ø 8\.4 bar main phase/);
@@ -162,25 +165,25 @@ const stored = (summary, full, max = 9) => (c) => {
   scenarios++;
 }
 
-// 4. Buffer and clipping: a value above the maximum plus buffer is cut by the
-//    plot (the y lies above the plot top), values below the maximum are not;
-//    the axis does not move with the data.
+// 4. Clipping: a value above the scale's top is cut by the plot (the y lies
+//    above the plot top), values below it are not; the labels stay on the grid.
 {
-  const high = PRESSURE.map(([t, p]) => [t, t > 8 && t < 12 ? 14 : p]);
+  const high = PRESSURE.map(([t, p]) => [t, t > 8 && t < 12 ? 40 : p]);
   const full = { ...FULL, pressure: high };
   const { card, all } = renderCard(stored(SUMMARY, full));
   const g = card._geometry(card._chartBrew());
-  assert.ok(g.yP(14) < 10, "14 bar lies above the plot top");
-  assert.ok(g.yP(9.9) >= 10 - 1e-9, "the buffer's end is the plot top");
-  assert.deepEqual(role(all, "pressure-tick").map((e) => e.textContent), ["0", "3", "6", "9"], "axis stays");
+  assert.ok(g.yP(g.pAxis.top + 1) < 10, "above the top lies above the plot top");
+  assert.ok(Math.abs(g.yP(g.pAxis.top) - 10) < 1e-9, "the scale's top is the plot top");
   assert.equal(role(all, "pressure-line")[0].attrs["clip-path"], "url(#ca-pressure-clip)");
   const clip = all.find((e) => e.tag === "clipPath");
   const rect = clip.children[0];
   assert.equal(Number(rect.attrs.y), 10);
   assert.equal(Number(rect.attrs.height), g.plotH);
-  // A machine with a 12 bar valve: its own fixed axis.
+  // A machine with a 12 bar valve: a steeper step on the same grid.
   const r = renderCard(stored(SUMMARY, FULL, 12));
-  assert.deepEqual(role(r.all, "pressure-tick").map((e) => e.textContent), ["0", "3", "6", "9", "12"]);
+  const g12 = r.card._geometry(r.card._chartBrew());
+  assert.ok(g12.pAxis.step > g.pAxis.step || g12.pAxis.n * g12.pAxis.step >= 12);
+  assert.equal(role(r.all, "pressure-tick").length, g12.fAxis.ticks.length);
   scenarios++;
 }
 
@@ -231,7 +234,7 @@ const stored = (summary, full, max = 9) => (c) => {
   const sum = { ...SUMMARY, pressure_points: 0, metrics: { ...SUMMARY.metrics, peak_pressure: null, mean_pressure: null } };
   const { card, all } = renderCard(stored(sum, { ...sum, profile: PROFILE, pressure: [] }));
   assert.equal(role(all, "pressure-line").length, 0);
-  assert.equal(role(all, "pressure-tick").length, 4);
+  assert.equal(role(all, "pressure-tick").length, card._geometry(card._chartBrew()).fAxis.ticks.length, "labels on every flow line");
   assert.match(plain(card._els.stats.innerHTML), /Pressure\s*–/);
   assert.ok(!/peak pressure/.test(card._els.detail.innerHTML));
   scenarios++;
@@ -303,10 +306,11 @@ const stored = (summary, full, max = 9) => (c) => {
   scenarios++;
 }
 
-// 12. Server-less fallback: no known maximum falls back to the observed peak, rounded up.
+// 12. Server-less fallback: no known maximum falls back to the observed peak (4.5 bar: the smallest step
+//     that covers it on the 4 flow intervals is 2 bar).
 {
   const { all } = renderCard(stored(SUMMARY, { ...FULL, pressure: PRESSURE.map(([t, p]) => [t, p * 0.5]) }, null));
-  assert.deepEqual(role(all, "pressure-tick").map((e) => e.textContent), ["0", "2", "4", "6"]);
+  assert.deepEqual(role(all, "pressure-tick").map((e) => e.textContent), ["0", "2", "4", "6", "8"]);
   scenarios++;
 }
 
@@ -333,7 +337,7 @@ const stored = (summary, full, max = 9) => (c) => {
 }
 
 // 15. Pressure colour 4c (1.2.0a2): raspberry (--color-36) after the card token;
-//     text in that colour (value, scale, unit) is darkened, line and swatch are not.
+//     text in that colour (value, scale) is darkened, line and swatch are not.
 {
   const src = fs.readFileSync(CARD, "utf8");
   const PURE = "var(--coffee-assistant-pressure-color, var(--color-36))";
@@ -344,7 +348,7 @@ const stored = (summary, full, max = 9) => (c) => {
   assert.match(src, /\.stat\.pressure \.value \{ color: \$\{PRESSURE_TEXT_COLOR\}; \}/, "value on top");
   assert.match(src, /\.legend \.pressure \.swatch \{ border-color: \$\{PRESSURE_COLOR\}; \}/, "swatch: pure colour");
   const { all } = renderCard(stored(SUMMARY, FULL));
-  for (const r of ["pressure-tick", "pressure-unit"]) {
+  for (const r of ["pressure-tick"]) {
     const els = role(all, r);
     assert.ok(els.length > 0, r);
     for (const e of els) assert.equal(e.attrs.fill, TEXT, `${r} uses the text colour`);

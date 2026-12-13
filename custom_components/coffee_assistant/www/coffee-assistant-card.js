@@ -630,6 +630,7 @@ const PUMP_AREA = `color-mix(in srgb, ${PUMP_COLOR} 16%, transparent)`;
 // Warnings and "modified" marks: Home Assistant's readable warning text colour.
 const WARN_COLOR = "var(--ha-color-on-warning-quiet, var(--warning-color))";
 const BAND_GAP = 6;
+const TIME_MARK_LEN = 5; // px: the time ticks, pointing up from the plot's 0 line and from the pump band's baseline
 // Pressure line, hover marker, hatching and legend key: a theme token,
 // raspberry (--color-36, the chart palette of HA) by default. 1.2.0a1, only
 // with a pressure sensor.
@@ -640,24 +641,71 @@ const PRESSURE_TEXT_COLOR = `color-mix(in srgb, ${PRESSURE_COLOR} 80%, var(--pri
 // Flow in the profile preview and the editor: the colour of the flow curve.
 const FLOW_COLOR = "var(--primary-color)";
 const PRESSURE_PAD_RIGHT = 72; // px: the weight labels plus the pressure axis
-const PRESSURE_BUFFER = 1.1; // the fixed axis reaches 10 % above the maximum
-const PRESSURE_AXIS_STEPS = [0.5, 1, 2, 3, 4, 5]; // label steps (bar), at most 4 spans
 const PRESSURE_HOVER_GAP = 0.6; // s: further from a point there is no value to read
+const PRESSURE_SHARED_STEPS = [1, 2, 3, 4, 5]; // bar per flow grid interval (smallest that covers the need)
 
-// Fixed pressure axis (never automatic): 0 to ``max`` bar with sensible label
-// steps, the line itself is cut at ``top`` (10 % above ``max``).
-function pressureAxis(max) {
-  const m = Math.max(0.5, Number(max) || 0);
-  let step = PRESSURE_AXIS_STEPS[PRESSURE_AXIS_STEPS.length - 1];
-  for (const c of PRESSURE_AXIS_STEPS) {
-    if (m / c <= 4 + 1e-9) {
-      step = c;
+// Pressure scale on the flow grid (no lines of its own): with n flow
+// intervals, the smallest step that covers ``need`` bar (5 at most; the plot
+// clip cuts the rest). Pressure v is drawn at flow v * ratio, so the label
+// k * step sits on the flow grid line k * fStep.
+function sharedPressureAxis(fAxis, need) {
+  const n = Math.max(1, Math.round(fAxis.max / fAxis.step));
+  let step = PRESSURE_SHARED_STEPS[PRESSURE_SHARED_STEPS.length - 1];
+  for (const s of PRESSURE_SHARED_STEPS) {
+    if (n * s >= need - 1e-9) {
+      step = s;
       break;
     }
   }
+  return { n, step, need, ratio: fAxis.step / step, top: (fAxis.max * step) / fAxis.step };
+}
+
+// Weight scale on the flow grid (no lines of its own), as the pressure one:
+// with n flow intervals, the smallest step of 1, 2, 2.5, 5 x 10^k (whole
+// grams only: 1, 2, 5, 10, 20, 25, 50, 100, ...) with n * step >= ``need``.
+// Weight w is drawn at flow w * ratio, so the label k * step sits on the
+// flow grid line k * fStep.
+function sharedWeightAxis(fAxis, need) {
+  const n = Math.max(1, Math.round(fAxis.max / fAxis.step));
+  const want = (Number.isFinite(need) && need > 0 ? need : 1) / n;
+  let step = null;
+  for (let e = 1; step == null && e < 1e9; e *= 10) {
+    for (const m of [1, 2, 2.5, 5]) {
+      const s = m * e;
+      if (Number.isInteger(s) && s >= want - 1e-9) {
+        step = s;
+        break;
+      }
+    }
+  }
+  if (step == null) step = 1e9;
   const ticks = [];
-  for (let i = 0; i * step <= m + 1e-9; i++) ticks.push(Math.round(i * step * 100) / 100);
-  return { max: m, top: m * PRESSURE_BUFFER, step, ticks };
+  for (let i = 0; i <= n; i++) ticks.push(i * step);
+  return { n, step, need, ratio: fAxis.step / step, max: n * step, ticks };
+}
+
+// Time axis ticks: only steps whose labels are exact whole seconds, the
+// smallest with at most ``count`` intervals (the width budget) and at most
+// TIME_TICKS_MAX up to ``max`` (5 to 10 labels on a wide chart). The ticks
+// stop at ``max``; ``max`` itself need not be one (the live axis). With
+// ``roundUp`` the range is rounded up to the next tick instead, so a stored
+// brew's axis ends on a label as it always did.
+const TIME_TICK_STEPS = [1, 2, 5, 10, 15, 30, 60];
+const TIME_TICKS_MAX = 9;
+function timeTicks(max, count, roundUp) {
+  const budget = Math.max(1, Math.min(TIME_TICKS_MAX, count));
+  let step = null;
+  for (const s of TIME_TICK_STEPS) {
+    if (max / s <= budget + 1e-9) {
+      step = s;
+      break;
+    }
+  }
+  if (step == null) step = 60 * Math.ceil(max / budget / 60);
+  if (roundUp) max = Math.ceil(max / step - 1e-9) * step;
+  const ticks = [];
+  for (let i = 0; i * step <= max + 1e-9; i++) ticks.push(i * step);
+  return { max, step, ticks };
 }
 
 // Pressure (bar) at brew time t from [[t, bar], ...]; null before the first
@@ -3585,7 +3633,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const tSpan = Math.max(tLast, l.elapsed || 0, tTarget) + 3;
     const tNeed = Math.max(LIVE_MIN.t, Math.ceil(tSpan / LIVE_T_STEP) * LIVE_T_STEP);
     const fNeed = axis(fMax * 1.1, LIVE_MIN.f, 4).max;
-    const wNeed = axis(wMax * 1.05, LIVE_MIN.w, 4).max;
+    // Weight: the raw need (the scale's step comes from the flow grid, see
+    // sharedWeightAxis); the drawn range follows the flow axis.
+    const wNeed = Math.max(LIVE_MIN.w, wMax * 1.05);
     const prev = this._liveAxes;
     const grow = (key, need) => {
       const target = Math.max(need, prev ? prev[key].target : 0);
@@ -5448,7 +5498,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       tile("big", this._t("time"), this._fmt(elapsed + offset, 1), "s", this._lostNote(this._timeNote(th), l ? l.pressureLost : null)),
       tile("big flow", this._t("flow_rate"), this._fmt(now.flow, 1), "g/s"),
       tile("big", this._t("weight"), this._fmt(now.weight, 1), "g", this._targetText(target, targetSource)),
-      tile("", this._t("dose"), this._fmt(dose, 1), dose == null ? "" : "g"),
+      tile("big", this._t("dose"), this._fmt(dose, 1), dose == null ? "" : "g"),
     ];
     if (pressureTile) tiles.push(pressureTile);
     this._syncPressureLayout(!!pressureTile);
@@ -5629,25 +5679,22 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return { ...brew, profile: pts, trend };
   }
 
-  // The fixed pressure axis of a brew, or null without pressure data
-  // (``pressure`` is absent for old brews and without a sensor).
-  _pressureAxisOf(brew) {
+  // The pressure a brew's scale must reach (bar), or null without pressure
+  // data (``pressure`` is absent for old brews and without a sensor): the
+  // max_pressure option if known, the highest value so far if higher.
+  _pressureNeedOf(brew) {
     if (!brew || !Array.isArray(brew.pressure)) return null;
-    let max = brew.max_pressure != null ? Number(brew.max_pressure) : this._pressureMax;
-    if (!(max > 0)) {
-      // The server's maximum is unknown (an old reply): the observed peak, rounded up.
-      let peak = 0;
-      for (const p of brew.pressure) if (p[1] > peak) peak = p[1];
-      max = axis(peak, 1, 3).max;
-    }
-    return pressureAxis(max);
+    const max = brew.max_pressure != null ? Number(brew.max_pressure) : this._pressureMax;
+    let peak = 0;
+    for (const p of brew.pressure) if (p[1] > peak) peak = p[1];
+    return Math.max(max > 0 ? max : 0, peak, 0.5);
   }
 
   _geometry(brew) {
     const pts = brew.profile || [];
     const width = this._width || this._chartBox.clientWidth || 300;
-    const pAxis = this._pressureAxisOf(brew);
-    const padRight = pAxis ? PRESSURE_PAD_RIGHT : PAD.right;
+    const pNeed = this._pressureNeedOf(brew);
+    const padRight = pNeed != null ? PRESSURE_PAD_RIGHT : PAD.right;
     const plotW = Math.max(10, width - PAD.left - padRight);
     const tCount = Math.max(2, Math.floor(plotW / 70));
     let tAxis;
@@ -5664,10 +5711,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const keep = (ax, max) => ({ ...ax, ticks: ax.ticks.filter((v) => v <= max + 1e-6) });
       tMax = a.t.cur;
       fMax = a.f.cur;
-      wMax = a.w.cur;
-      tAxis = keep(axis(a.t.target, LIVE_MIN.t, tCount), tMax);
+      tAxis = keep(timeTicks(a.t.target, tCount), tMax);
       fAxis = keep(axis(a.f.target, LIVE_MIN.f, 4), fMax);
-      wAxis = keep(axis(a.w.target, LIVE_MIN.w, 4), wMax);
+      // On the flow grid of the target flow axis; drawn on the current one.
+      wAxis = sharedWeightAxis(fAxis, a.w.target);
+      wMax = fMax / wAxis.ratio;
     } else {
       let fPeak = 0;
       let wPeak = 0;
@@ -5680,14 +5728,19 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // ended early still shows where it should have ended).
       const view = this._chartThrottle();
       const tTarget = view && view.targetT != null ? view.targetT + 1 : 0;
-      const pLast = pAxis && brew.pressure.length ? brew.pressure[brew.pressure.length - 1][0] : 0;
-      tAxis = axis(Math.max(pts.length ? pts[pts.length - 1][0] : 0, tTarget, pLast), 5, tCount);
-      fAxis = axis(fPeak, 1, 4);
-      wAxis = axis(wPeak, 10, 4);
+      const pLast = pNeed != null && brew.pressure.length ? brew.pressure[brew.pressure.length - 1][0] : 0;
+      // Exact whole-second ticks; the range ends on the last one.
+      tAxis = timeTicks(Math.max(pts.length ? pts[pts.length - 1][0] : 0, tTarget, pLast, 5), tCount, true);
       tMax = tAxis.max;
+      fAxis = axis(fPeak, 1, 4);
+      wAxis = sharedWeightAxis(fAxis, Math.max(wPeak, 10));
       fMax = fAxis.max;
       wMax = wAxis.max;
     }
+    // Pressure and weight share the flow grid: no lines of their own, their
+    // ticks lie on the flow lines (the scales' ratio to flow, not a range).
+    const pAxis0 = pNeed != null ? sharedPressureAxis(fAxis, pNeed) : null;
+    const pAxis = pAxis0 ? { ...pAxis0, top: fMax / pAxis0.ratio } : null;
     const th = this._chartThrottle();
     const band = th && th.pump ? BAND_H : 0;
     const plotH = this._chartH - PAD.top - PAD.bottom - band;
@@ -5696,7 +5749,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       pts,
       width,
       pAxis,
-      yP: pAxis ? (v) => PAD.top + plotH - (Math.max(0, v) / pAxis.top) * plotH : null,
+      yP: pAxis ? (v) => PAD.top + plotH - (Math.max(0, v * pAxis.ratio) / fMax) * plotH : null,
       tAxis,
       fAxis,
       wAxis,
@@ -5707,7 +5760,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       plotH,
       x: (t) => PAD.left + (t / tMax) * plotW,
       yF: (f) => PAD.top + plotH - (Math.max(0, f) / fMax) * plotH,
-      yW: (w) => PAD.top + plotH - (Math.max(0, w) / wMax) * plotH,
+      yW: (w) => PAD.top + plotH - (Math.max(0, w * wAxis.ratio) / fMax) * plotH,
     };
   }
 
@@ -5862,6 +5915,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       };
       if (hasPts) {
         shown("area", "path", { fill: "var(--primary-color)", "fill-opacity": 0.12, stroke: "none" });
+      }
+      // The time marks (drawn with the frame, _espFrame): above the flow
+      // fill, under the curves.
+      add("marks", "g", { "data-layer": "time-marks" });
+      if (hasPts) {
         shown("weight", "path", {
           fill: "none",
           stroke: "var(--secondary-text-color)",
@@ -5920,7 +5978,6 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       }
       if (band) {
         add("bandLine", "line", { stroke: "var(--divider-color)", "stroke-width": 1 });
-        add("bandLabel", "text", { "text-anchor": "start", "font-size": 9, fill: "var(--secondary-text-color)" }).textContent = "100%";
       }
       // The pump line is shown up to the same end as the flow line at every
       // frame of a live brew or replay (a clip kept on, see below): its newest
@@ -5932,6 +5989,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         return node;
       };
       if (pump) pumpShown("pumpArea", "path", { fill: PUMP_AREA, stroke: "none", "data-role": "pump-area" });
+      // The lower time marks, up from the band's baseline: above the pump fill.
+      if (band) add("marksLow", "g", { "data-layer": "time-marks-low" });
       if (target) {
         add("target", "line", {
           "stroke-width": 1,
@@ -5976,13 +6035,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const frame = [
       g.width, this._chartH, aria, lang(this._hass), g.band, g.plotW, g.plotH,
       g.tMax, g.tAxis.ticks.join(","), g.fMax, g.fAxis.step, g.fAxis.ticks.join(","),
-      g.wMax, g.wAxis.ticks.join(","),
-      g.pAxis ? `${g.pAxis.top}/${g.pAxis.step}/${g.pAxis.ticks.join(",")}` : "",
+      g.wMax, `${g.wAxis.step}/${g.wAxis.ratio}`, g.tAxis.step,
+      g.pAxis ? `${g.pAxis.top}/${g.pAxis.step}/${g.pAxis.ratio}` : "",
       brew.duration && brew.duration < g.tMax ? brew.duration : "",
     ].join("|");
     if (frame !== es.frame) {
       es.frame = frame;
-      this._espFrame(E.frame, g, brew);
+      this._espFrame(E.frame, g, brew, E.marks, E.marksLow);
     }
 
     // ---- the lines: their data (and the geometry they sit in)
@@ -6022,8 +6081,6 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         put(E.bandLine, "x2", PAD.left + g.plotW);
         put(E.bandLine, "y1", top + h);
         put(E.bandLine, "y2", top + h);
-        put(E.bandLabel, "x", PAD.left + g.plotW + 6);
-        put(E.bandLabel, "y", top + 8);
       }
       if (target) {
         const xt = g.x(view.targetT);
@@ -6157,56 +6214,64 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
   }
 
-  // Grid, the axes' labels and the timer stop of the espresso chart.
-  _espFrame(frame, g, brew) {
+  // Grid, the axes' labels, the time marks and the timer stop of the
+  // espresso chart. The weight and pressure labels sit on the flow grid
+  // lines (label k * step at flow line k * fStep); no units except the "s"
+  // of the time labels.
+  _espFrame(frame, g, brew, marks, marksLow) {
     frame.replaceChildren();
-    const text = (x, y, anchor, label) => {
-      const el = svgEl("text", { x, y, "text-anchor": anchor, "font-size": 11, fill: "var(--secondary-text-color)" });
+    marks.replaceChildren();
+    if (marksLow) marksLow.replaceChildren();
+    const text = (x, y, anchor, label, extra) => {
+      const el = svgEl("text", { x, y, "text-anchor": anchor, "font-size": 11, fill: "var(--secondary-text-color)", ...extra });
       el.textContent = label;
       frame.appendChild(el);
     };
+    const gridTicks = g.fAxis.ticks.filter((f) => f <= g.fMax * 1.0005 + 1e-9);
     // Grid + left (flow) axis
-    for (const f of g.fAxis.ticks) {
+    for (const f of gridTicks) {
       const y = g.yF(f);
       frame.appendChild(
         svgEl("line", { x1: PAD.left, x2: PAD.left + g.plotW, y1: y, y2: y, stroke: "var(--divider-color)", "stroke-width": 1 })
       );
       text(PAD.left - 6, y + 4, "end", this._fmt(f, g.fAxis.step < 1 ? 1 : 0));
     }
-    // Right (weight) axis: own scale, labels only
-    for (const w of g.wAxis.ticks) {
-      text(PAD.left + g.plotW + 6, g.yW(w) + 4, "start", this._fmt(w, 0));
+    // Right (weight) axis: labels only, on the flow lines.
+    for (const f of gridTicks) {
+      const w = Math.round(f / g.fAxis.step) * g.wAxis.step;
+      text(PAD.left + g.plotW + 6, g.yF(f) + 4, "start", this._fmt(w, 0), { "data-role": "weight-tick", "data-v": w });
     }
-    // Pressure axis (1.2.0a1, only with pressure data): fixed 0 to the
-    // machine maximum, labels in the pressure colour right of the weight ones.
+    // Pressure axis (1.2.0a1, only with pressure data): labels in the
+    // pressure colour right of the weight ones, on the flow lines.
     if (g.pAxis) {
       const px = PAD.left + g.plotW + 36;
-      for (const v of g.pAxis.ticks) {
+      for (const f of gridTicks) {
+        const v = Math.round(f / g.fAxis.step) * g.pAxis.step;
         const el = svgEl("text", {
           x: px,
-          y: g.yP(v) + 4,
+          y: g.yF(f) + 4,
           "text-anchor": "start",
           "font-size": 11,
           fill: PRESSURE_TEXT_COLOR,
           "data-role": "pressure-tick",
         });
-        el.textContent = this._fmt(v, g.pAxis.step < 1 ? 1 : 0);
+        el.textContent = this._fmt(v, 0);
         frame.appendChild(el);
       }
-      const cap = svgEl("text", {
-        x: px,
-        y: PAD.top - 1,
-        "text-anchor": "start",
-        "font-size": 9,
-        fill: PRESSURE_TEXT_COLOR,
-        "data-role": "pressure-unit",
-      });
-      cap.textContent = "bar";
-      frame.appendChild(cap);
     }
-    // Time axis
-    for (const t of g.tAxis.ticks) {
-      text(g.x(t), this._chartH - 6, "middle", `${this._fmt(t, 0)}s`);
+    // Time axis: the label and a short mark pointing up from the plot's 0
+    // line (TIME_MARK_LEN), one per tick at the label's x; with a pump band a
+    // second one up from the band's baseline. crispEdges keeps the 1 px
+    // mark sharp off-pixel.
+    const markY = PAD.top + g.plotH;
+    const lowY = marksLow ? PAD.top + g.plotH + g.band - 2 : null;
+    const mark = (x, y1, y2, role, t) =>
+      svgEl("line", { x1: x, x2: x, y1, y2, stroke: "var(--divider-color)", "stroke-width": 1, "shape-rendering": "crispEdges", "data-role": role, "data-v": t });
+    for (const t of g.tAxis.ticks.filter((v) => v <= g.tMax * 1.0005 + 1e-9)) {
+      const x = g.x(t);
+      marks.appendChild(mark(x, markY - TIME_MARK_LEN, markY, "time-mark", t));
+      if (lowY != null) marksLow.appendChild(mark(x, lowY - TIME_MARK_LEN, lowY, "time-mark-low", t));
+      text(x, this._chartH - 6, "middle", `${this._fmt(t, 0)}s`, { "data-role": "time-tick", "data-v": t });
     }
     // Timer stop marker (the rest is the capture tail)
     if (brew.duration && brew.duration < g.tMax) {
@@ -6221,6 +6286,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           "stroke-width": 1,
           "stroke-dasharray": "2 3",
           opacity: 0.6,
+          "data-role": "timer-stop",
         })
       );
     }
@@ -14411,7 +14477,7 @@ class CoffeeAssistantPouroverEditor extends HTMLElement {
 }
 
 // Pure helpers, for tests (tests/card_flow_test.mjs).
-CoffeeAssistantBrewCard.math = { LiveDisplay, StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, foldText, recipeShortName, pickerModel, formatLastUsed, recipeValuesLine, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems, pressureAxis, pressureAt };
+CoffeeAssistantBrewCard.math = { LiveDisplay, StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, foldText, recipeShortName, pickerModel, formatLastUsed, recipeValuesLine, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems, sharedPressureAxis, sharedWeightAxis, timeTicks, pressureAt };
 
 if (!customElements.get("coffee-assistant-brew-card")) {
   customElements.define("coffee-assistant-brew-card", CoffeeAssistantBrewCard);

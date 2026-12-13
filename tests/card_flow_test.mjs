@@ -166,7 +166,8 @@ function makeCard(config = {}) {
   const brew = card._chartBrew();
   assert.deepEqual(brew, { profile: [], duration: null, live: true });
   const g = card._geometry(brew);
-  assert.deepEqual([g.tMax, g.fMax, g.wMax], [30, 3, 40], "live start axes");
+  // (The weight scale sits on the flow grid: 3 intervals of 20 g.)
+  assert.deepEqual([g.tMax, g.fMax, g.wMax], [30, 3, 60], "live start axes");
   card._renderLiveStats();
   assert.equal(card._els.when.textContent, "Ready – brew starts soon");
   const values = [...card._els.stats.innerHTML.matchAll(/class="value">([^<]*)/g)].map((m) => m[1]);
