@@ -29,9 +29,13 @@ import re
 from typing import Any
 
 from homeassistant.const import ATTR_ENTITY_ID
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import (
+    EventStateChangedData,
+    async_call_later,
+    async_track_state_change_event,
+)
 
 from .const import PRESSURE_DEVICE_OBJECT_IDS, PRESSURE_DEVICE_PLATFORMS
 
@@ -135,6 +139,83 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
         return None
     ids = [found[o] for o in PRESSURE_DEVICE_OBJECT_IDS]
     return DeviceEntities(*ids)
+
+
+def detect_measured_power(hass: HomeAssistant, pump_entity: str | None) -> str | None:
+    """The ``Controller power`` sensor of the device the pump power entity
+    belongs to (ESPHome component ``psm_pump``), None without one.
+
+    Independent of ``detect``: it needs neither the other four entities nor
+    the device mode option. The sensor is the power the pump device really runs
+    at (in cap and pressure mode below what Home Assistant sends)."""
+    if not pump_entity:
+        return None
+    registry = er.async_get(hass)
+    pump = registry.async_get(pump_entity)
+    if pump is None or pump.device_id is None:
+        return None
+    index = PRESSURE_DEVICE_OBJECT_IDS.index("controller_power")
+    for entry in er.async_entries_for_device(registry, pump.device_id):
+        if entry.platform != "esphome" or entry.disabled_by is not None:
+            continue
+        parsed = object_id_of_unique_id(entry.unique_id)
+        if parsed is None or parsed[1] != "controller_power":
+            continue
+        if parsed[0] == PRESSURE_DEVICE_PLATFORMS[index] == entry.domain:
+            return entry.entity_id
+    return None
+
+
+# Most points one shot keeps of the measured power trace (a shot is under a
+# minute; the sensor publishes about 5 to 10 times a second, equal values are
+# not kept). Further samples are dropped.
+MEASURED_POWER_MAX_POINTS = 1500
+
+
+class MeasuredPower:
+    """The measured pump power of one shot: ``[t, %]`` points (t in profile
+    time, from ``clock``), one per change of the ``Controller power`` sensor.
+
+    ``unavailable``, ``unknown`` and anything not a finite number is skipped
+    (no 0 % is made up). ``start`` takes the sensor's value at that moment as
+    the first point; ``stop`` removes the listener (the points stay)."""
+
+    def __init__(self, hass: HomeAssistant, entity_id: str, clock: Any) -> None:
+        self.hass = hass
+        self.entity_id = entity_id
+        self._clock = clock  # () -> profile time in seconds
+        self.trace: list[list[float]] = []
+        self._unsub: Any = None
+
+    @callback
+    def start(self) -> None:
+        self._add(self.hass.states.get(self.entity_id))
+        self._unsub = async_track_state_change_event(
+            self.hass, [self.entity_id], self._changed
+        )
+
+    @callback
+    def stop(self) -> None:
+        unsub, self._unsub = self._unsub, None
+        if unsub is not None:
+            unsub()
+
+    @callback
+    def _changed(self, event: Event[EventStateChangedData]) -> None:
+        self._add(event.data["new_state"])
+
+    def _add(self, state: Any) -> None:
+        if state is None or len(self.trace) >= MEASURED_POWER_MAX_POINTS:
+            return
+        try:
+            value = round(float(state.state), 1)
+        except (TypeError, ValueError):
+            return
+        if value != value or value in (float("inf"), float("-inf")):
+            return
+        if self.trace and self.trace[-1][1] == value:
+            return
+        self.trace.append([round(self._clock(), 2), value])
 
 
 @dataclass(frozen=True)
@@ -365,6 +446,7 @@ async def async_reset_device(
 
 
 __all__ = [
-    "DeviceEntities", "DeviceLink", "MODE_CAP", "MODE_POWER", "MODE_PRESSURE", "Setpoint",
-    "async_reset_device", "detect", "object_id_of_name", "object_id_of_unique_id",
+    "DeviceEntities", "DeviceLink", "MODE_CAP", "MODE_POWER", "MODE_PRESSURE",
+    "MeasuredPower", "Setpoint", "async_reset_device", "detect", "detect_measured_power",
+    "object_id_of_name", "object_id_of_unique_id",
 ]

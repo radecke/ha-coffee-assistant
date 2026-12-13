@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
-const CARD_VERSION = "1.3.1b1";
+const CARD_VERSION = "1.3.1b2";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -1685,7 +1685,8 @@ function parseChartHeight(value) {
 }
 
 // Which scale the card shows (websocket target fields), not a brew target.
-// Pump throttle view of a brew: power trace [[t, %]] in profile time, the
+// Pump throttle view of a brew: power trace [[t, %]] in profile time (the
+// measured one, ``power_measured``, when the record has it), the
 // target shot time in profile time, observe mode, grind-finer hint.
 // ``throttle``: the brew's (or live) throttle record; ``offset``: relay on ->
 // profile t = 0 (s). Null when there is nothing to draw.
@@ -1695,7 +1696,13 @@ function parseChartHeight(value) {
 function throttleView(throttle, offset) {
   if (!throttle || !throttle.mode || throttle.mode === "off") return null;
   const pump = hasPump(throttle);
-  const power = pump && Array.isArray(throttle.power) ? throttle.power : [];
+  // The power the pump device reports (``power_measured``, 1.3.1b2) is the
+  // line where there is one; else the power Home Assistant commanded.
+  const measured =
+    pump && Array.isArray(throttle.power_measured) && throttle.power_measured.length
+      ? throttle.power_measured
+      : null;
+  const power = measured || (pump && Array.isArray(throttle.power) ? throttle.power : []);
   const target =
     throttle.target_time != null && offset != null ? throttle.target_time - offset : null;
   if (!pump && target == null) return null;
@@ -1703,6 +1710,7 @@ function throttleView(throttle, offset) {
   return {
     pump,
     power,
+    measured: !!measured,
     targetT: target,
     observe: observedOnly(throttle),
     grindFiner: !!throttle.grind_finer,
@@ -2368,6 +2376,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         rev: 0, // counts what changes the drawn curves (points, open point, pump power, pressure)
         openPt: null, // the still open bucket (provisional last point)
         power: [], // pump power points [t, %] (the deltas' sum)
+        measured: null, // measured pump power points [t, %] (null: no sensor)
         powerRev: 0,
         throttleRaw: null,
         throttle: null,
@@ -3459,8 +3468,21 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         throttleChanged = true;
       }
     }
+    // The measured pump power (1.3.1b2, additive): drawn instead of the
+    // commanded one as soon as it has a point.
+    if (Array.isArray(msg.measured_points)) {
+      if (msg.measured_reset === true || !Array.isArray(l.measured)) l.measured = msg.measured_points.slice();
+      else for (const p of msg.measured_points) l.measured.push(p);
+      if (msg.measured_points.length || msg.measured_reset === true) {
+        l.powerRev++;
+        l.rev++;
+        throttleChanged = true;
+      }
+    }
     if (throttleChanged) {
-      l.throttle = l.throttleRaw ? { ...l.throttleRaw, power: l.power } : null;
+      l.throttle = l.throttleRaw
+        ? { ...l.throttleRaw, power: l.power, ...(Array.isArray(l.measured) ? { power_measured: l.measured } : {}) }
+        : null;
       l.chartDirty = true;
     }
     if (Array.isArray(msg.flow_phases)) l.flowPhases = msg.flow_phases;
@@ -3496,6 +3518,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       if (live.rev == null) live.rev = 0;
       if (live.openPt === undefined) live.openPt = null;
       if (!Array.isArray(live.power)) live.power = [];
+      if (live.measured === undefined) live.measured = null;
       if (live.powerRev == null) live.powerRev = 0;
       if (!live.display) live.display = new LiveDisplay(this._smoothing);
     }
@@ -3716,13 +3739,41 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       pressureLostAt: brew.pressure_lost != null ? Number(brew.pressure_lost) : null,
       maxPressure: this._pressureMax,
       startedAt: performance.now(),
+      ...this._replayPower(brew),
     });
-    this._applyLiveValues({ weight: 0, flow: 0, elapsed: 0, phase: "brewing", stop: null });
+    this._applyLiveValues({
+      weight: 0,
+      flow: 0,
+      elapsed: 0,
+      phase: "brewing",
+      stop: null,
+      ...(this._live.powerSource
+        ? {
+            throttle: { ...brew.throttle, power: [], power_measured: undefined },
+            power_points: [],
+            power_reset: true,
+            ...(this._live.powerMeasured ? { measured_points: [], measured_reset: true } : {}),
+            flow_phases: Array.isArray(brew.throttle.flow_phases) ? brew.throttle.flow_phases : [],
+            pressure_phases: Array.isArray(brew.throttle.pressure_phases) ? brew.throttle.pressure_phases : [],
+          }
+        : {}),
+    });
     this._growAxes(true);
     this._live.drawT = 0;
     this._hover = null;
     this._render();
     this._replayTimer = setInterval(() => this._replayTick(), REPLAY_BATCH_MS);
+  }
+
+  // The stored brew's pump power for the replay (1.3.1b2): the line the
+  // stored view draws (the measured one when the brew has it, else the
+  // commanded one), released by time like the other series. Empty without a
+  // pump line.
+  _replayPower(brew) {
+    const th = brew && brew.throttle;
+    const view = th ? throttleView(th, brew.relay_offset) : null;
+    if (!view || !view.pump || !view.power.length) return {};
+    return { powerSource: view.power, powerMeasured: view.measured, powerCursor: 0 };
   }
 
   // ---- replay of a stored pour-over brew
@@ -3883,11 +3934,21 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       l.pressureNow = pl ? pl[1] : null;
       l.pressureLost = l.pressureLostAt != null && t >= l.pressureLostAt ? l.pressureLostAt : null;
     }
+    // The pump power line: its points up to now (as the live stream sends
+    // them: measured or commanded, never both).
+    let powerNew = null;
+    if (l.powerSource) {
+      powerNew = [];
+      while (l.powerCursor < l.powerSource.length && l.powerSource[l.powerCursor][0] <= t) {
+        powerNew.push(l.powerSource[l.powerCursor++]);
+      }
+    }
     if (added) l.rev++;
     const last = l.points[l.points.length - 1];
     const inTail = l.duration != null && t >= l.duration;
     const phaseBefore = l.phase;
     this._applyLiveValues({
+      ...(powerNew && powerNew.length ? (l.powerMeasured ? { measured_points: powerNew } : { power_points: powerNew }) : {}),
       weight: last ? last[1] : 0,
       flow: last ? last[2] : 0,
       elapsed: inTail ? l.duration : t,
@@ -5169,9 +5230,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
     if (!src) return this._live ? null : throttleView(src, offset);
     const c = this._thView;
-    if (c && c.src === src && c.offset === offset && c.rev === rev && c.power === src.power) return c.view;
+    if (c && c.src === src && c.offset === offset && c.rev === rev && c.power === src.power && c.measured === src.power_measured) return c.view;
     const view = throttleView(src, offset);
-    this._thView = { src, offset, rev, power: src.power, view };
+    this._thView = { src, offset, rev, power: src.power, measured: src.power_measured, view };
     return view;
   }
 

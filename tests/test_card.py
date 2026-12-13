@@ -115,6 +115,20 @@ def test_card_expand_when_active() -> None:
 
 
 @pytest.mark.usefixtures("_need_node")
+def test_card_measured_pump_power() -> None:
+    """1.3.1b2: the pump line is the power the pump device reports where the
+    brew has it (live, stored view, replay); the replay draws the power line."""
+    out = subprocess.run(
+        [NODE, str(HERE / "card_measured_power_test.mjs")],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "6 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
 def test_card_pump_throttle() -> None:
     """0.6.0: pump power band, target time marker, grind finer, shot time;
     0.7.0: pump profile power and name, a profile skipped when not prepared

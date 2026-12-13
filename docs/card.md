@@ -127,13 +127,13 @@ The theme variable `coffee-assistant-pressure-color` changes the colour of the l
 
 With the pump throttle or a pump profile, the card uses the shot time (from the relay start). It shows:
 
-- the pump power as a step line in a band below the chart
+- the pump power as a step line in a band below the chart. If the pump device has a `Controller power` sensor (ESPHome component `psm_pump`, see [Device mode](pressure.md#device-mode-pressure-control-on-the-esp32)), the line is the power that the device reports. Otherwise it is the power that Home Assistant sets. Brews that were recorded before this feature show the power that Home Assistant set.
 - a dashed line if the integration only observed the pump (mode `observe`)
 - the target shot time of the *Target time* profile
 - **grind finer** below the time, if the throttle found the shot too fast
 - "*profile* skipped (not prepared): full power", if *Prepare brew* was off at the relay start
 
-The band needs a *Pump power* entity. The theme variable `coffee-assistant-pump-color` changes the colour. See [Pump control](pump-control.md).
+A replay of a stored brew plays the same line. The band needs a *Pump power* entity. The theme variable `coffee-assistant-pump-color` changes the colour. See [Pump control](pump-control.md).
 
 ## Profile preview (tile feature)
 

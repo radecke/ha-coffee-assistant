@@ -84,7 +84,14 @@ from homeassistant.util import dt as dt_util
 from .beans import BEAN_SHOT_TIME
 from .brew import BREWING, FirstDropDetector
 from .const import CONF_PUMP_POWER
-from .pressure_device import DEVICE_RETRY_AFTER, DEVICE_RETRY_LONG, DeviceEntities, async_reset_device
+from .pressure_device import (
+    DEVICE_RETRY_AFTER,
+    DEVICE_RETRY_LONG,
+    DeviceEntities,
+    MeasuredPower,
+    async_reset_device,
+    detect_measured_power,
+)
 from .profile_control import ProfileControl
 from .profiles import (
     ALLONGE_FLOW_DEFAULT,
@@ -279,6 +286,9 @@ class LiveTraces(NamedTuple):
     offset: float
     flow_phases: list[dict[str, Any]]
     pressure_phases: list[dict[str, Any]]
+    # The measured pump power (``MeasuredPower.trace``, profile time; None
+    # without a ``Controller power`` sensor on the pump's device).
+    measured: list[list[float]] | None = None
 
 
 class _Brew:
@@ -304,6 +314,11 @@ class _Brew:
         self.sample: dict[str, float] | None = None
         self.sample_reason: str | None = None
         self.pump: str | None = None  # pump entity at the brew start
+        # The pump device's ``Controller power`` sensor, recorded in the shot
+        # (None: the pump has no such sensor); ``start_mono`` is the brew
+        # start on the monotonic clock (the time base of the shot's traces).
+        self.measured: MeasuredPower | None = None
+        self.start_mono = 0.0
         # Pump profile at the matched relay start (0.7.0); the throttle
         # runs only for the Zielzeit profile.
         self.profile_label: str | None = None
@@ -689,6 +704,7 @@ class ThrottleControl:
                 "relay_off" if new is not None and new.state == STATE_OFF
                 else "relay_lost"
             )
+            self._stop_measured(self._brew)
             self._pressure_relay(False)
         if new is None or new.state not in (STATE_ON, STATE_OFF):
             brew = self._brew  # the throttle (Zielzeit) too
@@ -760,6 +776,44 @@ class ThrottleControl:
             return None
         return time.monotonic() - brew.relay_mono
 
+    @callback
+    def _start_measured(self, brew: _Brew) -> None:
+        """Record the pump device's ``Controller power`` sensor for this shot:
+        only while the machine switch is on and the pump power entity's device
+        has the sensor (no setting involved; without it nothing happens)."""
+        relay = self.autostop.relay_entity
+        if (
+            brew.mode == MODE_OFF
+            or not relay
+            or not self.hass.states.is_state(relay, STATE_ON)
+        ):
+            return
+        entity = detect_measured_power(self.hass, brew.pump)
+        if entity is None:
+            return
+        now = time.monotonic()
+        sample = self.station.brew_tracker.last_sample
+        brew.start_mono = now - (sample[0] - brew.start) if sample else now
+        brew.measured = MeasuredPower(
+            self.hass, entity, lambda: time.monotonic() - brew.start_mono
+        )
+        brew.measured.start()
+
+    @staticmethod
+    @callback
+    def _stop_measured(brew: _Brew | None) -> None:
+        """The shot's window is over: the listener goes, the points stay."""
+        if brew is not None and brew.measured is not None:
+            brew.measured.stop()
+
+    @staticmethod
+    def _measured_part(brew: _Brew) -> dict[str, Any]:
+        """``power_measured`` of the brew's record: the measured trace, only
+        when a valid sample was seen."""
+        if brew.measured is None or not brew.measured.trace:
+            return {}
+        return {"power_measured": [list(p) for p in brew.measured.trace]}
+
     def _match_relay(self, brew: _Brew) -> None:
         """Take the last relay start if it belongs to this brew.
 
@@ -806,10 +860,12 @@ class ThrottleControl:
             return
         brew = self._brew
         if brew is None or brew.start != start:
+            self._stop_measured(brew)
             brew = self._brew = _Brew(start)
             brew.mode = self.mode
             brew.target_time = self.effective_target_time()
             brew.pump = self.pump_entity
+            self._start_measured(brew)
             # Only where pump profiles matter at all: a machine switch or a
             # pump power entity (a scale-only setup shows no profile).
             if self.autostop.relay_entity or self.pump_entity:
@@ -1419,6 +1475,7 @@ class ThrottleControl:
         if brew.ended:
             return None
         brew.ended = True
+        self._stop_measured(brew)
         brew.end_reason = reason
         if shot_time is not None:
             brew.end_shot_time = round(shot_time, 2)
@@ -1445,6 +1502,7 @@ class ThrottleControl:
         """End a brew in which the throttle never ran (inactive or off):
         its record (with the reason) becomes ``last``."""
         brew.ended = True
+        self._stop_measured(brew)
         self._restore(brew)
         record = self.record(brew)
         if record is not None:
@@ -1575,6 +1633,7 @@ class ThrottleControl:
             self._unsub_pumps = None
             self._tracked_pumps = frozenset()
         brew = self._brew
+        self._stop_measured(brew)
         task = self.profiles.end("unloaded")
         if brew is not None and not brew.ended and brew.shot is not None:
             task = self._end(brew, "unloaded", self._shot_time(brew)) or task
@@ -1617,6 +1676,7 @@ class ThrottleControl:
             return self._profile_only(brew)
         shot = brew.shot
         data: dict[str, Any] = {
+            **self._measured_part(brew),
             "mode": brew.mode,
             "active": shot is not None,
             "reason": brew.reason,
@@ -1688,7 +1748,8 @@ class ThrottleControl:
                 offset = brew.relay_offset or 0.0
                 flow_phases = run.run.flow_phases
                 pressure_phases = run.run.pressure_phases
-        return LiveTraces(power, offset, flow_phases, pressure_phases)
+        measured = None if brew.measured is None else brew.measured.trace
+        return LiveTraces(power, offset, flow_phases, pressure_phases, measured)
 
     def live_info(self, start: float, traces: bool = True) -> dict[str, Any] | None:
         """Live values for the card (power trace, target time, offset).
@@ -1701,6 +1762,7 @@ class ThrottleControl:
             return self._profile_only(brew)
         shot = brew.shot
         info: dict[str, Any] = {
+            **(self._measured_part(brew) if traces else {}),
             "relay_offset": brew.relay_offset,
             "first_drop_shot": None
             if brew.drop_t is None or brew.relay_offset is None

@@ -100,6 +100,8 @@ With device mode, the pressure loop runs on the pump device. The device is an ES
 
 The component creates the entities with these names. You can rename them in Home Assistant. Device mode also needs a pressure sensor in the options that works and the pump mode `throttle`. If a requirement is missing, Home Assistant controls the pressure itself. The select *Brew profile* has the attribute `pressure_device` with the five entity IDs while the integration finds the device. The integration decides once at the start of each shot.
 
+The `Controller power` sensor is also recorded for the brew graph when the other four entities are missing or when device mode is off. Its entity must be on the device of the pump power entity. The graph then shows the power that the device runs at, not the power that Home Assistant sets. In cap mode the device runs below the maximum that Home Assistant sets. Without this sensor, the graph shows the power that Home Assistant sets.
+
 **Switch it off.** Go to **Configure → Pressure sensor** and turn off **Pressure control on the pump device**. The default is on.
 
 **Failsafe on the device.**

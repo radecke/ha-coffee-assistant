@@ -49,7 +49,10 @@ Delta format (1.2.0a3, only the changes go out; ``live_start`` also carries
 ``live_format: 2``): ``power_points`` (new ``[t, %]`` points of the pump
 power trace in profile time) with ``power_reset`` (true: the client drops its
 list and takes ``power_points`` as the whole - always in ``live_start``, later
-only when the trace was thinned or its offset changed), ``flow_phases`` and
+only when the trace was thinned or its offset changed), ``measured_points`` / ``measured_reset`` (1.3.1b2, additive: the
+pump power the device reports, same rules, only for a pump device with a
+``Controller power`` sensor; the card draws it instead of ``power_points``),
+``flow_phases`` and
 ``pressure_phases`` (whole lists, only when they changed and in
 ``live_start``), ``open_point`` (``[t, weight, flow]`` of the still open
 0.25 s bucket, provisional, replaced by every message, or null). ``throttle``
@@ -146,7 +149,33 @@ class LiveBrew:
         self._power_ref: list | None = None
         self._power_sent = 0
         self._power_offset = 0.0
+        self._measured_ref: list | None = None
+        self._measured_sent = 0
         self._phases_sent: dict[str, list] = {}
+
+    def _measured_delta(self, advance: bool) -> dict[str, Any]:
+        """``measured_points`` / ``measured_reset``: the measured pump power
+        (``Controller power``), same rules as the power trace, already in
+        profile time. Nothing without that sensor."""
+        traces = self._traces_fn(self.start) if self._traces_fn else None
+        trace = None if traces is None else traces.measured
+        if trace is None:
+            return {}
+        if not advance:
+            if self._measured_ref is None:
+                return {}
+            return {
+                "measured_points": [list(p) for p in self._measured_ref[: self._measured_sent]],
+                "measured_reset": True,
+            }
+        reset = trace is not self._measured_ref or len(trace) < self._measured_sent
+        first = self._measured_ref is None
+        start = 0 if reset or first else self._measured_sent
+        new = [list(p) for p in trace[start:]]
+        self._measured_ref, self._measured_sent = trace, len(trace)
+        if reset or first:
+            return {"measured_points": new, "measured_reset": True}
+        return {"measured_points": new} if new else {}
 
     def _power_delta(self, advance: bool) -> dict[str, Any]:
         """``power_points`` / ``power_reset`` (module doc). ``advance``: the
@@ -297,6 +326,7 @@ class LiveBrew:
         return {
             "live_format": LIVE_FORMAT,
             **self._power_delta(True),
+            **self._measured_delta(True),
             **self._phase_delta(True, True),
             "open_point": self._last_open,
         }
@@ -320,6 +350,7 @@ class LiveBrew:
             **self._pressure_start(self._pressure_sent()),
             "live_format": LIVE_FORMAT,
             **({} if self._traces_fn is None else self._power_delta(False)),
+            **({} if self._traces_fn is None else self._measured_delta(False)),
             **({} if self._traces_fn is None else self._phase_delta(False, False)),
             "open_point": self._open_point(tracker),
             **(self._last_current or self._current(tracker, now)),
@@ -344,6 +375,7 @@ class LiveBrew:
         pressure = self._collect_pressure()
         current = self._current(tracker, now)
         power = self._power_delta(True) if self._traces_fn else {}
+        power = {**power, **(self._measured_delta(True) if self._traces_fn else {})}
         phases = self._phase_delta(True, False) if self._traces_fn else {}
         open_point = self._open_point(tracker)
         if (
