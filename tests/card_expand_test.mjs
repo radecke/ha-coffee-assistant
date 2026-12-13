@@ -369,16 +369,19 @@ let scenarios = 0;
   assert.equal(surface.keyframes[1].clipPath, "inset(0px 0px 0px 0px round 12px)");
   const [backdrop] = anims(card, card._backdrop);
   assert.deepEqual(backdrop.keyframes.map((k) => k.opacity), [0, 1]);
-  // Content enters after the surface, done <= 450 ms later.
-  const content = allAnims.filter((a) => [card._head, card._els.stats, card._els.legend, card._chartBox].includes(a.effect.target) && a.opts.delay >= 340);
+  // The slot is narrower than the layer (400 vs 1150): the slot's look fades
+  // out where it was, the layer's content enters as it goes (not after the
+  // surface, not at once), done <= 450 ms after that.
+  const enterAfter = Card.motion.EXIT_MS * Card.motion.ENTER_AFTER_EXIT;
+  const content = allAnims.filter((a) => [card._head, card._els.stats, card._els.legend, card._chartBox].includes(a.effect.target) && a.opts.delay >= enterAfter);
   assert.deepEqual(
     content.map((a) => a.effect.target),
     [card._head, card._els.stats, card._els.legend, card._chartBox],
     "stable containers, not the replaced stat children"
   );
   for (const a of content) {
-    assert.ok(a.opts.delay >= 340, "after the surface");
-    assert.ok(a.opts.delay + a.opts.duration - 340 <= 450, "within 450 ms");
+    assert.ok(a.opts.delay >= enterAfter, "after the slot's look has started to fade");
+    assert.ok(a.opts.delay + a.opts.duration - enterAfter <= 450, "within 450 ms");
     assert.equal(a.opts.fill, "backwards");
   }
   assert.ok(card._card.classList.contains("fill"), "large live figures");
@@ -417,22 +420,24 @@ let scenarios = 0;
   const hold = timers.find(([, ms]) => ms === Card.motion.MOVE_MS + Card.motion.HOLD_MS);
   assert.ok(hold, "the hold ends after the morph and the hold time");
   hold[0]();
-  assert.equal(card._xPhase, "collapsing");
-  assert.equal(card._renderHeld, true);
-  const collapse = anims(card, card._card).at(-1);
-  assert.equal(collapse.opts.delay, 120);
-  assert.equal(collapse.opts.duration, 340);
-  assert.equal(collapse.keyframes[0].clipPath, "inset(0px 0px 0px 0px round 12px)");
-  assert.equal(collapse.keyframes[1].clipPath, "inset(220px 438px 0px 312px round 12px)");
-  const fades = allAnims.filter((a) => a.playState === "running" && a.opts.duration === 120);
-  assert.equal(fades.length, 6, "every content child fades out");
-  collapse.finish();
-  assertCollapsed(card, "after collapse");
+  // The slot is another width than the layer: the card is back in its slot at
+  // once; the layer's look (a copy) shrinks into the slot's rect and fades out.
+  assert.equal(card._xPhase, "idle", "back in the slot at once");
+  assert.equal(card._renderHeld, false);
   assert.equal(card._chartH, 320, "configured chart height back");
   assert.ok(!card._card.classList.contains("fill"));
   assert.doesNotMatch(card._els.stats.innerHTML, /LIVE/, "saved brew rendered");
-  const back = running().filter((a) => a.opts.duration === 150);
-  assert.equal(back.length, 6, "saved brew fades in");
+  const collapse = allAnims.filter((a) => a.keyframes.some((k) => k.clipPath)).at(-1);
+  assert.equal(collapse.opts.delay || 0, 0, "the surface starts at once");
+  assert.equal(collapse.opts.duration, 340);
+  assert.equal(collapse.keyframes[0].clipPath, "inset(0px 0px 0px 0px round 12px)");
+  assert.equal(collapse.keyframes[1].clipPath, "inset(220px 438px 0px 312px round 12px)");
+  const copyFade = allAnims.filter((a) => a.keyframes.length === 2 && a.keyframes[0].opacity === 1 && a.keyframes[1].opacity === 0 && a.opts.duration === 340);
+  assert.equal(copyFade.length, 1, "the layer's look fades out as it shrinks");
+  const back = allAnims.filter((a) => a.playState === "running" && a.opts.fill === "backwards" && a.keyframes[0].opacity === 0 && a.opts.duration === Card.motion.ENTER_MS);
+  for (const el of [card._head, card._els.stats, card._els.legend, card._chartBox]) assert.ok(back.some((a) => a.effect.target === el), "the slot's content comes in");
+  finishAll();
+  assertCollapsed(card, "after collapse");
   scenarios++;
 }
 
@@ -451,27 +456,27 @@ let scenarios = 0;
   card._backdrop.cs = { opacity: "0.6" };
   card._onLive({ type: "live_ready", ready: false });
   assert.equal(expand1.playState, "idle", "expand cancelled");
-  assert.equal(card._xPhase, "collapsing");
-  const collapse1 = anims(card, card._card).at(-1);
+  // The slot is narrower than the layer: the card is back in its slot at
+  // once; the layer as it was (a copy) shrinks from where the surface was.
+  assert.equal(card._xPhase, "idle");
+  const collapse1 = allAnims.filter((a) => a.keyframes.some((k) => k.clipPath)).at(-1);
   assert.equal(collapse1.keyframes[0].clipPath, "inset(100px 200px 0px 150px round 12px)");
-  assert.equal(collapse1.opts.fill, "both");
+  assert.equal(collapse1.opts.fill, "forwards");
   assert.equal(anims(card, card._backdrop).at(-1).keyframes[0].opacity, 0.6);
-  // Placed again during the collapse: expands from where it is.
-  card._card.cs.clipPath = "inset(150px 300px 0px 250px round 12px)";
+  // Placed again during the collapse: expands from the slot; the copy of the
+  // first layer goes on shrinking and fading on its own.
   card._onLive({ type: "live_ready", ready: true });
-  assert.equal(collapse1.playState, "idle", "collapse cancelled");
   assert.equal(card._xPhase, "expanding");
   assert.equal(card._renderHeld, false, "active view rendered again");
   assert.equal(card.style.height, "420px", "placeholder kept");
   const expand2 = anims(card, card._card).at(-1);
-  assert.equal(expand2.keyframes[0].clipPath, "inset(150px 300px 0px 250px round 12px)");
-  assert.equal(running().filter((a) => a.opts.fill === "forwards").length, 0, "fade-outs cancelled");
+  assert.equal(expand2.keyframes[0].clipPath, "inset(220px 438px 0px 312px round 12px)");
   // Lifted again and everything runs out: back in the slot.
   card._card.cs.clipPath = "none";
   card._onLive({ type: "live_ready", ready: false });
   finishAll();
   assertCollapsed(card, "after flips");
-  // The cancelled first collapse's finish handler must not act later.
+  // The first collapse's finish handler must not act later.
   collapse1.onfinish && collapse1.onfinish();
   assertCollapsed(card, "stale finish ignored");
   scenarios++;
@@ -531,7 +536,7 @@ let scenarios = 0;
   c2._card.cs.clipPath = "none";
   c2._onLive({ type: "live_ready", ready: true });
   c2._onLive({ type: "live_ready", ready: false });
-  assert.equal(c2._xPhase, "collapsing");
+  assert.equal(c2._xPhase, "idle", "back in its slot at once; its look is a copy that is still fading");
   c2._connected = false;
   c2.disconnectedCallback();
   assert.equal(layerRunning(card).length, 0);
@@ -570,7 +575,7 @@ let scenarios = 0;
   const hold2 = endBrew(card, { type: "live_end", brew_id: "b2", brew: { id: "b2", start: 0 } });
   assert.equal(card._xPhase, "expanded", "later changes animate: held first");
   hold2();
-  assert.equal(card._xPhase, "collapsing");
+  assert.equal(card._xPhase, "idle", "a slot of another width: back in the slot, the layer's look fades as a copy");
   finishAll();
   assertCollapsed(card, "after load-time brew");
   // Replay of a stored brew.
@@ -717,28 +722,29 @@ let scenarios = 0;
   assert.equal(layerRunning(card).length, 0, "expand finished");
   assert.ok(card._card.classList.contains("expanded"));
   card._onLive({ type: "live_ready", ready: false });
-  assert.equal(card._xPhase, "collapsing");
-  for (const fn of [...listeners.get("resize")]) fn();
+  assert.equal(card._xPhase, "idle", "a narrower slot: back in it at once");
+  for (const fn of [...(listeners.get("resize") || [])]) fn();
+  finishAll();
   assertCollapsed(card, "resize during collapse");
   scenarios++;
 }
 
-// 15. Expand interrupting a collapse: content fades in from its current
-//     opacity, not from 0.
+// 15. Expand right after a collapse into a narrower slot: the card is back in
+//     its slot at once, so the new layer starts from the slot (its content
+//     enters from 0 under a new copy of the slot's look); the first layer's
+//     copy goes on fading on its own.
 {
   reset();
   const card = makeCard();
   settle(card, true);
   card._onLive({ type: "live_ready", ready: false });
-  assert.equal(card._xPhase, "collapsing");
-  card._card.cs.clipPath = "inset(50px 50px 50px 50px round 12px)";
-  for (const el of card._card.children) el.cs = { opacity: "0.4" };
+  assert.equal(card._xPhase, "idle");
   const n = allAnims.length;
   card._onLive({ type: "live_ready", ready: true });
+  assert.equal(card._xPhase, "expanding");
   const enter = allAnims.slice(n).filter((a) => [card._head, card._els.stats, card._els.legend, card._chartBox].includes(a.effect.target));
   assert.equal(enter.length, 4);
-  for (const a of enter) assert.equal(a.keyframes[0].opacity, 0.4, "from the current opacity");
-  for (const el of card._card.children) el.cs = {};
+  for (const a of enter) assert.equal(a.keyframes[0].opacity, 0, "from 0");
   scenarios++;
 }
 

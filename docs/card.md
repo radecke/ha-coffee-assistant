@@ -135,11 +135,13 @@ The card changes between its states in calm transitions. Nothing jumps.
 
 - **Prepare brew.** The axes move to the range of the live view. The tiles change to the live tiles.
 - **Brew start.** The *Live* badge, the detail line and the legend appear. The first lines draw in.
-- **Brew end.** The card shows the result large for one second. Then the card collapses.
+- **Brew end.** With `expand_when_active` on, the card shows the result large for one second. Then it collapses into its place. With `expand_when_active` off, the card stays in its place and the live view changes to the result with the same transitions, without the pause.
 - **Replay start.** The stored curves stay as a faint trace under the replay. The axes keep the stored scale.
 - **Replay end.** The stored curves return to full strength. The tiles and the navigation come back.
 
 If a new state starts during a transition, the card continues from what is on screen. With the system setting *Reduce motion*, the card only crossfades, and the axes change at once. With `expand_when_active` off, the same transitions run in the space of the card.
+
+This is the same at every card width, on a phone and in a narrow dashboard column. When the layout of the card changes in a transition (for example, the legend has two rows in the history and one row in the live view), the chart and its labels glide to their new place. When the full-screen view is wider than the card, the card grows to the full screen and shrinks back, and its content fades to the new look. The result of a brew shrinks into the card without a blank card between.
 
 ## Pressure
 

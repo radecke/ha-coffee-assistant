@@ -152,6 +152,10 @@ function pageLib(opts) {
   mh.init = (cfg) => {
     mh.NEW = cfg.brew;
     mh.PREV = Object.assign(JSON.parse(JSON.stringify(cfg.brew)), { id: "01PREVIOUSBREW0000000000000", start: new Date(Date.parse(cfg.brew.start) - 26 * 3600 * 1000).toISOString() });
+    if (cfg.pour) {
+      mh.POUR = cfg.pour;
+      mh.POURPREV = Object.assign(JSON.parse(JSON.stringify(cfg.pour)), { id: "01PREVPOUROVER00000000000", start: new Date(Date.parse(cfg.pour.start) - 26 * 3600 * 1000).toISOString() });
+    }
     mh.expand = cfg.expand;
     mh.maxPressure = cfg.maxPressure;
     mh.detailDelay = 450; // the stored brew's detail after live_end (provisional -> detail)
@@ -214,6 +218,11 @@ function pageLib(opts) {
     const liveAt = /^live@([\d.]+)$/.exec(stage);
     mh.brews = stage === "stored-new" ? [mh.NEW, mh.PREV] : [mh.PREV];
     mh.details = { [mh.PREV.id]: mh.PREV, [mh.NEW.id]: mh.NEW };
+    // Pour-over: the stored list of two pour-over brews (the newer first).
+    if (stage === "pour-stored") {
+      mh.brews = [mh.POUR, mh.POURPREV];
+      mh.details = { [mh.POUR.id]: mh.POUR, [mh.POURPREV.id]: mh.POURPREV };
+    }
     mh.switchOn = stage === "ready" || !!liveAt;
     mh.onSubscribe = () => {
       if (liveAt) mh.startStream(Number(liveAt[1]));
@@ -335,6 +344,50 @@ function pageLib(opts) {
     mh.send(mh.readyMsg(false));
     mh.send({ type: "live_end", brew_id: mh.NEW.id, brew: summaryOf(mh.NEW) });
   };
+  // ---- the pour-over run (live_pour messages): "Prepare brew" on -> the
+  // ready view, the run's snapshots every tick, the end ("done").
+  const pourSteps = (state) => mh.POUR.pours.map((p, i, a) => ({ n: p.n, start: p.start, target: p.target, flow_min: p.flow_min, flow_max: p.flow_max, last: i === a.length - 1, ...state(p, i) }));
+  const pourBase = () => ({ type: "live_pour", entry_id: "e", recipe: mh.POUR.recipe, temperature: mh.POUR.temperature, ratio: 15, time_window: mh.POUR.time_window, ref_dose: mh.POUR.dose, weight: 0, signal: true, discarded: null, bean: mh.POUR.bean, grind: mh.POUR.grind, grind_step: mh.POUR.grind_step });
+  const pourTotal = () => mh.POUR.pours[mh.POUR.pours.length - 1].target;
+  mh.pourMsg = (phase, t) => {
+    const P = mh.POUR;
+    if (phase === "ready") return { ...pourBase(), phase: "ready", dose: null, total: pourTotal(), steps: pourSteps(() => ({ state: "pending" })), brew_id: null };
+    const pts = P.profile.filter((q) => q[0] <= t);
+    const now = lerpAt(P.profile, t) || [t, 0, 0];
+    const k = Math.max(0, P.pours.findLastIndex((p) => p.start <= t));
+    const steps = pourSteps((p, i) => ({ state: phase === "done" || i < k ? "done" : i === k ? "current" : "pending", actual_start: phase === "done" || i <= k ? p.actual_start : null, end_weight: null, flow_mean: null }));
+    if (phase === "done") return { ...pourBase(), phase: "done", dose: P.dose, dose_known: true, total: pourTotal(), steps, elapsed: P.duration, water: P.yield, end_reason: "finish", window_state: "within", flow: null, pours: P.pours.length, brew_id: P.id };
+    const nx = P.pours[k + 1];
+    return { ...pourBase(), phase: "running", dose: P.dose, dose_known: true, total: pourTotal(), steps, elapsed: t, water: now[1], pour: k + 1, pours: P.pours.length, target: P.pours[k].target, deviation: 0, progress: 0.5, pour_start: P.pours[k].start, next_in: nx ? nx.start - t : null, flow: now[2], flow_min: P.pours[k].flow_min, flow_max: P.pours[k].flow_max, brew_id: null, point: now, profile: pts.concat([now]) };
+  };
+  mh.pourReady = () => {
+    mh.setSwitch(true);
+    setTimeout(() => mh.send(mh.pourMsg("ready")), 45);
+  };
+  mh.pourRun = (t0 = 0) => {
+    let t = t0;
+    mh.send(mh.pourMsg("running", t));
+    const timer = setInterval(() => {
+      t += TICK / 1000;
+      mh.send(mh.pourMsg("running", t));
+    }, TICK);
+    mh.stream = { timer, st: { t } };
+  };
+  mh.pourEnd = () => {
+    mh.stop();
+    mh.switchOn = false;
+    mh.pushHass();
+    mh.send(mh.readyMsg(false));
+    mh.send(mh.pourMsg("done", mh.POUR.duration));
+  };
+  mh.pourView = () => !!mh.card._pourView();
+  // Skips a running pour-over replay to ``left`` s before its end.
+  mh.pourReplaySeek = (left) => {
+    const r = mh.card._preplay;
+    if (!r) return false;
+    r.startedAt = performance.now() - (r.end - left) * 1000;
+    return true;
+  };
   mh.clickReplay = () => mh.card.shadowRoot.querySelector(".nav .replay").click();
   mh.clickStop = () => mh.card.shadowRoot.querySelector(".nav .replay").click();
   // Skip a running replay forward to t s (the replay runs on the card's clock).
@@ -444,10 +497,31 @@ function pageLib(opts) {
     }
     // The same element: its position per instance (a jump is judged afterwards).
     sample.inst = {};
-    for (const p of pos) {
-      let id = P.ids.get(p.el);
-      if (!id) P.ids.set(p.el, (id = ++P.n));
-      sample.inst[id] = [p.k, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10];
+    const idOf = (el) => {
+      let id = P.ids.get(el);
+      if (!id) P.ids.set(el, (id = ++P.n));
+      return id;
+    };
+    for (const p of pos) sample.inst[idOf(p.el)] = [p.k, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10];
+    // Every element (HTML pieces and chart labels) by identity: key, opacity
+    // seen, place - so that a new element appearing next to a visible copy of
+    // the same text (a ghost) is told from the ghost fading (a pop is judged afterwards).
+    sample.els = {};
+    for (const el of all(HTML_SEL.join(","))) {
+      const k = keyOf(el);
+      if (!k) continue;
+      const o = eff(el);
+      if (o <= 0.01) continue;
+      const r = el.getBoundingClientRect();
+      sample.els[idOf(el)] = [k, +o.toFixed(3), Math.round(r.left * 10) / 10, Math.round(r.top * 10) / 10];
+    }
+    for (const el of all(".chart svg text")) {
+      const k = svgKey(el);
+      if (!k) continue;
+      const o = eff(el);
+      if (o <= 0.01) continue;
+      const r = el.getBoundingClientRect();
+      sample.els[idOf(el)] = ["svg:" + k, +o.toFixed(3), Math.round(r.left * 10) / 10, Math.round(r.top * 10) / 10];
     }
     // Pressure and weight ticks on the flow grid: |label y - base - nearest
     // horizontal grid line y| in SVG units, for every label at opacity > 0.5.
@@ -570,6 +644,7 @@ function pageLib(opts) {
 //   o.expand    expand_when_active
 //   o.reduced   prefers-reduced-motion: reduce
 //   o.scale     Card.motion.scale (4 = the mockup's 0.25x)
+//   o.width, o.height  the viewport (default 1180 x 820); o.slot  the slot's width in px
 //   o.fake      fake clock (default); false = real time, no animation driver
 export async function openMotion(o) {
   const fake = o.fake !== false;
@@ -583,9 +658,11 @@ export async function openMotion(o) {
   // The slot is as wide as the expanded layer (a full-width dashboard card,
   // 16 px inset): the surface morphs in place, as the card does on a tablet.
   await page.setViewportSize({ width: o.width || 1180, height: o.height || 820 });
-  await page.evaluate((w) => {
-    document.getElementById("box").style.cssText = `width:${w - 32}px;margin:16px`;
-  }, o.width || 1180);
+  // ``o.slot``: a narrower slot (px) in the viewport (a dashboard column; the
+  // expanded layer is then wider than the slot); default as wide as the layer.
+  await page.evaluate(({ w, slot }) => {
+    document.getElementById("box").style.cssText = `width:${slot || w - 32}px;margin:16px`;
+  }, { w: o.width || 1180, slot: o.slot || 0 });
   const page2 = page;
   const errs = errors;
   const has = await page2.evaluate(() => !!(window.__mh && customElements.get("coffee-assistant-brew-card")));
@@ -600,7 +677,7 @@ export async function openMotion(o) {
   // reports what it does instead of crashing.)
   await page2.evaluate((cfg) => {
     window.__mh.init(cfg);
-  }, { brew: o.brew, expand: !!o.expand, maxPressure: Array.isArray(o.brew.pressure) ? 9 : null });
+  }, { brew: o.brew, pour: o.pour || null, expand: !!o.expand, maxPressure: Array.isArray(o.brew.pressure) ? 9 : null });
   if (fake) await page2.evaluate(() => window.__mh.startLoop());
 
   const M = {
@@ -681,8 +758,27 @@ function spikes(series, min) {
   return out;
 }
 
+// A jump spread over two consecutive frames: neither step is above ``min``
+// (spikes() has those), but together they are, and far above the steps before
+// and after the pair. A glide's two steps sum to about twice the step next to
+// them, which stays below the 3x + 2 bound.
+function spikes2(series, min) {
+  const out = [];
+  for (let i = 0; i + 1 < series.length; i++) {
+    const a = series[i].d;
+    const b = series[i + 1].d;
+    if (a > min || b > min || a + b <= min) continue;
+    const around = Math.max(i > 0 ? series[i - 1].d : 0, i + 2 < series.length ? series[i + 2].d : 0);
+    if (a + b > 3 * around + 2) out.push({ ...series[i], d: Math.round((a + b) * 10) / 10, two: true, frames: [series[i].frame, series[i + 1].frame] });
+  }
+  return out;
+}
+
 // Pops, position jumps, axis-label jumps and scale jumps in a run of samples.
 // ``from``: index of the first sample that counts (the one before the trigger).
+// A pop is an opacity step > POP of a piece by its key (text), or - by element
+// identity - a new element at once visible (step > POP) while another element
+// of the same key is visible: a duplicate next to its ghost.
 export function analyse(samples, from = 0, t0 = 0) {
   const pops = [];
   const axis = [];
@@ -706,6 +802,36 @@ export function analyse(samples, from = 0, t0 = 0) {
         (lab[k] || (lab[k] = [])).push({ frame: fr, key: k.slice(0, 60), d: Math.round(Math.hypot(ib.x - ia.x, ib.y - ia.y) * 10) / 10 });
       } else if (lab[k]) lab[k].push({ d: 0 });
     }
+    // By identity: an element that steps up by more than POP while a second
+    // element of its key is visible. (A key's step the merged check above
+    // already reports is not repeated.)
+    if (b.els) {
+      const seen = new Set(pops.filter((p) => p.frame === fr).map((p) => p.key));
+      const byKey = {};
+      for (const id of Object.keys(b.els)) (byKey[b.els[id][0]] ||= []).push(id);
+      for (const k of Object.keys(byKey)) {
+        if (byKey[k].length < 2 || seen.has(k.slice(0, 90))) continue;
+        for (const id of byKey[k]) {
+          const eb = b.els[id];
+          let ea = a.els && a.els[id];
+          // An element re-created (the chart or the legend is rebuilt in some
+          // frames, perhaps at another place): its predecessor - the same key,
+          // gone in this frame - carries on its opacity. (A ghost that is
+          // still there does not count: that is a duplicate.)
+          if (!ea && a.els) {
+            const gone = Object.keys(a.els).filter((j) => !b.els[j] && a.els[j][0] === k);
+            gone.sort((x, y) => Math.abs(a.els[x][1] - eb[1]) - Math.abs(a.els[y][1] - eb[1]));
+            if (gone.length) ea = a.els[gone[0]];
+          }
+          const oa = ea ? ea[1] : 0;
+          if (eb[1] - oa <= POP) continue;
+          const other = byKey[k].find((j) => j !== id && b.els[j][1] > POP);
+          if (other === undefined) continue;
+          pops.push({ frame: fr, ms: Math.round(b.t - t0), key: k.slice(0, 90), from: +oa.toFixed(2), to: eb[1], duplicate: true, ghost: b.els[other][1] });
+          break;
+        }
+      }
+    }
     for (const id of Object.keys(b.inst || {})) {
       const pa = a.inst && a.inst[id];
       const pb = b.inst[id];
@@ -718,8 +844,8 @@ export function analyse(samples, from = 0, t0 = 0) {
       }
     }
   }
-  for (const k of Object.keys(lab)) axis.push(...spikes(lab[k], JUMP_PX));
-  for (const id of Object.keys(inst)) pos.push(...spikes(inst[id], JUMP_PX));
+  for (const k of Object.keys(lab)) axis.push(...spikes(lab[k], JUMP_PX), ...spikes2(lab[k], JUMP_PX));
+  for (const id of Object.keys(inst)) pos.push(...spikes(inst[id], JUMP_PX), ...spikes2(inst[id], JUMP_PX));
   for (const ax of Object.keys(geo)) scale.push(...spikes(geo[ax], SCALE_JUMP));
   return { pops, axis, scale, pos };
 }

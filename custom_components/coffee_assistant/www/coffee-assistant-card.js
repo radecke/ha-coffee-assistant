@@ -631,14 +631,12 @@ const mt = (ms) => ms * MOTION.scale;
 const EXPAND_MS = MOTION.MOVE_MS; // surface reveal
 const EXPAND_EASE = MOTION.EASE_MOVE;
 const BACKDROP_MS = MOTION.BACKDROP_MS;
-const ENTER_MS = MOTION.ENTER_MS; // content after the surface (fallback without a morph)
+const ENTER_MS = MOTION.ENTER_MS; // the layer's content coming in
 const ENTER_STAGGER = MOTION.STAGGER_MS;
 const CHART_ENTER_DELAY = 40;
 const CHART_ENTER_MS = 260;
-const LEAVE_MS = 120; // content out before collapsing (fallback without a morph)
 const COLLAPSE_MS = MOTION.MOVE_MS;
 const COLLAPSE_EASE = MOTION.EASE_MOVE;
-const RETURN_MS = 150; // saved brew fading in after the collapse (fallback)
 // Ancestors that mean "dashboard edit mode / card editor": never expand.
 const EDITOR_TAGS = new Set([
   "hui-card-preview",
@@ -899,8 +897,26 @@ function shownStyle(el) {
 // A deep copy of `el` that looks as it does now: what running animations
 // show (opacity, transform, filter) is written onto the copy's nodes. With
 // `cancel`, the original's descendants stop animating (they are replaced).
+let CLONE_SEQ = 0;
 function cloneShown(el, cancel) {
   const clone = el.cloneNode(true);
+  // The copy lives beside the original in one shadow root: its ids (and the
+  // references to them, e.g. clip paths) are renamed so none is twice there.
+  const withId = [clone, ...clone.querySelectorAll("[id]")].filter((n) => n.getAttribute && n.hasAttribute("id"));
+  if (withId.length) {
+    const sfx = `-c${++CLONE_SEQ}`;
+    const map = new Map(withId.map((n) => [n.getAttribute("id"), `${n.getAttribute("id")}${sfx}`]));
+    for (const n of withId) n.setAttribute("id", map.get(n.getAttribute("id")));
+    for (const n of [clone, ...clone.querySelectorAll("*")]) {
+      for (const at of Array.from(n.attributes)) {
+        if (!at.value.includes("#")) continue;
+        let v = at.value;
+        for (const [id, nid] of map) v = v.split(`url(#${id})`).join(`url(#${nid})`);
+        if (at.name === "href" || at.name === "xlink:href") if (map.has(v.slice(1))) v = `#${map.get(v.slice(1))}`;
+        if (v !== at.value) n.setAttribute(at.name, v);
+      }
+    }
+  }
   const walk = (a, b, root) => {
     if (a.nodeType !== 1) return;
     if (typeof a.getAnimations === "function") {
@@ -2125,7 +2141,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // A running animation ends at its end state first (its rects are
       // stale), then the layer is laid out anew.
       if (this._xPhase === "collapsing") {
-        this._finishCollapse(true);
+        this._finishCollapse("morph");
         return;
       }
       if (this._xPhase === "expanding") {
@@ -2307,6 +2323,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const c = this._card;
       const pad = parseFloat(getComputedStyle(c).paddingBottom) || 0;
       const fit = Math.max(CHART_HEIGHT_MIN, Math.floor(c.offsetHeight - c.clientTop - this._chartBox.offsetTop - pad));
+      if (this._cg) {
+        this._cg.H1 = fit; // (the glide ends at the new height)
+        return;
+      }
       if (this._applyChartHeight(fit)) this._renderChart();
       return;
     }
@@ -2399,6 +2419,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._pourRaf = 0;
     if (this._raf) cancelAnimationFrame(this._raf);
     this._raf = 0;
+    clearTimeout(this._holdTimer);
+    this._holdExpanded = false;
+    if (this._glideRaf) cancelAnimationFrame(this._glideRaf);
+    this._glideRaf = 0;
     this._pending = { stats: false, chart: false };
     clearTimeout(this._noteTimer);
     this._note = null;
@@ -2958,7 +2982,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   // Moves the drawn end of the curve and the axes one step; true while one
   // moves. The curve's end follows the clock (see _pourFollowLive and
-  // _pourReplayEnd), the axes the espresso chart's rule (easeAxes).
+  // _pourReplayEnd), the axes their own easing (easeAxes; the pour-over chart's motion is unchanged).
   _pourAdvance() {
     const tr = this._pourTrack();
     const rev = tr._pourRev || (tr._pourRev = { drawT: null });
@@ -4577,7 +4601,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       { transform: "none", opacity: 1 },
     ];
     for (const el of this._swipeTargets()) {
-      el.animate(frames, { duration: SWIPE_ANIM_MS, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+      el.animate(frames, { duration: mt(SWIPE_ANIM_MS), easing: MOTION.EASE_ENTER });
     }
   }
 
@@ -4590,7 +4614,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       { transform: "none" },
     ];
     for (const el of this._swipeTargets()) {
-      el.animate(frames, { duration: SWIPE_ANIM_MS + 60, easing: "ease-out" });
+      el.animate(frames, { duration: mt(SWIPE_ANIM_MS + 60), easing: MOTION.EASE_ENTER });
     }
   }
 
@@ -4757,6 +4781,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // Cancels every expansion animation; returns what was visible just before
   // (clip inset of the surface, backdrop opacity, content opacities), so the
   // next animation starts where the last one stopped.
+  _cgReset() {
+    if (!this._cg) return;
+    const H1 = this._cg.H1;
+    this._cg = null;
+    if (this._chartBox) this._chartBox.style.transform = "";
+    if (this._expanded && H1) this._applyChartHeight(H1);
+  }
+
   _stopExpandAnims() {
     const a = this._anims;
     const seen = { clip: null, backdrop: null, content: new Map() };
@@ -4798,9 +4830,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _expand(animate) {
     const seen = this._stopExpandAnims();
     let from = seen.clip;
+    let slotCopy = null;
+    this._enterBase = EXPAND_MS;
     if (this._xPhase === "idle") {
       // The host stays in the grid with its current size (placeholder).
       const slot = this.getBoundingClientRect();
+      this._enterBase = EXPAND_MS;
+      // A slot of another width than the layer: the content cannot move
+      // over, so the slot's look (a copy) fades out above the growing
+      // surface while the layer's content comes in (see _layerCopy).
+      if (animate && Math.abs(slot.width - this._expandAreaWidth()) > 2) slotCopy = this._layerCopy(slot);
       this._hostHeight = this.style.height;
       this.style.height = `${slot.height}px`;
       this._expanded = true;
@@ -4860,7 +4899,65 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       this._moveContent(morph ? [morph.dx, morph.dy] : null, [0, 0]);
       return;
     }
+    if (slotCopy) {
+      this._enterBase = MOTION.EXIT_MS * MOTION.ENTER_AFTER_EXIT;
+      this._plainRender = true; // (the render that follows is the new look at once; the old one is the copy)
+      this._copyOut(slotCopy, MOTION.EXIT_MS);
+    }
     this._enterPending = true; // after the render: the new elements enter
+  }
+
+  // The width the layer will have (before it is laid out).
+  _expandAreaWidth() {
+    const a = this._expandArea();
+    const w = Math.max(0, a.right - a.left);
+    return Math.max(0, w - 2 * Math.min(a.inset.x, w / 4));
+  }
+
+  // A copy of the card as it looks now (running animations included) in a
+  // fixed layer above everything of the card, at `rect`. It is what the
+  // user saw; it fades out where it is while the card changes underneath.
+  _layerCopy(rect) {
+    const copy = cloneShown(this._card, false);
+    copy.style.opacity = "";
+    copy.classList.add("m-card-copy");
+    copy.setAttribute("aria-hidden", "true");
+    Object.assign(copy.style, {
+      position: "fixed",
+      left: `${rect.left}px`,
+      top: `${rect.top}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
+      margin: "0",
+      zIndex: String(EXPAND_Z + 2),
+      pointerEvents: "none",
+      clipPath: "none",
+    });
+    this.shadowRoot.appendChild(copy);
+    (this._xCopies || (this._xCopies = new Set())).add(copy);
+    // (Pieces still fading out in the card's motion layer are in the copy now.)
+    if (this._mLayer) for (const g of Array.from(this._mLayer.children)) g.remove();
+    return copy;
+  }
+
+  _copyAnim(a) {
+    this._xCopyAnims = (this._xCopyAnims || []).filter((x) => x.playState === "running" || x.playState === "pending");
+    if (a) this._xCopyAnims.push(a);
+    return a;
+  }
+
+  // A layer copy leaves: it fades (on the exit curve) and is removed.
+  _copyOut(copy, ms, extra) {
+    const a = animateM(copy, [{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: MOTION.EASE_EXIT, fill: "forwards" });
+    if (a) this._copyAnim(a);
+    const done = () => {
+      copy.remove();
+      if (this._xCopies) this._xCopies.delete(copy);
+      if (extra) extra();
+    };
+    if (a) a.onfinish = a.oncancel = done;
+    else done();
+    return a;
   }
 
   // The content's move with the surface (morph): from `from` to `to`
@@ -4934,6 +5031,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   _collapse(animate) {
+    this._cgReset();
+    // (The layer's copy is made before the animations stop: it shows what is on screen.)
+    const slotH = this._heightMode === "fill" ? null : typeof this._heightMode === "number" ? this._heightMode : CHART_HEIGHT;
+    const sameSlot = slotH != null && !!this._expandRect && Math.abs(this.getBoundingClientRect().width - this._expandRect.width) <= 2;
+    const copy = animate && this._expandRect && !sameSlot ? this._layerCopy(this._expandRect) : null;
     const seen = this._stopExpandAnims();
     this._enterPending = false;
     if (!animate || !this._expandRect) {
@@ -4955,36 +5057,85 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       this._collapseMorph = { seen, slotChartH };
       return;
     }
-    this._morphing = false;
-    this._xPhase = "collapsing";
-    // The live view stays visible while it fades and the surface shrinks.
-    this._renderHeld = true;
-    this._renderDeferred = true;
+    this._collapseCrossfade(seen, copy);
+  }
+
+  // The collapse into a slot of another width: the layer as it is (the
+  // finished curve, the result) becomes a copy that shrinks into the slot's
+  // rect on the surface's curve and fades out above the card, which is back
+  // in its slot at once and shows what belongs there. No blank layer, no
+  // cut: the one look goes while the other is already there.
+  _collapseCrossfade(seen, copy) {
+    const card = this._card;
     const radius = this._cardRadius();
-    const to = insetBetween(this.getBoundingClientRect(), this._expandRect);
-    const content = [];
-    for (const el of Array.from(this._card.children)) {
-      const o0 = seen.content.has(el) ? seen.content.get(el) : 1;
-      content.push(
-        el.animate([{ opacity: o0 }, { opacity: 0 }], { duration: mt(LEAVE_MS), easing: MOTION.EASE_EXIT, fill: "forwards" })
-      );
-    }
-    this._anims.content = content;
-    const surface = this._card.animate(
-      [{ clipPath: insetCss(seen.clip || [0, 0, 0, 0], radius) }, { clipPath: insetCss(to, radius) }],
-      { duration: mt(COLLAPSE_MS), delay: mt(LEAVE_MS), easing: COLLAPSE_EASE, fill: "both" }
-    );
-    surface.onfinish = () => {
-      if (this._anims.surface === surface) this._finishCollapse(true);
-    };
-    this._anims.surface = surface;
+    const slot = this.getBoundingClientRect();
+    const rect = this._expandRect;
+    const to = insetBetween(slot, rect);
+    const surface = this._copyAnim(animateM(copy, [{ clipPath: insetCss(seen.clip || [0, 0, 0, 0], radius) }, { clipPath: insetCss(to, radius) }], {
+      duration: COLLAPSE_MS,
+      easing: COLLAPSE_EASE,
+      fill: "forwards",
+    }));
+    // The card in the slot is above the backdrop (which fades with the layer).
+    card.style.position = "relative";
+    card.style.zIndex = String(EXPAND_Z + 1);
+    const bd = this._backdrop;
     const b0 = seen.backdrop != null ? seen.backdrop : 1;
-    this._anims.backdrop = this._backdrop.animate([{ opacity: b0 }, { opacity: 0 }], {
-      duration: mt(BACKDROP_MS),
-      delay: mt(LEAVE_MS + COLLAPSE_MS - BACKDROP_MS),
-      easing: "linear",
-      fill: "both",
-    });
+    this._unfix();
+    this._xPhase = "idle";
+    this._chartHGoal = null;
+    this._restoreHeight();
+    this._relayout = true;
+    this._renderHeld = false;
+    this._renderDeferred = false;
+    for (const a of this._anims.move || []) a.cancel();
+    this._anims.move = [];
+    // (The slot lays the chart out anew: the layer's ticks stay with the copy.)
+    this._chartFresh();
+    this._morphing = false;
+    this._plainRender = true; // (the render that follows shows the new view at once, under the copy)
+    bd.classList.add("on");
+    const ba = animateM(bd, [{ opacity: b0 }, { opacity: 0 }], { duration: BACKDROP_MS, delay: COLLAPSE_MS - BACKDROP_MS, easing: "linear", fill: "both" });
+    this._anims.backdrop = ba;
+    const finish = () => {
+      if (!this._expanded) bd.classList.remove("on");
+      if (ba) ba.cancel();
+      card.style.position = "";
+      card.style.zIndex = "";
+    };
+    if (ba) ba.onfinish = finish;
+    else finish();
+    this._copyOut(copy, COLLAPSE_MS);
+    if (surface) surface.onfinish = () => surface.cancel();
+    // What belongs in the slot comes in as the layer's look goes. The chart
+    // (its labels would stand twice at other places) changes as fast as an
+    // expand's content does: the copy's chart leaves first, the slot's comes in.
+    const cc = copy.querySelector(":scope > .chart");
+    const chartOut = this._copyAnim(animateM(cc, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.EXIT_MS, easing: MOTION.EASE_EXIT, fill: "forwards" }));
+    for (const el of Array.from(card.children)) {
+      if (el === this._mLayer || el === bd || el.classList.contains("hidden")) continue;
+      const isChart = el === this._chartBox;
+      const ea = animateM(el, [{ opacity: 0 }, { opacity: 1 }], {
+        duration: MOTION.ENTER_MS,
+        delay: isChart && chartOut ? MOTION.EXIT_MS * MOTION.ENTER_AFTER_EXIT + CHART_ENTER_DELAY : MOTION.MOVE_MS * 0.4,
+        easing: MOTION.EASE_ENTER,
+        fill: "backwards",
+      });
+      if (ea) this._anims.content.push(ea);
+    }
+  }
+
+  // The chart starts over (a new width or place): no old scales or ticks
+  // to glide from.
+  _chartFresh() {
+    this._geo = null;
+    this._geoTw = null;
+    this._tickSt = null;
+    this._tickReset = true;
+    this._es = null;
+    this._pc = null;
+    this._chartKind = null;
+    if (this._chartBox) this._chartBox.textContent = "";
   }
 
   // The collapse as a morph (see _collapse): the slot gets the height the
@@ -5022,8 +5173,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     });
   }
 
-  // Back into the grid slot. `fade`: after an animated collapse, render the
-  // deferred view and fade it in.
+  // Back into the grid slot. `fade` "morph": after the collapse morph, the
+  // view is rendered at once (the same picture).
   _finishCollapse(fade) {
     this._stopExpandAnims();
     this._unfix();
@@ -5031,7 +5182,6 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._chartHGoal = null;
     this._restoreHeight();
     this._relayout = true;
-    const deferred = this._renderDeferred;
     this._renderHeld = false;
     this._renderDeferred = false;
     for (const a of this._anims.move || []) a.cancel();
@@ -5042,16 +5192,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       this._render();
       return;
     }
-    this._morphing = false;
-    if (!fade) return; // called from a render, which goes on
-    if (deferred) this._render();
-    else this._afterRender();
-    if (typeof this._card.animate !== "function") return;
-    for (const el of Array.from(this._card.children)) {
-      this._anims.content.push(
-        animateM(el, [{ opacity: 0 }, { opacity: 1 }], { duration: RETURN_MS, easing: MOTION.EASE_ENTER })
-      );
-    }
+    this._morphing = false; // (called from a render, which goes on)
   }
 
   // Removes the fixed layer and the placeholder size.
@@ -5081,6 +5222,18 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // Card removed: nothing may stay fixed, clipped or animating.
   _teardownExpansion() {
     if (!this._built) return;
+    this._cgReset();
+    for (const c of this._xCopies || []) {
+      for (const a of c.getAnimations ? c.getAnimations() : []) a.cancel();
+      c.remove();
+    }
+    if (this._xCopies) this._xCopies.clear();
+    for (const a of this._xCopyAnims || []) a.cancel();
+    this._xCopyAnims = [];
+    if (this._card) {
+      this._card.style.position = "";
+      this._card.style.zIndex = "";
+    }
     this._stopExpandAnims();
     for (const a of this._anims.move || []) a.cancel();
     this._anims.move = [];
@@ -5127,16 +5280,17 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const from = this._enterFrom;
     this._enterFrom = null;
     const o0 = (el) => (from && from.has(el) ? from.get(el) : 0);
+    const base = this._enterBase != null ? this._enterBase : EXPAND_MS;
     const opts = (delay, duration) => ({ duration: mt(duration), delay: mt(delay), easing: MOTION.EASE_ENTER, fill: "backwards" });
     const lift = (el) => [
-      { opacity: o0(el), transform: from ? "none" : "translateY(6px)" },
+      { opacity: o0(el), transform: from ? "none" : `translateY(${MOTION.LIFT_PX}px)` },
       { opacity: 1, transform: "none" },
     ];
     const content = this._anims.content;
-    // The legend ends ENTER_STAGGER * 2 + ENTER_MS = 250 ms, the chart
-    // CHART_ENTER_DELAY + CHART_ENTER_MS = 300 ms after the surface.
+    // The legend ends ENTER_STAGGER * 2 + ENTER_MS (400 ms), the chart
+    // CHART_ENTER_DELAY + CHART_ENTER_MS (300 ms) after the surface.
     [this._head, this._els.stats, this._els.legend].forEach((el, i) =>
-      content.push(el.animate(lift(el), opts(EXPAND_MS + i * ENTER_STAGGER, ENTER_MS)))
+      content.push(el.animate(lift(el), opts(base + i * ENTER_STAGGER, ENTER_MS)))
     );
     const chart = this._chartBox;
     const chartFrames = from
@@ -5145,7 +5299,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           { opacity: 0, clipPath: "inset(0 100% 0 0)" },
           { opacity: 1, clipPath: "inset(0 0 0 0)" },
         ];
-    content.push(chart.animate(chartFrames, opts(EXPAND_MS + CHART_ENTER_DELAY, CHART_ENTER_MS)));
+    content.push(chart.animate(chartFrames, opts(base + CHART_ENTER_DELAY, CHART_ENTER_MS)));
   }
 
   // ---------------------------------------------------------------- motion
@@ -5157,7 +5311,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // Animations only once the card shows a state the user sees change
   // (not the snapshot a new subscription starts with, not hidden).
   _motionOn() {
-    return this._built && !this._instant && this.isConnected && this._visible() && typeof this._card.animate === "function";
+    return this._built && !this._plainRender && !this._instant && this.isConnected && this._visible() && typeof this._card.animate === "function";
   }
 
   // A copy of `el` as it looks now (running animations included, then
@@ -5420,13 +5574,97 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // otherwise the card's edge follows the content: it grows behind a clip
   // that opens, or keeps its height until the content has moved up.
   _swapLayout(mutate) {
-    if (!this._motionOn()) return mutate();
+    // (Inside a render everything the layout does is glided as one, see _glideLayout.)
+    if (!this._motionOn() || this._inGlide) return mutate();
     if (this._shrinkDone) this._shrinkDone();
     const card = this._card;
     const h0 = card.offsetHeight;
     this._flip([this._els.legend, this._chartBox], mutate);
     if (this._expanded || this._fills()) return;
-    const d = card.offsetHeight - h0;
+    this._cardEdge(card.offsetHeight - h0);
+  }
+
+  // Every change of the layout's height during a render glides: what lies
+  // below the change (legend, chart) is drawn from its old place to the new
+  // one, the card's edge follows, and an expanded chart (which takes the rest
+  // of the layer) changes its height with the same curve, so no label jumps.
+  // `fn` renders; places are compared by what is drawn (running moves count).
+  _glideLayout(fn) {
+    const steady =
+      !this._inGlide && this._motionOn() && !reducedMotion() && ((this._xPhase === "idle" || this._xPhase === "expanded") && !this._morphing || (this._xPhase === "expanding" && this._morphing));
+    if (!steady) return fn();
+    if (this._shrinkDone) this._shrinkDone();
+    const card = this._card;
+    const blocks = [this._els.legend, this._chartBox];
+    const vis0 = new Map(blocks.map((el) => [el, el.offsetParent ? el.getBoundingClientRect().top : null]));
+    const h0 = card.offsetHeight;
+    this._glide = { vis0, blocks };
+    this._inGlide = true;
+    try {
+      fn();
+    } finally {
+      this._inGlide = false;
+    }
+    // (The expanded chart takes what the layout leaves it: the height before the glide.)
+    if (this._expanded) this._fit();
+    this._glideApply(true);
+    this._glide = null;
+    if (!this._fills()) this._cardEdge(card.offsetHeight - h0);
+  }
+
+  // Draws legend and chart from where they were to where the layout has
+  // them now (additive: moves already under way go on). `last`: the render
+  // is done, an expanded chart takes the difference as height.
+  _glideApply(last) {
+    const gl = this._glide;
+    if (!gl) return;
+    for (const el of gl.blocks) {
+      const t0 = gl.vis0.get(el);
+      if (t0 == null || !el.offsetParent) continue;
+      const dy = t0 - el.getBoundingClientRect().top;
+      if (Math.abs(dy) < 0.5) continue;
+      if (el === this._chartBox && this._expanded) {
+        if (last) this._chartGlideStart(dy);
+        continue;
+      }
+      animateM(el, [{ transform: `translateY(${dy}px)` }, { transform: "translateY(0px)" }], {
+        duration: MOTION.MOVE_MS,
+        easing: MOTION.EASE_MOVE,
+        composite: "add",
+        fill: "backwards",
+      });
+    }
+  }
+
+  // The expanded chart's top moved by `o0` (px, drawn minus laid out) while
+  // its bottom stays: the box is drawn from the old top and its height grows
+  // (or shrinks) by the same share, frame by frame on the move curve.
+  _chartGlideStart(o0) {
+    const prev = this._cg;
+    const now = performance.now();
+    // (A glide under way goes on: its remaining offset is part of the start.)
+    const rest = prev ? prev.o0 * (1 - EASE_MOVE_FN(Math.min(1, (now - prev.t0) / Math.max(1, mt(MOTION.MOVE_MS))))) : 0;
+    this._cg = { o0: o0 + rest, t0: now, H1: prev ? prev.H1 : this._chartH };
+    this._chartKick();
+  }
+
+  // One step of that glide (from _renderChart); true while it goes on.
+  _chartGlideTick() {
+    const g = this._cg;
+    if (!g) return false;
+    const p = Math.min(1, (performance.now() - g.t0) / Math.max(1, mt(MOTION.MOVE_MS)));
+    const o = p >= 1 ? 0 : g.o0 * (1 - EASE_MOVE_FN(p));
+    this._chartBox.style.transform = o ? `translateY(${o}px)` : "";
+    this._applyChartHeight(g.H1 - o);
+    if (p >= 1) this._cg = null;
+    return p < 1;
+  }
+
+  // The card's edge after the content's height changed by `d` (not
+  // expanded): it grows behind a clip that opens, or keeps its height until
+  // the content has moved up.
+  _cardEdge(d) {
+    const card = this._card;
     if (Math.abs(d) < 0.5) return;
     const r = this._cardRadius();
     const clip = (b) => `inset(0px 0px ${b}px 0px round ${r}px)`;
@@ -5777,10 +6015,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (this._renderHeld) {
       // Collapsing: the live view stays until the card is back in its slot.
       this._renderDeferred = true;
+      this._plainRender = false;
       return;
     }
-    this._renderContent();
-    this._afterRender();
+    this._glideLayout(() => {
+      this._renderContent();
+      this._afterRender();
+    });
+    this._plainRender = false;
   }
 
   _renderContent() {
@@ -6170,6 +6412,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   _renderLiveStats() {
+    // (Also from the frame loop: a tile's note appearing changes the height.)
+    if (!this._inGlide) return this._glideLayout(() => this._renderLiveStatsNow());
+    return this._renderLiveStatsNow();
+  }
+
+  _renderLiveStatsNow() {
     const e = this._els;
     const l = this._live;
     if (!e || (!l && !this._readyView())) return;
@@ -6277,6 +6525,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   _renderLegend() {
+    // (Also on its own, from a frame: the keys wrapping changes the height.)
+    if (!this._inGlide) return this._glideLayout(() => this._renderLegendNow());
+    return this._renderLegendNow();
+  }
+
+  _renderLegendNow() {
+    // (The keys measure their old places: the legend is where it will be.)
+    if (this._glide) this._glideApply(false);
     const e = this._els;
     if (!e) return;
     // The pour-over chart has its own keys (and no hover readout).
@@ -6607,6 +6863,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _renderChart() {
     const box = this._chartBox;
     if (!box) return;
+    const cgMoving = this._chartGlideTick();
+    if (cgMoving) this._chartKick();
     // Reduced motion has no frames: the curve's end is where the clock or the newest point puts it, at every drawing.
     if (reducedMotion() && this._pourView()) this._pourAdvance();
     const pour = this._pourChartSpec();
@@ -7096,7 +7354,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       if (hover) this._espHover(E.hover, g, brew, hover, base);
     }
     // Motion: a scale or a tick still on its way: another frame.
-    if (g.moving || this._ticksAnimating) this._chartKick();
+    if (g.moving || this._ticksAnimating || this._cg) this._chartKick();
   }
 
   _chartKick() {

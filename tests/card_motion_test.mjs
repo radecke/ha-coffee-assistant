@@ -32,6 +32,7 @@ if (!pw) {
 }
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REAL = JSON.parse(fs.readFileSync(path.join(here, "fixtures/brew_espresso_2026-12-13.json"), "utf8"));
+const POUR = JSON.parse(fs.readFileSync(path.join(here, "fixtures/pourover_replay_stored_2026-12-02.json"), "utf8")).brew;
 const SCALE = 4;
 const QUICK = !!process.env.MOTION_QUICK;
 const WANT = (process.env.MOTION_BROWSERS || "chromium,webkit").split(",");
@@ -46,6 +47,18 @@ if (!process.env.MOTION_BROWSERS && WANT.length > 1) {
   }
   process.exit(code);
 }
+
+// ---- layouts -----------------------------------------------------------
+// full: the slot is as wide as the expanded layer (the card morphs in place).
+// The others: a phone viewport (the slot is the full width), and a slot of 360
+// and 768 px in a 1180 px viewport (a dashboard column: the layer is wider than the slot).
+const LAYOUTS = {
+  full: { width: 1180, height: 820, slot: 0 },
+  phone390: { width: 390, height: 844, slot: 0 },
+  slot360: { width: 1180, height: 820, slot: 360 },
+  slot768: { width: 1180, height: 820, slot: 768 },
+};
+const open = (browser, o) => openMotion({ browser, scale: SCALE, pour: POUR, ...LAYOUTS[o.layout || "full"], ...o });
 
 // ---- the real brew in the four hardware stages -------------------------
 function real(stage) {
@@ -335,13 +348,13 @@ const SCENARIOS = {
 // ---- fresh cards (end-state references) --------------------------------
 const freshCache = new Map();
 const openRefs = [];
-function fresh(browser, key, stage, expand, reduced, withPixels) {
-  const id = [browser.browserType().name(), key, stage, expand, reduced].join("|");
+function fresh(browser, key, stage, expand, reduced, withPixels, layout) {
+  const id = [browser.browserType().name(), key, stage, expand, reduced, layout].join("|");
   if (!freshCache.has(id)) {
     freshCache.set(
       id,
       (async () => {
-        const M = await openMotion({ browser, brew: real(stage), expand, reduced, scale: SCALE });
+        const M = await open(browser, { brew: real(stage), expand, reduced, layout });
         try {
           // "live": the brew after a number of ticks; the others: the state itself.
           const m = /^live(\d+)$/.exec(key);
@@ -361,13 +374,15 @@ function fresh(browser, key, stage, expand, reduced, withPixels) {
   return freshCache.get(id);
 }
 
+const runName = (bname, key, stage, expand, reduced, layout = "full") => `${bname}${layout === "full" ? "" : " " + layout} stage${stage} expand=${expand ? "on" : "off"}${reduced ? " reduced" : ""} ${key}`;
+
 // ---- one run -----------------------------------------------------------
-async function runOne(bname, browser, key, stage, expand, reduced) {
+async function runOne(bname, browser, key, stage, expand, reduced, layout = "full") {
   const sc = SCENARIOS[key];
-  const run = `${bname} stage${stage} expand=${expand ? "on" : "off"}${reduced ? " reduced" : ""} ${key}`;
+  const run = runName(bname, key, stage, expand, reduced, layout);
   let M;
   try {
-    M = await openMotion({ browser, brew: real(stage), expand, reduced, scale: SCALE });
+    M = await open(browser, { brew: real(stage), expand, reduced, layout });
   } catch (err) {
     check(run, "opens", false, String(err.message).split("\n")[0]);
     return;
@@ -456,9 +471,9 @@ async function runOne(bname, browser, key, stage, expand, reduced) {
       let ref;
       if (sc.end === "live") {
         // The live view of a fresh card started at the stream's position.
-        ref = await fresh(browser, `live${res.liveT}`, stage, expand, reduced, false);
+        ref = await fresh(browser, `live${res.liveT}`, stage, expand, reduced, false, layout);
       } else {
-        ref = await fresh(browser, sc.end, stage, expand, reduced, !!sc.pixels);
+        ref = await fresh(browser, sc.end, stage, expand, reduced, !!sc.pixels, layout);
       }
       const d = diffFp(fp, ref.fp);
       check(run, "end state equals a fresh card (stats, legend, classes, paths, labels, nav)", d.length === 0, () => `${d.length} differences: ${d.slice(0, 4).join(" | ")}`);
@@ -491,16 +506,122 @@ async function runOne(bname, browser, key, stage, expand, reduced) {
   }
 }
 
+// ---- pour-over views ---------------------------------------------------
+// The shared components (badge, note, date line, detail line, stats, nav,
+// legend) on the pour-over views, with the same metric and thresholds: stored
+// (navigation between two stored brews), replay (start, natural end, Stop
+// button) and live (Prepare brew, the run, the end). Only pops, jumps, errors.
+const POUR_SCENARIOS = {
+  nav: async (M) => {
+    await M.mount("pour-stored");
+    const from = await armed(M, {}, () => M.ev(() => window.__mh.card.shadowRoot.querySelector(".nav .prev").click()));
+    await finish(M);
+    const i1 = await M.ev(() => window.__mh.card._index);
+    await M.ev(() => window.__mh.card.shadowRoot.querySelector(".nav .next").click());
+    await finish(M);
+    const i2 = await M.ev(() => window.__mh.card._index);
+    return { from, ok: i1 === 1 && i2 === 0, what: `index after prev ${i1}, after next ${i2}` };
+  },
+  replay: async (M) => {
+    await M.mount("pour-stored");
+    const from = await armed(M, {}, () => M.ev(() => window.__mh.clickReplay()));
+    await M.stepMs(3000);
+    const on = await M.ev(() => !!window.__mh.card._preplay);
+    await M.ev(() => window.__mh.pourReplaySeek(1.5));
+    await M.until(() => !window.__mh.card._preplay, null, 3000);
+    await finish(M);
+    return { from, ok: on, what: "the pour-over replay did not start" };
+  },
+  replayStop: async (M) => {
+    await M.mount("pour-stored");
+    const from = await armed(M, {}, () => M.ev(() => window.__mh.clickReplay()));
+    await M.stepMs(2000);
+    const on = await M.ev(() => !!window.__mh.card._preplay);
+    await M.ev(() => window.__mh.clickReplay());
+    await M.stepMs(250);
+    await finish(M);
+    return { from, ok: on, what: "the pour-over replay did not start" };
+  },
+  live: async (M) => {
+    await M.mount("pour-stored");
+    const from = await armed(M, {}, () => M.ev(() => window.__mh.pourReady()));
+    await M.stepMs(600);
+    const ready = await M.ev(() => window.__mh.pourView());
+    await M.ev(() => window.__mh.pourRun(0));
+    await M.stepMs(6000);
+    const running = await M.ev(() => window.__mh.pourView() && window.__mh.card._pour.phase === "running");
+    await M.ev(() => window.__mh.pourEnd());
+    // (Measured whether it settles, not thrown: the pops and jumps are judged either way.)
+    let settled = true;
+    try {
+      await finish(M);
+    } catch (_e) {
+      settled = false;
+      await M.step(200);
+    }
+    return { from, ok: ready && running, what: `pour view: ready ${ready}, running ${running}`, settled, why: settled ? "" : await M.ev(() => ({ x: window.__mh.card._xPhase, geoTween: !!window.__mh.card._geoTw })) };
+  },
+};
+async function runPour(bname, browser, key, expand, layout) {
+  const run = `${bname}${layout === "full" ? "" : " " + layout} pour-over expand=${expand ? "on" : "off"} ${key}`;
+  let M;
+  try {
+    M = await open(browser, { brew: real(4), expand, layout });
+  } catch (err) {
+    check(run, "opens", false, String(err.message).split("\n")[0]);
+    return;
+  }
+  try {
+    const res = await POUR_SCENARIOS[key](M);
+    const out = await M.stopProbe();
+    const samples = out.samples;
+    check(run, "pour-over: the view was reached", res.ok, res.what);
+    check(run, "pour-over: the card settles after the run (nothing keeps moving)", res.settled !== false, () => JSON.stringify(res.why));
+    check(run, "pour-over: probe ran without error", !out.err && samples.length > 10, out.err || `${samples.length} samples`);
+    const a = analyse(samples, Math.max(0, res.from), samples[0] ? samples[0].t : 0);
+    const show = (list, n = 3) => JSON.stringify(list.slice(0, n)) + (list.length > n ? ` (+${list.length - n} more)` : "");
+    check(run, `pour-over: 0 pops (opacity step > ${POP})`, a.pops.length === 0, () => `${a.pops.length}: ${show(a.pops)}`);
+    check(run, `pour-over: 0 position jumps (> ${JUMP_PX} px)`, a.pos.length === 0, () => `${a.pos.length}: ${show(a.pos)}`);
+    check(run, "pour-over: 0 axis-label jumps", a.axis.length === 0, () => `${a.axis.length}: ${show(a.axis)}`);
+    check(run, `pour-over: 0 scale jumps (> ${SCALE_JUMP * 100} %)`, a.scale.length === 0, () => `${a.scale.length}: ${show(a.scale)}`);
+    check(run, "pour-over: 0 console / page errors", M.errors.length === 0, () => show(M.errors));
+  } catch (err) {
+    check(run, "ran to the end", false, String(err.stack || err).split("\n").slice(0, 3).join(" / "));
+  } finally {
+    await M.close().catch(() => {});
+  }
+}
+
 // ---- real-time pass: long frames ---------------------------------------
 async function longFrames(bname, browser) {
   const stage = 4;
   const win = 1500;
+  const sleep = (M, ms) => M.page.evaluate((ms) => new Promise((r) => setTimeout(r, ms)), ms);
+  // [name, mount, trigger, window ms, prepare after the mount]. Every scenario
+  // of the matrix: a, b, c (brew end: provisional -> detail, hold, collapse),
+  // d, e natural, e Stop button, cancel.
   const runs = [
     ["a Prepare brew", "ready0", async (M) => M.ev(() => window.__mh.setSwitch(true))],
     ["b brew start", "ready", async (M) => M.ev(() => window.__mh.startStream(0))],
+    ["c brew end", "live@37", async (M) => M.ev(() => window.__mh.startStream(37)), 9000, async (M) => M.ev(() => window.__mh.stop())],
     ["d replay start", "stored-new", async (M) => M.ev(() => window.__mh.clickReplay())],
+    ["e replay end (natural)", "stored-new", async (M) => M.ev(() => window.__mh.replaySeek(37.2)), 3000, async (M) => {
+      await M.ev(() => window.__mh.clickReplay());
+      await sleep(M, 700);
+    }],
+    ["e replay end (Stop button)", "stored-new", async (M) => M.ev(() => window.__mh.clickReplay()), 1500, async (M) => {
+      await M.ev(() => window.__mh.clickReplay());
+      await sleep(M, 700);
+      await M.ev(() => window.__mh.replaySeek(16));
+      await sleep(M, 300);
+    }],
+    ["a-cancel Prepare on -> off", "ready0", async (M) => {
+      await M.ev(() => window.__mh.setSwitch(true));
+      await sleep(M, 200);
+      await M.ev(() => window.__mh.setSwitch(false));
+    }],
   ];
-  for (const [name, mount, trig] of runs) {
+  for (const [name, mount, trig, winMs, prep] of runs) {
     for (const expand of [true, false]) {
       const run = `${bname} real-time ${name} expand=${expand ? "on" : "off"}`;
       let M;
@@ -540,13 +661,14 @@ async function longFrames(bname, browser) {
               }),
             { ms, fn }
           );
+        if (prep) await prep(M);
         await measure(1500, null); // settle (the card's own start-up)
         const t = await (async () => {
-          const p = measure(win, null);
+          const p = measure(winMs || win, null);
           await trig(M);
           return p;
         })();
-        check(run, "0 long frames (rAF gaps >= 50 ms) in 1.5 s after the trigger", t.gaps.length === 0, `gaps ${JSON.stringify(t.gaps)}`);
+        check(run, `0 long frames (rAF gaps >= 50 ms) in ${(winMs || win) / 1000} s after the trigger`, t.gaps.length === 0, `gaps ${JSON.stringify(t.gaps)}`);
         check(run, "0 long animation frames reported (>= 50 ms)", t.lo.length === 0, `loaf ${JSON.stringify(t.lo)}`);
         if (name === "d replay start") {
           const p = measure(win, null);
@@ -563,6 +685,27 @@ async function longFrames(bname, browser) {
     }
   }
 }
+
+// ---- the metric on made-up samples ---------------------------------------
+// (analyse must catch what it claims to: a duplicate next to its ghost, a jump
+// over two frames; and must let a crossfade and a glide pass.)
+function metricSelfTest() {
+  const mk = (n, f) => Array.from({ length: n }, (_, i) => ({ t: i * 16, items: {}, ...f(i) }));
+  const run = "metric";
+  // 1. a new element at full opacity next to a same-text ghost that fades
+  const dup = mk(6, (i) => ({ items: { "t:A": { o: 1, x: 0, y: 0, kind: "html" } }, els: i < 3 ? { 1: ["t:A", 1, 0, 0] } : { 1: ["t:A", 1 - (i - 2) * 0.1, 0, 0], 2: ["t:A", 1, 50, 0] } }));
+  check(run, "metric: a new element at full opacity beside a same-text ghost is a pop", analyse(dup, 0).pops.some((p) => p.duplicate), "not flagged");
+  // 2. a crossfade (the new rises in steps of 0.1 as the old falls) is no pop
+  const xf = mk(12, (i) => ({ items: { "t:A": { o: 1, x: 0, y: 0, kind: "html" } }, els: { 1: ["t:A", Math.max(0.01, 1 - i * 0.1), 0, 0], 2: ["t:A", Math.min(1, i * 0.1) || 0.01, 0, 0] } }));
+  check(run, "metric: a crossfade is no pop", analyse(xf, 0).pops.length === 0, () => JSON.stringify(analyse(xf, 0).pops.slice(0, 2)));
+  // 3. a jump spread over two frames (9 + 9 px) is a jump; one glide (smooth, 6 px a frame) is not
+  const path = (ys) => mk(ys.length, (i) => ({ inst: { 7: ["chart", 32, ys[i]] } }));
+  const two = path([0, 0, 0, 9, 18, 18, 18, 18]);
+  check(run, "metric: a jump over two frames is a jump", analyse(two, 0).pos.length === 1, () => JSON.stringify(analyse(two, 0).pos));
+  const glide = path([0, 1, 3, 6, 10, 15, 21, 27, 33, 39, 44, 48, 51, 53, 54, 54]);
+  check(run, "metric: a glide is no jump", analyse(glide, 0).pos.length === 0, () => JSON.stringify(analyse(glide, 0).pos));
+}
+metricSelfTest();
 
 // ---- main --------------------------------------------------------------
 const started = Date.now();
@@ -593,17 +736,22 @@ async function perBrowser([bname, browser]) {
   check(`${bname}`, "the card has a motion system (Card.motion)", hasMotion, "Card.motion is missing");
   const stages = QUICK ? [1, 4] : [1, 2, 3, 4];
   const jobs = [];
-  for (const stage of stages) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, false]);
+  for (const stage of stages) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, false, "full"]);
   // Reduced motion: the same matrix, stage 1 and 4 (stage 2 and 3 differ only in the chart's pieces).
-  for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, true]);
+  for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, true, "full"]);
+  // Narrow layouts (phone; a slot narrower than the expanded layer), stage 1 (no
+  // pressure legend: two keys) and 4 (the legend that wraps), every scenario.
+  for (const layout of ["phone390", "slot360", "slot768"]) for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, false, layout]);
+  for (const layout of ["full", "phone390", "slot360", "slot768"]) for (const expand of [true, false]) for (const key of Object.keys(POUR_SCENARIOS)) jobs.push([key, 0, expand, false, layout, true]);
   const only = process.env.MOTION_ONLY; // e.g. "stage1 expand=on c" (a run's name contains it)
-  const name = ([key, stage, expand, reduced]) => `${bname} stage${stage} expand=${expand ? "on" : "off"}${reduced ? " reduced" : ""} ${key}`;
+  const name = ([key, stage, expand, reduced, layout, pour]) => (pour ? `${bname}${layout === "full" ? "" : " " + layout} pour-over expand=${expand ? "on" : "off"} ${key}` : runName(bname, key, stage, expand, reduced, layout));
   const queue = jobs.filter((j) => !only || (only !== "long" && name(j).includes(only)));
   const worker = async () => {
     for (let j = queue.shift(); j; j = queue.shift()) {
-      const [key, stage, expand, reduced] = j;
+      const [key, stage, expand, reduced, layout, pour] = j;
       matrix.push(name(j));
-      await runOne(bname, browser, key, stage, expand, reduced);
+      if (pour) await runPour(bname, browser, key, expand, layout);
+      else await runOne(bname, browser, key, stage, expand, reduced, layout);
     }
   };
   await Promise.all([worker(), worker()]);
