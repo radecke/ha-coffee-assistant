@@ -269,11 +269,26 @@ def step_metrics(rows, target: float, start: float = 0.0) -> dict:
     mean = statistics.fmean(last)
     swing = max(last) - min(last)
     # Sustained oscillation: the pressure keeps crossing its own mean with a
-    # swing above 0.5 bar in the last 5 s (a limit cycle), not a slow drift.
+    # swing above 0.5 bar in the last 5 s (a fast limit cycle), or with a swing above
+    # 1 bar and at least 2 crossings in the last 15 s, one cycle (a slow one: a 1 Hz sensor made the
+    # cap swing 4-9 bar with a period of 6 s, which has 1-2 crossings in 5 s and was missed).
     crossings = sum(1 for a, b in zip(last, last[1:], strict=False) if (a - mean) * (b - mean) < 0)
+    long = [p for t, p in series if t >= end - 15.0]
+    long_mean = statistics.fmean(long)
+    long_swing = max(long) - min(long)
+    # Crossings of the long window count only past a margin of a quarter of its swing on each side
+    # (a slow drift through the mean with some ripple is not an oscillation).
+    margin = 0.25 * long_swing
+    long_crossings, side = 0, 0
+    for p in long:
+        now = 1 if p > long_mean + margin else -1 if p < long_mean - margin else 0
+        if now != 0 and side != 0 and now != side:
+            long_crossings += 1
+        if now != 0:
+            side = now
     return {
-        "over": over, "settle": settle, "sse": mean - target, "swing": swing,
-        "osc": bool(swing > 0.5 and crossings >= 4),
+        "over": over, "settle": settle, "sse": mean - target, "swing": swing, "swing15": long_swing,
+        "osc": bool((swing > 0.5 and crossings >= 4) or (long_swing > 1.0 and long_crossings >= 2)),
     }
 
 

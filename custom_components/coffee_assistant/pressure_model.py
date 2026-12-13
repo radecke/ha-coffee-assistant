@@ -33,7 +33,10 @@ limits: its output is a ceiling for the wanted power (the lower of both
 is commanded). Far below the cap the ceiling is the wanted power plus
 headroom (the phase runs at the wanted power from the first step); in the
 hand-over band it takes over, and it gives the power back when the pressure
-falls under it.
+falls under it. Home Assistant path only: while the pressure is near the cap
+and steady the cap's loop uses a long, quiet slope for its lead and lower
+gains (CAP_HOLD_*), and its gains shrink with a slow sensor (CAP_SENSOR_REF);
+the device's cap (``DEVICE_CAP``) does neither.
 
 All gains are UNTUNED starting values chosen in the pressure simulation
 only (``tests/sim/pressure_sim.py``, ``tests/sim/pressure_stage2.md``),
@@ -129,6 +132,24 @@ CAP_KI_OVER = 6.0
 # Largest cut of ln(power) in one step (the pressure loop's is smaller).
 CAP_STEP_MAX = 0.8
 CAP_SLOPE_WINDOW = 0.4
+# Holding the cap (HA path only, ``CapLoop``): once the pressure has come near the cap there is
+# no fast rise to catch any more, and the noise of the short slope above then lowers the pressure
+# held (a one-sided lead turns noise into a pressure 0.4-1 bar under the cap). While the pressure
+# is near the cap (from CAP_HOLD_NEAR under it, until it falls CAP_HOLD_OUT under it) and steady,
+# the lead uses the slope over CAP_HOLD_WINDOW s (far less noise) and the loop's gains are
+# CAP_HOLD_GAIN times as high (a long slope has more lag). The change is gradual: complete below a
+# rise of CAP_HOLD_LO bar/s, none above CAP_HOLD_HI.
+CAP_HOLD_WINDOW = 1.35
+CAP_HOLD_NEAR = 0.1
+CAP_HOLD_OUT = 0.4
+CAP_HOLD_LO = 0.3
+CAP_HOLD_HI = 3.0
+CAP_HOLD_GAIN = 0.65
+# A sensor slower than CAP_SENSOR_REF s per value cannot carry the gains of a fast one (the pressure
+# swung between 4 and 9 bar at 1 Hz): the gains shrink with (CAP_SENSOR_REF / interval) ** CAP_SLOW_EXP.
+# The lead stays: a shorter lead lets the first approach overshoot.
+CAP_SENSOR_REF = 0.2
+CAP_SLOW_EXP = 0.25
 # ``RiseEstimator``: the window is at least this many sensor intervals, the
 # samples older than RISE_KEEP s are dropped, at most RISE_MAX_SAMPLES kept.
 RISE_SAMPLES = 2.5
@@ -145,11 +166,17 @@ class RiseEstimator:
     CAP_SLOPE_WINDOW s, or as long as RISE_SAMPLES sensor intervals when the
     sensor is slower (a 1 Hz sensor has no three samples in 0.4 s)."""
 
-    def __init__(self) -> None:
+    def __init__(self, window: float = CAP_SLOPE_WINDOW) -> None:
+        self.window = window
         self.samples: list[tuple[float, float]] = []
 
     def reset(self) -> None:
         self.samples = []
+
+    def interval(self) -> float | None:
+        """The sensor's interval in s (median of the gaps), None before three samples."""
+        gaps = sorted(b[0] - a[0] for a, b in zip(self.samples, self.samples[1:], strict=False))
+        return gaps[len(gaps) // 2] if len(gaps) >= 2 else None
 
     def update(self, t: float, pressure: float) -> float:
         """The rise in bar/s (never below 0) with ``pressure`` at ``t``."""
@@ -157,7 +184,7 @@ class RiseEstimator:
             self.samples.append((t, pressure))
         self.samples = [s for s in self.samples if s[0] >= t - RISE_KEEP][-RISE_MAX_SAMPLES:]
         gaps = sorted(b[0] - a[0] for a, b in zip(self.samples, self.samples[1:], strict=False))
-        window = CAP_SLOPE_WINDOW
+        window = self.window
         if gaps:
             window = max(window, RISE_SAMPLES * gaps[len(gaps) // 2])
         recent = [s for s in self.samples if s[0] >= self.samples[-1][0] - window - 1e-9]
@@ -340,8 +367,11 @@ class CapLoop:
 
     def __init__(
         self, lead: float | None = None, ki_over: float | None = None, band: float | None = None,
-        rise_noise: float | None = None,
+        rise_noise: float | None = None, hold_window: float | None = None,
+        sensor_ref: float | None = None,
     ) -> None:
+        self.hold_window = CAP_HOLD_WINDOW if hold_window is None else hold_window
+        self.sensor_ref = CAP_SENSOR_REF if sensor_ref is None else sensor_ref
         self.lead = CAP_LEAD if lead is None else lead
         self.ki_over = CAP_KI_OVER if ki_over is None else ki_over
         self.band = CAP_HANDOVER_BAND if band is None else band
@@ -349,6 +379,8 @@ class CapLoop:
         self.loop = self._new_loop()
         self.ceiling: float | None = None  # profile %, None = not limiting
         self._rise = RiseEstimator()
+        self._hold = RiseEstimator(max(self.hold_window, CAP_SLOPE_WINDOW))
+        self.engaged = False  # the pressure has come near the cap (``CAP_HOLD_NEAR``)
 
     def _new_loop(self) -> PressureLoop:
         # The loop sees the pressure with the cap's lead already added, so its
@@ -360,10 +392,24 @@ class CapLoop:
         self.loop = self._new_loop()
         self.ceiling = None
         self._rise.reset()
+        self._hold.reset()
+        self.engaged = False
 
     def _lead(self, t: float, pressure: float) -> float:
-        """``pressure`` plus its rise over ``lead`` s (never below it)."""
-        return pressure + self.lead * max(0.0, self._rise.update(t, pressure) - self.rise_noise)
+        """``pressure`` plus its rise over ``lead`` s (never below it); sets the loop's gains."""
+        rise = max(0.0, self._rise.update(t, pressure) - self.rise_noise)
+        if self.hold_window <= 0.0:
+            return pressure + self.lead * rise
+        hold_rise = self._hold.update(t, pressure)
+        interval = self._rise.interval()
+        slow = 1.0 if interval is None else min(1.0, self.sensor_ref / max(interval, 1e-6)) ** CAP_SLOW_EXP
+        share = 0.0  # how much of the lead and the gains is the hold's
+        if self.engaged:
+            share = min(1.0, max(0.0, (CAP_HOLD_HI - hold_rise) / (CAP_HOLD_HI - CAP_HOLD_LO)))
+        gain = slow * (1.0 - share * (1.0 - CAP_HOLD_GAIN))
+        self.loop.kp, self.loop.ki, self.loop.ki_over = CAP_KP * gain, CAP_KI * gain, self.ki_over * gain
+        held = max(0.0, hold_rise - self.rise_noise)
+        return pressure + self.lead * ((1.0 - share) * rise + share * held)
 
     def update(
         self, t: float, cap: float, pressure: float, wanted: float,
@@ -380,11 +426,18 @@ class CapLoop:
         # The ceiling never runs further above the wanted power than the
         # headroom: tracking, so it limits as soon as the cap is reached.
         top = min(100.0, max(PRESSURE_P_MIN, wanted * (1.0 + CAP_HEADROOM)))
-        self.ceiling = self.loop.update(t, cap, self._lead(t, pressure), hi=top)
+        ahead = self._lead(t, pressure)
+        if self.hold_window <= 0.0:
+            pass
+        elif pressure >= cap * (1.0 - CAP_HOLD_NEAR):
+            self.engaged = True
+        elif pressure < cap * (1.0 - CAP_HOLD_OUT):
+            self.engaged = False
+        self.ceiling = self.loop.update(t, cap, ahead, hi=top)
         return min(wanted, self.ceiling)
 
 
 # The cap's constants on the device (the command goes to the pump in 25 ms, not in 0.3-0.6 s
 # through Home Assistant, so a shorter lead and a slower cut do): keyword arguments of ``CapLoop``,
 # the defaults of ``ControlParams`` in ``pump_logic.h``.
-DEVICE_CAP = {"lead": 1.5, "ki_over": 3.0, "band": 0.7, "rise_noise": 0.0}
+DEVICE_CAP = {"lead": 1.5, "ki_over": 3.0, "band": 0.7, "rise_noise": 0.0, "hold_window": 0.0}
