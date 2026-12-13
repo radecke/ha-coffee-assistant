@@ -28,6 +28,7 @@ medium / coarse) and the dead time of the command (0.1-0.3 s; the fit of the
 no averaging): 20-30 bar/s at the start, about 3 times faster than the machine.
 
     python3 tests/sim/pressure_sim.py run out.json
+    python3 tests/sim/pressure_sim.py capm out.json   # the multi-seed cap runs of the acceptance test
     python3 tests/sim/pressure_sim.py table out.json > tables.md
 """
 
@@ -408,9 +409,47 @@ def one_step(args):
             "flow_swing": (max(qs) - min(qs)) if qs else None,
             "p_end": statistics.fmean(p for t, p, *_ in res["rows"] if t >= 35.0),
         }
+    elif scenario.startswith("capm"):
+        # Cap on a power phase at 100 % over seeds and sensor rates (``CAPM_*``): "capm3_hz5" is
+        # the 3 bar cap with a 5 Hz sensor.
+        cap_text, rate_text = scenario[len("capm"):].split("_hz")
+        cap = float(cap_text)
+        prof = _profile({"pump": {"target": "power", "power": 100, "pressure": cap}})
+        res = simulate(prof, r, dead, seed, seconds=SHOT_SECONDS, sensor_dt=1.0 / float(rate_text))
+        out = step_metrics(res["rows"], cap)
+        out["reach"] = next((t for t, p, *_ in res["rows"] if p >= 0.9 * cap), None)
     else:
         raise ValueError(scenario)
     return {"key": [key, puck, dead, target, seed], **out}
+
+
+# The multi-seed cap runs of the acceptance test (review round 2, S2): power 100 %, cap 3 and 9 bar,
+# sensor rates 5, 8 and 16 Hz (the machine's own is 5-8 Hz), every puck, dead times 0.1 / 0.3 / 0.5 s,
+# seeds 1-5. 270 runs.
+CAPM_CAPS = (3, 9)
+CAPM_RATES = (5, 8, 16)
+CAPM_DEADS = (0.1, 0.3, 0.5)
+CAPM_SEEDS = (1, 2, 3, 4, 5)
+
+
+def capm_jobs() -> list[tuple]:
+    return [
+        (f"capm{cap}_hz{rate}", puck, dead, 0.0, seed)
+        for cap in CAPM_CAPS for rate in CAPM_RATES for puck in PUCKS
+        for dead in CAPM_DEADS for seed in CAPM_SEEDS
+    ]
+
+
+def run_capm(out: str) -> None:
+    """The ``capm`` runs as ``{"runs": {"scenario|puck|dead|target|seed": metrics}}`` (the format of
+    ``tests/fixtures/pressure_base_134167f.json``; ``python3 pressure_sim.py capm out.json``)."""
+    with Pool() as pool:
+        rows = pool.map(one_step, capm_jobs())
+    runs = {}
+    for row in rows:
+        key = row.pop("key")
+        runs["|".join(str(x) for x in key)] = row
+    Path(out).write_text(json.dumps({"runs": runs}, indent=1, sort_keys=True))
 
 
 def run_all(out: str) -> None:
@@ -614,6 +653,8 @@ def dry_compare(old_path: str, new_path: str) -> None:
 if __name__ == "__main__":
     if sys.argv[1] == "run":
         run_all(sys.argv[2])
+    elif sys.argv[1] == "capm":
+        run_capm(sys.argv[2])
     elif sys.argv[1] == "dry":
         dry_compare(sys.argv[2], sys.argv[3])
     else:

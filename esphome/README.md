@@ -103,9 +103,11 @@ lift the maximum of mode `cap`.
 - `cap`: the pump runs at your power, limited so that the pressure stays under
   `Pressure cap` (0 = no limit). It starts at your power; the limit starts to act
   from the moment the pressure, with its rise, has reached 30 % of the cap.
-  In a simulation fitted to recorded shots, a 3 bar cap at full power with a command delay of
-  0.3 s is passed by 0.93 bar (peak 3.93 bar) and the pressure is 0.3 bar under it after 25 s;
-  a 9 bar cap is not passed and a 9 bar target is passed by 0 to 0.8 bar. The fit covers 0 to
+  In a simulation fitted to recorded shots (three pucks, five noise sequences each), a 3 bar cap at full
+  power with a command delay of 0.3 s (the delay of the test rig; the command path of the device itself
+  takes about 25 ms) is passed by 0.4 to 0.9 bar (mean 0.6 bar) and the pressure is 0.2 to 0.7 bar under
+  it after 40 s; with 25 ms it is not passed and the pressure is 0.2 to 0.3 bar under it.
+  A 9 bar cap is not passed and a 9 bar target is passed by 0 to 0.8 bar. The fit covers 0 to
   5 bar, the values above that are extrapolated.
 
 The controller is the same method and uses the same start values as the Coffee

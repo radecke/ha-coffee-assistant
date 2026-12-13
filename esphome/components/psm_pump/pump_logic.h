@@ -215,6 +215,7 @@ struct ControlParams {
   float handover_band{0.7f};
   float handover_lead{0.5f};      // s
   float cap_handover_band{0.7f};  // the cap's loop (pressure_model.DEVICE_CAP)
+  float cap_release_band{0.95f};  // CAP_RELEASE_BAND: hysteresis of the cap loop's hand-over
   float cap_rise_noise{0.0f};     // bar/s
   float rise_noise{0.3f};         // bar/s, PRESSURE_RISE_NOISE: a smaller rise is noise
   float fill_fraction{0.25f};
@@ -318,7 +319,7 @@ class PressureLoop {
   PressureLoop() = default;
   PressureLoop(const ControlParams *prm, float kp, float ki, float ki_over, float step_max_per_s, bool fill_guard,
                float int_max, float filter_tau, float sp_weight = 0.0f, float sp_exp = 0.0f,
-               float handover_lead = -1.0f, float handover_band = -1.0f)
+               float handover_lead = -1.0f, float handover_band = -1.0f, float release_band = -1.0f)
       : prm_(prm),
         kp_(kp),
         ki_(ki),
@@ -331,6 +332,8 @@ class PressureLoop {
         sp_exp_(sp_exp),
         handover_lead_(handover_lead < 0.0f ? prm->handover_lead : handover_lead),
         handover_band_(handover_band < 0.0f ? prm->handover_band : handover_band) {
+    // Hysteresis (only the cap's loop has one): once the loop has taken over it hands back at this band.
+    this->release_band_ = release_band < 0.0f ? this->handover_band_ : release_band;
     this->u_ = std::log(prm->p_min);
     this->power_ = prm->p_min;
   }
@@ -341,6 +344,7 @@ class PressureLoop {
     this->filtered_valid_ = false;
     this->prev_valid_ = false;
     this->holding_ = false;
+    this->in_control_ = false;
     this->slow_valid_ = false;
     this->u_dry_ = this->u_ + std::log(this->prm_->fill_boost);
     this->obs_valid_ = false;
@@ -391,7 +395,9 @@ class PressureLoop {
     const float ref = std::max(target, c.ref_min);
     if (this->handover_band_ > 0.0f) {
       const float reach = this->filtered_ + std::max(lead, this->handover_lead_) * rise;
-      if (target - reach > this->handover_band_ * ref) {
+      const float band = this->in_control_ ? this->release_band_ : this->handover_band_;
+      if (target - reach > band * ref) {
+        this->in_control_ = false;
         // Far below the target: saturate at the highest power allowed. No
         // integral part, no kick; the state follows the output, so the loop
         // takes over from it without a step.
@@ -405,6 +411,7 @@ class PressureLoop {
         return top;
       }
     }
+    this->in_control_ = this->handover_band_ > 0.0f;
     float err_bar = target - ahead;
     if (std::fabs(err_bar) <= c.tolerance)
       err_bar = 0.0f;
@@ -467,7 +474,9 @@ class PressureLoop {
   float sp_weight_{0.0f}, sp_exp_{0.0f};
   float handover_lead_{0.5f};
   float handover_band_{0.7f};
+  float release_band_{0.7f};
   bool holding_{false};
+  bool in_control_{false};  // the loop has taken over (hand-over hysteresis)
   float slow_{0.0f};
   bool slow_valid_{false};
   float u_dry_{0.0f};
@@ -497,7 +506,7 @@ class CapLoop {
     this->loop_ = PressureLoop(this->prm_, this->prm_->cap_kp, this->prm_->cap_ki, this->prm_->cap_ki_over,
                                this->prm_->cap_step_max_per_s, false, this->prm_->cap_int_max,
                                this->prm_->filter_tau, 0.0f, 0.0f, 0.0f,  // the lead is in its input
-                               this->prm_->cap_handover_band);
+                               this->prm_->cap_handover_band, this->prm_->cap_release_band);
     this->has_ceiling_ = false;
     this->ceiling_ = 100.0f;
     this->rise_.reset();

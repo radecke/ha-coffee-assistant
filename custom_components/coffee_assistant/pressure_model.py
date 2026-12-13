@@ -33,7 +33,8 @@ limits: its output is a ceiling for the wanted power (the lower of both
 is commanded). Far below the cap the ceiling is the wanted power plus
 headroom (the phase runs at the wanted power from the first step); in the
 hand-over band it takes over, and it gives the power back when the pressure
-falls under it. Home Assistant path only: while the pressure is near the cap
+falls far under it (hysteresis: once it has taken over, a dip while the puck seals does not
+give full power back, ``CAP_RELEASE_BAND``). Home Assistant path only: while the pressure is near the cap
 and steady the cap's loop uses a long, quiet slope for its lead and lower
 gains (CAP_HOLD_*), and its gains shrink with a slow sensor (CAP_SENSOR_REF);
 the device's cap (``DEVICE_CAP``) does neither.
@@ -98,6 +99,12 @@ PRESSURE_SEED_MIN_PRESSURE = 1.0
 # pump's lag of 0.3-0.6 s, so the loop is in time for a fast rise).
 PRESSURE_HANDOVER_BAND = 0.7
 PRESSURE_HANDOVER_LEAD = 0.5
+# Hysteresis of the cap's hand-over (``CapLoop``; a pressure phase has none): once the cap's loop has
+# taken over it hands the power back to the saturated output only when the pressure (seen as for the
+# hand-over) is more than this share of the cap below it. A dip on the way up (the puck seals, the
+# pressure sags after the first cut) is no reason to go back to full power: that made the pressure
+# peak again (1.3.1 review, S1).
+CAP_RELEASE_BAND = 0.95
 # The cap's loop has its own band (the cap acts earlier than a pressure phase:
 # a cap must not be passed, a target may be).
 CAP_HANDOVER_BAND = 0.7
@@ -205,6 +212,7 @@ class PressureLoop:
         self, kp: float = PRESSURE_KP, ki: float = PRESSURE_KI, ki_over: float | None = None,
         step_max: float = PRESSURE_STEP_MAX, fill_guard: bool = False,
         handover_band: float | None = None, handover_lead: float | None = None,
+        release_band: float | None = None,
     ) -> None:
         self.step_max = step_max
         self.fill_guard = fill_guard
@@ -212,7 +220,11 @@ class PressureLoop:
         # the lead its test uses (at least the loop's own).
         self.handover_band = PRESSURE_HANDOVER_BAND if handover_band is None else handover_band
         self.handover_lead = PRESSURE_HANDOVER_LEAD if handover_lead is None else handover_lead
+        # Hysteresis: once the loop has taken over, it hands back only this far under the target
+        # (None: at the hand-over band, no hysteresis).
+        self.release_band = self.handover_band if release_band is None else release_band
         self.holding = False  # the pressure reached its share once (fill guard)
+        self.in_control = False  # the loop has taken over (hand-over hysteresis)
         self._slow: float | None = None
         self.u_dry = math.inf
         self.kp = kp
@@ -247,6 +259,7 @@ class PressureLoop:
         self.filtered = None
         self.measured_prev = None
         self.holding = False
+        self.in_control = False
         self._slow = None
         self.u_dry = self.u + math.log(PRESSURE_FILL_BOOST)
         self._obs_t = None
@@ -305,7 +318,9 @@ class PressureLoop:
         ahead = self.filtered + lead * rise
         if self.handover_band > 0.0:
             reach = self.filtered + max(lead, self.handover_lead) * rise
-            if target - reach > self.handover_band * ref:
+            band = self.release_band if self.in_control else self.handover_band
+            if target - reach > band * ref:
+                self.in_control = False
                 # Far below the target: saturate at the highest power allowed.
                 # No integral part, no kick; the state follows the output, so
                 # the loop takes over from it, without a step.
@@ -315,6 +330,7 @@ class PressureLoop:
                 self.u = math.log(top)
                 self.power = top
                 return top
+        self.in_control = self.handover_band > 0.0
         err_bar = target - ahead
         if abs(err_bar) <= PRESSURE_TOLERANCE:
             err_bar = 0.0
@@ -368,25 +384,28 @@ class CapLoop:
     def __init__(
         self, lead: float | None = None, ki_over: float | None = None, band: float | None = None,
         rise_noise: float | None = None, hold_window: float | None = None,
-        sensor_ref: float | None = None,
+        sensor_ref: float | None = None, release_band: float | None = None,
     ) -> None:
         self.hold_window = CAP_HOLD_WINDOW if hold_window is None else hold_window
         self.sensor_ref = CAP_SENSOR_REF if sensor_ref is None else sensor_ref
         self.lead = CAP_LEAD if lead is None else lead
         self.ki_over = CAP_KI_OVER if ki_over is None else ki_over
         self.band = CAP_HANDOVER_BAND if band is None else band
+        self.release_band = CAP_RELEASE_BAND if release_band is None else release_band
         self.rise_noise = PRESSURE_RISE_NOISE if rise_noise is None else rise_noise
         self.loop = self._new_loop()
         self.ceiling: float | None = None  # profile %, None = not limiting
         self._rise = RiseEstimator()
         self._hold = RiseEstimator(max(self.hold_window, CAP_SLOPE_WINDOW))
         self.engaged = False  # the pressure has come near the cap (``CAP_HOLD_NEAR``)
+        self._pf: float | None = None  # the pressure through the loop's low pass (for ``engaged``)
+        self._pf_t: float | None = None
 
     def _new_loop(self) -> PressureLoop:
         # The loop sees the pressure with the cap's lead already added, so its
         # hand-over test adds none.
         return PressureLoop(CAP_KP, CAP_KI, self.ki_over, CAP_STEP_MAX, fill_guard=False, handover_lead=0.0,
-                            handover_band=self.band)
+                            handover_band=self.band, release_band=self.release_band)
 
     def reset(self) -> None:
         self.loop = self._new_loop()
@@ -394,6 +413,7 @@ class CapLoop:
         self._rise.reset()
         self._hold.reset()
         self.engaged = False
+        self._pf = self._pf_t = None
 
     def _lead(self, t: float, pressure: float) -> float:
         """``pressure`` plus its rise over ``lead`` s (never below it); sets the loop's gains."""
@@ -426,12 +446,19 @@ class CapLoop:
         # The ceiling never runs further above the wanted power than the
         # headroom: tracking, so it limits as soon as the cap is reached.
         top = min(100.0, max(PRESSURE_P_MIN, wanted * (1.0 + CAP_HEADROOM)))
+        # The hold engages on the low-passed pressure: one reading (the pump's ripple is +-0.25 bar)
+        # must not latch it during the approach.
+        if self._pf is None or self._pf_t is None:
+            self._pf = pressure
+        elif t > self._pf_t:
+            self._pf += (pressure - self._pf) * (1.0 - math.exp(-min(1.0, t - self._pf_t) / PRESSURE_FILTER))
+        self._pf_t = t
         ahead = self._lead(t, pressure)
         if self.hold_window <= 0.0:
             pass
-        elif pressure >= cap * (1.0 - CAP_HOLD_NEAR):
+        elif self._pf >= cap * (1.0 - CAP_HOLD_NEAR):
             self.engaged = True
-        elif pressure < cap * (1.0 - CAP_HOLD_OUT):
+        elif self._pf < cap * (1.0 - CAP_HOLD_OUT):
             self.engaged = False
         self.ceiling = self.loop.update(t, cap, ahead, hi=top)
         return min(wanted, self.ceiling)

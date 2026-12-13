@@ -47,7 +47,7 @@ def _jobs():
             jobs.append(("cap3_power", puck, dead, 0.0, 1))
             jobs += [(f"cap_power_{n}", puck, dead, 0.0, 1) for n in VARIANTS]
         jobs.append(("classic_fill15", puck, 0.3, 0.0, 1))
-    return jobs
+    return jobs + pressure_sim.capm_jobs()
 
 
 def _run(job):
@@ -69,6 +69,10 @@ def _metric(r, name):
     return value
 
 
+# Review round 2 (S2): the caps of a power phase at 100 % over seeds 1-5 and the sensor rates 5, 8 and 16 Hz
+# (``pressure_sim.capm_jobs``): "capm3_hz5" is the 3 bar cap with a 5 Hz sensor.
+CAPM = tuple(f"capm{cap}_hz{rate}" for cap in pressure_sim.CAPM_CAPS for rate in pressure_sim.CAPM_RATES)
+
 FAMILIES = {
     "target3": lambda k: k.startswith("target|") and k.split("|")[3] == "3.0",
     "target6": lambda k: k.startswith("target|") and k.split("|")[3] == "6.0",
@@ -78,11 +82,13 @@ FAMILIES = {
     "flow_limit": lambda k: k.startswith("flow_limit|"),
     "classic_fill15": lambda k: k.startswith("classic_fill15|"),
     **{f"cap_power_{n}": (lambda k, n=n: k.startswith(f"cap_power_{n}|")) for n in VARIANTS},
+    **{f: (lambda k, f=f: k.startswith(f + "|")) for f in CAPM},
 }
 METRICS = {
     "over": "overshoot", "sse": "steady error", "swing": "swing", "settle": "settling time",
 }
-EXTRA = {"flow_limit": ("flow_swing",), "classic_fill15": ("pre_peak", "peak", "reach"), "cap3_power": ("reach",)}
+EXTRA = {"flow_limit": ("flow_swing",), "classic_fill15": ("pre_peak", "peak", "reach"), "cap3_power": ("reach",),
+         **{f: ("reach",) for f in CAPM}}
 # Time metrics (s); the margin of the others is in bar (flow_swing: g/s).
 TIME_METRICS = ("settle", "reach")
 
@@ -108,6 +114,26 @@ WORSE = {
     'cap_power_q11|over': (3, 12, 0.00212, 0.0161),
     'cap_power_q11|settle': (6, 12, 20.9, 21),
     'cap_power_q11|swing': (3, 12, 0.09108, 0.1118),
+    'capm3_hz16|over': (6, 45, 0.6485, 0.9923),
+    'capm3_hz16|reach': (3, 45, 14.65, 14.9),
+    'capm3_hz16|swing': (9, 45, 0.1898, 0.3586),
+    'capm3_hz5|over': (12, 45, 1.334, 1.385),
+    'capm3_hz5|reach': (3, 45, 14.75, 14.95),
+    'capm3_hz5|sse': (11, 45, 0.3519, 0.5729),
+    'capm3_hz5|swing': (15, 45, 0.8514, 1.044),
+    'capm3_hz8|over': (6, 45, 0.5523, 1.076),
+    'capm3_hz8|reach': (3, 45, 14.95, 15.5),
+    'capm3_hz8|sse': (2, 45, 0.215, 0.2636),
+    'capm3_hz8|swing': (12, 45, 0.3836, 0.4888),
+    'capm9_hz16|over': (15, 45, -0.003525, 0.04055),
+    'capm9_hz16|reach': (24, 45, 14.3, 18.75),
+    'capm9_hz16|swing': (1, 45, 0.06723, 0.07067),
+    'capm9_hz5|over': (10, 45, 0.06627, 0.08743),
+    'capm9_hz5|reach': (37, 45, 14.4, 24.3),
+    'capm9_hz5|sse': (2, 45, 0.2327, 0.2363),
+    'capm9_hz5|swing': (10, 45, 0.5341, 0.6094),
+    'capm9_hz8|over': (13, 45, 0.05675, 0.07557),
+    'capm9_hz8|reach': (26, 45, 14.4, 19.75),
     'cap|over': (5, 12, 0.01937, 0.03178),
     'cap|settle': (7, 12, 19.9, 21.25),
     'cap|swing': (1, 12, 0.06645, 0.08291),
@@ -136,6 +162,8 @@ def _params():
                 continue
             if family == "classic_fill15" and metric in METRICS and metric != "settle":
                 continue
+            if family in CAPM and metric == "settle":
+                continue  # a limit cycle of 0.3-1 bar never settles in a +-0.3 bar band: ``swing`` and ``sse`` say it better
             key = f"{family}|{metric}"
             out.append(pytest.param(family, metric, id=f"{key}|worse-than-1.3.0" if key in WORSE else key))
     return out
@@ -275,3 +303,33 @@ def test_the_3_bar_cap_of_the_real_shot_overshoots_no_more_than_1_3_0(new) -> No
         if FAMILIES["cap3_power"](key):
             assert r["over"] <= BASE[key]["over"] + 1e-9, (key, r["over"], BASE[key]["over"])
             assert r["reach"] is not None and r["reach"] <= BASE[key]["reach"], key
+
+
+# --- review round 2 (S2): caps over seeds 1-5 at the sensor rates 5, 8 and 16 Hz ----------------------
+
+
+@pytest.mark.parametrize("family", CAPM)
+def test_cap_overshoot_mean_and_worst_not_above_1_3_0(new, family) -> None:
+    """The goal of round 2 (decision D20): power 100 %, cap 3 bar (the real shot) and 9 bar, sensor 5, 8 and
+    16 Hz (the machine's own is 5-8 Hz), every puck, dead times 0.1 / 0.3 / 0.5 s, seeds 1-5: the mean and the
+    worst overshoot are at most those of 134167f. A single pair may still be worse (the per-pair bound is
+    ``WORSE``: 6 to 15 of 45 pairs, at most 0.4 bar at 3 bar)."""
+    keys = [k for k in new if FAMILIES[family](k)]
+    assert len(keys) == 45
+    mean_new = sum(new[k]["over"] for k in keys) / len(keys)
+    mean_base = sum(BASE[k]["over"] for k in keys) / len(keys)
+    assert mean_new <= mean_base + 1e-9, (family, mean_new, mean_base)
+    worst_new, worst_base = max(new[k]["over"] for k in keys), max(BASE[k]["over"] for k in keys)
+    assert worst_new <= worst_base + 1e-9, (family, worst_new, worst_base)
+
+
+# Runs of the 3 bar cap that oscillate (``step_metrics``): 2 of 45 at 5 Hz (the pressure swings 1 bar with a
+# period of about 6 s at the dead time of 0.5 s; 1.3.0 does not on the same runs), none elsewhere. A bound at the
+# measured count; an open point of the round.
+CAPM_OSC_MAX = {"capm3_hz5": 2}
+
+
+@pytest.mark.parametrize("family", CAPM)
+def test_cap_over_seeds_does_not_oscillate_beyond_the_measured(new, family) -> None:
+    keys = [k for k in new if FAMILIES[family](k)]
+    assert sum(1 for k in keys if new[k]["osc"]) <= CAPM_OSC_MAX.get(family, 0), family

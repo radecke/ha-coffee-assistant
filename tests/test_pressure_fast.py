@@ -353,3 +353,67 @@ def test_cap_hold_gains_shrink_only_with_a_slow_sensor(interval) -> None:
     assert loop.engaged
     slow = min(1.0, pm.CAP_SENSOR_REF / interval) ** pm.CAP_SLOW_EXP
     assert loop.loop.kp == pytest.approx(pm.CAP_KP * slow * pm.CAP_HOLD_GAIN, rel=1e-6)
+
+
+# --- review round 2: hand-over hysteresis and the hold engaging on the filtered pressure ---------
+
+
+def _taken_over(loop: pm.CapLoop, cap: float = 3.0):
+    """A cap's loop that has taken over near the cap (a fast rise to 0.9 x cap); returns its time."""
+    t = 0.0
+    for _, pressure in _approach(cap):
+        loop.update(t, cap, pressure, 100.0)
+        t += pm.PRESSURE_DT
+        if pressure >= 0.9 * cap:
+            break
+    return t
+
+
+def test_cap_does_not_hand_back_to_full_power_on_a_dip() -> None:
+    """S1 of round 2: once the cap's loop has taken over, a dip of the pressure (the puck seals and the
+    pressure sags after the first cut) far under the hand-over band does not give full power back (the
+    pressure then peaked again, up to 1.3 bar more than 1.3.0); only a collapse to almost nothing does."""
+    loop = pm.CapLoop()
+    t = _taken_over(loop)
+    assert loop.loop.in_control
+    outs = []
+    for _ in range(8):
+        t += pm.PRESSURE_DT
+        outs.append(loop.update(t, 3.0, 0.5, 100.0))  # 0.17 x cap: under the hand-over band
+    assert max(outs) < 95.0, max(outs)
+    for _ in range(8):
+        t += pm.PRESSURE_DT
+        out = loop.update(t, 3.0, 0.05, 100.0)  # collapsed (under 5 % of the cap): it hands back
+    assert out >= 95.0 and not loop.loop.in_control
+
+
+def test_pressure_phase_and_a_fresh_cap_have_no_hysteresis() -> None:
+    """The hysteresis belongs to the cap's loop; a pressure phase hands back at the band as before, and a
+    cap's loop that has not taken over yet starts saturated."""
+    loop = pm.PressureLoop()
+    loop.start(20.0, None)
+    t = 0.0
+    for _, pressure in _approach(9.0):
+        loop.update(t, 9.0, pressure, hi=100.0, lead=pm.PRESSURE_LEAD)
+        t += pm.PRESSURE_DT
+        if pressure >= 8.0:
+            break
+    assert loop.release_band == loop.handover_band
+    assert loop.update(t + 1.0, 9.0, 0.5, hi=100.0, lead=pm.PRESSURE_LEAD) >= 95.0
+    fresh = pm.CapLoop()
+    assert fresh.update(0.0, 3.0, 0.2, 100.0) >= 95.0
+
+
+def test_cap_hold_engages_on_the_filtered_pressure_not_on_one_reading() -> None:
+    """C1 of round 2: the pump's ripple (+-0.25 bar) alone must not latch the hold during the approach
+    (a single reading of 2.7 bar at a true 2.45 bar did); a pressure that stays there does."""
+    loop = pm.CapLoop()
+    t = 0.0
+    for i in range(160):  # 10 s at 16 Hz around 2.45 bar, ripple +-0.25
+        loop.update(t, 3.0, 2.45 + (0.25 if i % 2 else -0.25), 100.0)
+        t += 0.0625
+    assert not loop.engaged
+    for i in range(40):
+        loop.update(t, 3.0, 2.75 + (0.02 if i % 2 else -0.02), 100.0)
+        t += 0.0625
+    assert loop.engaged
