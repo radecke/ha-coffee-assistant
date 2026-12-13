@@ -201,7 +201,7 @@ struct ControlParams {
   float ref_min{1.0f};            // bar
   float step_max_per_s{3.5f};     // ln(power) per s (0.35 per 0.1 s in the integration)
   float int_max{0.4f};            // PRESSURE_INT_MAX_FAST (the cap's loop keeps 0.25)
-  float lead{0.2f};               // s, PRESSURE_LEAD
+  float lead{1.6f};               // s, PRESSURE_LEAD
   float sp_weight{0.3f};          // PRESSURE_SETPOINT_WEIGHT
   float sp_exp{1.6f};             // PRESSURE_EXP_START: ln power over ln pressure (not learned on the device)
   float filter_tau{0.15f};        // s, PRESSURE_FILTER
@@ -212,8 +212,11 @@ struct ControlParams {
   // Hand-over (PRESSURE_HANDOVER_*): far below the target the loop saturates
   // at the highest power; it acts within this share of the target (or cap) of
   // it, seen ``handover_lead`` s ahead at the rise. The fill guard below is off.
-  float handover_band{0.5f};
+  float handover_band{0.7f};
   float handover_lead{0.5f};      // s
+  float cap_handover_band{0.7f};  // the cap's loop (pressure_model.DEVICE_CAP)
+  float cap_rise_noise{0.0f};     // bar/s
+  float rise_noise{0.3f};         // bar/s, PRESSURE_RISE_NOISE: a smaller rise is noise
   float fill_fraction{0.25f};
   float fill_min{0.5f};           // bar
   float fill_boost{2.0f};
@@ -226,7 +229,7 @@ struct ControlParams {
   float cap_ki{1.5f};
   float cap_ki_over{3.0f};
   float cap_step_max_per_s{8.0f};  // 0.8 per 0.1 s in the integration
-  float cap_lead{0.5f};            // s
+  float cap_lead{1.5f};            // s
   float cap_slope_window{0.4f};    // s
 };
 
@@ -315,7 +318,7 @@ class PressureLoop {
   PressureLoop() = default;
   PressureLoop(const ControlParams *prm, float kp, float ki, float ki_over, float step_max_per_s, bool fill_guard,
                float int_max, float filter_tau, float sp_weight = 0.0f, float sp_exp = 0.0f,
-               float handover_lead = -1.0f)
+               float handover_lead = -1.0f, float handover_band = -1.0f)
       : prm_(prm),
         kp_(kp),
         ki_(ki),
@@ -326,7 +329,8 @@ class PressureLoop {
         filter_tau_(filter_tau),
         sp_weight_(sp_weight),
         sp_exp_(sp_exp),
-        handover_lead_(handover_lead < 0.0f ? prm->handover_lead : handover_lead) {
+        handover_lead_(handover_lead < 0.0f ? prm->handover_lead : handover_lead),
+        handover_band_(handover_band < 0.0f ? prm->handover_band : handover_band) {
     this->u_ = std::log(prm->p_min);
     this->power_ = prm->p_min;
   }
@@ -382,11 +386,12 @@ class PressureLoop {
     dt = std::min(dt, 0.25f);  // a stalled loop must not turn into one huge step
     // The pressure as it will be ``lead`` s ahead (never below the filtered
     // one: a falling pressure is not anticipated).
-    const float ahead = this->filtered_ + lead * std::max(0.0f, this->rise_now_);
+    const float rise = std::max(0.0f, this->rise_now_ - c.rise_noise);
+    const float ahead = this->filtered_ + lead * rise;
     const float ref = std::max(target, c.ref_min);
-    if (c.handover_band > 0.0f) {
-      const float reach = this->filtered_ + std::max(lead, this->handover_lead_) * std::max(0.0f, this->rise_now_);
-      if (target - reach > c.handover_band * ref) {
+    if (this->handover_band_ > 0.0f) {
+      const float reach = this->filtered_ + std::max(lead, this->handover_lead_) * rise;
+      if (target - reach > this->handover_band_ * ref) {
         // Far below the target: saturate at the highest power allowed. No
         // integral part, no kick; the state follows the output, so the loop
         // takes over from it without a step.
@@ -461,6 +466,7 @@ class PressureLoop {
   float filter_tau_{0.15f};
   float sp_weight_{0.0f}, sp_exp_{0.0f};
   float handover_lead_{0.5f};
+  float handover_band_{0.7f};
   bool holding_{false};
   float slow_{0.0f};
   bool slow_valid_{false};
@@ -490,7 +496,8 @@ class CapLoop {
   void reset() {
     this->loop_ = PressureLoop(this->prm_, this->prm_->cap_kp, this->prm_->cap_ki, this->prm_->cap_ki_over,
                                this->prm_->cap_step_max_per_s, false, this->prm_->cap_int_max,
-                               this->prm_->filter_tau, 0.0f, 0.0f, 0.0f);  // the lead is in its input
+                               this->prm_->filter_tau, 0.0f, 0.0f, 0.0f,  // the lead is in its input
+                               this->prm_->cap_handover_band);
     this->has_ceiling_ = false;
     this->ceiling_ = 100.0f;
     this->rise_.reset();
@@ -507,7 +514,8 @@ class CapLoop {
       this->has_ceiling_ = true;
     }
     const float top = std::min(100.0f, std::max(c.p_min, wanted * (1.0f + c.cap_headroom)));
-    const float lead = pressure + c.cap_lead * this->rise_.update(t, pressure, c.cap_slope_window);
+    const float lead =
+        pressure + c.cap_lead * std::max(0.0f, this->rise_.update(t, pressure, c.cap_slope_window) - c.cap_rise_noise);
     this->ceiling_ = this->loop_.update(t, dt, cap, lead, top);
     return std::min(wanted, this->ceiling_);
   }

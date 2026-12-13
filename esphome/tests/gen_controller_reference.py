@@ -75,7 +75,7 @@ def run(name: str) -> list[str]:
                 m.command(t, level)
                 k += 1
         else:
-            cap = pm.CapLoop()
+            cap = pm.CapLoop(**pm.DEVICE_CAP)
             cap.loop.step_max = pm.CAP_STEP_MAX * DT / 0.1
             rows.append(f"# {name} cap")
             m.command(0.0, 0.0)

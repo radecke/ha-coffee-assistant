@@ -23,19 +23,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 
 import pressure_sim  # noqa: E402
 
-# name: (resistance, dead time, fill, commands (at, percent), seconds)
+# name: (resistance, dead time, fill, commands (at, percent), seconds[, seal])
 SCENARIOS = {
     "S1": (6.0, 0.2, 15.0, [(0.0, 40.0), (1.0, 80.0), (3.0, 30.0), (5.0, 100.0)], 7.0),
     "S2": (9.0, 0.0, None, [(0.0, 25.0), (2.0, 60.0)], 4.0),
     "S3": (3.5, 0.1, 5.0, [(0.0, 100.0), (1.5, 10.0), (2.5, 70.0)], 4.0),
+    # The puck that seals gradually (``pressure_sim.SEAL``), the default of the closed-loop runs.
+    "S4": (6.0, 0.3, None, [(0.0, 100.0), (4.0, 40.0), (7.0, 100.0)], 10.0, True),
 }
 STEP = 0.05
 
 
 def trace() -> str:
     lines = []
-    for name, (r, dead, fill, cmds, seconds) in SCENARIOS.items():
-        m = pressure_sim.Machine(r, dead, 1, fill=fill, noise=0.0, ripple=0.0)
+    for name, (r, dead, fill, cmds, seconds, *rest) in SCENARIOS.items():
+        m = pressure_sim.Machine(
+            r, dead, 1, fill=fill, noise=0.0, ripple=0.0, seal=pressure_sim.SEAL if rest else None
+        )
         for at, pct in cmds:
             m.command(at, pct)
         k = 1

@@ -67,7 +67,10 @@ PRESSURE_INT_MAX = 0.25
 # at the rise of the last values (``RiseEstimator``): dead time and pump lag
 # of 0.3-0.6 s otherwise make a fast rise overshoot, and the loop has to be
 # slow. The bound of the integral part's error grows to PRESSURE_INT_MAX_FAST.
-PRESSURE_LEAD = 0.2
+PRESSURE_LEAD = 1.6
+# 1.3.1: a rise below this (bar/s) is noise, not a rise: the lead (1 s) would
+# bias the pressure at the target by up to the noise times the lead.
+PRESSURE_RISE_NOISE = 0.3
 PRESSURE_INT_MAX_FAST = 0.4
 # Setpoint weighting (1.2.0a3): a move of the target (a ramp, the step from a
 # preinfusion to the main pressure) moves the power ahead of the error by this
@@ -90,8 +93,11 @@ PRESSURE_SEED_MIN_PRESSURE = 1.0
 # HANDOVER_LEAD s ahead at its rise) is within this share of the target (or
 # cap) of it; the lead is the cap's (it covers the command's dead time and the
 # pump's lag of 0.3-0.6 s, so the loop is in time for a fast rise).
-PRESSURE_HANDOVER_BAND = 0.5
+PRESSURE_HANDOVER_BAND = 0.7
 PRESSURE_HANDOVER_LEAD = 0.5
+# The cap's loop has its own band (the cap acts earlier than a pressure phase:
+# a cap must not be passed, a target may be).
+CAP_HANDOVER_BAND = 0.7
 # Fill guard (off since 1.3.1, module doc): the share of the target the pressure has to reach
 # once (bar: at least the minimum) before the power may rise freely, the factor
 # on the start power it may rise to meanwhile and how fast that ceiling grows.
@@ -116,10 +122,10 @@ CAP_KI = 1.5
 # The loop cannot act faster than the command's dead time and the pump's lag
 # (together 0.3-0.6 s): a reaction at the cap alone overshoots by the rise
 # rate times that.
-CAP_LEAD = 0.5
+CAP_LEAD = 2.0
 # Integral gain of the cap's loop while the pressure is above the cap: a cap
 # has to bite fast (the pressure rises, the loop cannot be late).
-CAP_KI_OVER = 3.0
+CAP_KI_OVER = 6.0
 # Largest cut of ln(power) in one step (the pressure loop's is smaller).
 CAP_STEP_MAX = 0.8
 CAP_SLOPE_WINDOW = 0.4
@@ -267,10 +273,11 @@ class PressureLoop:
         self.t = t
         # The pressure as it will be ``lead`` s ahead (never below the
         # filtered one: a falling pressure is not anticipated).
-        ahead = self.filtered + lead * max(0.0, self.rise)
         ref = max(target, PRESSURE_REF_MIN)
+        rise = max(0.0, self.rise - PRESSURE_RISE_NOISE)
+        ahead = self.filtered + lead * rise
         if self.handover_band > 0.0:
-            reach = self.filtered + max(lead, self.handover_lead) * max(0.0, self.rise)
+            reach = self.filtered + max(lead, self.handover_lead) * rise
             if target - reach > self.handover_band * ref:
                 # Far below the target: saturate at the highest power allowed.
                 # No integral part, no kick; the state follows the output, so
@@ -324,18 +331,30 @@ class PressureLoop:
 
 
 class CapLoop:
-    """The loop of a pressure cap (module doc): a ceiling for the power."""
+    """The loop of a pressure cap (module doc): a ceiling for the power.
 
-    def __init__(self) -> None:
+    The constants are sized for the integration's command path (dead time 0.3-0.6 s through
+    Home Assistant): ``lead`` CAP_LEAD, ``ki_over`` CAP_KI_OVER, ``band`` CAP_HANDOVER_BAND,
+    ``rise_noise`` PRESSURE_RISE_NOISE. The device (command path of 25 ms) has its own set,
+    ``DEVICE_CAP``, which ``pump_logic.h`` uses (``ControlParams``)."""
+
+    def __init__(
+        self, lead: float | None = None, ki_over: float | None = None, band: float | None = None,
+        rise_noise: float | None = None,
+    ) -> None:
+        self.lead = CAP_LEAD if lead is None else lead
+        self.ki_over = CAP_KI_OVER if ki_over is None else ki_over
+        self.band = CAP_HANDOVER_BAND if band is None else band
+        self.rise_noise = PRESSURE_RISE_NOISE if rise_noise is None else rise_noise
         self.loop = self._new_loop()
         self.ceiling: float | None = None  # profile %, None = not limiting
         self._rise = RiseEstimator()
 
-    @staticmethod
-    def _new_loop() -> PressureLoop:
+    def _new_loop(self) -> PressureLoop:
         # The loop sees the pressure with the cap's lead already added, so its
         # hand-over test adds none.
-        return PressureLoop(CAP_KP, CAP_KI, CAP_KI_OVER, CAP_STEP_MAX, fill_guard=False, handover_lead=0.0)
+        return PressureLoop(CAP_KP, CAP_KI, self.ki_over, CAP_STEP_MAX, fill_guard=False, handover_lead=0.0,
+                            handover_band=self.band)
 
     def reset(self) -> None:
         self.loop = self._new_loop()
@@ -343,8 +362,8 @@ class CapLoop:
         self._rise.reset()
 
     def _lead(self, t: float, pressure: float) -> float:
-        """``pressure`` plus its rise over CAP_LEAD s (never below it)."""
-        return pressure + CAP_LEAD * self._rise.update(t, pressure)
+        """``pressure`` plus its rise over ``lead`` s (never below it)."""
+        return pressure + self.lead * max(0.0, self._rise.update(t, pressure) - self.rise_noise)
 
     def update(
         self, t: float, cap: float, pressure: float, wanted: float,
@@ -363,3 +382,9 @@ class CapLoop:
         top = min(100.0, max(PRESSURE_P_MIN, wanted * (1.0 + CAP_HEADROOM)))
         self.ceiling = self.loop.update(t, cap, self._lead(t, pressure), hi=top)
         return min(wanted, self.ceiling)
+
+
+# The cap's constants on the device (the command goes to the pump in 25 ms, not in 0.3-0.6 s
+# through Home Assistant, so a shorter lead and a slower cut do): keyword arguments of ``CapLoop``,
+# the defaults of ``ControlParams`` in ``pump_logic.h``.
+DEVICE_CAP = {"lead": 1.5, "ki_over": 3.0, "band": 0.7, "rise_noise": 0.0}

@@ -16,10 +16,16 @@ sensor reports at 16 Hz with noise (0.05 bar) and pump vibration (0.25 bar,
 aliased, so random per sample). ``ProfileRun`` is updated with every sensor
 sample, every scale frame and every 0.25 s tick, as ``ProfileControl`` does.
 
-All numbers of the machine are ASSUMPTIONS of this model, not measurements
-(no pressure sensor exists on the target machine yet): pump 8 mL/s at 0 bar,
-15 bar at no flow, pucks 9 / 6 / 3.5 bar per mL/s (fine / medium / coarse:
-9 bar needs 1.0 / 1.5 / 2.6 mL/s), dead time of the command 0.1-0.3 s.
+1.3.1 (calibrated plant): the line and sensor numbers are fitted to recorder
+data of the target machine (2026-12-12 14:12, 18:11, 21:21: the pump at 100 % into a
+closed line; 2026-12-13 08:42: a capped shot), see ``decisions.md`` D9 of the run
+and ``CALIBRATED`` below: compliance 0.57 mL/bar, pump lag 0.185 s, a pressure
+reading that is the mean of the last 3 values 0.1 s apart (the device averages 3 values), pump
+8 mL/s at 0 bar, 15 bar at no flow. The pucks (9 / 6 / 3.5 bar per mL/s: fine /
+medium / coarse) and the dead time of the command (0.1-0.3 s; the fit of the
+08:42 shot says 0.4-0.6 s through Home Assistant) are still assumptions.
+``STIFF`` is the plant of 1.2.0 to 1.3.0 (compliance 0.25 mL/bar, lag 0.15 s,
+no averaging): 20-30 bar/s at the start, about 3 times faster than the machine.
 
     python3 tests/sim/pressure_sim.py run out.json
     python3 tests/sim/pressure_sim.py table out.json > tables.md
@@ -40,6 +46,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from throttle_sim import pf, sm, tm  # noqa: E402
 
+# 1.3.1: the plant fitted to the machine (module doc); ``STIFF``: the one before.
+# ``SEAL``: the gradual seal of the puck of the 2026-12-13 08:42 shot (r0, Vs, k:
+# resistance r0 / (1 - V / Vs) ** k up to the puck's own, V the pumped volume).
+CALIBRATED = {"compliance": 0.57, "pump_lag": 0.185, "sensor_avg": 0.2}
+STIFF = {"compliance": 0.25, "pump_lag": 0.15, "sensor_avg": 0.0}
+SEAL = (0.013, 78.5, 1.85)
+# Which puck the runs use when no ``fill`` is given: "seal" (the fitted gradual
+# seal, up to the puck's resistance) or "instant" (the puck holds from the first
+# mL: 1.2.0 to 1.3.0, a stress case the recorded shots do not show).
+PUCK_MODEL = "seal"
+# Length of the step runs (s): the fitted puck needs about 15 s of pumping to seal, the
+# 14-30 s of 1.2.x ended before the pressure was steady.
+SHOT_SECONDS = 45.0
 PUCKS = {"fine": 9.0, "medium": 6.0, "coarse": 3.5}
 DEAD_TIMES = (0.1, 0.2, 0.3)
 TARGETS = (3.0, 6.0, 9.0)
@@ -50,10 +69,12 @@ SENSOR_DT = 1.0 / 16.0  # s
 BAND = 0.3  # bar, the settling band
 TICK = 0.25
 # Machine and sensor variants (review round 1, F4/F5): name -> ``simulate``
-# keywords. ``c0.08``: compliance 0.08 mL/bar (stiff line), ``q11``: pump
+# keywords. ``c0.40``: compliance 0.40 mL/bar (a stiff line: below the 0.46-0.62
+# the three closed-line shots fit singly, the fit as a whole 0.57; 1.2.0 had 0.08
+# beside its 0.25), ``q11``: pump
 # 11 mL/s at 0 bar, ``hz4`` / ``hz1``: the sensor reports at 4 / 1 Hz.
 VARIANTS = {
-    "c0.08": {"machine": {"compliance": 0.08}},
+    "c0.40": {"machine": {"compliance": 0.40}},
     "q11": {"machine": {"q0": 11.0}},
     "hz4": {"sensor_dt": 0.25},
     "hz1": {"sensor_dt": 1.0},
@@ -69,9 +90,10 @@ class Machine:
 
     def __init__(
         self, resistance: float, dead: float, seed: int, *, fill: float | None = None,
-        erosion: float = 0.0, q0: float = 8.0, p0: float = 15.0, compliance: float = 0.25,
-        pump_lag: float = 0.15, noise: float = 0.05, ripple: float = 0.25,
-        scale_delay: float = 0.4, scale_noise: float = 0.08,
+        erosion: float = 0.0, q0: float = 8.0, p0: float = 15.0, compliance: float = 0.57,
+        pump_lag: float = 0.185, noise: float = 0.05, ripple: float = 0.25,
+        scale_delay: float = 0.4, scale_noise: float = 0.08, sensor_avg: float = 0.2,
+        seal: tuple[float, float, float] | None = None,
     ) -> None:
         self.r = resistance
         self.dead = dead
@@ -81,6 +103,13 @@ class Machine:
         self.noise, self.ripple = noise, ripple
         self.scale_delay, self.scale_noise = scale_delay, scale_noise
         self.fill = fill  # mL until the puck holds back (None: from the start)
+        # The reading is the mean of the pressure now, 0.5 x and 1 x ``sensor_avg`` ago
+        # (the device: the mean of 3 values 0.1 s apart, ``sensor_avg`` 0.2).
+        self.sensor_avg = sensor_avg
+        self._ph: list[float] = []
+        # A puck that seals gradually (fitted to the 2026-12-13 08:42 shot):
+        # (r0, Vs, k): resistance r0 / (1 - V / Vs) ** k up to ``resistance``.
+        self.seal = seal
         self.erosion = erosion  # share of the resistance lost per s
         self.p = 0.0
         self.drive = 0.0
@@ -103,7 +132,10 @@ class Machine:
             self.drive += (goal - self.drive) * dt / self.pump_lag
             q_in = self.q0 * self.drive * max(0.0, 1.0 - self.p / self.p0)
             r = self.r * max(0.2, 1.0 - self.erosion * self.t)
-            if self.fill is not None and self.volume < self.fill:
+            if self.seal is not None:
+                r0, vs, k = self.seal
+                r = min(r, r0 / max(1e-3, 1.0 - min(self.volume / vs, 0.999)) ** k)
+            elif self.fill is not None and self.volume < self.fill:
                 r = 0.25  # water runs through a dry puck almost freely
             elif self.fill is not None:
                 # The wet puck holds back within 1 s of the fill.
@@ -112,10 +144,19 @@ class Machine:
             self.volume += self.q * dt
             self.p = max(0.0, self.p + (q_in - self.q) * dt / self.c)
             # The cup gets only what runs through the wet puck (after the fill).
+            self._ph.append(self.p)
             self.history.append((self.t, max(0.0, self.volume - (self.fill or 0.0))))
 
+    def _p_ago(self, seconds: float) -> float:
+        k = len(self._ph) - 1 - int(round(seconds / 0.005))
+        return self._ph[k] if 0 <= k < len(self._ph) else (self._ph[0] if self._ph else 0.0)
+
     def sensor(self) -> float:
-        return self.p + self.rng.gauss(0.0, self.noise) + self.ripple * math.sin(
+        if self.sensor_avg > 0.0 and self._ph:
+            mean = (self.p + self._p_ago(0.5 * self.sensor_avg) + self._p_ago(self.sensor_avg)) / 3.0
+        else:
+            mean = self.p
+        return mean + self.rng.gauss(0.0, self.noise) + self.ripple * math.sin(
             self.rng.uniform(0.0, 2 * math.pi)
         )
 
@@ -143,7 +184,10 @@ def simulate(
     """One shot of ``profile``; the series of the true pressure and flow.
     ``sensor_dt``: the sensor's report interval; ``machine``: overrides of
     ``Machine`` (compliance, q0, ...)."""
-    m = Machine(resistance, dead, seed, fill=fill, erosion=erosion, **(machine or {}))
+    kw = dict(machine or {})
+    if fill is None and PUCK_MODEL == "seal":
+        kw.setdefault("seal", SEAL)
+    m = Machine(resistance, dead, seed, fill=fill, erosion=erosion, **kw)
     grid = tm.PowerGrid(0.0, 100.0, STEP)
     model = model if model is not None else tm.ThrottleModel()
     prun = pf.ProfileRun(
@@ -242,17 +286,17 @@ def one_step(args):
     r = PUCKS[puck]
     if scenario == "target":
         prof = _profile({"pump": {"target": "pressure", "pressure": target}})
-        res = simulate(prof, r, dead, seed, seconds=14.0)
+        res = simulate(prof, r, dead, seed, seconds=SHOT_SECONDS)
         out = step_metrics(res["rows"], target)
     elif scenario == "cap":
         # A flow phase of 4 g/s (more than the puck lets through at 9 bar)
         # with a cap of 9 bar: the cap, not the flow, sets the pressure.
         prof = _profile({"pump": {"target": "flow", "flow": 4.0, "pressure": 9.0}})
-        res = simulate(prof, r, dead, seed, seconds=30.0)
+        res = simulate(prof, r, dead, seed, seconds=SHOT_SECONDS)
         out = step_metrics(res["rows"], 9.0)
     elif scenario == "cap_power":
         prof = _profile({"pump": {"target": "power", "power": 100, "pressure": 9.0}})
-        res = simulate(prof, r, dead, seed, seconds=20.0)
+        res = simulate(prof, r, dead, seed, seconds=SHOT_SECONDS)
         out = step_metrics(res["rows"], 9.0)
     elif scenario == "cap_idle":
         # Flow target the puck lets through below the cap: the cap must not act.
@@ -263,16 +307,22 @@ def one_step(args):
             "p_end": statistics.fmean(p for t, p, *_ in res["rows"] if t >= 35.0),
             "q_end": statistics.fmean(q for t, _, q, *_ in res["rows"] if t >= 35.0),
         }
+    elif scenario == "cap3_power":
+        # The cap of the real shot (2026-12-13): power 100 %, cap 3 bar.
+        prof = _profile({"pump": {"target": "power", "power": 100, "pressure": 3.0}})
+        res = simulate(prof, r, dead, seed, seconds=SHOT_SECONDS)
+        out = step_metrics(res["rows"], 3.0)
+        out["reach"] = next((t for t, p, *_ in res["rows"] if p >= 2.7), None)
     elif scenario.startswith("cap_power_"):
         # Variants of the cap on a power phase at 100 % (review F5): a
         # stiffer line (compliance), a stronger pump, a slow sensor.
         prof = _profile({"pump": {"target": "power", "power": 100, "pressure": 9.0}})
-        res = simulate(prof, r, dead, seed, seconds=20.0, **VARIANTS[scenario[len("cap_power_"):]])
+        res = simulate(prof, r, dead, seed, seconds=SHOT_SECONDS, **VARIANTS[scenario[len("cap_power_"):]])
         out = step_metrics(res["rows"], 9.0)
     elif scenario.startswith("target_"):
         # The pressure step with a slow sensor (review F5/F6).
         prof = _profile({"pump": {"target": "pressure", "pressure": target}})
-        res = simulate(prof, r, dead, seed, seconds=14.0, **VARIANTS[scenario[len("target_"):]])
+        res = simulate(prof, r, dead, seed, seconds=SHOT_SECONDS, **VARIANTS[scenario[len("target_"):]])
         out = step_metrics(res["rows"], target)
     elif scenario.split("_fill")[0] in ("classic", "lever"):
         # The built-in profiles with a dry puck that holds back after 5 mL

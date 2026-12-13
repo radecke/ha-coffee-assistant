@@ -97,12 +97,15 @@ lift the maximum of mode `cap`.
 - `pressure`: a PI controller holds `Target pressure` by changing the pump power.
   It works in the logarithm of the power on the relative error, with
   anti-windup. Far below the target the pump runs at 100 % from the first sample.
-  The controller takes over when the pressure, with its rise, is within half of the
+  The controller takes over when the pressure, with its rise, is within 70 % of the
   target value. The integral part works only there, so a dry puck that fills
   does not wind it up.
 - `cap`: the pump runs at your power, limited so that the pressure stays under
   `Pressure cap` (0 = no limit). It starts at your power; the limit starts to act
-  when the pressure, with its rise, is within half of the cap value.
+  when the pressure, with its rise, is within 70 % of the cap value.
+  In a simulation fitted to recorded shots, the device does not go over a 3 bar cap and holds it
+  0.25 to 0.4 bar under it; a 9 bar target is passed by 0 to 0.8 bar. The fit covers 0 to 5 bar, the
+  values above that are extrapolated.
 
 The controller is the same method and uses the same start values as the Coffee
 Assistant integration (`custom_components/coffee_assistant/pressure_model.py`),
@@ -113,7 +116,7 @@ change them under `controller:` (`kp`, `ki`, `tolerance`, `max_pressure`,
 `fill_fraction` and `fill_boost` have no effect any more.
 
 Same as the integration (1.2.0a3): every sample goes through the low pass, the
-loop acts on the pressure `lead` (200 ms) ahead at its rise, the integral part
+loop acts on the pressure `lead` (1.6 s) ahead at its rise, the cap acts on the pressure `cap_lead` (1.5 s) ahead, the integral part
 carries a relative error up to `integral_limit` (0.4), and a move of the target
 moves the power ahead of the error by `setpoint_weight` (0.3) of what
 `setpoint_exponent` (1.6, power over pressure) says. The integration learns that

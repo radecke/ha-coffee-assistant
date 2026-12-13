@@ -168,7 +168,7 @@ PRESSURE_SENSOR_SCHEMA = cv.All(
                     cv.Optional(CONF_TOLERANCE, default=0.1): cv.float_range(min=0.0, max=2.0),
                     cv.Optional(CONF_MAX_PRESSURE, default=9.0): cv.float_range(min=1.0, max=PRESSURE_MAX_TARGET),
                     # Acts on the pressure as it will be this far ahead at its rise.
-                    cv.Optional(CONF_LEAD, default="200ms"): cv.positive_time_period_milliseconds,
+                    cv.Optional(CONF_LEAD, default="1600ms"): cv.positive_time_period_milliseconds,
                     # Largest relative error the integral part works on.
                     cv.Optional(CONF_INTEGRAL_LIMIT, default=0.4): cv.float_range(min=0.05, max=2.0),
                     # Share of the power step a move of the target makes ahead of the error,
@@ -180,7 +180,7 @@ PRESSURE_SENSOR_SCHEMA = cv.All(
                     cv.Optional(CONF_CAP_KP, default=1.5): cv.float_range(min=0.0, max=20.0),
                     cv.Optional(CONF_CAP_KI, default=1.5): cv.float_range(min=0.0, max=20.0),
                     cv.Optional(CONF_CAP_KI_OVER, default=3.0): cv.float_range(min=0.0, max=20.0),
-                    cv.Optional(CONF_CAP_LEAD, default="500ms"): cv.positive_time_period_milliseconds,
+                    cv.Optional(CONF_CAP_LEAD, default="1500ms"): cv.positive_time_period_milliseconds,
                 }
             ),
         }
