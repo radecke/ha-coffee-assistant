@@ -20,6 +20,6 @@ if git -C "$here" cat-file -e 7c33317:esphome/components/psm_pump/psm_pump.cpp 2
   echo "reference code identical to commit 7c33317"
 fi
 
-g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -o "$out/test_pump_logic" "$here/test_pump_logic.cpp"
+g++ -std=c++17 -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -o "$out/test_pump_logic" "$here/test_pump_logic.cpp"
 cd "$here"
 "$out/test_pump_logic"
