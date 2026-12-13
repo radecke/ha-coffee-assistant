@@ -1,8 +1,11 @@
-// Node-only test that the pour-over chart's markup function (pourChartSvg) still
-// draws exactly what it drew before the chart was made persistent (1.2.0a3):
+// Node-only test of the pour-over chart's markup function (pourChartSvg):
 // 400 seeded specs (ready, live with and without a countdown, gliding axes,
-// history; three widths) give markup whose hashes were taken from the card of
-// commit 65946e4 (tests/fixtures/pour_chart_markup_65946e4.json). The persistent
+// history; three widths) give markup whose hashes are those of the card at the
+// time the chart took the espresso chart's axes (1.4.0b1; the hashes taken
+// at 65946e4, when the chart was made persistent, held until then:
+// tests/fixtures/pour_chart_markup_1.4.0b1.json). Every chart also keeps the
+// shared frame's rules (whole-second time labels with a tick each, flow and
+// weight labels on the same grid lines, no unit captions). The persistent
 // chart is held to this function in tests/card_dom_test.mjs.
 // Run: node tests/card_pour_markup_test.mjs   (also run by test_card.py)
 // (Regenerate the fixture from a card file: CARD_JS=<file> WRITE=1 node ...)
@@ -33,7 +36,25 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CARD = process.env.CARD_JS || path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
 await import(CARD);
 const Card = customElements.get("coffee-assistant-brew-card");
-const FIXTURE = path.join(here, "fixtures/pour_chart_markup_65946e4.json");
+const FIXTURE = path.join(here, "fixtures/pour_chart_markup_1.4.0b1.json");
+
+// The shared frame's rules, read from the markup.
+function frameRules(svg, it) {
+  const attrs = (tag) => Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+  const texts = [...svg.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)].map((m) => ({ ...attrs(m[1]), text: m[2] }));
+  const lines = [...svg.matchAll(/<line\b([^>]*?)\/?>/g)].map((m) => attrs(m[1]));
+  const time = texts.filter((t) => t["data-role"] === "time-tick");
+  const marks = lines.filter((l) => l["data-role"] === "time-mark");
+  const left = texts.filter((t) => t["text-anchor"] === "end" && Number(t.x) === 38 && /^[\d.]+$/.test(t.text));
+  const right = texts.filter((t) => t["data-role"] === "weight-tick");
+  const grid = lines.filter((l) => l.y1 === l.y2 && l.stroke === "var(--divider-color)" && !l["data-role"]).map((l) => Number(l.y1));
+  assert.ok(time.length >= 1, `chart ${it}: time labels`);
+  for (const t of time) assert.equal(t.text, `${Number(t["data-v"]).toFixed(0)}s`, `chart ${it}: a time label is its value in whole seconds`);
+  assert.deepEqual(marks.map((m) => m["data-v"]), time.map((t) => t["data-v"]), `chart ${it}: a tick for every time label`);
+  assert.equal(left.length, right.length, `chart ${it}: flow and weight labels in pairs`);
+  assert.equal(left.length, grid.length, `chart ${it}: one grid line each`);
+  assert.doesNotMatch(svg, /data-role="axis-/, `chart ${it}: no axis captions with units`);
+}
 
 let seed = 7;
 const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
@@ -73,6 +94,7 @@ for (let it = 0; it < 400; it++) {
   const W = [280, 400, 600][Math.floor(rnd() * 3)];
   const H = 200 + Math.floor(rnd() * 100);
   const svg = Card.pourChart.svg(spec, W, H, labels, fmt);
+  frameRules(svg, it);
   hashes.push(crypto.createHash("sha256").update(svg).digest("hex").slice(0, 16));
 }
 if (process.env.WRITE === "1") {
@@ -83,5 +105,5 @@ if (process.env.WRITE === "1") {
   assert.equal(hashes.length, want.length);
   const bad = hashes.map((h, i) => (h === want[i] ? -1 : i)).filter((i) => i >= 0);
   assert.deepEqual(bad, [], `the markup of ${bad.length} charts changed (first: ${bad[0]})`);
-  console.log(`card pour markup: ${hashes.length} charts the same as at 65946e4 - 1 scenarios OK`);
+  console.log(`card pour markup: ${hashes.length} charts the same as at 1.4.0b1 (the shared frame) - 1 scenarios OK`);
 }

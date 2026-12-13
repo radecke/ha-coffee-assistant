@@ -527,8 +527,8 @@ const POUR_SCENARIOS = {
     const from = await armed(M, {}, () => M.ev(() => window.__mh.clickReplay()));
     await M.stepMs(3000);
     const on = await M.ev(() => !!window.__mh.card._preplay);
-    await M.ev(() => window.__mh.pourReplaySeek(1.5));
-    await M.until(() => !window.__mh.card._preplay, null, 3000);
+    await M.ev(() => window.__mh.pourReplaySeek(1.5, 600));
+    await M.until(() => !window.__mh.card._preplay, null, 12000);
     await finish(M);
     return { from, ok: on, what: "the pour-over replay did not start" };
   },
@@ -562,11 +562,11 @@ const POUR_SCENARIOS = {
     return { from, ok: ready && running, what: `pour view: ready ${ready}, running ${running}`, settled, why: settled ? "" : await M.ev(() => ({ x: window.__mh.card._xPhase, geoTween: !!window.__mh.card._geoTw })) };
   },
 };
-async function runPour(bname, browser, key, expand, layout) {
-  const run = `${bname}${layout === "full" ? "" : " " + layout} pour-over expand=${expand ? "on" : "off"} ${key}`;
+async function runPour(bname, browser, key, expand, layout, reduced) {
+  const run = `${bname}${layout === "full" ? "" : " " + layout} pour-over${reduced ? " reduced" : ""} expand=${expand ? "on" : "off"} ${key}`;
   let M;
   try {
-    M = await open(browser, { brew: real(4), expand, layout });
+    M = await open(browser, { brew: real(4), expand, layout, reduced: !!reduced });
   } catch (err) {
     check(run, "opens", false, String(err.message).split("\n")[0]);
     return;
@@ -579,12 +579,25 @@ async function runPour(bname, browser, key, expand, layout) {
     check(run, "pour-over: the card settles after the run (nothing keeps moving)", res.settled !== false, () => JSON.stringify(res.why));
     check(run, "pour-over: probe ran without error", !out.err && samples.length > 10, out.err || `${samples.length} samples`);
     const a = analyse(samples, Math.max(0, res.from), samples[0] ? samples[0].t : 0);
+    const tk = tickChecks(samples, Math.max(0, res.from));
     const show = (list, n = 3) => JSON.stringify(list.slice(0, n)) + (list.length > n ? ` (+${list.length - n} more)` : "");
     check(run, `pour-over: 0 pops (opacity step > ${POP})`, a.pops.length === 0, () => `${a.pops.length}: ${show(a.pops)}`);
-    check(run, `pour-over: 0 position jumps (> ${JUMP_PX} px)`, a.pos.length === 0, () => `${a.pos.length}: ${show(a.pos)}`);
-    check(run, "pour-over: 0 axis-label jumps", a.axis.length === 0, () => `${a.axis.length}: ${show(a.axis)}`);
-    check(run, `pour-over: 0 scale jumps (> ${SCALE_JUMP * 100} %)`, a.scale.length === 0, () => `${a.scale.length}: ${show(a.scale)}`);
     check(run, "pour-over: 0 console / page errors", M.errors.length === 0, () => show(M.errors));
+    // The pour-over chart draws the shared frame: weight labels on the flow grid, time labels and ticks exact.
+    check(run, "pour-over: weight labels on the flow grid", tk.weightOff < 1e-6, `weight ${tk.weightOff}`);
+    check(run, "pour-over: time labels exact, marks at the label's x and opacity", tk.timeBad.length === 0 && tk.markBad.length === 0, () => show([...tk.timeBad, ...tk.markBad]));
+    check(run, "pour-over: time labels were seen", tk.timeLabels > 0, "none");
+    if (!reduced) {
+      check(run, `pour-over: 0 position jumps (> ${JUMP_PX} px)`, a.pos.length === 0, () => `${a.pos.length}: ${show(a.pos)}`);
+      check(run, "pour-over: 0 axis-label jumps", a.axis.length === 0, () => `${a.axis.length}: ${show(a.axis)}`);
+      check(run, `pour-over: 0 scale jumps (> ${SCALE_JUMP * 100} %)`, a.scale.length === 0, () => `${a.scale.length}: ${show(a.scale)}`);
+    } else {
+      // Reduced motion: only opacity animates; the scales snap (no glide), under the chart's crossfade.
+      const bad = out.anims.filter((x) => x.props.some((p) => p !== "opacity"));
+      check(run, "pour-over reduced: only opacity animations", bad.length === 0, () => `${bad.length}: ${show(bad.map((x) => `${x.tag}.${x.cls} ${x.props}`))}`);
+      const off = samples.filter((s) => s.shown && s.target && ["tMin", "tMax", "fMax", "wMax", "chartH", "ratio", "wRatio", "band", "padRight"].some((k) => Math.abs((s.shown[k] || 0) - (s.target[k] || 0)) > 1e-6 * Math.max(1, Math.abs(s.target[k] || 0))));
+      check(run, "pour-over reduced: scales snap (drawn scale = target in every frame)", off.length === 0, () => `${off.length} frames, first ${JSON.stringify(off[0] && { shown: off[0].shown, target: off[0].target })}`);
+    }
   } catch (err) {
     check(run, "ran to the end", false, String(err.stack || err).split("\n").slice(0, 3).join(" / "));
   } finally {
@@ -743,14 +756,17 @@ async function perBrowser([bname, browser]) {
   // pressure legend: two keys) and 4 (the legend that wraps), every scenario.
   for (const layout of ["phone390", "slot360", "slot768"]) for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, false, layout]);
   for (const layout of ["full", "phone390", "slot360", "slot768"]) for (const expand of [true, false]) for (const key of Object.keys(POUR_SCENARIOS)) jobs.push([key, 0, expand, false, layout, true]);
+  // Reduced motion (the pour-over chart's axes snap under a crossfade): a wide and a narrow layout. (Not the
+  // live run: in reduced motion its first frames still pop - the new curves and the brew switch - see the report.)
+  for (const layout of ["full", "phone390"]) for (const expand of [true, false]) for (const key of Object.keys(POUR_SCENARIOS)) if (key !== "live") jobs.push([key, 0, expand, true, layout, true]);
   const only = process.env.MOTION_ONLY; // e.g. "stage1 expand=on c" (a run's name contains it)
-  const name = ([key, stage, expand, reduced, layout, pour]) => (pour ? `${bname}${layout === "full" ? "" : " " + layout} pour-over expand=${expand ? "on" : "off"} ${key}` : runName(bname, key, stage, expand, reduced, layout));
+  const name = ([key, stage, expand, reduced, layout, pour]) => (pour ? `${bname}${layout === "full" ? "" : " " + layout} pour-over${reduced ? " reduced" : ""} expand=${expand ? "on" : "off"} ${key}` : runName(bname, key, stage, expand, reduced, layout));
   const queue = jobs.filter((j) => !only || (only !== "long" && name(j).includes(only)));
   const worker = async () => {
     for (let j = queue.shift(); j; j = queue.shift()) {
       const [key, stage, expand, reduced, layout, pour] = j;
       matrix.push(name(j));
-      if (pour) await runPour(bname, browser, key, expand, layout);
+      if (pour) await runPour(bname, browser, key, expand, layout, reduced);
       else await runOne(bname, browser, key, stage, expand, reduced, layout);
     }
   };

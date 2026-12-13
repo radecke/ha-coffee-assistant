@@ -115,14 +115,15 @@ With `expand_when_active: true`, the card covers the dashboard view while it is 
 
 ## Chart
 
-The espresso chart has one shared grid. The flow lines are the grid lines. The pressure scale and the weight scale have no lines of their own. Their labels sit on the flow lines.
+The espresso chart and the pour-over chart follow the same rules. Both have one shared grid. The flow lines are the grid lines. The weight scale (and, for espresso, the pressure scale) has no lines of its own. Its labels sit on the flow lines.
 
-- **Scales.** The card divides the flow axis into equal intervals. It chooses the smallest pressure step (1, 2, 3, 4 or 5 bar) and the smallest whole-gram weight step that cover the brew. Each pressure label and each weight label is on a flow line.
-- **Time axis.** The time axis uses only exact steps (1, 2, 5, 10, 15, 30 and 60 s) and has at most 9 intervals. A short tick marks each time label. The tick points up from the 0 line. With a pump band, a second tick points up from the bottom line of the band.
+- **Scales.** The card divides the flow axis into equal intervals. It chooses the smallest whole-gram weight step that covers the brew. With a pressure sensor it also chooses the smallest pressure step (1, 2, 3, 4 or 5 bar). Each weight label and each pressure label is on a flow line.
+- **Time axis.** The time axis shows whole seconds. It uses only exact steps (1, 2, 5, 10, 15, 30 and 60 s, then whole minutes) and has at most 9 intervals. A short tick marks each time label. The tick points up from the 0 line. With a pump band, a second tick points up from the bottom line of the band.
 - **Units.** The chart shows no unit except *s* on the time axis. The legend names the units.
-- **Dose tile.** In the live, ready and replay views, the Dose tile looks like the Time tile.
+- **Dose tile.** In the live, ready and replay views, the Dose tile looks like the Time tile. The figure tiles of the pour-over views look like those of the espresso views.
+- **Pour-over.** The pour-over chart also shows the pours (the numbers above the plot), the target time, the target pace band, the target ramp, the target weight of each pour and, while a brew runs, a mark for *now*.
 
-The chart works with each hardware stage:
+The espresso chart works with each hardware stage:
 
 - **Scale only.** The chart has no pump band and no pressure axis.
 - **Pump power.** The chart has the pump band. It has no pressure axis.
@@ -138,6 +139,8 @@ The card changes between its states in calm transitions. Nothing jumps.
 - **Brew end.** With `expand_when_active` on, the card shows the result large for one second. Then it collapses into its place. With `expand_when_active` off, the card stays in its place and the live view changes to the result with the same transitions, without the pause.
 - **Replay start.** The stored curves stay as a faint trace under the replay. The axes keep the stored scale.
 - **Replay end.** The stored curves return to full strength. The tiles and the navigation come back.
+
+The pour-over views use the same transitions. This includes the chart: the axes move to the range of the new view, the ticks and labels fade in and out, and the stored curves stay as a faint trace under a replay of a pour-over brew.
 
 If a new state starts during a transition, the card continues from what is on screen. With the system setting *Reduce motion*, the card only crossfades, and the axes change at once. With `expand_when_active` off, the same transitions run in the space of the card.
 

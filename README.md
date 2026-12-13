@@ -181,7 +181,7 @@ flow_smoothing: 3                       # optional: seconds (0–10), 0 = raw sc
 - **Live:** When a brew starts, the card shows that brew with the auto-stop target below the weight.
 - **Ready:** While **Prepare brew** is on and no brew runs, the card shows the weighed dose and the target for the next brew.
 - **Stored brews:** Each brew shows a smoothed flow line, the bean, the metrics, the target and the recipe. **Replay** plays the brew again in real time. **Delete** removes the brew after a confirmation.
-- **Chart:** The pressure scale and the weight scale share the flow grid. The chart shows no unit except *s* on the time axis. The card changes between states with calm transitions. See [Chart](docs/card.md#chart) and [Transitions](docs/card.md#transitions).
+- **Chart:** The espresso chart and the pour-over chart follow the same rules. The weight scale (and the pressure scale) share the flow grid. The chart shows no unit except *s* on the time axis. The card changes between states with calm transitions. See [Chart](docs/card.md#chart) and [Transitions](docs/card.md#transitions).
 - **Pump control:** A band below the chart shows the pump power (with a *Pump power* entity). If the pump device reports its controller power, the band shows that measured power. Otherwise it shows the commanded power.
 
 For a dashboard in YAML mode, add the resource manually. Add the version of the integration as `?v=`. Change this value at each update.

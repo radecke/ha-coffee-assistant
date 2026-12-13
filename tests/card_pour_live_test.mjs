@@ -179,6 +179,22 @@ function at(t, o = {}) {
     flow_min: STEPS_READY[k].flow_min, flow_max: STEPS_READY[k].flow_max, point: pts[pts.length - 1], profile: pts, ...o });
 }
 const svgOf = (card) => card._chartBox.innerHTML;
+// The chart frame as numbers (the shared frame of the espresso and the pour-over chart, 1.4.0b1): the time
+// labels with their ticks, the flow labels (left), the weight labels (right) and the grid lines.
+function frameOf(svg) {
+  const attrs = (tag) => Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+  const texts = [...svg.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)].map((m) => ({ ...attrs(m[1]), text: m[2] }));
+  const lines = [...svg.matchAll(/<line\b([^>]*?)\/?>/g)].map((m) => attrs(m[1]));
+  const num = (t) => ({ text: t.text, x: Number(t.x), y: Number(t.y) });
+  return {
+    time: texts.filter((t) => t["data-role"] === "time-tick").map((t) => ({ ...num(t), t: Number(t["data-v"]) })),
+    marks: lines.filter((l) => l["data-role"] === "time-mark"),
+    right: texts.filter((t) => t["data-role"] === "weight-tick").map(num),
+    left: texts.filter((t) => t["text-anchor"] === "end" && Number(t.x) === 38 && /^[\d.]+$/.test(t.text)).map(num),
+    grid: lines.filter((l) => l.y1 === l.y2 && l.stroke === "var(--divider-color)" && !l["data-role"]).map((l) => Number(l.y1)),
+    axisHeads: texts.filter((t) => /^axis-/.test(t["data-role"] || "")).length,
+  };
+}
 let scenarios = 0;
 
 // 1. D56 - when the guidance takes the card: a chosen pour-over recipe alone
@@ -568,24 +584,24 @@ let scenarios = 0;
   const card = makeCard({ realChart: true });
   const W = 600;
   const plotW = W - 44 - 48;
-  const px = (t) => 44 + (t / 165) * plotW;
+  const px = (t) => 44 + (t / 180) * plotW; // (the time axis ends on a label: 165 s -> 180 s)
   card._onLive(at(33, { water: 46, flow: 0 }));
   let svg = svgOf(card);
   assert.match(svg, /^<svg width="600" height="300"/);
-  // Axes: 0-165 s, g/s 0-12, g 0-300 (225 g final).
-  for (const label of ["0:00", "0:30", "1:00", "1:30", "2:00", "2:30"]) assert.match(svg, new RegExp(`>${label}</text>`), label);
+  // Axes by the rules of the espresso chart (1.4.0b1): time in whole seconds (0-180 s, a label every 30 s, each with
+  // its tick), the pace on a grid of 4 intervals (0-10 g/s in steps of 2.5, 225 g of weight on the same grid: 0-400 g in
+  // steps of 100); no unit text on the chart but the "s" of the time labels.
+  const fr = frameOf(svg);
+  assert.deepEqual(fr.time.map((t) => t.text), ["0s", "30s", "60s", "90s", "120s", "150s", "180s"]);
+  assert.equal(fr.marks.length, fr.time.length, "a tick for every time label");
   assert.doesNotMatch(svg, />3:00</);
-  const lines = [...svg.matchAll(/<line x1="44" x2="552" y1="([\d.]+)"/g)].map((m) => Number(m[1]));
-  assert.equal(lines.length, 4, "grid lines at 0, 1/3, 2/3 and the top");
-  const lefts = [...svg.matchAll(/<text x="38\.0" y="([\d.]+)"[^>]*>([^<]*)<\/text>/g)];
-  const rights = [...svg.matchAll(/<text x="558\.0" y="([\d.]+)"[^>]*>([^<]*)<\/text>/g)].filter((m) => /^\d+$/.test(m[2]));
-  assert.deepEqual(lefts.filter((m) => /^\d+$/.test(m[2])).map((m) => m[2]), ["0", "4", "8", "12"]);
-  assert.deepEqual(rights.map((m) => m[2]), ["0", "100", "200", "300"]);
-  assert.deepEqual(lefts.filter((m) => /^\d+$/.test(m[2])).map((m) => Number(m[1])), lines.map((y) => y + 4), "left ticks on the grid");
-  assert.deepEqual(rights.map((m) => Number(m[1])), lines.map((y) => y + 4), "right ticks on the same grid lines");
-  assert.match(svg, /data-role="axis-flow"[^>]*>g\/s</);
-  assert.match(svg, /fill="var\(--primary-color\)" font-weight="700" data-role="axis-flow"/);
-  assert.match(svg, /fill="var\(--primary-text-color\)" font-weight="700" data-role="axis-weight"/);
+  assert.equal(fr.grid.length, 5, "grid lines at 0, 1/4, 1/2, 3/4 and the top");
+  assert.deepEqual(fr.left.map((t) => t.text), ["0", "2.5", "5", "7.5", "10"]);
+  assert.deepEqual(fr.right.map((t) => t.text), ["0", "100", "200", "300", "400"]);
+  assert.deepEqual(fr.left.map((t) => t.y), fr.grid.map((y) => y + 4), "left ticks on the grid");
+  assert.deepEqual(fr.right.map((t) => t.y), fr.grid.map((y) => y + 4), "right ticks on the same grid lines");
+  assert.equal(fr.axisHeads, 0, "no axis captions with units (the legend names the lines)");
+  assert.doesNotMatch(svg, /data-role="axis-/);
   // Target time zone, named; begin and end marked (two dashed lines).
   assert.match(svg, /data-role="zone" x="[\d.]+" y="34" width="[\d.]+"/);
   assert.match(svg, /data-role="zone-label"[^>]*>Target time 2:00–2:30</);
@@ -614,7 +630,7 @@ let scenarios = 0;
   assert.deepEqual(bands.map((m) => m[1]), ["2"]);
   assert.ok(Math.abs(Number(bands[0][2]) - px(30)) < 0.2, "from the pour's start");
   assert.ok(Math.abs(Number(bands[0][4]) - (px(36) - px(30))) < 0.2, "6 s wide: the ramp, not the time to the next start");
-  const yF = (f) => 34 + (300 - 34 - 26) - (f / 12) * (300 - 34 - 26);
+  const yF = (f) => 34 + (300 - 34 - 26) - (f / 15) * (300 - 34 - 26); // (the pace axis: 11.8 g/s -> 0-15 in steps of 5)
   assert.ok(Math.abs(Number(bands[0][3]) - yF(10)) < 0.2 && Math.abs(Number(bands[0][3]) + Number(bands[0][5]) - yF(5)) < 0.2, "5 to 10 g/s");
   assert.match(svg, /fill="url\(#pv-hatch\)"/);
   // Pour 1 (before): its band is gone again; pour 3: the band of 9-10 over 14.2 s.
@@ -641,16 +657,24 @@ let scenarios = 0;
   arm(c3);
   const ts = svgOf(c3);
   assert.deepEqual([...ts.matchAll(/data-pour="(\d)"/g)].map((m) => m[1]), ["1"]);
-  assert.deepEqual([...ts.matchAll(/<text x="558\.0" y="[\d.]+"[^>]*>(\d+)<\/text>/g)].map((m) => m[1]), ["0", "150", "300", "450"]);
-  assert.deepEqual([...ts.matchAll(/<text x="38\.0" y="[\d.]+"[^>]*>(\d+)<\/text>/g)].map((m) => m[1]), ["0", "2", "4", "6"]);
+  // Shared rules: pace 0-6 in steps of 2 (3 intervals), 450 g on the same grid: the smallest whole-gram step with 3 x step >= 450 is 200 (0-600); time 0-150 s.
+  const tf = frameOf(ts);
+  assert.deepEqual(tf.left.map((t) => t.text), ["0", "2", "4", "6"]);
+  assert.deepEqual(tf.right.map((t) => t.text), ["0", "200", "400", "600"]);
+  assert.deepEqual(tf.time.map((t) => t.text), ["0s", "30s", "60s", "90s", "120s", "150s"]);
   assert.match(ts, /Target time 2:00–2:10/);
   // The axes only widen for what does not fit: a pace above the band, a longer brew.
   const ax = Card.pourChart.axes;
   const plan2 = card._pourPlan(STEPS_READY);
-  assert.equal(ax({ steps: plan2, zeit: [120, 150], pts: [], mode: "ready" }).tMax, 165);
+  // (The time axis ends on a label: a 400 px wide chart has 5 labels at most, so 60 s steps for these brews.)
+  assert.equal(ax({ steps: plan2, zeit: [120, 150], pts: [], mode: "ready" }).tMax, 180);
   assert.equal(ax({ steps: plan2, zeit: [120, 150], pts: [[1, 0, 15]], mode: "live", now: [1, 0, 15] }).fMax, 15);
-  assert.equal(ax({ steps: plan2, zeit: [120, 150], pts: [], mode: "history", end: 200 }).tMax, 210);
-  assert.equal(ax({ steps: plan2, zeit: [120, 150], pts: [], mode: "live", now: [170, 225, 0] }).tMax, 175);
+  assert.equal(ax({ steps: plan2, zeit: [120, 150], pts: [], mode: "history", end: 200 }).tMax, 240);
+  assert.equal(ax({ steps: plan2, zeit: [120, 150], pts: [], mode: "live", now: [170, 225, 0] }).tMax, 180);
+  // The weight scale is on the pace grid, with the same number of intervals.
+  const a15 = ax({ steps: plan2, zeit: [120, 150], pts: [[1, 0, 15]], mode: "live", now: [1, 0, 15] });
+  assert.equal(a15.wAxis.ticks.length, a15.fAxis.ticks.length);
+  assert.equal(a15.wAxis.max, a15.wMax);
   // A narrow card: the zone's name low inside the zone, clear of the pour numbers.
   const c4 = makeCard({ realChart: true });
   c4._width = 326;
@@ -1379,15 +1403,17 @@ r2("T2-4", () => {
   for (let t = 0; t <= 3600; t += 8) pts.push([t, Math.min(225, t), 1]);
   card._onLive(running({ elapsed: 3600, water: 225, pour: 3, flow: 0, point: pts[pts.length - 1], profile: pts, next_in: null }));
   const svg = svgOf(card);
-  const H = 300;
-  const ticks = [...svg.matchAll(new RegExp(`<text x="([\\d.]+)" y="${H - 8}\\.0" text-anchor="middle"[^>]*>([^<]*)<`, "g"))].map((m) => ({ x: +m[1], t: m[2] }));
-  assert.ok(ticks.length >= 3 && ticks.length <= 14, `ticks ${ticks.length}`);
+  const ticks = frameOf(svg).time.map((t) => ({ x: t.x, t: t.text, v: t.t }));
+  // (Shared time axis: at most 9 intervals, only whole-second labels; past 60 s steps only multiples of 60.)
+  assert.ok(ticks.length >= 3 && ticks.length <= 10, `ticks ${ticks.length}`);
   for (let i = 1; i < ticks.length; i++) assert.ok(ticks[i].x - ticks[i - 1].x >= 40, `ticks ${ticks[i - 1].t} / ${ticks[i].t}`);
+  for (const t of ticks) assert.equal(t.t, `${card._fmt(t.v, 0)}s`);
+  assert.equal((ticks[1].v - ticks[0].v) % 60, 0, "past one minute the steps are whole minutes");
   // The short run keeps its 30 s ticks.
   const c2 = makeCard({ realChart: true });
   c2._onLive(at(33, { water: 46, flow: 0 }));
-  const t2 = [...svgOf(c2).matchAll(new RegExp(`y="${H - 8}\\.0" text-anchor="middle"[^>]*>([^<]*)<`, "g"))].map((m) => m[1]);
-  assert.deepEqual(t2.slice(0, 3), ["0:00", "0:30", "1:00"]);
+  const t2 = frameOf(svgOf(c2)).time.map((t) => t.text);
+  assert.deepEqual(t2.slice(0, 3), ["0s", "30s", "60s"]);
 });
 
 // T2-6: the now-line stands at the running clock, the curve ends at the last point.
@@ -1500,10 +1526,9 @@ r2("T4b hint", () => {
   // The axis: 0 is where the brew time begins, the countdown lies left of it.
   const ax = Card.pourChart.axes(spec);
   assert.equal(ax.tMin, -5);
-  const xs = (t) => [...svg.matchAll(/<text x="([\d.]+)"[^>]*>(\d+:\d\d)</g)].filter((m) => m[2] === t).map((m) => +m[1]);
-  const x0 = xs("0:00")[0];
+  const x0 = frameOf(svg).time.find((t) => t.text === "0s").x;
   const xr = +/data-role="countdown" x="([\d.]+)" y="[\d.]+" width="([\d.]+)"/.exec(svg)[1];
-  assert.ok(Math.abs(xr + +/data-role="countdown" x="[\d.]+" y="[\d.]+" width="([\d.]+)"/.exec(svg)[1] - x0) < 0.1, "the empty phase ends at 0:00");
+  assert.ok(Math.abs(xr + +/data-role="countdown" x="[\d.]+" y="[\d.]+" width="([\d.]+)"/.exec(svg)[1] - x0) < 0.1, "the empty phase ends at 0 s");
   // Without a countdown the axis starts at 0 and nothing of it is drawn.
   card._onLive(ready());
   assert.equal(Card.pourChart.axes(card._pourChartSpec()).tMin, 0);

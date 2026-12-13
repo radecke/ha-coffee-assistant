@@ -10,7 +10,11 @@
 //  - stored views of all four hardware stages render (the real brew of
 //    2026-12-13 and variants of it), at the widths 390 and 900;
 //  - the live view and the ready view obey the same rules;
-//  - the Dosis tile looks like the Zeit tile (size, weight, unit, baseline, colour).
+//  - the Dosis tile looks like the Zeit tile (size, weight, unit, baseline, colour);
+//  - the pour-over chart draws the same frame (stored, ready, live and replay views,
+//    at 390 and 1180 px): weight labels on the flow grid, exact whole-second time
+//    labels with their ticks, no unit captions, its big tiles typed like the espresso tiles,
+//    the replay's ghost.
 // Waiting is on a fake clock only. Run: node tests/card_chart_grid_test.mjs
 // (skips without Playwright / Chromium).
 import assert from "node:assert/strict";
@@ -18,6 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPlaywright, makePage } from "./pw_helper.mjs";
+import { openMotion } from "./motion_harness.mjs";
 
 const pw = loadPlaywright();
 if (!pw) {
@@ -532,6 +537,192 @@ for (const pressure of [false, true]) {
     checkTiles(`live ${pressure ? "with" : "no"} pressure`, await tileStyles(page));
     group(`live tiles ${pressure}: no page errors`, () => assert.deepEqual(errors, []));
     await ctx.close();
+  }
+}
+
+// ---- 5. the pour-over chart: the same frame, in every view --------------
+const POUR = JSON.parse(fs.readFileSync(path.join(here, "fixtures/pourover_replay_stored_2026-12-02.json"), "utf8")).brew;
+
+// Reads the pour-over chart's frame (the shared one) and its layers; plain numbers only.
+function readPour(M) {
+  return M.ev(() => {
+    const c = window.__mh.card;
+    const svg = c._pc.svg;
+    const num = (e, a) => Number(e.getAttribute(a));
+    const frame = svg.querySelector('[data-layer="frame"]');
+    const hlines = [...frame.querySelectorAll("line:not([data-role])")].filter((l) => l.getAttribute("y1") === l.getAttribute("y2")).map((l) => num(l, "y1"));
+    const left = [...frame.querySelectorAll("text:not([data-role])")].filter((t) => t.getAttribute("text-anchor") === "end").map((t) => ({ y: num(t, "y"), s: t.textContent }));
+    const role = (r) => [...svg.querySelectorAll(`text[data-role="${r}"]`)].map((t) => ({ x: num(t, "x"), y: num(t, "y"), v: Number(t.getAttribute("data-v")), s: t.textContent }));
+    const marks = (r) => [...svg.querySelectorAll(`line[data-role="${r}"]`)].map((l) => ({ x1: num(l, "x1"), x2: num(l, "x2"), y1: num(l, "y1"), y2: num(l, "y2"), v: Number(l.getAttribute("data-v")) }));
+    const plot = svg.querySelector('[data-layer="plot"]');
+    const kids = [...plot.children];
+    const idx = (f) => kids.findIndex(f);
+    const order = {
+      area: idx((n) => n.tagName === "path" && n.getAttribute("fill-opacity") === "0.12"),
+      marks: idx((n) => n.getAttribute("data-layer") === "time-marks"),
+      flow: idx((n) => n.tagName === "path" && n.getAttribute("stroke") === "var(--primary-color)" && n.getAttribute("fill") === "none" && !n.getAttribute("data-role")),
+      weight: idx((n) => n.getAttribute("data-role") === "weight"),
+    };
+    const frameTexts = [...frame.querySelectorAll("text")].map((t) => t.textContent.trim());
+    const g = c._geo;
+    const pad = g.pad;
+    const sh = g.shown;
+    const plotW = Math.max(10, g.width - pad.left - sh.padRight);
+    const plotH = sh.chartH - pad.top - pad.bottom - sh.band;
+    return {
+      hlines, left, weight: role("weight-tick"), time: role("time-tick"), up: marks("time-mark"), low: marks("time-mark-low"), order, frameTexts,
+      ghost: [...svg.querySelectorAll('[data-layer="ghost"]')].map((n) => ({ paths: n.querySelectorAll("path").length, opacity: n.getAttribute("opacity") })),
+      geo: { tMin: sh.tMin, tMax: sh.tMax, x: (t) => 0, plotH, plotW, padLeft: pad.left, padTop: pad.top, wStep: Number(c._geo.target.wRatio) },
+      x: { x0: pad.left + ((0 - sh.tMin) / (sh.tMax - sh.tMin)) * plotW, per: plotW / (sh.tMax - sh.tMin) },
+      baseline: pad.top + plotH,
+      moving: !!c._geoTw,
+    };
+  });
+}
+
+function checkPour(label, r) {
+  group(`${label}: weight labels on the flow grid lines (offset 0)`, () => {
+    assert.ok(r.hlines.length >= 3, `grid lines ${r.hlines.length}`);
+    assert.equal(r.left.length, r.hlines.length);
+    assert.equal(r.weight.length, r.hlines.length);
+    // (By place, not by order: the labels of an earlier view may still be fading in the list.)
+    for (const w of r.weight) assert.ok(r.left.some((l) => Math.abs(l.y - w.y) < EPS), `weight label ${w.s} level with a flow label`);
+    const ws = [...r.weight].sort((a, b) => a.y - b.y).reverse();
+    const step = ws[1].v - ws[0].v;
+    ws.forEach((w, k) => assert.equal(w.v, k * step, "k x step"));
+    assert.ok(Number.isInteger(step) && [1, 2, 2.5, 5].some((m) => Number.isInteger(Math.log10(step / m))), `whole-gram nice step ${step}`);
+  });
+  group(`${label}: time labels exact whole seconds on the 1/2/5/10/15/30/60 s steps, at most 9 intervals`, () => {
+    assert.ok(r.time.length >= 2 && r.time.length <= 10, `labels ${r.time.length}`);
+    for (const t of r.time) assert.equal(t.s, `${t.v}s`, `label of ${t.v}`);
+    const step = r.time[1].v - r.time[0].v;
+    assert.ok(STEPS.includes(step) || (step > 60 && step % 60 === 0), `step ${step}`);
+    r.time.forEach((t, k) => assert.equal(t.v, k * step));
+  });
+  group(`${label}: time labels at their x, one tick 5 px up from the 0 line, none from a band`, () => {
+    for (const t of r.time) assert.ok(Math.abs(t.x - (r.x.x0 + t.v * r.x.per)) < 0.01, `x of ${t.v}`);
+    assert.equal(r.up.length, r.time.length);
+    for (const m of r.up) {
+      const t = r.time.find((q) => q.v === m.v);
+      assert.ok(t, `tick ${m.v} has its label`);
+      assert.ok(Math.abs(m.x1 - t.x) < 1e-9 && m.x1 === m.x2, "tick at the label's x");
+      assert.equal(m.y2 - m.y1, 5);
+      assert.ok(Math.abs(m.y2 - r.baseline) < 0.01, `tick stands on the 0 line (${m.y2} vs ${r.baseline})`);
+    }
+    assert.equal(r.low.length, 0, "no band: no lower ticks");
+  });
+  group(`${label}: the ticks lie above the fill and under the curves`, () => {
+    assert.ok(r.order.marks >= 0);
+    if (r.order.area >= 0) assert.ok(r.order.marks > r.order.area, "above the flow fill");
+    for (const k of ["flow", "weight"]) if (r.order[k] >= 0) assert.ok(r.order.marks < r.order[k], `under the ${k} curve`);
+  });
+  group(`${label}: no unit on the axes but the "s" of the time labels`, () => {
+    for (const t of r.frameTexts) assert.match(t, /^(\d+(\.\d)?|\d+s)$/, `frame text "${t}"`);
+  });
+}
+
+const pourLayouts = [["wide", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]];
+for (const [lname, layout] of pourLayouts) {
+  const M = await openMotion({ browser, scale: 1, pour: POUR, brew: REAL, expand: false, ...layout, slot: 0 });
+  try {
+    // stored
+    await M.mount("pour-stored");
+    checkPour(`pour stored @${lname}`, await readPour(M));
+    // ready (Prepare brew)
+    await M.ev(() => window.__mh.pourReady());
+    await M.stepMs(1500);
+    await M.settle();
+    checkPour(`pour ready @${lname}`, await readPour(M));
+    // live
+    await M.ev(() => window.__mh.pourRun(0));
+    await M.stepMs(8000);
+    checkPour(`pour live @${lname}`, await readPour(M));
+    await M.ev(() => window.__mh.pourEnd());
+    await M.stepMs(4000);
+    await M.settle();
+    checkPour(`pour stored again @${lname}`, await readPour(M));
+    group(`pour @${lname}: no page errors`, () => assert.deepEqual(M.errors, []));
+  } catch (err) {
+    group(`pour @${lname}: ran`, () => { throw err; });
+  } finally {
+    await M.close();
+  }
+}
+// replay: the stored curves stay as a ghost under it (MOTION.GHOST = 0.2); the axes keep the stored scale; it ends with the ghost gone.
+{
+  const M = await openMotion({ browser, scale: 1, pour: POUR, brew: REAL, expand: false, width: 1180, height: 820, slot: 0 });
+  try {
+    await M.mount("pour-stored");
+    const before = await readPour(M);
+    await M.ev(() => window.__mh.clickReplay());
+    await M.stepMs(1500);
+    const r = await readPour(M);
+    checkPour("pour replay @wide", r);
+    group("pour replay: the axes keep the stored scale", () => {
+      assert.equal(r.x.per, before.x.per);
+      assert.deepEqual(r.time.map((t) => t.v), before.time.map((t) => t.v));
+      assert.deepEqual(r.weight.map((t) => t.s), before.weight.map((t) => t.s));
+    });
+    group("pour replay: the stored curves stay as a ghost (area, flow, weight at 0.2)", () => {
+      assert.equal(r.ghost.length, 1);
+      assert.equal(r.ghost[0].paths, 3);
+      assert.equal(Number(r.ghost[0].opacity), 0.2);
+    });
+    await M.ev(() => window.__mh.clickReplay());
+    await M.stepMs(2500);
+    await M.settle();
+    const after = await readPour(M);
+    group("pour replay: stopped - the ghost is gone and the view equals the stored one", () => {
+      assert.equal(after.ghost.length, 0);
+      assert.deepEqual(after.time.map((t) => t.s), before.time.map((t) => t.s));
+      assert.deepEqual(after.weight.map((t) => t.s), before.weight.map((t) => t.s));
+    });
+    group("pour replay: no page errors", () => assert.deepEqual(M.errors, []));
+  } catch (err) {
+    group("pour replay: ran", () => { throw err; });
+  } finally {
+    await M.close();
+  }
+}
+// The big tiles of the pour-over views are typed like the espresso tiles (the same classes and rules).
+{
+  const read = (M) => M.ev(() => {
+    const c = window.__mh.card;
+    const big = [...c.shadowRoot.querySelectorAll(".stats .stat.big")].map((s) => {
+      const v = s.querySelector(".value");
+      const u = s.querySelector(".unit");
+      const cv = getComputedStyle(v);
+      return { txt: s.querySelector(".value").classList.contains("txt"), label: s.querySelector(".label").textContent.trim(), vFont: cv.fontSize, vWeight: cv.fontWeight, vLine: cv.lineHeight, uFont: u ? getComputedStyle(u).fontSize : null, uWeight: u ? getComputedStyle(u).fontWeight : null };
+    });
+    return big;
+  });
+  const E = await openMotion({ browser, scale: 1, pour: POUR, brew: REAL, expand: false, width: 1180, height: 820, slot: 0 });
+  const P = await openMotion({ browser, scale: 1, pour: POUR, brew: REAL, expand: false, width: 1180, height: 820, slot: 0 });
+  try {
+    await E.mount("ready");
+    const esp = await read(E);
+    await P.mount("pour-stored");
+    await P.ev(() => window.__mh.pourReady());
+    await P.stepMs(1500);
+    await P.settle();
+    const pour = await read(P);
+    group("pour ready tiles: Dose is typed like the espresso Dose tile", () => {
+      const ed = esp.find((t) => /dos/i.test(t.label));
+      const pd = pour.find((t) => /dos/i.test(t.label));
+      assert.ok(ed && pd, `tiles ${esp.map((t) => t.label)} / ${pour.map((t) => t.label)}`);
+      for (const k of ["vFont", "vWeight", "vLine", "uFont", "uWeight"]) assert.equal(pd[k], ed[k], k);
+    });
+    group("pour ready tiles: every big tile has the same value typography", () => {
+      // (The target time is text, not a figure: its own, smaller value type.)
+      const figs = pour.filter((t) => !t.txt);
+      assert.ok(figs.length >= 3, `figures ${figs.length}`);
+      for (const t of figs) for (const k of ["vFont", "vWeight", "vLine"]) assert.equal(t[k], figs[0][k], `${t.label} ${k}`);
+    });
+  } catch (err) {
+    group("pour tiles: ran", () => { throw err; });
+  } finally {
+    await E.close();
+    await P.close();
   }
 }
 

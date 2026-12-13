@@ -181,30 +181,34 @@ function liveAt(t, o = {}) {
 
 // ---- reading the picture
 const nums = (svg, re) => [...svg.matchAll(re)].map((m) => Number(m[1]));
-// Seconds per pixel from the time ticks 0:00 and 0:30.
+// The time axis from its labels (the shared frame, 1.4.0b1: "0s", "30s" ...): x of 0 s and pixels per second.
+function timeScale(svg) {
+  const ticks = [...svg.matchAll(/<text\b[^>]*?\bx="(-?[\d.]+)"[^>]*data-role="time-tick" data-v="(-?[\d.]+)"/g)].map((m) => ({ x: Number(m[1]), v: Number(m[2]) }));
+  const t0 = ticks.find((t) => t.v === 0);
+  const t1 = ticks.find((t) => t.v > 0);
+  return { x0: t0.x, per: (t1.x - t0.x) / t1.v };
+}
+// Seconds per pixel from the time ticks.
 function secOf(svg) {
-  const x = (label) => Number(new RegExp(`<text x="([\\d.]+)"[^>]*>${label}</text>`).exec(svg)[1]);
-  const x0 = x("0:00");
-  const per = (x("0:30") - x0) / 30;
+  const { x0, per } = timeScale(svg);
   return (px) => (px - x0) / per;
 }
 // The now line's place in seconds (the axis may be negative: the countdown).
 function lineT(card) {
   const svg = svgOf(card);
-  const tx = /<text x="([\d.]+)"[^>]*>0:00<\/text>/.exec(svg);
-  const x0 = Number(tx[1]);
-  const per = (Number(/<text x="([\d.]+)"[^>]*>0:30<\/text>/.exec(svg)[1]) - x0) / 30;
+  const { x0, per } = timeScale(svg);
   return (Number(/data-role="now" x1="([\d.]+)"/.exec(svg)[1]) - x0) / per;
 }
 // The markers' place (the curve's drawn end) in seconds.
 function markT(card) {
   const svg = svgOf(card);
-  const x0 = Number(/<text x="([\d.]+)"[^>]*>0:00<\/text>/.exec(svg)[1]);
-  const per = (Number(/<text x="([\d.]+)"[^>]*>0:30<\/text>/.exec(svg)[1]) - x0) / 30;
+  const { x0, per } = timeScale(svg);
   return (Number(/<circle cx="([\d.]+)"/.exec(svg)[1]) - x0) / per;
 }
-const rightTicks = (svg) => [...svg.matchAll(/<text x="558\.0" y="[\d.]+"[^>]*>(\d+)<\/text>/g)].map((m) => Number(m[1]));
+const rightTicks = (svg) => [...svg.matchAll(/<text\b[^>]*data-role="weight-tick"[^>]*>(\d+)<\/text>/g)].map((m) => Number(m[1]));
 const distinct = (a) => new Set(a.map((v) => v.toFixed(2))).size;
+// (The markup has 0.1 px: half of it, plus a little, is the most a place can be off; the tolerance of 0.01 s was that at 3 px per second.)
+const PX = 0.06;
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
 // The line's place in pixels (x1 of the now line).
 const lineX = (card) => Number(/data-role="now" x1="(-?[\d.]+)"/.exec(svgOf(card))[1]);
@@ -268,7 +272,9 @@ scenario('1 Live, running: the now line runs with the clock, not once a second. 
   near(lineT(card), 12.5, 0.1, "at 12.5 s the line stands at 12.5");
   const seen = [];
   advance(1000, () => seen.push(lineT(card)));
-  assert.ok(distinct(seen) >= 30, `many places within a second: ${distinct(seen)}`);
+  // (The line's x is written to 0.1 px: a second at p px per second has at most 10 p places; 90 % of them, 30 at the old 165 s axis.)
+  const most = Math.floor(9 * timeScale(svgOf(card)).per);
+  assert.ok(distinct(seen) >= most, `many places within a second: ${distinct(seen)} of ${most}`);
   assert.deepEqual(seen, [...seen].sort((a, b) => a - b), "the line only goes forwards");
   near(seen[seen.length - 1], 13.5, 0.1, "13.5 s after 1.5 s");
   scenarios++;
@@ -354,24 +360,19 @@ scenario("3b Live: no standstill of the curve's end; no signal: it waits at the 
   scenarios++;
 });
 
-// 4. Live: an axis that has to grow glides there (the weight reaches past the
-//    axis); the ticks follow, the plot does not draw outside itself.
-scenario('4 Live: an axis that has to grow glides there (the weight reaches past the', () => {
+// 4. Live: an axis that has to grow (the weight reaches past the axis) gets its
+//    new range on the shared rules; ticks and plot follow. (This DOM has no Web
+//    Animations: the glide to the new range is the card's shared one,
+//    _glideGeometry, tested in the browser tests card_motion_test.mjs and
+//    card_chart_grid_test.mjs; here the range is there at once.)
+scenario('4 Live: an axis that has to grow gets its new range (the weight reaches past the', () => {
   const card = liveAt(30);
   advance(100);
-  assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300], "weight axis to 300 g");
-  card._onLive(running({ elapsed: 31, water: 330, flow: 9, point: [31, 330, 9], pour: 2, target: 90 }));
+  assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300, 400], "weight axis to 400 g (4 intervals on the pace grid)");
+  card._onLive(running({ elapsed: 31, water: 430, flow: 9, point: [31, 430, 9], pour: 2, target: 90 }));
   card._renderPourView(true);
-  assert.notDeepEqual(rightTicks(svgOf(card)), [0, 150, 300, 450], "not at once");
-  const sets = new Set();
-  let clipped = false;
-  advance(1500, () => {
-    sets.add(rightTicks(svgOf(card)).join(","));
-    if (/clip-path="url\(#pv-clip\)"/.test(svgOf(card))) clipped = true;
-  });
-  assert.ok(clipped, "the plot is clipped while an axis glides");
-  assert.ok(sets.size >= 2, `it passes places on the way: ${[...sets].join(" | ")}`);
-  assert.deepEqual(rightTicks(svgOf(card)), [0, 150, 300, 450], "arrived: the axis of the new range");
+  advance(1500);
+  assert.deepEqual(rightTicks(svgOf(card)), [0, 200, 400, 600, 800], "the axis of the new range");
   assert.ok(!/clip-path/.test(svgOf(card)), "settled: no clip");
   scenarios++;
 });
@@ -379,21 +380,21 @@ scenario('4 Live: an axis that has to grow glides there (the weight reaches past
 // 4b. A range that shrinks (a new run) shows at once, not gliding down.
 scenario('4b A range that shrinks (a new run) shows at once, not gliding down.', () => {
   const card = liveAt(30);
-  card._onLive(running({ elapsed: 31, water: 330, flow: 9, point: [31, 330, 9], pour: 2, target: 90 }));
+  card._onLive(running({ elapsed: 31, water: 430, flow: 9, point: [31, 430, 9], pour: 2, target: 90 }));
   advance(2000);
   card._onLive(readyMsg());
-  assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300], "ready view: its own range at once");
+  assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300, 400], "ready view: its own range at once");
   scenarios++;
 });
 
 // 4c. A range that shrinks in a live run (a snapshot with less than before) shows at once.
 scenario('4c A range that shrinks in a live run shows at once, not held at the old size', () => {
   const card = liveAt(30);
-  card._onLive(running({ elapsed: 31, water: 330, flow: 9, point: [31, 330, 9], pour: 2, target: 90 }));
+  card._onLive(running({ elapsed: 31, water: 430, flow: 9, point: [31, 430, 9], pour: 2, target: 90 }));
   advance(2000);
-  assert.deepEqual(rightTicks(svgOf(card)), [0, 150, 300, 450], "(settled at the large range)");
+  assert.deepEqual(rightTicks(svgOf(card)), [0, 200, 400, 600, 800], "(settled at the large range)");
   card._onLive(running({ elapsed: 31, water: 38, flow: 7, point: [31, 38, 7], profile: run(5), pour: 2, target: 90 }));
-  assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300], "the smaller range at once");
+  assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300, 400], "the smaller range at once");
   scenarios++;
 });
 
@@ -462,9 +463,9 @@ scenario("7 Reduced motion: no frames; the curve's end and the axes are at once"
     assert.equal(frames, f0, "no frames");
     const pts = run(21.5);
     card._onLive(running({ elapsed: 21.5, water: pts[pts.length - 1][1], point: pts[pts.length - 1] }));
-    near(markT(card), 21.5, 0.01, "the end is at the newest point at once");
-    card._onLive(running({ elapsed: 22, water: 330, flow: 9, point: [22, 330, 9], pour: 2, target: 90 }));
-    assert.deepEqual(rightTicks(svgOf(card)), [0, 150, 300, 450], "the axis at once");
+    near(markT(card), 21.5, PX / timeScale(svgOf(card)).per, "the end is at the newest point at once");
+    card._onLive(running({ elapsed: 22, water: 430, flow: 9, point: [22, 430, 9], pour: 2, target: 90 }));
+    assert.deepEqual(rightTicks(svgOf(card)), [0, 200, 400, 600, 800], "the axis at once");
     assert.ok(!/clip-path/.test(svgOf(card)), "no clip");
     const seen = [];
     advance(3000, () => seen.push(lineT(card)));
@@ -660,22 +661,19 @@ scenario('11 The label beside the line shows what the "Poured" card shows', () =
   scenarios++;
 });
 
-// 12. Countdown -> run: the line does not jump when the time axis loses its
-//     negative start (the origin glides to 0:00 like the other axes).
-scenario("12 The countdown's end: no jump of the line (the axis origin glides)", () => {
+// 12. Countdown -> run: the time axis loses its negative start. (The origin glides to 0 s on the card's shared
+//     glide, _glideGeometry; this DOM has no Web Animations, so it is at 0 s at once here. The glide itself - no jump
+//     of the line, of the labels or of the scale - is measured in card_motion_test.mjs and card_chart_grid_test.mjs.)
+scenario("12 The countdown's end: the axis starts at 0 s, no clip left behind", () => {
   const card = makeCard({ realChart: true });
   arm(card);
   card._onLive(countdown(1));
   advance(980);
-  const x0 = lineX(card);
-  const zero = (c) => Number(/<text x="(-?[\d.]+)"[^>]*>0:00<\/text>/.exec(svgOf(c))[1]);
-  assert.ok(zero(card) > 50, `in the countdown the axis starts before 0:00: ${zero(card)}`);
+  const zero = (c) => timeScale(svgOf(c)).x0;
+  assert.ok(zero(card) > 50, `in the countdown the axis starts before 0 s: ${zero(card)}`);
   card._onLive(running({ elapsed: 0, water: 0, flow: 0, point: [0, 0, 0], profile: [[0, 0, 0]], pour: 1, target: 45 }));
-  const xs = [lineX(card)];
-  advance(1500, () => xs.push(lineX(card)));
-  const steps = xs.map((x, i) => (i ? Math.abs(x - xs[i - 1]) : Math.abs(x - x0)));
-  assert.ok(Math.max(...steps) < 5, `no jump in pixels: the biggest step is ${Math.max(...steps).toFixed(1)} px`);
-  near(zero(card), 44, 0.1, "settled: the axis starts at 0:00");
+  advance(1500);
+  near(zero(card), 44, 0.1, "settled: the axis starts at 0 s");
   assert.ok(!/clip-path/.test(svgOf(card)), "settled: no clip");
   scenarios++;
 });
@@ -692,12 +690,12 @@ scenario("13 Reduced motion in a live run: the end jumps to the newest point and
   try {
     // (No frame is pending: the drawing itself puts the end at the newest point.)
     card._renderChart();
-    near(markT(card), card._pourPts[card._pourPts.length - 1][0], 0.01, "at the newest point at the next drawing");
+    near(markT(card), card._pourPts[card._pourPts.length - 1][0], PX / timeScale(svgOf(card)).per, "at the newest point at the next drawing");
     advance(1100);
     const marks = [];
     feedLive(card, 13, 17, { first: false, each: () => marks.push(markT(card)) });
     const newest = card._pourPts[card._pourPts.length - 1][0];
-    near(markT(card), newest, 0.01, "it follows the newest point");
+    near(markT(card), newest, PX / timeScale(svgOf(card)).per, "it follows the newest point");
     assert.ok(distinct(marks) >= 6, `and goes on: ${distinct(marks)} places`);
   } finally {
     reduced = false;
@@ -792,33 +790,29 @@ scenario("18 The lag behind the newest point never exceeds 1.5 s", () => {
   scenarios++;
 });
 
-// 19. A replay starts with the time axis at 0:00, also when a live run left its
-//     axis origin mid-glide (the glide state is cleared at the start).
-scenario("19 Replay start: no origin glide left over from a live run", () => {
-  const zero = (c) => Number(/<text x="(-?[\d.]+)"[^>]*>0:00<\/text>/.exec(svgOf(c))[1]);
+// 19. A replay starts with the time axis at 0 s (the stored brew's scales: no leftover from a live run).
+scenario("19 Replay start: the time axis starts at 0 s", () => {
+  const zero = (c) => timeScale(svgOf(c)).x0;
   const rc = replayCard(fullCurve());
   rc._endPourReplay();
-  rc._pourOrigin = { from: -5, target: 0, t0: NOW, cur: -4 };
+  rc._geo = { mode: "pour:live", width: 600, target: { tMin: -5, tMax: 100, fMax: 10, wMax: 400, band: 0, padRight: 48, chartH: 300, ratio: 1, wRatio: 1 }, shown: { tMin: -4, tMax: 100, fMax: 10, wMax: 400, band: 0, padRight: 48, chartH: 300, ratio: 1, wRatio: 1 }, pad: { left: 44, right: 48, top: 34, bottom: 26 } };
   rc._toggleReplay();
   rc._renderChart();
-  near(zero(rc), 44, 0.1, "the axis starts at 0:00 at once");
+  near(zero(rc), 44, 0.1, "the axis starts at 0 s at once");
   scenarios++;
 });
 
-// 20. The time axis's origin only ever glides forwards (from the countdown's
-//     negative start to 0:00), never back.
-scenario("20 The axis origin never glides backwards", () => {
-  const zero = (c) => Number(/<text x="(-?[\d.]+)"[^>]*>0:00<\/text>/.exec(svgOf(c))[1]);
+// 20. The time axis's origin is the countdown's negative start, then 0 s: it never lies beyond 0 s.
+scenario("20 The axis origin is 0 s once the run is on", () => {
+  const zero = (c) => timeScale(svgOf(c)).x0;
   const card = makeCard({ realChart: true });
   arm(card);
   card._onLive(running({ elapsed: 0, water: 0, flow: 0, point: [0, 0, 0], profile: [[0, 0, 0]], pour: 1, target: 45 }));
   advance(1000);
-  near(zero(card), 44, 0.1, "settled at 0:00");
-  card._pourOrigin = { from: 2, target: 2, t0: null, cur: 2 };
+  near(zero(card), 44, 0.1, "settled at 0 s");
   card._renderChart();
-  near(zero(card), 44, 0.1, "an origin beyond 0:00 is not glided back to it");
-  // (A glide backwards is not drawn either - the chart then takes its own range - so the state is what shows it.)
-  assert.equal(card._pourOrigin.cur, 0, "the origin is 0:00 at once, not a glide from 2 s");
+  near(zero(card), 44, 0.1, "and it stays there");
+  assert.equal(card._geo.shown.tMin, 0, "the drawn origin is 0 s");
   scenarios++;
 });
 

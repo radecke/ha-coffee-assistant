@@ -227,6 +227,8 @@ function pageLib(opts) {
     mh.onSubscribe = () => {
       if (liveAt) mh.startStream(Number(liveAt[1]));
       else mh.send({ type: "live_idle" });
+      // A pour-over recipe is chosen: the integration tells the card so before "Prepare brew" (live_pour, phase ready).
+      if (stage === "pour-stored") mh.send(mh.pourMsg("ready"));
       mh.send(mh.readyMsg(mh.switchOn));
     };
     if (mh.card) mh.card.remove();
@@ -382,10 +384,13 @@ function pageLib(opts) {
   };
   mh.pourView = () => !!mh.card._pourView();
   // Skips a running pour-over replay to ``left`` s before its end.
-  mh.pourReplaySeek = (left) => {
+  // ``frames`` > 1: the clock is fast-forwarded over that many frames (the marker runs, it does not leap).
+  mh.pourReplaySeek = (left, frames = 1) => {
     const r = mh.card._preplay;
     if (!r) return false;
-    r.startedAt = performance.now() - (r.end - left) * 1000;
+    const to = performance.now() - (r.end - left) * 1000;
+    if (frames <= 1) r.startedAt = to;
+    else mh.seek = { r, per: (r.startedAt - to) / frames, left: frames };
     return true;
   };
   mh.clickReplay = () => mh.card.shadowRoot.querySelector(".nav .replay").click();
@@ -448,6 +453,8 @@ function pageLib(opts) {
       if (el.closest("defs,clipPath")) return null;
       if (el.closest('[data-layer="hover"]')) return null;
       const a = (n) => el.getAttribute(n) || "";
+      // (A value that follows the clock - the pour-over "now" figures, the countdown - is one piece whatever number it shows, as a tile is by its label.)
+      if (el.tagName === "text" && /^(now-weight|now-flow|countdown-left)$/.test(a("data-role"))) return "text:value:" + a("data-role");
       if (el.tagName === "text") return "text:" + a("fill").slice(0, 20) + ":" + a("text-anchor") + ":" + norm(el.textContent);
       if (el.tagName === "line" && !a("data-role") && !a("stroke-dasharray")) return null; // grid lines (their labels carry them)
       if (a("data-role") === "time-mark" || a("data-role") === "time-mark-low") return a("data-role") + ":" + a("data-v");
@@ -548,20 +555,23 @@ function pageLib(opts) {
     sample.tBad = [];
     sample.mN = 0;
     sample.mBad = [];
-    const esSvg = card._es && card._es.svg;
+    // (The espresso chart's SVG or the pour-over chart's: they draw the same frame; ``pad`` is the chart's own.)
+    const esSvg = (card._es && card._es.svg) || (card._pc && card._pc.svg);
     const gs = card._geo;
     if (esSvg && gs) {
-      const plotW = Math.max(10, gs.width - 36 - gs.shown.padRight);
+      const pad = gs.pad || { left: 36, bottom: 24 };
+      const plotW = Math.max(10, gs.width - pad.left - gs.shown.padRight);
+      const tMin = gs.shown.tMin || 0;
       const labels = [...esSvg.querySelectorAll('text[data-role="time-tick"]')];
       const marks = [...esSvg.querySelectorAll('line[data-role="time-mark"]')];
       const marksLow = [...esSvg.querySelectorAll('line[data-role="time-mark-low"]')];
       const op = (el) => (el.hasAttribute("opacity") ? +el.getAttribute("opacity") : 1);
-      const bottom = gs.shown.chartH - 24 - gs.shown.band;
+      const bottom = gs.shown.chartH - pad.bottom - gs.shown.band;
       for (const el of labels) {
         if (eff(el) <= 0.01) continue;
         const v = parseFloat(el.getAttribute("data-v"));
         const want = card._fmt(v, 0) + "s";
-        const xWant = 36 + (v / gs.shown.tMax) * plotW;
+        const xWant = pad.left + ((v - tMin) / (gs.shown.tMax - tMin)) * plotW;
         const x = parseFloat(el.getAttribute("x"));
         sample.tN++;
         if (el.textContent !== want || !Number.isInteger(v) || Math.abs(x - xWant) > 0.01) sample.tBad.push({ v, text: el.textContent, x: +x.toFixed(2), xWant: +xWant.toFixed(2) });
@@ -610,6 +620,7 @@ function pageLib(opts) {
   // ---- the frame loop (fake requestAnimationFrame)
   const loop = () => {
     mh.frames++;
+    if (mh.seek && mh.seek.left-- > 0) mh.seek.r.startedAt -= mh.seek.per;
     sync();
     if (mh.probe.on) {
       try {
