@@ -105,7 +105,7 @@ lift the maximum of mode `cap`.
   from the moment the pressure, with its rise, has reached 30 % of the cap.
   In a simulation fitted to recorded shots (three pucks, five noise sequences each), a 3 bar cap at full
   power with a command delay of 0.3 s (the delay of the test rig; the command path of the device itself
-  takes about 25 ms) is passed by 0.4 to 0.9 bar (mean 0.6 bar) and the pressure is 0.2 to 0.7 bar under
+  takes about 25 ms) is passed by 0.4 to 0.9 bar (mean 0.6 bar) and the pressure is 0.2 to 0.8 bar under
   it after 40 s; with 25 ms it is not passed and the pressure is 0.2 to 0.3 bar under it.
   A 9 bar cap is not passed and a 9 bar target is passed by 0 to 0.8 bar. The fit covers 0 to
   5 bar, the values above that are extrapolated.
