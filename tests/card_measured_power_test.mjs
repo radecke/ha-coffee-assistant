@@ -111,6 +111,28 @@ const TH = { mode: "throttle", applied: true, controlled: true, pump: true, prof
   scenarios++;
 }
 
+// 3b. Right after live_end the stored view still draws the measured line (the
+//     summary has none; the provisional entry keeps the live list) until the
+//     detail replaces it.
+{
+  const card = makeCard();
+  card._onLive({
+    type: "live_start", live_format: 2, start_ts: 0, dose: 18, points: [[0, 0, 0]],
+    weight: 0, flow: 0, timer: 0.25, elapsed: 0.3, phase: "brewing", stop: null, cut: null,
+    target: 36, target_source: "ratio", throttle: { ...TH, power: undefined }, relay_offset: 0,
+    power_points: COMMAND, power_reset: true, measured_points: MEASURED, measured_reset: true,
+    flow_phases: [], pressure_phases: [], open_point: null,
+  });
+  const summary = { id: "e1", start: "2026-12-13T12:52:55+00:00", dose: 18, yield: 36, ratio: 2, duration: 13.19, relay_offset: 0, throttle: TH };
+  card._onLive({ type: "live_end", brew_id: "e1", brew: summary, reason: null });
+  assert.equal(card._live, null);
+  assert.equal(card._cache.get("e1").provisional, true);
+  assert.deepEqual(card._chartThrottle().power, MEASURED, "before the detail: the measured line, not the command");
+  card._cache.set("e1", { id: "e1", relay_offset: 0, throttle: { ...TH, power_measured: MEASURED.slice(0, 2) } });
+  assert.deepEqual(card._chartThrottle().power, MEASURED.slice(0, 2), "the detail replaces it");
+  scenarios++;
+}
+
 // 4. The replay of a stored espresso brew draws the power line (measured if
 //    stored, else the commanded one) and takes the stored phases, released by time.
 function replayOf(throttle) {

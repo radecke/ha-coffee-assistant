@@ -125,7 +125,7 @@ def test_card_measured_pump_power() -> None:
         text=True,
         timeout=60,
     )
-    assert "6 scenarios OK" in out.stdout
+    assert "7 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")

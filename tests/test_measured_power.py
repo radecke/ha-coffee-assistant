@@ -548,11 +548,13 @@ async def test_relay_after_the_scale_timer_still_records_the_measured_trace(
     record = brew["throttle"]
     assert brew["relay_offset"] < 0, "the relay came after the brew start"
     measured = record["power_measured"]
-    assert [p[1] for p in measured] == [27.0] or [p[1] for p in measured][-1] == 27.0
-    assert measured[0][0] >= 0.9 + brew["relay_offset"] - 0.35, "no point before the relay"
-    assert all(a[0] <= b[0] for a, b in zip(measured, measured[1:]))
+    # Pinned (the fixture is deterministic): the sensor already read 63.5 % when
+    # the relay was matched (profile time 1.0 s, brew start = 0), and went to
+    # 27 % at about 2.05 s; the 100 % before the relay is not recorded.
+    assert [p[1] for p in measured] == [63.5, 27.0]
+    assert [p[0] for p in measured] == pytest.approx([1.0, 2.05], abs=0.1)  # HA versions differ by a tick
     command = record["power"]
-    assert command and abs(command[0][0] - measured[0][0]) < 1.0, "aligned with the command trace"
+    assert abs(measured[0][0] - command[0][0]) < 0.15, "aligned with the command trace"
 
 
 async def test_summary_and_event_leave_out_the_measured_trace_the_detail_has_it(

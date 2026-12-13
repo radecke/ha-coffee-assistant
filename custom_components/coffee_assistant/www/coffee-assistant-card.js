@@ -2436,6 +2436,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           ...msg.brew,
           profile: live ? live.points : [],
           ...(live && live.pressureOn ? { pressure: live.pressurePts } : {}),
+          // The summary has no measured trace (it comes with the detail): keep
+          // the live one so the stored view still draws it meanwhile.
+          ...(live && Array.isArray(live.measured) && live.measured.length && msg.brew.throttle
+            ? { throttle: { ...msg.brew.throttle, power_measured: live.measured } }
+            : {}),
           provisional: true,
         });
       } else if (msg.brew_id) {
