@@ -180,7 +180,7 @@ flow_smoothing: 3                       # optional: seconds (0–10), 0 = raw sc
 - **Live:** When a brew starts, the card shows that brew with the auto-stop target below the weight.
 - **Ready:** While **Prepare brew** is on and no brew runs, the card shows the weighed dose and the target for the next brew.
 - **Stored brews:** Each brew shows a smoothed flow line, the bean, the metrics, the target and the recipe. **Replay** plays the brew again in real time. **Delete** removes the brew after a confirmation.
-- **Pump control:** A band below the chart shows the commanded pump power (with a *Pump power* entity).
+- **Pump control:** A band below the chart shows the pump power (with a *Pump power* entity). If the pump device reports its controller power, the band shows that measured power. Otherwise it shows the commanded power.
 
 For a dashboard in YAML mode, add the resource manually. Add the version of the integration as `?v=`. Change this value at each update.
 

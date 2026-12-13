@@ -182,4 +182,4 @@ The *Recipe* select has these attributes for the same function:
 
 The station sends the full field lists of these commands in its answers. Read the answers of a command to see its fields.
 
-The messages of `subscribe_live` carry changes only. `live_start` has `live_format: 2` and the full state. In a later message, a key that is absent keeps its last value. `power_points` lists the new points `[t, %]` of the pump power. If `power_reset` is `true`, drop your list and use `power_points` as the whole list.
+The messages of `subscribe_live` carry changes only. `live_start` has `live_format: 2` and the full state. In a later message, a key that is absent keeps its last value. `power_points` lists the new points `[t, %]` of the pump power. If `power_reset` is `true`, drop your list and use `power_points` as the whole list. `measured_points` and `measured_reset` work in the same way for the measured pump power. They are present only if the pump device reports its controller power. The stored `power_measured` trace is part of the brew detail (`coffee_assistant/brew`), not of the brew list or the `coffee_assistant_brew_completed` event.

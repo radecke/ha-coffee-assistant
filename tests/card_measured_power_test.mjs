@@ -67,6 +67,14 @@ const TH = { mode: "throttle", applied: true, controlled: true, pump: true, prof
   assert.deepEqual(card._chartThrottle().power, MEASURED);
   card._brews = [{ id: "b2", relay_offset: 0, throttle: TH }];
   assert.deepEqual(card._chartThrottle().power, COMMAND);
+  // The list carries no measured trace (like pressure): the stored view takes
+  // it from the brew detail in the cache, and falls back to the commanded one
+  // until the detail is there.
+  card._brews = [{ id: "b3", relay_offset: 0, throttle: TH }];
+  assert.deepEqual(card._chartThrottle().power, COMMAND, "detail not loaded yet");
+  card._cache.set("b3", { id: "b3", relay_offset: 0, throttle: { ...TH, power_measured: MEASURED } });
+  assert.deepEqual(card._chartThrottle().power, MEASURED, "from the detail");
+  assert.equal(card._chartThrottle().measured, true);
   scenarios++;
 }
 

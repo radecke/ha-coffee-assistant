@@ -297,6 +297,7 @@ class _Brew:
     def __init__(self, start: float) -> None:
         self.start = start
         self.relay_mono: float | None = None  # matched relay start
+        self.measured_tried = False  # the measured-power listener was considered
         self.relay_offset: float | None = None  # shot time at profile t = 0
         self.since_last_relay_off: float | None = None
         self.drop = FirstDropDetector()
@@ -783,11 +784,13 @@ class ThrottleControl:
         has the sensor (no setting involved; without it nothing happens)."""
         relay = self.autostop.relay_entity
         if (
-            brew.mode == MODE_OFF
+            brew.measured_tried
+            or brew.mode == MODE_OFF
             or not relay
             or not self.hass.states.is_state(relay, STATE_ON)
         ):
             return
+        brew.measured_tried = True
         entity = detect_measured_power(self.hass, brew.pump)
         if entity is None:
             return
@@ -874,6 +877,10 @@ class ThrottleControl:
             return
         rel = t - start
         self._match_relay(brew)
+        if brew.relay_mono is not None:
+            # The relay may come after the scale timer (up to RELAY_AFTER): the
+            # measured-power listener starts then (once, on the same time base).
+            self._start_measured(brew)
         drop = brew.drop.feed(rel, weight)
         if drop is not None and brew.drop_t is None:
             brew.drop_t = drop

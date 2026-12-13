@@ -5229,10 +5229,17 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       offset = summary.relay_offset;
     }
     if (!src) return this._live ? null : throttleView(src, offset);
+    // The list carries no measured trace (like pressure, it comes with the
+    // brew detail, 1.3.1b2): a stored brew takes it from the detail cache.
+    let measured = src.power_measured;
+    if (!this._live && !Array.isArray(measured)) {
+      const detail = this._cache.get(this._brews[this._index].id);
+      measured = detail && detail.throttle ? detail.throttle.power_measured : undefined;
+    }
     const c = this._thView;
-    if (c && c.src === src && c.offset === offset && c.rev === rev && c.power === src.power && c.measured === src.power_measured) return c.view;
-    const view = throttleView(src, offset);
-    this._thView = { src, offset, rev, power: src.power, measured: src.power_measured, view };
+    if (c && c.src === src && c.offset === offset && c.rev === rev && c.power === src.power && c.measured === measured) return c.view;
+    const view = throttleView(measured && measured !== src.power_measured ? { ...src, power_measured: measured } : src, offset);
+    this._thView = { src, offset, rev, power: src.power, measured, view };
     return view;
   }
 

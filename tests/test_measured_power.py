@@ -37,7 +37,9 @@ from test_device_mode import (  # noqa: E402
     HOLD,
     MAC,
     V1,
+    V1_SUB,
     V3,
+    V3_SUB,
     Device,
     _register,
     _station,
@@ -82,7 +84,8 @@ def _register_device(
 
 async def _shot(
     hass: HomeAssistant, station, tclock, power, *, seconds: float = 15.0,
-    live: list | None = None, midway: Any = None,
+    live: list | None = None, midway: Any = None, timer_at: float = 0.6,
+    relay_at: float = 0.0,
 ) -> dict[str, Any]:
     """A whole shot with a brew behind the relay; ``power(s)`` is the value of
     the sensor (``(entity, value)`` pairs or None) at shot time ``s``. Returns
@@ -91,12 +94,18 @@ async def _shot(
     scale.weigh_dose(18.0)
     scale.station.async_set_brew_ready(True)
     t0 = tclock.t
-    _relay(hass, True)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    relayed = relay_at <= 0.0
+    if relayed:
+        _relay(hass, True)
+        await hass.async_block_till_done(wait_background_tasks=True)
     weight, started = 0.0, False
     for step in range(round(seconds * 10)):
         s = tclock.t - t0
-        if not started and s >= 0.6:
+        if not relayed and s >= relay_at:
+            _relay(hass, True)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            relayed = True
+        if not started and s >= timer_at:
             scale.status(DeviceState.TIMING)
             scale.timer_start = tclock.t
             started = True
@@ -147,7 +156,10 @@ def _changes(power) -> Any:
 # ------------------------------------------------------------ detection
 
 
-@pytest.mark.parametrize("fmt", [V1, V3], ids=["unique id v1 (HA 2026.5)", "unique id v3 (HA 2026.12)"])
+@pytest.mark.parametrize(
+    "fmt", [V1, V3, V1_SUB, V3_SUB],
+    ids=["unique id v1 (HA 2026.5)", "unique id v3 (HA 2026.12)", "v1 sub-device", "v3 sub-device"],
+)
 async def test_detects_the_controller_power_sensor_of_the_pump_device(
     hass: HomeAssistant, entry, fmt: str
 ) -> None:
@@ -514,3 +526,51 @@ async def test_live_push_without_the_sensor_has_no_measured_fields(
     await _shot(hass, station, tclock, lambda s: [])
     assert live and all("measured_points" not in m and "measured_reset" not in m for m in live)
     assert any("power_points" in m for m in live)
+
+
+# ------------------------------- the relay comes after the scale timer
+
+
+async def test_relay_after_the_scale_timer_still_records_the_measured_trace(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """The timer starts at s = 0, the relay at s = 1.0 (allowed up to RELAY_AFTER):
+    the brew exists while the relay is still off, the listener starts when the
+    relay is matched and the trace stays on the profile time of the command trace."""
+    station = await _station(hass, entry, CAPPED)
+    _register(hass, entry)
+    Pump(hass, step=1.0)
+    Device(hass)
+    _set(hass, "unknown")
+    brew = await _shot(
+        hass, station, tclock, _changes(_cap_power), timer_at=0.0, relay_at=1.0,
+    )
+    record = brew["throttle"]
+    assert brew["relay_offset"] < 0, "the relay came after the brew start"
+    measured = record["power_measured"]
+    assert [p[1] for p in measured] == [27.0] or [p[1] for p in measured][-1] == 27.0
+    assert measured[0][0] >= 0.9 + brew["relay_offset"] - 0.35, "no point before the relay"
+    assert all(a[0] <= b[0] for a, b in zip(measured, measured[1:]))
+    command = record["power"]
+    assert command and abs(command[0][0] - measured[0][0]) < 1.0, "aligned with the command trace"
+
+
+async def test_summary_and_event_leave_out_the_measured_trace_the_detail_has_it(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    station = await _station(hass, entry, CAPPED)
+    _register(hass, entry)
+    Pump(hass, step=1.0)
+    Device(hass)
+    _set(hass, "unknown")
+    events: list[dict[str, Any]] = []
+    hass.bus.async_listen(const.EVENT_BREW_COMPLETED, callback(lambda e: events.append(dict(e.data))))
+    brew = await _shot(hass, station, tclock, _changes(_cap_power))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert brew["throttle"]["power_measured"], "the stored brew (the detail) has it"
+    assert station.brews.get(brew["id"])["throttle"]["power_measured"]
+    summary = station.brews.summaries()[0]
+    assert "power_measured" not in summary["throttle"]
+    assert summary["throttle"]["power"], "the command trace is untouched"
+    assert events and all("power_measured" not in (e["throttle"] or {}) for e in events)
+    assert events[-1]["throttle"]["power"]

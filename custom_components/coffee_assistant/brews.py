@@ -140,11 +140,23 @@ def apply_pressure(brew: dict[str, Any], pressure: dict[str, Any] | None) -> Non
     brew["metrics"] = metrics
 
 
+def light_throttle(throttle: Any) -> Any:
+    """The throttle record without the measured pump power trace (1.3.1b2): it
+    is read with the brew detail only (like ``pressure``), not in the list
+    every client reloads and not in the event the recorder stores."""
+    if isinstance(throttle, dict) and "power_measured" in throttle:
+        return {k: v for k, v in throttle.items() if k != "power_measured"}
+    return throttle
+
+
 def brew_summary(brew: dict[str, Any]) -> dict[str, Any]:
-    """A stored brew without its profile (and pressure points)."""
+    """A stored brew without its profile (and pressure points, and the
+    measured pump power trace)."""
     summary = {
         k: v for k, v in brew.items() if k not in ("profile", "counted_dose", "pressure")
     }
+    if "throttle" in summary:
+        summary["throttle"] = light_throttle(summary["throttle"])
     summary["points"] = len(brew.get("profile", ()))
     if "pressure" in brew:
         summary["pressure_points"] = len(brew["pressure"])
@@ -690,7 +702,7 @@ class BrewHistory:
                 "first_drop_shot": brew.get("first_drop_shot"),
                 "shot_time": brew.get("shot_time"),
                 "since_last_relay_off": brew.get("since_last_relay_off"),
-                "throttle": brew.get("throttle"),
+                "throttle": light_throttle(brew.get("throttle")),
                 "method": brew.get("method") or METHOD_ESPRESSO,
                 "temperature": brew.get("temperature"),
                 "time_window": brew.get("time_window"),
