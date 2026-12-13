@@ -141,7 +141,7 @@ def apply_pressure(brew: dict[str, Any], pressure: dict[str, Any] | None) -> Non
 
 
 def light_throttle(throttle: Any) -> Any:
-    """The throttle record without the measured pump power trace (1.3.1b2): it
+    """The throttle record without the measured pump power trace (1.3.1): it
     is read with the brew detail only (like ``pressure``), not in the list
     every client reloads and not in the event the recorder stores."""
     if isinstance(throttle, dict) and "power_measured" in throttle:

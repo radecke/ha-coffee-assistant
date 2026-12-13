@@ -1,4 +1,4 @@
-"""The measured pump power (1.3.1b2): the pump line of the brew graph is the
+"""The measured pump power (1.3.1): the pump line of the brew graph is the
 power the pump device reports (``Controller power`` of the ESPHome component
 ``psm_pump``), not what Home Assistant commands - in cap mode HA sends 100 %
 as the maximum and the device regulates below it.

@@ -19,8 +19,9 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
 - **Steam after brew (optional):** An espresso recipe can turn on a steam switch at the end of each brew. The machine is then hot for steam when the cup is out.
 - **Pour-over:** The station guides a hand pour on the scale with a countdown, a target for each pour and the time to the next pour. Built-in profiles are *One and Done* and *Two and Done*. You can make your own.
 - **Profile editor:** A dashboard card to make and change your own pump profiles and pour-over profiles, with a live preview.
-- **Brew card:** A dashboard card with the live flow curve, the metrics of each brew and the last 200 brews. Tile features show the profile, bean, recipe and grind setting.
+- **Brew card:** A dashboard card with the live flow curve, the pump power, the metrics of each brew and the last 200 brews. A replay plays a brew again. Tile features show the profile, bean, recipe and grind setting.
 - **Pressure sensor (optional, not tuned):** The card shows the pressure of each brew. Pump profiles can hold a pressure, limit it in a phase and end a phase at a pressure value.
+- **Device mode (optional):** An ESP32 with the ESPHome component `psm_pump` controls the pump pressure itself. The card then shows the pump power that the device reports.
 - **Import from DiFluid:** The station takes brews, learning data, beans, recipes and options from DiFluid Microbalance 0.7.0 / 1.0.0b.
 - **Services, events, diagnostics** and repair issues.
 
@@ -163,10 +164,10 @@ The integration includes a dashboard card. It adds the card as a dashboard resou
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-dark.png">
-  <img alt="Brew card showing a real espresso: 15.9 g dose, 51.1 g yield (target 50.9 g from the profile), ratio 1:3.21, 30.4 s shot time, 2.2 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Slow soup, shot metrics, the smoothed flow line, the pump power band and the pressure line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
+  <img alt="Brew card of a real espresso: 16.9 g dose, 50.4 g yield (target 50.7 g from the profile), ratio 1:2.98, 34.2 s shot time, 5.3 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Lever approximation with preinfusion, shot metrics, the smoothed flow line, the pump power band that shows the measured pump power, and the pressure line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
 </picture>
 
-<sub>A real brew recorded by the integration with a pump profile and a pressure sensor. The dose is 15.9 g, the yield is 51.1 g (target 50.9 g from the profile), the shot time is 30.4 s and the peak pressure is 2.2 bar. The pressure line is on the right axis.</sub>
+<sub>A real brew recorded by the integration with a pump profile, a pressure sensor and a pump device that reports its power. The dose is 16.9 g, the yield is 50.4 g (target 50.7 g from the profile), the ratio is 1:2.98, the shot time is 34.2 s and the peak pressure is 5.3 bar. The pressure line is on the right axis. The pump band shows the measured pump power.</sub>
 
 ```yaml
 type: custom:coffee-assistant-brew-card

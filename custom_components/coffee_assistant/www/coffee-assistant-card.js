@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
-const CARD_VERSION = "1.3.1b2";
+const CARD_VERSION = "1.3.1";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -1696,7 +1696,7 @@ function parseChartHeight(value) {
 function throttleView(throttle, offset) {
   if (!throttle || !throttle.mode || throttle.mode === "off") return null;
   const pump = hasPump(throttle);
-  // The power the pump device reports (``power_measured``, 1.3.1b2) is the
+  // The power the pump device reports (``power_measured``, 1.3.1) is the
   // line where there is one; else the power Home Assistant commanded.
   const measured =
     pump && Array.isArray(throttle.power_measured) && throttle.power_measured.length
@@ -3473,7 +3473,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         throttleChanged = true;
       }
     }
-    // The measured pump power (1.3.1b2, additive): drawn instead of the
+    // The measured pump power (1.3.1, additive): drawn instead of the
     // commanded one as soon as it has a point.
     if (Array.isArray(msg.measured_points)) {
       if (msg.measured_reset === true || !Array.isArray(l.measured)) l.measured = msg.measured_points.slice();
@@ -3770,7 +3770,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._replayTimer = setInterval(() => this._replayTick(), REPLAY_BATCH_MS);
   }
 
-  // The stored brew's pump power for the replay (1.3.1b2): the line the
+  // The stored brew's pump power for the replay (1.3.1): the line the
   // stored view draws (the measured one when the brew has it, else the
   // commanded one), released by time like the other series. Empty without a
   // pump line.
@@ -5235,7 +5235,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
     if (!src) return this._live ? null : throttleView(src, offset);
     // The list carries no measured trace (like pressure, it comes with the
-    // brew detail, 1.3.1b2): a stored brew takes it from the detail cache.
+    // brew detail, 1.3.1): a stored brew takes it from the detail cache.
     let measured = src.power_measured;
     if (!this._live && !Array.isArray(measured)) {
       const detail = this._cache.get(this._brews[this._index].id);

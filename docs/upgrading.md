@@ -13,6 +13,7 @@ This page lists what you must do when you update [Coffee Assistant](../README.md
 - [From 1.2.0 to 1.2.1](#from-120-to-121)
 - [From 1.2.1 to 1.2.2](#from-121-to-122)
 - [From 1.2.2 to 1.3.0](#from-122-to-130)
+- [From 1.3.0 to 1.3.1](#from-130-to-131)
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
@@ -319,3 +320,16 @@ You do not need to do anything. The entities, the services and the existing opti
 ### Going back to 1.2.2
 
 Install 1.2.2 over 1.3.0. Version 1.2.2 does not use the value *Heat for steam after brew* of a recipe. It can remove the value when it saves the recipes.
+
+## From 1.3.0 to 1.3.1
+
+You do not need to do anything in Home Assistant. The entities, the services, the options and the data format do not change. Stored brews stay as they are.
+
+- **Device mode: flash the ESP32.** If your pump runs the ESPHome component `psm_pump` (see [Device mode](pressure.md#device-mode-pressure-control-on-the-esp32)), copy the new `esphome/components/psm_pump/` folder to your ESPHome configuration. Compile the firmware again and flash the ESP32. Your YAML does not change. The options `fill_fraction` and `fill_boost` have no effect any more. Without the flash, the pump keeps the old start behaviour.
+- **Pump power in the brew graph.** If the pump device has a `Controller power` sensor, the graph and the replay show the power that the device reports. Without it, they show the power that Home Assistant sets, as before.
+- **Pressure cap and pressure phase.** The pump starts at full power or at the power of the phase. The control takes over when the pressure nears the target or the cap. This applies in Home Assistant and on the ESP32.
+- **YAML dashboards.** Change `?v=` in the resource URL to 1.3.1.
+
+### Going back to 1.3.0
+
+Install 1.3.0 over 1.3.1. Flash the 1.3.0 component to the ESP32 again if you updated it. Brews that you recorded in 1.3.1 keep the additive field `power_measured`. Version 1.3.0 does not read it.

@@ -49,7 +49,7 @@ Delta format (1.2.0a3, only the changes go out; ``live_start`` also carries
 ``live_format: 2``): ``power_points`` (new ``[t, %]`` points of the pump
 power trace in profile time) with ``power_reset`` (true: the client drops its
 list and takes ``power_points`` as the whole - always in ``live_start``, later
-only when the trace was thinned or its offset changed), ``measured_points`` / ``measured_reset`` (1.3.1b2, additive: the
+only when the trace was thinned or its offset changed), ``measured_points`` / ``measured_reset`` (1.3.1, additive: the
 pump power the device reports, same rules, only for a pump device with a
 ``Controller power`` sensor; the card draws it instead of ``power_points``),
 ``flow_phases`` and

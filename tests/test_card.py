@@ -116,7 +116,7 @@ def test_card_expand_when_active() -> None:
 
 @pytest.mark.usefixtures("_need_node")
 def test_card_measured_pump_power() -> None:
-    """1.3.1b2: the pump line is the power the pump device reports where the
+    """1.3.1: the pump line is the power the pump device reports where the
     brew has it (live, stored view, replay); the replay draws the power line."""
     out = subprocess.run(
         [NODE, str(HERE / "card_measured_power_test.mjs")],

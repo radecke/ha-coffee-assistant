@@ -1,4 +1,4 @@
-// Node-only test of the measured pump power in the brew card (1.3.1b2): the
+// Node-only test of the measured pump power in the brew card (1.3.1): the
 // line is the power the pump device reports (``power_measured`` in the stored
 // record, ``measured_points`` / ``measured_reset`` live) instead of the
 // commanded one wherever a measured trace exists; the replay of a stored brew
