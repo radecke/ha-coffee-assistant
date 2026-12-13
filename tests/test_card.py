@@ -129,6 +129,16 @@ def test_card_measured_pump_power() -> None:
 
 
 @pytest.mark.usefixtures("_need_node")
+def test_card_replay_pump() -> None:
+    """1.3.2: the pump line ends where the flow line ends (never ahead, never
+    back), has an end dot in the pump colour, the replay's line end moves with
+    the clock (no stop about every second), and Start brew is hidden during
+    an espresso and a pour-over replay and back after it. Every stage: scale
+    only, command trace, measured trace."""
+    assert "6 scenarios OK" in _browser_test("card_replay_pump_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
 def test_card_pump_throttle() -> None:
     """0.6.0: pump power band, target time marker, grind finer, shot time;
     0.7.0: pump profile power and name, a profile skipped when not prepared

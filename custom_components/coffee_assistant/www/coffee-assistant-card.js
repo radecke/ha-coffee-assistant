@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
-const CARD_VERSION = "1.3.1";
+const CARD_VERSION = "1.3.2b1";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -3366,7 +3366,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const on = this._brewSwitchWant != null ? this._brewSwitchWant : !!st && st.state === "on";
     const usable = !!st && st.state !== "unavailable" && st.state !== "unknown";
     // While a pour-over run goes on "Done" takes the switch's place.
-    const hidden = !id || (this._pourView() && this._pourSrc().phase === "running" && !this._preplay);
+    // A replay (espresso or pour-over) is no brew: the switch is out of the way until it ends.
+    const replaying = !!(this._live && this._live.replay) || !!this._preplay;
+    const hidden = !id || replaying || (this._pourView() && this._pourSrc().phase === "running");
     // Nothing changed: nothing is written (this runs at every Home Assistant update).
     const sig = `${hidden}|${on}|${usable}|${lang(this._hass)}`;
     if (sig === this._brewSwitchSig) return;
@@ -3626,6 +3628,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const target = l.openPt ? l.openPt[0] : pts.length ? pts[pts.length - 1][0] : 0;
     const now = performance.now();
     if (l.drawT == null || reducedMotion()) l.drawT = target;
+    if (l.replay && !reducedMotion()) return this._advanceReplayReveal(l, target, now);
     if (l.drawT >= target) {
       l.lastFrame = null; // idle: next batch starts moving from here
       return false;
@@ -3636,6 +3639,25 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const speed = 1 + Math.max(0, lag - REVEAL_LAG) * 3;
     l.drawT = Math.min(target, Math.max(l.drawT + dt * speed, target - REVEAL_MAX_LAG));
     return true;
+  }
+
+  // The replay's drawn end: its clock minus a fixed lag, never past the
+  // newest released point and never back. The points come in batches
+  // (REPLAY_BATCH_MS) and are spaced by the scale's rate; a line that
+  // follows the newest point at its own speed catches up with it between
+  // two batches and waits (a stop about every second, the beat of the two).
+  // The lag covers a batch and the widest gap between two stored points, so
+  // the end keeps moving at the clock's pace. True while it has to move.
+  _advanceReplayReveal(l, target, now) {
+    const clock = (now - l.startedAt) / 1000;
+    if (l.lag == null) {
+      let gap = 0;
+      for (let i = 1; i < l.source.length; i++) gap = Math.max(gap, l.source[i][0] - l.source[i - 1][0]);
+      l.lag = Math.min(REVEAL_MAX_LAG, gap + REPLAY_BATCH_MS / 1000 + POUR_LAG_MARGIN);
+    }
+    const goal = Math.min(target, clock - l.lag);
+    if (goal > l.drawT) l.drawT = goal;
+    return l.drawT < target;
   }
 
   // Displayed points (see displayProfile), cached per points array; live
@@ -5794,7 +5816,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const band = g.band > 0;
     const pump = band && !!view && view.pump && view.power.length > 0;
     const target = !!view && view.targetT != null && view.targetT > 0 && view.targetT <= g.tMax;
-    const layout = [hasPts, !!g.pAxis, hasPress, pressDot, hasTrend, band, pump, target, !!brew.live, !!(brew.live && hasPts), !!(pressDot && hasPts)].map(Number).join("");
+    const layout = [hasPts, !!g.pAxis, hasPress, pressDot, hasTrend, band, pump, target, !!brew.live, !!(brew.live && hasPts), !!(pressDot && hasPts), !!(pump && brew.live)].map(Number).join("");
     const aria = `${this._t("flow")} / ${this._t("weight")}${g.pAxis ? ` / ${this._t("pressure")}` : ""}`;
     const el = es.els;
     const put = setAttr;
@@ -5900,7 +5922,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         add("bandLine", "line", { stroke: "var(--divider-color)", "stroke-width": 1 });
         add("bandLabel", "text", { "text-anchor": "start", "font-size": 9, fill: "var(--secondary-text-color)" }).textContent = "100%";
       }
-      if (pump) shown("pumpArea", "path", { fill: PUMP_AREA, stroke: "none", "data-role": "pump-area" });
+      // The pump line is shown up to the same end as the flow line at every
+      // frame of a live brew or replay (a clip kept on, see below): its newest
+      // power point can lie ahead of the newest flow point.
+      E.pumpNodes = [];
+      const pumpShown = (key, name, attrs) => {
+        const node = add(key, name, attrs);
+        E.pumpNodes.push(node);
+        return node;
+      };
+      if (pump) pumpShown("pumpArea", "path", { fill: PUMP_AREA, stroke: "none", "data-role": "pump-area" });
       if (target) {
         add("target", "line", {
           "stroke-width": 1,
@@ -5910,13 +5941,23 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           "data-role": "target-time",
         });
       }
-      if (pump) shown("pumpLine", "path", { fill: "none", stroke: PUMP_COLOR, "stroke-width": 1.5, "stroke-linejoin": "round", "data-role": "pump-power" });
+      if (pump) pumpShown("pumpLine", "path", { fill: "none", stroke: PUMP_COLOR, "stroke-width": 1.5, "stroke-linejoin": "round", "data-role": "pump-power" });
       if (brew.live && hasPts) {
         add("dot", "circle", {
           r: 4,
           fill: "var(--primary-color)",
           stroke: "var(--card-background-color, var(--ha-card-background))",
           "stroke-width": 2,
+        });
+      }
+      // The "now" dot of the pump line (live and replay), like the flow's and the pressure's.
+      if (pump && brew.live) {
+        add("pumpDot", "circle", {
+          r: 3.5,
+          fill: PUMP_COLOR,
+          stroke: "var(--card-background-color, var(--ha-card-background))",
+          "stroke-width": 2,
+          "data-role": "pump-dot",
         });
       }
       add("hover", "g", { "data-layer": "hover" });
@@ -5997,6 +6038,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         const yP = this._bandY(g);
         // The step line runs to the newest point (a stored brew: to its timer stop).
         const steps = this._pumpSteps(view, brew, g, hasPts ? last[0] : null);
+        es.pumpSteps = steps;
         if (steps.length) {
           const d = steps
             .map((p, i) => `${i ? "L" : "M"}${g.x(Math.max(0, p[0])).toFixed(1)},${yP(p[1]).toFixed(1)}`)
@@ -6010,6 +6052,28 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           put(E.pumpLine, "d", "");
         }
         put(E.pumpLine, "stroke-dasharray", view.observe ? "3 3" : "none");
+      }
+    }
+
+    // ---- the pump line follows the same shown end as the flow line (never
+    // ahead of it, never back): a clip that stays on, and its "now" dot.
+    if (brew.live && E.revealRect && E.pumpNodes && E.pumpNodes.length) {
+      const endT = hasPts ? Math.min(brew.drawT == null ? last[0] : brew.drawT, last[0]) : 0;
+      put(E.revealRect, "x", 0);
+      put(E.revealRect, "y", 0);
+      put(E.revealRect, "width", hasPts ? Math.max(0, g.x(Math.max(0, endT))) : 0);
+      put(E.revealRect, "height", this._chartH);
+      for (const n of E.pumpNodes) put(n, "clip-path", "url(#ca-reveal)");
+      if (E.pumpDot) {
+        // (A line that has ended - the timer stop - keeps its dot at its end.)
+        const st = es.pumpSteps || [];
+        const tDot = st.length ? Math.min(endT, st[st.length - 1][0]) : endT;
+        const v = hasPts ? stepAt(st, tDot) : null;
+        if (v != null) {
+          put(E.pumpDot, "cx", g.x(Math.max(0, tDot)));
+          put(E.pumpDot, "cy", this._bandY(g)(v));
+          put(E.pumpDot, "display", "inline");
+        } else put(E.pumpDot, "display", "none");
       }
     }
 

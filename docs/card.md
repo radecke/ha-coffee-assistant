@@ -108,7 +108,7 @@ With `expand_when_active: true`, the card covers the dashboard view while it is 
 - **Recipe chip.** If a recipe was chosen at the start of the brew, the card shows its name as a chip next to the title.
 - **Detail line.** The line below the date shows the bean, the grind setting, the pump profile and the [metrics](brews.md#brew-metrics). Example: `Kenya · Grind setting 14 · Allongé · first drop 8.8 s · peak flow 3.3 g/s · Ø 2.8 g/s ±19 %`.
 - **Target.** Below the yield, the card shows the stored target, for example "target 48.6 g (profile)", or "profile end".
-- **Replay.** The play button plays a stored brew in real time. The stop button ends the replay. A pour-over brew replays in the pour-over view with the badge *Replay*.
+- **Replay.** The play button plays a stored brew in real time. The stop button ends the replay. While a replay runs, the card hides the **Start brew** button; it comes back when the replay ends. A pour-over brew replays in the pour-over view with the badge *Replay*.
 - **Delete.** Select the bin icon and confirm the message in the card. If the auto-stop learned from the brew, the message tells that the auto-stop removes the sample. The totals do not decrease. See [`delete_brew`](services.md#coffee_assistantdelete_brew).
 
 ## Pressure
