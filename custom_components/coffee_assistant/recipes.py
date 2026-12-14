@@ -97,7 +97,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util.ulid import ulid_now
 
-from .brews import recipe_of, usage_from_brews
+from .brews import brew_flow_pair, recipe_of, usage_from_brews
 from .const import (
     CONF_DOSE_MAX,
     CONF_DOSE_MIN,
@@ -113,6 +113,7 @@ from .const import (
     RECIPES_STORAGE_KEY,
     RECIPES_STORAGE_VERSION,
 )
+from .throttle_model import PAIR_FLOW_MAX, POWER_MAX
 from .pourover_profiles import (
     BUILTIN_IDS,
     METHOD_ESPRESSO,
@@ -554,6 +555,47 @@ def _own_of(recipe: Mapping[str, Any]) -> dict[str, float]:
 # ------------------------------------------------------------------ manager
 
 
+# 1.4.0b3 (decision 0086): the steady pair of a recipe comes from its stored
+# brews (``pairs``, each with the id of the brew it came from); the pairs of
+# older versions are legacy values (``legacy_pairs``). Minor version 2.
+RECIPES_STORAGE_MINOR_VERSION = 2
+
+
+class _RecipeStore(Store[dict[str, Any]]):
+    """The recipe store with its migration (minor version 2: ``pairs`` of
+    older versions become ``legacy_pairs``, none at the upper limit)."""
+
+    async def _async_migrate_func(
+        self, old_major_version: int, old_minor_version: int, old_data: Any
+    ) -> dict[str, Any]:
+        if old_major_version != 1:
+            raise NotImplementedError
+        data = dict(old_data or {})
+        if old_minor_version < 2:
+            old = data.pop("pairs", None)
+            legacy: dict[str, Any] = {}
+            if isinstance(old, Mapping):
+                for rid, pair in old.items():
+                    power = _number(pair.get("power")) if isinstance(pair, Mapping) else None
+                    if power is not None and power >= POWER_MAX:
+                        continue  # a pair at the upper limit is no base
+                    legacy[rid] = pair
+            data["legacy_pairs"] = legacy
+        return data
+
+
+def _valid_pair(pair: Any) -> dict[str, float] | None:
+    """A stored pair ({power, flow}) when usable as a pair to keep, else None."""
+    if not isinstance(pair, Mapping):
+        return None
+    power, flow = _number(pair.get("power")), _number(pair.get("flow"))
+    if power is None or flow is None:
+        return None
+    if not (0 < power < POWER_MAX) or not 0 < flow <= PAIR_FLOW_MAX:
+        return None
+    return {"power": power, "flow": flow}
+
+
 def chosen_recipe_pair(autostop: Any) -> tuple[str | None, tuple[float, float] | None]:
     """The chosen espresso recipe's id and its last steady pair (1.1.3b7), for
     the start of a shot: (None, None) without a chosen espresso recipe. Any
@@ -609,8 +651,14 @@ class RecipeManager:
         # The last steady pair (physical pump power %, scale flow g/s) per
         # recipe id (1.1.3b7, decision 0068): where a flow phase of a brew with
         # this recipe starts. Measured by the flow phases and the Target
-        # time throttle, not part of the recipe (not exported).
-        self.pairs: dict[str, dict[str, float]] = {}
+        # time throttle, not part of the recipe (not exported). Since 1.4.0b3
+        # (decision 0086) it comes from the newest stored brew of the recipe
+        # that carries one (``brew``: its id), never from a run whose brew was
+        # discarded or not stored; deleting that brew takes it back. The
+        # pairs of older versions are legacy values that apply while no
+        # stored brew gives a pair.
+        self.pairs: dict[str, dict[str, Any]] = {}
+        self.legacy_pairs: dict[str, dict[str, float]] = {}
         # Lifetime use counter per recipe id (1.2.0a6, decision 0079): ``uses``
         # (brews started with it, also modified; a continued brew counts once)
         # and ``last_used`` (ISO start of the latest). Seeded once from the
@@ -620,8 +668,11 @@ class RecipeManager:
         brews = getattr(getattr(autostop, "station", None), "brews", None)
         if brews is not None:
             brews.recipe_hooks = self
-        self._store: Store[dict[str, Any]] = Store(
-            hass, RECIPES_STORAGE_VERSION, RECIPES_STORAGE_KEY.format(entry_id)
+        self._store: Store[dict[str, Any]] = _RecipeStore(
+            hass,
+            RECIPES_STORAGE_VERSION,
+            RECIPES_STORAGE_KEY.format(entry_id),
+            minor_version=RECIPES_STORAGE_MINOR_VERSION,
         )
         self._dirty = False
         self._listeners: list[CALLBACK_TYPE] = []
@@ -644,15 +695,21 @@ class RecipeManager:
         dose = _number(data.get(RECIPE_DOSE)) if isinstance(data, Mapping) else None
         self.dose = round_dose(dose) if dose is not None and dose > 0 else None
         self.pairs = {}
+        self.legacy_pairs = {}
+        known = {r.get(RECIPE_ID) for r in self.recipes}
         stored = data.get("pairs") if isinstance(data, Mapping) else None
         if isinstance(stored, Mapping):
-            known = {r.get(RECIPE_ID) for r in self.recipes}
             for rid, pair in stored.items():
-                if not isinstance(rid, str) or rid not in known or not isinstance(pair, Mapping):
-                    continue
-                power, flow = _number(pair.get("power")), _number(pair.get("flow"))
-                if power is not None and flow is not None and 0 < power <= 100 and 0 < flow <= 20:
-                    self.pairs[rid] = {"power": power, "flow": flow}
+                valid = _valid_pair(pair)
+                brew_id = pair.get("brew") if isinstance(pair, Mapping) else None
+                if isinstance(rid, str) and rid in known and valid and isinstance(brew_id, str):
+                    self.pairs[rid] = {**valid, "brew": brew_id}
+        stored = data.get("legacy_pairs") if isinstance(data, Mapping) else None
+        if isinstance(stored, Mapping):
+            for rid, pair in stored.items():
+                valid = _valid_pair(pair)
+                if isinstance(rid, str) and rid in known and valid:
+                    self.legacy_pairs[rid] = valid
         self._load_usage(data)
         stored = data.get("overrides") if isinstance(data, Mapping) else None
         if self.active_id is not None and isinstance(stored, Mapping):
@@ -732,10 +789,14 @@ class RecipeManager:
 
     @callback
     def brew_added(self, brew: dict[str, Any]) -> None:
-        """A new brew was stored (never a continued one): count it."""
+        """A new brew was stored (never a continued one): count it, and the
+        steady pair it carries becomes the recipe's pair (decision 0086)."""
         rid = self._recipe_id_of(brew)
         if rid is None:
             return
+        pair = brew_flow_pair(brew)
+        if pair is not None:
+            self.pairs[rid] = {"power": pair[0], "flow": pair[1], "brew": brew["id"]}
         item = self.usage.setdefault(rid, {"uses": 0, "last_used": None})
         item["uses"] += 1
         item["last_used"] = brew.get("start")
@@ -744,13 +805,21 @@ class RecipeManager:
 
     @callback
     def brew_deleted(self, brew: dict[str, Any]) -> None:
-        """A brew was deleted (already out of the history): one use less
+        """A brew was deleted (already out of the history): if it gave the
+        recipe's pair, the pair of the newest remaining stored brew of the
+        recipe that carries one applies, else the recipe has none of a brew
+        (its legacy value applies, decision 0086). One use less
         (not below 0). At 0 there is no last use; if the brew was the last
         use, it is the start of the latest brew that is still stored for the
         recipe, else it stays."""
         rid = self._recipe_id_of(brew)
+        if rid is not None:
+            self._pair_after_delete(rid, brew)
         item = self.usage.get(rid) if rid else None
         if item is None:
+            if rid is not None:
+                self._dirty = True
+                self._store.async_delay_save(self._data_to_save, 1)
             return
         item["uses"] -= 1
         if item["uses"] <= 0:
@@ -762,6 +831,20 @@ class RecipeManager:
                 item["last_used"] = remaining
         self._dirty = True
         self._store.async_delay_save(self._data_to_save, 1)
+
+    def _pair_after_delete(self, rid: str, brew: dict[str, Any]) -> None:
+        """The deleted brew gave the recipe's pair: take it back (the next
+        newest stored brew with a pair, else none). A pair of another brew,
+        or of a brew only trimmed from the history, stays."""
+        current = self.pairs.get(rid)
+        if current is None or current.get("brew") != brew.get("id"):
+            return
+        del self.pairs[rid]
+        for other in reversed(self.autostop.station.brews.brews):
+            pair = brew_flow_pair(other)
+            if pair is not None and self._recipe_id_of(other) == rid:
+                self.pairs[rid] = {"power": pair[0], "flow": pair[1], "brew": other["id"]}
+                return
 
     @property
     def _pour_store(self) -> Any:
@@ -857,6 +940,7 @@ class RecipeManager:
             "active": self.active_id,
             "overrides": dict(self.overrides),
             "pairs": {k: dict(v) for k, v in self.pairs.items()},
+            "legacy_pairs": {k: dict(v) for k, v in self.legacy_pairs.items()},
             "usage": {k: dict(v) for k, v in self.usage.items()},
             "usage_seeded": self._usage_seeded,
             "pour_overrides": dict(self.pour_overrides),
@@ -867,22 +951,12 @@ class RecipeManager:
         }
 
     def pair_for(self, recipe_id: str | None) -> tuple[float, float] | None:
-        """The last steady pair (physical power %, flow g/s) of a recipe."""
-        pair = self.pairs.get(recipe_id) if recipe_id else None
+        """The last steady pair (physical power %, flow g/s) of a recipe: the
+        one of its newest stored brew that has one, else its legacy value."""
+        pair = None
+        if recipe_id:
+            pair = self.pairs.get(recipe_id) or self.legacy_pairs.get(recipe_id)
         return (pair["power"], pair["flow"]) if pair else None
-
-    @callback
-    def set_pair(self, recipe_id: str, power: float, flow: float) -> None:
-        """Keep a steady pair for a recipe (written with the next save; the
-        recipe select and the throttle need no notice)."""
-        if self.find(recipe_id) is None or not 0 < power <= 100 or not 0 < flow <= 20:
-            return
-        pair = {"power": round(power, 2), "flow": round(flow, 3)}
-        if self.pairs.get(recipe_id) == pair:
-            return
-        self.pairs[recipe_id] = pair
-        self._dirty = True
-        self._store.async_delay_save(self._data_to_save, 1)
 
     @callback
     def _changed(self) -> None:
@@ -1607,6 +1681,7 @@ class RecipeManager:
             raise RecipeError(ERR_UNKNOWN, recipe=ref)
         self.recipes = [r for r in self.recipes if r[RECIPE_ID] != recipe[RECIPE_ID]]
         self.pairs.pop(recipe[RECIPE_ID], None)
+        self.legacy_pairs.pop(recipe[RECIPE_ID], None)
         self.usage.pop(recipe[RECIPE_ID], None)
         if self.active_id == recipe[RECIPE_ID]:
             self.active_id = None

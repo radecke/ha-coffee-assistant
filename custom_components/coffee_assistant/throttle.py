@@ -103,7 +103,6 @@ from .profiles import (
     PROFILE_STANDARD,
     PROFILE_TARGET_TIME,
 )
-from .recipes import chosen_recipe_pair
 from .stop_model import SWITCH_LATENCY_TIMEOUT, LearningJournal
 from .throttle_model import (
     EVENT_CORRECTED,
@@ -118,6 +117,7 @@ from .throttle_model import (
     POWER_STEP_DEFAULT,
     TARGET_TIME_DEFAULT,
     ExponentModel,
+    keepable_pair,
     ShotThrottle,
     ThrottleModel,
     fit_exponent,
@@ -332,9 +332,6 @@ class _Brew:
         self.grid: PowerGrid | None = None
         self.command_value: float | None = None  # last entity value set
         self.command_mono: float | None = None
-        # The chosen espresso recipe when the shot started (1.1.3b7): the
-        # throttle's steady pair belongs to it.
-        self.recipe_id: str | None = None
 
 
 class ThrottleControl:
@@ -906,7 +903,6 @@ class ThrottleControl:
         assert shot_time is not None
         if brew.shot is None:
             brew.shot = self._new_shot(brew)
-            brew.recipe_id = chosen_recipe_pair(self.autostop)[0]
         shot = brew.shot
         power = self._power_in_effect(brew, shot)
         was_triggered = shot.triggered
@@ -1459,22 +1455,6 @@ class ThrottleControl:
 
     # --------------------------------------------------------------- end
 
-    @callback
-    def _keep_pair(self, brew: _Brew, shot: ShotThrottle) -> None:
-        """A throttled shot's last steady pair goes to the recipe chosen at
-        its start (1.1.3b7, decision 0068)."""
-        recipes = getattr(self.autostop, "recipes", None)
-        pair = shot.pair.value
-        if not shot.apply or pair is None or brew.recipe_id is None or recipes is None:
-            return
-        try:
-            recipes.set_pair(brew.recipe_id, pair[0], pair[1])
-        except Exception:
-            _LOGGER.exception(
-                "%s: keeping the steady pair of recipe %s failed",
-                self.station.address, brew.recipe_id,
-            )
-
     def _end(
         self, brew: _Brew, reason: str, shot_time: float | None
     ) -> asyncio.Task | None:
@@ -1489,7 +1469,6 @@ class ThrottleControl:
         shot = brew.shot
         if shot is not None:
             shot.finish(shot_time)
-            self._keep_pair(brew, shot)
         touched = brew.touched
         asked, task = self._restore(brew)
         if asked:
@@ -1722,7 +1701,20 @@ class ThrottleControl:
                 round(pred, 2) if pred is not None and math.isfinite(pred) else None
             )
         data.update(self.profiles.record_part(brew))
+        if (pair := self._steady_pair(brew)) is not None:
+            data["flow_pair"] = list(pair)
         return data
+
+    def _steady_pair(self, brew: _Brew) -> tuple[float, float] | None:
+        """The last steady pair (physical power %, flow g/s) of a controlled
+        run of this brew: the pump profile's, else the throttled shot's;
+        never at the upper limit. It is part of the brew's record, so the
+        recipe keeps it only when the brew is stored (1.4.0b3, decision
+        0086)."""
+        pair = self.profiles.steady_pair(self.profiles.run_for(brew))
+        if pair is None and brew.shot is not None and brew.shot.apply:
+            pair = keepable_pair(brew.shot.pair.value)
+        return pair
 
     def brew_record(self, start: float | None) -> dict[str, Any] | None:
         """``record`` of the brew that started at ``start``."""

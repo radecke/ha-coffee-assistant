@@ -1,0 +1,238 @@
+{
+ "version": 1,
+ "minor_version": 1,
+ "key": "coffee_assistant.recipes.<entry id>",
+ "data": {
+  "recipes": [
+   {
+    "id": "01M8FBKKBR6NWK5ZZNDRZ1QY1C",
+    "name": "Pacandé Caicedonia Americano",
+    "bean": "01M7Z944ANB9XSBE0ZQNQQEA3P",
+    "profile": "standard",
+    "ratio": 2.8,
+    "params": {
+     "standard_pump_power": 100.0
+    },
+    "grind": 8.0
+   },
+   {
+    "id": "01M8FBMWVJ0MAP4B35N1WVBQ8C",
+    "name": "Pacandé El Pital Lever",
+    "bean": "01M7Z92G2VY4WJMR4V6DAM4F8C",
+    "profile": "u5deb5f42174d",
+    "ratio": 2.7,
+    "params": {
+     "p_decline_exit1": 2.7
+    },
+    "grind": 8.0,
+    "dose": 17.0
+   },
+   {
+    "id": "01M8FBQ6JHW5ECH8V6FDFS77NH",
+    "name": "19grams Tres Potros Americano",
+    "bean": "01M81B4ARNP0Z469X040JJ2F98",
+    "profile": "u5deb5f42174d",
+    "ratio": 2.8,
+    "params": {
+     "p_decline_exit1": 2.8
+    },
+    "grind": 8.0,
+    "dose": 17.0
+   },
+   {
+    "id": "01M8VVT4MR38NMBV2QZWN2N8NQ",
+    "name": "Del Sol One and Done",
+    "bean": "01M8S8N6EJ04GF24GVBR62CCF5",
+    "profile": "builtin_one_and_done",
+    "ratio": null,
+    "params": {},
+    "grind": 75.0,
+    "dose": 14.0,
+    "pour_ratio": 14.0
+   },
+   {
+    "id": "01M8X9YMYSES2A4KBEMS3M7YBZ",
+    "name": "Nairo One and Done",
+    "bean": "01M8S8NB1YBV1CJ8PR3MN3V798",
+    "profile": "builtin_one_and_done",
+    "ratio": null,
+    "params": {},
+    "grind": 75.0,
+    "dose": 15.0,
+    "pour_ratio": 14.0
+   },
+   {
+    "id": "01M8YX5EHF00P8H89RP76FZRSE",
+    "name": "Pacandé El Pital Slow Soup",
+    "bean": "01M7Z92G2VY4WJMR4V6DAM4F8C",
+    "profile": "u332e58158f39",
+    "ratio": 2.8,
+    "params": {
+     "p_sattigen_duration": 6.5,
+     "p_bezug_exit1": 3.0
+    },
+    "grind": 18.0,
+    "dose": 16.0
+   },
+   {
+    "id": "01M92EKY47D22PSW5G586SVEWD",
+    "name": "Pacandé Caicedonia Slow soup",
+    "bean": "01M7Z944ANB9XSBE0ZQNQQEA3P",
+    "profile": "u332e58158f39",
+    "ratio": 2.7,
+    "params": {
+     "p_sattigen_duration": 7.0,
+     "p_bezug_exit1": 3.2
+    },
+    "grind": 17.0,
+    "dose": 16.0
+   },
+   {
+    "id": "01M97YEWS8EQJ77RD3FXAFVFEF",
+    "name": "19grams Tres Potros Slow soup",
+    "bean": "01M81B4ARNP0Z469X040JJ2F98",
+    "profile": "u332e58158f39",
+    "ratio": 2.7,
+    "params": {
+     "p_sattigen_duration": 6.5,
+     "p_bezug_exit1": 3.0
+    },
+    "grind": 18.0,
+    "dose": 17.0
+   },
+   {
+    "id": "01M98BF19ANQTDGZ9SEHFWDRBA",
+    "name": "Nairo Slow soup",
+    "bean": "01M8S8NB1YBV1CJ8PR3MN3V798",
+    "profile": "u332e58158f39",
+    "ratio": 2.7,
+    "params": {
+     "p_sattigen_duration": 6.5,
+     "p_bezug_exit1": 3.2
+    },
+    "grind": 18.0,
+    "dose": 16.0
+   },
+   {
+    "id": "01M9JB8XAYPFPW7CXEKG77FADX",
+    "name": "19grams Xmas Slow soup",
+    "bean": "01M9JB864YBNZ043KP8C81VW19",
+    "profile": "u332e58158f39",
+    "ratio": 2.8,
+    "params": {
+     "p_sattigen_duration": 6.5,
+     "p_bezug_exit1": 3.2
+    },
+    "grind": 18.0,
+    "dose": 16.0
+   },
+   {
+    "id": "01M9JBEH74GCT9694FDFQVHZTN",
+    "name": "19grams Xmas Lever approximation with preinfusion",
+    "bean": "01M9JB864YBNZ043KP8C81VW19",
+    "profile": "u5deb5f42174d",
+    "ratio": 2.8,
+    "params": {
+     "p_decline_exit1": 3.0
+    },
+    "grind": 8.0,
+    "dose": 17.0
+   },
+   {
+    "id": "01M9Q23H4PGC5S0G3QFY5A69VF",
+    "name": "Del Sol Slow soup",
+    "bean": "01M8S8N6EJ04GF24GVBR62CCF5",
+    "profile": "u332e58158f39",
+    "ratio": 2.8,
+    "params": {
+     "p_bezug_exit1": 3.2
+    },
+    "grind": 18.0,
+    "dose": 16.0,
+    "steam_after_brew": true
+   }
+  ],
+  "active": "01M9JB8XAYPFPW7CXEKG77FADX",
+  "overrides": {
+   "p_bezug_exit1": 3.2
+  },
+  "pairs": {
+   "01M8YX5EHF00P8H89RP76FZRSE": {
+    "power": 59.0,
+    "flow": 3.056
+   },
+   "01M92EKY47D22PSW5G586SVEWD": {
+    "power": 51.0,
+    "flow": 3.03
+   },
+   "01M97YEWS8EQJ77RD3FXAFVFEF": {
+    "power": 51.0,
+    "flow": 3.104
+   },
+   "01M98BF19ANQTDGZ9SEHFWDRBA": {
+    "power": 50.0,
+    "flow": 3.03
+   },
+   "01M9JB8XAYPFPW7CXEKG77FADX": {
+    "power": 100.0,
+    "flow": 2.837
+   },
+   "01M9Q23H4PGC5S0G3QFY5A69VF": {
+    "power": 53.0,
+    "flow": 3.0
+   }
+  },
+  "usage": {
+   "01M8VVT4MR38NMBV2QZWN2N8NQ": {
+    "uses": 4,
+    "last_used": "2026-12-14T09:28:22.456624+00:00"
+   },
+   "01M97YEWS8EQJ77RD3FXAFVFEF": {
+    "uses": 1,
+    "last_used": "2026-12-07T09:54:55.645184+00:00"
+   },
+   "01M92EKY47D22PSW5G586SVEWD": {
+    "uses": 2,
+    "last_used": "2026-12-07T08:11:35.524460+00:00"
+   },
+   "01M8FBQ6JHW5ECH8V6FDFS77NH": {
+    "uses": 2,
+    "last_used": "2026-12-13T07:42:30.874064+00:00"
+   },
+   "01M8FBMWVJ0MAP4B35N1WVBQ8C": {
+    "uses": 8,
+    "last_used": "2026-12-14T07:30:36.937565+00:00"
+   },
+   "01M98BF19ANQTDGZ9SEHFWDRBA": {
+    "uses": 6,
+    "last_used": "2026-12-12T07:20:13.529945+00:00"
+   },
+   "01M8X9YMYSES2A4KBEMS3M7YBZ": {
+    "uses": 1,
+    "last_used": "2026-12-04T09:30:16.330864+00:00"
+   },
+   "01M8YX5EHF00P8H89RP76FZRSE": {
+    "uses": 8,
+    "last_used": "2026-12-09T06:03:27.580326+00:00"
+   },
+   "01M9JBEH74GCT9694FDFQVHZTN": {
+    "uses": 4,
+    "last_used": "2026-12-14T06:39:04.240682+00:00"
+   },
+   "01M9JB8XAYPFPW7CXEKG77FADX": {
+    "uses": 3,
+    "last_used": "2026-12-14T13:49:07.773345+00:00"
+   },
+   "01M9Q23H4PGC5S0G3QFY5A69VF": {
+    "uses": 1,
+    "last_used": "2026-12-13T06:43:26.479612+00:00"
+   }
+  },
+  "usage_seeded": true,
+  "pour_overrides": {},
+  "steam_override": true,
+  "pour_profile": null,
+  "grind": 18.0,
+  "dose": 16.0
+ }
+}

@@ -1,7 +1,7 @@
 """The steady pair per recipe at the Home Assistant level (1.1.3b7, decision 0068):
-kept by a controlled profile run and by a throttled Target time shot under the
-recipe chosen at the start, used by the next flow phase, in the recipe store
-(additive), gone with the recipe."""
+measured by a controlled profile run and by a throttled Target time shot, kept
+with the stored brew (1.4.0b3, decision 0086: ``test_pair_origin_ha``), used by
+the next flow phase, in the recipe store, gone with the recipe."""
 
 from __future__ import annotations
 
@@ -82,32 +82,6 @@ async def test_the_pair_belongs_to_the_recipe_also_when_the_profile_differs(
     assert recipes.pair_for(other["id"]) is None
 
 
-async def test_the_pair_is_stored_additively_and_goes_with_the_recipe(
-    hass: HomeAssistant, hass_storage: dict[str, Any], entry
-) -> None:
-    await _setup_profiles(hass, entry, pump_min=10.0)
-    recipes = entry.runtime_data.autostop.recipes
-    a, _ = recipes.save("A")
-    b, _ = recipes.save("B")
-    recipes.set_pair(a["id"], 56.0, 3.1)
-    recipes.set_pair(b["id"], 70.0, 2.0)
-    recipes.set_pair("unknown", 70.0, 2.0)  # no such recipe: ignored
-    recipes.set_pair(a["id"], 0.0, 3.0)  # unusable: ignored
-    assert recipes.pairs == {a["id"]: {"power": 56.0, "flow": 3.1}, b["id"]: {"power": 70.0, "flow": 2.0}}
-    await recipes.async_flush()
-    saved = hass_storage[RECIPES_STORAGE_KEY.format(entry.entry_id)]["data"]
-    assert saved["pairs"][a["id"]] == {"power": 56.0, "flow": 3.1}
-    assert [r["id"] for r in saved["recipes"]] == [a["id"], b["id"]]
-    assert all("pair" not in r and "pairs" not in r for r in saved["recipes"])  # not part of the recipe
-    # Reload: back from the store.
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
-    recipes = entry.runtime_data.autostop.recipes
-    assert recipes.pair_for(a["id"]) == (56.0, 3.1) and recipes.pair_for(b["id"]) == (70.0, 2.0)
-    recipes.delete(a["id"])
-    assert recipes.pair_for(a["id"]) is None and recipes.pair_for(b["id"]) is not None
-
-
 async def test_an_older_recipe_store_without_pairs_loads(
     hass: HomeAssistant, hass_storage: dict[str, Any], entry
 ) -> None:
@@ -125,11 +99,13 @@ async def test_an_older_recipe_store_without_pairs_loads(
     assert recipes.pairs == {} and recipes.find(a["id"]) is not None
     # Garbage in the store is dropped, valid pairs stay.
     data = copy.deepcopy(hass_storage[key])
-    data["data"]["pairs"] = {a["id"]: {"power": "x", "flow": 3.0}, "gone": {"power": 50, "flow": 2}}
+    data["data"]["pairs"] = {a["id"]: {"power": "x", "flow": 3.0, "brew": "b"}, "gone": {"power": 50, "flow": 2, "brew": "b"}}
+    data["data"]["legacy_pairs"] = {a["id"]: {"power": "x", "flow": 3.0}, "gone": {"power": 50, "flow": 2}}
     hass_storage[key] = data
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.runtime_data.autostop.recipes.pairs == {}
+    assert entry.runtime_data.autostop.recipes.legacy_pairs == {}
 
 
 async def test_a_throttled_target_time_shot_keeps_a_pair(
@@ -166,7 +142,7 @@ async def test_a_failing_recipe_lookup_starts_the_run_without_a_pair(
     recipes = station.autostop.recipes
     recipe, _ = recipes.save("Espresso A")
     recipes.select(recipe["id"])
-    recipes.set_pair(recipe["id"], 60.0, 3.0)
+    recipes.legacy_pairs[recipe["id"]] = {"power": 60.0, "flow": 3.0}
 
     def boom(self, *_a):  # noqa: ANN001
         raise RuntimeError("lookup failed")
@@ -182,30 +158,3 @@ async def test_a_failing_recipe_lookup_starts_the_run_without_a_pair(
         assert chosen_recipe_pair(station.autostop) == (None, None)
         await _brew(hass, scale, tclock, pump)
     assert station.brews.last["throttle"]["flow_phases"]
-
-
-async def test_a_failing_recipe_lookup_does_not_stop_a_target_time_shot(
-    hass: HomeAssistant, entry, tclock
-) -> None:
-    from unittest.mock import patch
-
-    from custom_components.coffee_assistant.recipes import RecipeManager
-
-    await _setup_throttle(hass, entry)
-    mock_plug(hass)
-    station = entry.runtime_data
-    pump = Pump(hass)
-    scale = Scale(station, tclock)
-
-    import sys
-
-    def boom(self):  # noqa: ANN001
-        # Only the start lookup fails (other readers of the property work).
-        if sys._getframe(1).f_code.co_name == "chosen_recipe_pair":  # noqa: SLF001
-            raise RuntimeError("lookup failed")
-        return None
-
-    with patch.object(RecipeManager, "active_espresso", property(boom)):
-        await _shot(hass, scale, tclock, pump=pump, qa=1.6, first_drop=3.5, seconds=60.0)
-    record = station.brews.last["throttle"]
-    assert record["triggered"] is True, record

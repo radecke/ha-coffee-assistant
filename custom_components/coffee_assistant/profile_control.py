@@ -87,7 +87,13 @@ from .stop_model import (
     FastFlowEstimator,
     SampleFilter,
 )
-from .throttle_model import MODE_OFF, MODE_THROTTLE, POWER_MAX, PowerGrid
+from .throttle_model import (
+    MODE_OFF,
+    MODE_THROTTLE,
+    POWER_MAX,
+    PowerGrid,
+    keepable_pair,
+)
 
 if TYPE_CHECKING:
     from .throttle import ThrottleControl, _Brew
@@ -147,9 +153,6 @@ class _Run:
         # update until the brew tracker runs, then fixed (the weighed dose
         # or the dose set at the brew's start, as auto-stop and record).
         self.dose_fixed = False
-        # The chosen espresso recipe at the relay start (1.1.3b7): the steady
-        # pair of the run belongs to it, whichever profile ran.
-        self.recipe_id: str | None = None
         # Pressure sensor (1.2.0a1): the brew clock at the start (the loss
         # is counted from it) and when the sensor was lost for this run.
         self.pressure_ref: float | None = None
@@ -380,11 +383,9 @@ class ProfileControl:
         self._safe_update(run, 0.0, None, None)
 
     def _recipe_pair(self, run: _Run) -> tuple[float, float] | None:
-        """The chosen espresso recipe's last steady pair (remembers the
-        recipe id for the run's own pair at its end); a failing lookup gives
-        no pair, the run starts."""
-        run.recipe_id, pair = chosen_recipe_pair(self.throttle.autostop)
-        return pair
+        """The chosen espresso recipe's last steady pair; a failing lookup
+        gives no pair, the run starts."""
+        return chosen_recipe_pair(self.throttle.autostop)[1]
 
     def effective(self, profile: Profile) -> Profile:
         """The profile as it runs: with its parameters' settings (0.9.0;
@@ -762,7 +763,6 @@ class ProfileControl:
         run.end_shot_time = round(t, 2)
         if run.run is not None:
             run.run.finish(t)
-            self._keep_pair(run)
         task = None
         if run.mode == MODE_THROTTLE and run.pump is not None:
             # Already commanded back to full power (the profile's end) and
@@ -793,20 +793,14 @@ class ProfileControl:
         self.throttle.notify()
         return task
 
-    def _keep_pair(self, run: _Run) -> None:
-        """The run's last steady pair goes to its recipe (a controlled run
-        only: the pump power in effect is what was commanded)."""
-        pair = run.run.steady_pair.value if run.run is not None else None
-        recipes = getattr(self.throttle.autostop, "recipes", None)
-        if not run.apply or pair is None or run.recipe_id is None or recipes is None:
-            return
-        try:
-            recipes.set_pair(run.recipe_id, pair[0], pair[1])
-        except Exception:
-            _LOGGER.exception(
-                "%s: keeping the steady pair of recipe %s failed",
-                self.throttle.station.address, run.recipe_id,
-            )
+    def steady_pair(self, run: _Run | None) -> tuple[float, float] | None:
+        """The run's last steady pair, for the record of its brew (the recipe
+        keeps it only when that brew is stored, 1.4.0b3, decision 0086): a
+        controlled run only, where the pump power in effect is what was
+        commanded; never at the upper limit."""
+        if run is None or run.run is None or not run.apply:
+            return None
+        return keepable_pair(run.run.steady_pair.value)
 
     @property
     def running(self) -> bool:

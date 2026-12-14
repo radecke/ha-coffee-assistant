@@ -273,7 +273,9 @@ def test_without_a_pair_the_old_fallbacks_stay() -> None:
     assert _start(None, full_flow=None).flow_phases[0]["start_power"] == 100.0
 
 
-@pytest.mark.parametrize("pair", [(0.0, 3.5), (70.0, 0.1), (150.0, 3.0), (70.0, -1.0)])
+@pytest.mark.parametrize(
+    "pair", [(0.0, 3.5), (70.0, 0.1), (100.0, 2.837), (150.0, 3.0), (70.0, -1.0)]
+)
 def test_an_unusable_pair_is_ignored(pair) -> None:
     r = _start(pair)
     assert r.recipe_pair is None and r.flow_phases[0]["source"] == "full_flow"
@@ -542,4 +544,6 @@ def test_usable_pair_limits() -> None:
     assert tm.usable_pair((50.0, 0.1), 0.0) is None  # no flow
     assert tm.usable_pair((0.0, 3.0), 0.0) is None
     assert tm.usable_pair((150.0, 3.0), 0.0) is None
+    assert tm.usable_pair((100.0, 3.0), 0.0) is None  # 1.4.0b3: never at the upper limit
+    assert tm.usable_pair((99.5, 3.0), 0.0) == (99.5, 3.0)
     assert tm.usable_pair((50.0, 3.0), 0.0) == (50.0, 3.0)

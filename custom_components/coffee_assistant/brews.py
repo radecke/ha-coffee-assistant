@@ -32,6 +32,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .pourover_profiles import METHOD_ESPRESSO, METHOD_POUROVER
+from .throttle_model import keepable_pair
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -147,6 +148,23 @@ def light_throttle(throttle: Any) -> Any:
     if isinstance(throttle, dict) and "power_measured" in throttle:
         return {k: v for k, v in throttle.items() if k != "power_measured"}
     return throttle
+
+
+def brew_flow_pair(brew: dict[str, Any]) -> tuple[float, float] | None:
+    """The steady pair (physical pump power %, scale flow g/s) a stored brew
+    carries (``throttle.flow_pair``, 1.4.0b3, decision 0086), or None: a
+    brew of a run without a controlled flow, a pour-over brew, an older brew
+    and a pair at the upper limit have none."""
+    throttle = brew.get("throttle")
+    raw = throttle.get("flow_pair") if isinstance(throttle, dict) else None
+    if (
+        brew.get("method") == METHOD_POUROVER
+        or not isinstance(raw, (list, tuple))
+        or len(raw) != 2
+        or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw)
+    ):
+        return None
+    return keepable_pair((float(raw[0]), float(raw[1])))
 
 
 def brew_summary(brew: dict[str, Any]) -> dict[str, Any]:

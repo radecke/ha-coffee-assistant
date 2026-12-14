@@ -673,18 +673,36 @@ class SteadyPair:
         self.value = (power, sum(f for _, f in window) / len(window))
 
 
+# Largest flow (g/s) a kept pair may have (a plausibility limit).
+PAIR_FLOW_MAX = 20.0
+
+
+def keepable_pair(pair: tuple[float, float] | None) -> tuple[float, float] | None:
+    """A run's steady pair as a pair to keep with its stored brew (1.4.0b3,
+    decision 0086), or None: its power must lie in (0, 100) (never at the
+    upper limit) and its flow in (0, PAIR_FLOW_MAX]."""
+    if pair is None:
+        return None
+    power, flow = pair
+    if not (0 < power < POWER_MAX) or not 0 < flow <= PAIR_FLOW_MAX:
+        return None
+    return round(power, 2), round(flow, 3)
+
+
 def usable_pair(
     pair: tuple[float, float] | None, model_min: float
 ) -> tuple[float, float] | None:
     """A stored pair as a base for a start power, or None: its power must lie
-    in (0, 100] with a flow above FLOW_MIN, and in the pump model (minimum
+    in (0, 100) - a pair at the upper limit only says that full power gives
+    too little flow, as a base it always gives full power (1.4.0b3, decision
+    0086; also for values stored earlier) - with a flow above FLOW_MIN, and in the pump model (minimum
     ``model_min``) at least PAIR_MODEL_MIN_SHARE % above the model's zero flow.
     Closer to it a ratio is taken from a flow the model hardly knows (a pair
     at the pump minimum gave a start 30 points too low)."""
     if pair is None:
         return None
     power, flow = pair
-    if not (0 < power <= POWER_MAX) or not flow > FLOW_MIN:
+    if not (0 < power < POWER_MAX) or not flow > FLOW_MIN:
         return None
     if profile_percent(power, model_min) < PAIR_MODEL_MIN_SHARE:
         return None
