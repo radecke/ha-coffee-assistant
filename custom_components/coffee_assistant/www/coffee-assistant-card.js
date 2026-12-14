@@ -4424,6 +4424,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const target = l.openPt ? l.openPt[0] : pts.length ? pts[pts.length - 1][0] : 0;
     const now = performance.now();
     if (l.drawT == null || reducedMotion() || (l.clockBase == null && !l.replay)) l.drawT = target;
+    // The first point is shown at once (its dot and the line's start with it), the lag only delays what follows.
+    if (!l.replay && pts.length && l.drawT < pts[0][0]) l.drawT = pts[0][0];
     if (l.replay && !reducedMotion()) return this._advanceReplayReveal(l, target, now);
     if (l.drawT >= target) {
       l.lastFrame = null; // idle: next batch starts moving from here
@@ -6265,9 +6267,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // (A glide under way goes on: its remaining offset is part of the start.)
     const rest = prev ? prev.o0 * (1 - EASE_MOVE_FN(Math.min(1, (now - prev.t0) / Math.max(1, mt(MOTION.MOVE_MS))))) : 0;
     this._cg = { o0: o0 + rest, t0: now, H1: prev ? prev.H1 : this._chartH };
-    // (Drawn from the old place in this very frame, not from the next one.)
-    this._chartGlideTick();
-    this._chartKick();
+    // (Drawn from the old place in this very frame, not from the next one: the chart too - a fit just before drew it on
+    // the new height, which the box no longer has.)
+    this._renderChart();
   }
 
   // One step of that glide (from _renderChart); true while it goes on.
@@ -7384,7 +7386,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // Reduced motion: the chart crossfades instead of gliding.
       if (jump && !swiped && this._motionOn() && reducedMotion() && raw.width === prev.width) this._chartXfade = true;
     } else if (jump) {
-      tw = { from: { ...prev.shown }, t0: now };
+      tw = { from: { ...(prev.free || prev.shown) }, t0: now };
     }
     let shown = vals;
     if (tw) {
@@ -7394,11 +7396,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       for (const key of Object.keys(vals)) shown[key] = tw.from[key] + (vals[key] - tw.from[key]) * k;
       if (p >= 1) tw = null;
     }
+    // Never drawn taller than the box: the SVG has the layout's height (the surface's edge may be moving it, see
+    // _chartGlideTick, which is a glide of its own), so a drawing that still carries the old height would reach below it
+    // (its time labels cut). The glide's own values (`free`) go on from where they are.
+    const free = shown;
+    if (shown.chartH > this._chartH) shown = { ...shown, chartH: this._chartH };
     // Drawn weight range: tied to the flow scale (wMax = drawn fMax / wRatio).
     shown.wMax = shown.fMax / shown.wRatio;
     this._geoTw = tw;
     const pad = { left: shown.padL, top: shown.padT, bottom: shown.padB, right: shown.padRight };
-    this._geo = { mode: raw.mode, kind: raw.kind, width: raw.width, target: vals, shown, pad };
+    this._geo = { mode: raw.mode, kind: raw.kind, width: raw.width, target: vals, shown, free, pad };
     // The geometry of a set of drawn values (the frame's, or the final one for the pieces).
     const make = (sh, moving) => {
       const pd = { left: sh.padL, top: sh.padT, bottom: sh.padB, right: sh.padRight };
