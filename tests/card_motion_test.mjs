@@ -18,12 +18,18 @@
 // Run: node tests/card_motion_test.mjs   (skips without Playwright)
 //   MOTION_QUICK=1     stage 1 and 4 only, no reduced-motion runs of stage 2/3
 //   MOTION_BROWSERS=chromium,webkit
+//   MOTION_FULL=1      the full matrix (every combination; ~960 runs, ~25 min); the gate runs the pairwise matrix
+//   MOTION_PLAN=1      print the run counts per scenario (pairwise / full) and exit
+// The gate matrix is pairwise: per scenario, every PAIR of values of layout, hardware stage, expand_when_active,
+// reduced motion and browser occurs in at least one run (hardware stage x layout: over the scenarios of a family, not
+// in each one). Time sweeps (the Prepare cancel at nine moments) run in one configuration, the other
+// configurations of that scenario use the representative moment (cancel 800 ms).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPlaywright } from "./pw_helper.mjs";
-import { openMotion, analyse, tickChecks, effectiveOpacity, POP, JUMP_PX, SCALE_JUMP, ORIGIN_PX, ORIGIN_SWITCH_PX } from "./motion_harness.mjs";
+import { openMotion, pairwise, analyse, tickChecks, effectiveOpacity, POP, JUMP_PX, SCALE_JUMP, ORIGIN_PX, ORIGIN_SWITCH_PX } from "./motion_harness.mjs";
 
 const pw = loadPlaywright();
 if (!pw) {
@@ -834,8 +840,9 @@ async function longFrames(bname, browser) {
       await M.ev(() => window.__mh.setSwitch(false));
     }],
   ];
-  for (const [name, mount, trig, winMs, prep] of runs) {
-    for (const expand of [true, false]) {
+  // (A small fixed set: each run in one expand setting, alternating - the pairwise rule; MOTION_FULL runs both.)
+  for (const [ri, [name, mount, trig, winMs, prep]] of runs.entries()) {
+    for (const expand of process.env.MOTION_FULL ? [true, false] : [ri % 2 === 0]) {
       const run = `${bname} real-time ${name} expand=${expand ? "on" : "off"}`;
       let M;
       try {
@@ -1002,6 +1009,63 @@ if (!browsers.length) {
   process.exit(0);
 }
 
+// ---- the run list ----------------------------------------------------------
+const FULL = !!process.env.MOTION_FULL;
+const ALL_LAYOUTS = ["full", "phone390", "slot360", "slot768"];
+const STAGES = QUICK ? [1, 4] : [1, 2, 3, 4];
+const fits = (key, stage, reduced, layout) => {
+  const o = SCENARIOS[key].only;
+  return !o || (o.stages.includes(stage) && o.layouts.includes(layout) && o.reduced === reduced);
+};
+function buildJobs(bnames) {
+  const jobs = [];
+  const J = (browser, key, stage, expand, reduced, layout, pour) => jobs.push({ browser, key, stage, expand, reduced, layout, pour: !!pour });
+  if (FULL) {
+    for (const b of bnames) {
+      // (The cancel moments, a sweep, on the stages 1 and 4 only: 2 and 3 differ from them in the chart's pieces, not in the transitions.)
+      for (const stage of STAGES) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) if ((!SWEEP(key) || stage === 1 || stage === 4) && fits(key, stage, false, "full")) J(b, key, stage, expand, false, "full");
+      for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) if (fits(key, stage, true, "full")) J(b, key, stage, expand, true, "full");
+      for (const layout of ALL_LAYOUTS.slice(1)) for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) if (fits(key, stage, false, layout)) J(b, key, stage, expand, false, layout);
+      for (const reduced of [false, true]) for (const layout of ALL_LAYOUTS) for (const expand of [true, false]) for (const key of Object.keys(POUR_SCENARIOS)) J(b, key, 0, expand, reduced, layout, true);
+    }
+    return jobs;
+  }
+  // Pairwise: one list per scenario over (layout, stage, expand, reduced, browser); a run belongs to one browser.
+  const espresso = Object.keys(SCENARIOS).filter((k) => !SWEEP(k) && !SCENARIOS[k].only);
+  // (Hardware stage x layout is not required per scenario: the wish set carries the pairs from one scenario to the next, so that
+  // over the scenarios every stage meets every layout.)
+  const wish = new Set(ALL_LAYOUTS.flatMap((l) => STAGES.map((st) => `layout=${l}|stage=${st}`)));
+  espresso.forEach((key, i) => {
+    const rows = pairwise({ layout: ALL_LAYOUTS, stage: STAGES, expand: [true, false], reduced: [false, true], browser: bnames }, { skip: ["layout|stage"], rot: 5 * i, wish });
+    for (const r of rows) J(r.browser, key, r.stage, r.expand, r.reduced, r.layout);
+  });
+  // (A scenario with a fixed configuration, run in every browser.)
+  for (const key of Object.keys(SCENARIOS)) if (SCENARIOS[key].only) for (const b of bnames) J(b, key, SCENARIOS[key].only.stages[0], true, false, SCENARIOS[key].only.layouts[0]);
+  // The sweep: one configuration (stage 1, full, expand on), every moment once, the browsers alternating (the representative
+  // moment, cancel 800 ms, runs in both browsers in the pairwise list).
+  Object.keys(SCENARIOS).filter(SWEEP).forEach((key, i) => J(bnames[i % bnames.length], key, 1, true, false, "full"));
+  Object.keys(POUR_SCENARIOS).forEach((key, i) => {
+    const rows = pairwise({ layout: ALL_LAYOUTS, expand: [true, false], reduced: [false, true], browser: bnames }, { rot: 3 * i });
+    for (const r of rows) J(r.browser, key, 0, r.expand, r.reduced, r.layout, true);
+  });
+  return jobs;
+}
+if (process.env.MOTION_PLAN) {
+  const bn = WANT;
+  const count = (jobs) => jobs.reduce((m, j) => ((m[j.key] = (m[j.key] || 0) + 1), m), {});
+  const wasFull = FULL;
+  const pw2 = count(buildJobs(bn));
+  const ls = [...Object.keys(SCENARIOS), ...Object.keys(POUR_SCENARIOS).map((k) => k)];
+  console.log(`${wasFull ? "full" : "pairwise"} plan, browsers ${bn.join(",")}:`);
+  let tot = 0;
+  for (const k of ls) {
+    tot += pw2[k] || 0;
+    console.log(`  ${k}: ${pw2[k] || 0}`);
+  }
+  console.log(`  total ${tot}`);
+  process.exit(0);
+}
+
 const matrix = [];
 async function perBrowser([bname, browser]) {
   // Is there a motion system at all? (The base card has none.)
@@ -1012,36 +1076,25 @@ async function perBrowser([bname, browser]) {
   await probeM.close();
   check(`${bname}`, "the card has a motion system (Card.motion)", hasMotion, "Card.motion is missing");
   check(`${bname}`, "the card loads as a module with 0 page errors", loadErrors.length === 0, () => JSON.stringify(loadErrors.slice(0, 3)));
-  const stages = QUICK ? [1, 4] : [1, 2, 3, 4];
-  const jobs = [];
-  const fits = (key, stage, reduced, layout) => {
-    const o = SCENARIOS[key].only;
-    return !o || (o.stages.includes(stage) && o.layouts.includes(layout) && o.reduced === reduced);
-  };
-  // (The cancel moments, a sweep, on the stages 1 and 4 only: 2 and 3 differ from them in the chart's pieces, not in the transitions.)
-  for (const stage of stages) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) if ((!SWEEP(key) || stage === 1 || stage === 4) && fits(key, stage, false, "full")) jobs.push([key, stage, expand, false, "full"]);
-  // Reduced motion: the same matrix, stage 1 and 4 (stage 2 and 3 differ only in the chart's pieces).
-  for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) if (fits(key, stage, true, "full")) jobs.push([key, stage, expand, true, "full"]);
-  // Narrow layouts (phone; a slot narrower than the expanded layer), stage 1 (no
-  // pressure legend: two keys) and 4 (the legend that wraps), every scenario.
-  for (const layout of ["phone390", "slot360", "slot768"]) for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) if (fits(key, stage, false, layout)) jobs.push([key, stage, expand, false, layout]);
-  // Pour-over (and the switch between an espresso and a pour-over brew): every layout, normal and reduced motion, every scenario.
-  for (const reduced of [false, true]) for (const layout of ["full", "phone390", "slot360", "slot768"]) for (const expand of [true, false]) for (const key of Object.keys(POUR_SCENARIOS)) jobs.push([key, 0, expand, reduced, layout, true]);
+  const jobs = JOBS.filter((j) => j.browser === bname);
   const only = process.env.MOTION_ONLY; // e.g. "stage1 expand=on c" (a run's name contains it)
-  const name = ([key, stage, expand, reduced, layout, pour]) => (pour ? `${bname}${layout === "full" ? "" : " " + layout} pour-over${reduced ? " reduced" : ""} expand=${expand ? "on" : "off"} ${key}` : runName(bname, key, stage, expand, reduced, layout));
+  const name = ({ key, stage, expand, reduced, layout, pour }) => (pour ? `${bname}${layout === "full" ? "" : " " + layout} pour-over${reduced ? " reduced" : ""} expand=${expand ? "on" : "off"} ${key}` : runName(bname, key, stage, expand, reduced, layout));
   const queue = jobs.filter((j) => !only || (only !== "long" && name(j).includes(only)));
   const worker = async () => {
     for (let j = queue.shift(); j; j = queue.shift()) {
-      const [key, stage, expand, reduced, layout, pour] = j;
+      const { key, stage, expand, reduced, layout, pour } = j;
       matrix.push(name(j));
       if (pour) await runPour(bname, browser, key, expand, layout, reduced);
       else await runOne(bname, browser, key, stage, expand, reduced, layout);
     }
   };
-  await Promise.all([worker(), worker()]);
+  await Promise.all(Array.from({ length: Number(process.env.MOTION_WORKERS || 2) }, worker)); // pages at once per browser (the fake clock keeps a run deterministic)
+  const tLong = Date.now();
   if (!only || only === "long") await longFrames(bname, browser);
+  if (process.env.MOTION_TIMES) console.log(`  ${bname}: matrix ${((tLong - started) / 1000).toFixed(0)} s, real-time pass ${((Date.now() - tLong) / 1000).toFixed(0)} s`);
   await browser.close();
 }
+const JOBS = buildJobs(browsers.map(([n]) => n));
 await Promise.all(browsers.map(perBrowser));
 
 for (const M of openRefs) await M.close().catch(() => {});

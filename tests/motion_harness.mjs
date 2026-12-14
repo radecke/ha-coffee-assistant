@@ -1117,3 +1117,45 @@ export function tickChecks(samples, from = 0) {
     markBad: bad((s) => s.mBad),
   };
 }
+
+// ---- pairwise configuration lists -----------------------------------------
+// A small deterministic greedy all-pairs generator (no dependency). `factors` is { name: [values] };
+// `skip` lists factor pairs ("a|b") that need not be covered; `allow(row)` is a constraint on a whole row;
+// `rot` rotates the tie-break order so that scenarios of one family do not all pick the same rows.
+// Returns rows (objects) in which every required pair of values of two factors occurs at least once.
+export function pairwise(factors, { skip = [], allow = () => true, rot = 0, wish = null } = {}) {
+  const names = Object.keys(factors);
+  let combos = [{}];
+  for (const n of names) combos = combos.flatMap((c) => factors[n].map((v) => ({ ...c, [n]: v })));
+  combos = combos.filter(allow);
+  if (rot) combos = combos.slice(rot % combos.length).concat(combos.slice(0, rot % combos.length));
+  const sk = new Set(skip);
+  const pairs = (c) => {
+    const out = [];
+    for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) if (!sk.has(`${names[i]}|${names[j]}`)) out.push(`${names[i]}=${c[names[i]]}|${names[j]}=${c[names[j]]}`);
+    return out;
+  };
+  // `wish`: a Set of "a=v|b=w" strings, pairs that are not required here but wanted somewhere (tie-break; consumed when picked).
+  const wishOf = (c) => {
+    let n = 0;
+    for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) if (wish.has(`${names[i]}=${c[names[i]]}|${names[j]}=${c[names[j]]}`)) n++;
+    return n;
+  };
+  const todo = new Set(combos.flatMap(pairs));
+  const rows = [];
+  while (todo.size) {
+    let best = null;
+    let bestN = 0;
+    for (const c of combos) {
+      const n = pairs(c).filter((p) => todo.has(p)).length * 1000 + (wish ? wishOf(c) : 0);
+      if (n > bestN) {
+        best = c;
+        bestN = n;
+      }
+    }
+    rows.push(best);
+    if (wish) for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) wish.delete(`${names[i]}=${best[names[i]]}|${names[j]}=${best[names[j]]}`);
+    for (const p of pairs(best)) todo.delete(p);
+  }
+  return rows;
+}
