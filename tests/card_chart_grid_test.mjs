@@ -46,6 +46,8 @@ const failures = [];
 
 // One assertion group: a failure is recorded (and the run goes on), so the
 // final report says how many groups fail.
+// A time label: whole seconds below a minute ("45s"), from 60 s on m:ss ("1:00").
+const tl = (v) => (v < 60 ? `${v}s` : `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`);
 function group(name, fn) {
   groups++;
   try {
@@ -249,7 +251,7 @@ function checkChart(label, r, want) {
   }
   group(`${label}: time labels equal their value and are exact steps`, () => {
     assert.ok(r.time.length >= 2);
-    r.time.forEach((t) => assert.equal(t.s, `${t.v}s`));
+    r.time.forEach((t) => assert.equal(t.s, tl(t.v)));
     const step = r.time[1].v - r.time[0].v;
     assert.ok(STEPS.includes(step), `step ${step}`);
     assert.equal(r.time[0].v, 0);
@@ -299,11 +301,11 @@ function checkChart(label, r, want) {
   });
   group(`${label}: no unit text but the s of the time labels`, () => {
     r.texts.forEach((s) => {
-      assert.match(s, /^-?\d+(\.\d+)?s?$/, `text "${s}"`);
+      assert.match(s, /^(-?\d+(\.\d+)?s?|\d+:\d\d)$/, `text "${s}"`);
       assert.doesNotMatch(s, /bar|%|g/);
     });
     const withS = r.texts.filter((s) => s.endsWith("s"));
-    assert.equal(withS.length, r.time.length, "only the time labels carry an s");
+    assert.equal(withS.length, r.time.filter((t) => t.v < 60).length, "only the time labels below a minute carry an s (from 60 s on: m:ss)");
   });
 }
 
@@ -358,8 +360,10 @@ for (const width of [390, 900]) {
 // The card's flow axis (four-ish steps of 1, 2, 2.5, 5 x 10^k) yields 2 to 4 intervals for a stored brew; the
 // drawn charts above cover those. 5 and 6 intervals are checked on the scales' own arithmetic: the
 // label k * step lies on flow line k * fStep exactly (ratio * step = fStep).
-group("flow interval counts 2..4 were all drawn", () => {
-  for (const n of [2, 3, 4]) assert.ok(seenN.has(n), `n=${n} missing, saw ${[...seenN]}`);
+group("flow interval counts 3 and 4 were drawn, no other", () => {
+  // (The shared grid has 3 or 4 flow intervals, whichever leaves the least headroom.)
+  for (const n of [3, 4]) assert.ok(seenN.has(n), `n=${n} missing, saw ${[...seenN]}`);
+  for (const n of seenN) assert.ok(n === 3 || n === 4, `n=${n} is neither 3 nor 4`);
 });
 {
   const { ctx, page } = await makePage(browser, 600);
@@ -383,6 +387,41 @@ group("flow interval counts 2..4 were all drawn", () => {
       }
     }
     return out;
+  });
+  // The grid's n is 3 or 4, whichever leaves the least headroom over weight and pressure (the flow range counts three quarters); labels on the lines.
+  const grids = await page.evaluate(() => {
+    const m = customElements.get("coffee-assistant-brew-card").math;
+    if (!m.sharedGrid) return null;
+    const out = [];
+    for (const fPeak of [0.5, 1, 1.8, 2.5, 3, 4.2, 5.5, 7, 9.5, 12]) {
+      for (const wNeed of [10, 40, 99, 180, 225, 300, 400]) {
+        for (const pNeed of [null, 3, 9]) {
+          const pick = m.sharedGrid(fPeak, 1, wNeed, pNeed);
+          const heads = [3, 4].map((n) => {
+            const f = m.gridAxis(fPeak, 1, n);
+            const w = m.sharedWeightAxis(f, wNeed);
+            const p = pNeed != null ? m.sharedPressureAxis(f, pNeed) : null;
+            return { n, f: f.max / Math.max(fPeak, 1) - 1, w: w.max / wNeed - 1, p: p ? p.top / pNeed - 1 : 0 };
+          });
+          out.push({ fPeak, wNeed, pNeed, wMax: pick.wAxis.max, n: Math.round(pick.fAxis.max / pick.fAxis.step), head: pick.head, heads, wTicks: pick.wAxis.ticks.map((v) => v * pick.wAxis.ratio), fStep: pick.fAxis.step, pTicks: pick.pAxis ? Array.from({ length: pick.pAxis.n + 1 }, (_, k) => k * pick.pAxis.step * pick.pAxis.ratio) : [] });
+        }
+      }
+    }
+    return out;
+  });
+  group("the shared grid: n is 3 or 4, the least headroom, weight and pressure ticks exactly on the flow lines", () => {
+    assert.ok(grids, "sharedGrid is not exported");
+    for (const g of grids) {
+      assert.ok(g.n === 3 || g.n === 4, `n ${g.n}`);
+      const sum = (h) => 0.75 * h.f + h.w + h.p;
+      assert.ok(g.head <= Math.min(...g.heads.map(sum)) + 1e-9, `headroom ${g.head} is not minimal for ${JSON.stringify(g.heads)}`);
+      g.wTicks.forEach((y, k) => assert.ok(Math.abs(y - k * g.fStep) < EPS, `weight tick ${k} off the flow line: ${y}`));
+      g.pTicks.forEach((y, k) => assert.ok(Math.abs(y - k * g.fStep) < EPS, `pressure tick ${k} off the flow line: ${y}`));
+    }
+    // A 225 g plan: 0-300 g (3 intervals of 100 g), not 0-400.
+    const plan = grids.find((g) => g.wNeed === 225 && g.pNeed == null && g.fPeak === 3);
+    assert.equal(plan.wMax, 300, "225 g: 0-300");
+    assert.equal(plan.n, 3);
   });
   group("the shared-axis helpers are exported", () => assert.ok(rows, "sharedPressureAxis / sharedWeightAxis missing"));
   for (const n of rows ? [2, 3, 4, 5, 6] : []) {
@@ -594,7 +633,7 @@ function checkPour(label, r) {
   });
   group(`${label}: time labels exact whole seconds on the 1/2/5/10/15/30/60 s steps, at most 9 intervals`, () => {
     assert.ok(r.time.length >= 2 && r.time.length <= 10, `labels ${r.time.length}`);
-    for (const t of r.time) assert.equal(t.s, `${t.v}s`, `label of ${t.v}`);
+    for (const t of r.time) assert.equal(t.s, tl(t.v), `label of ${t.v}`);
     const step = r.time[1].v - r.time[0].v;
     assert.ok(STEPS.includes(step) || (step > 60 && step % 60 === 0), `step ${step}`);
     r.time.forEach((t, k) => assert.equal(t.v, k * step));
@@ -617,7 +656,7 @@ function checkPour(label, r) {
     for (const k of ["flow", "weight"]) if (r.order[k] >= 0) assert.ok(r.order.marks < r.order[k], `under the ${k} curve`);
   });
   group(`${label}: no unit on the axes but the "s" of the time labels`, () => {
-    for (const t of r.frameTexts) assert.match(t, /^(\d+(\.\d)?|\d+s)$/, `frame text "${t}"`);
+    for (const t of r.frameTexts) assert.match(t, /^(\d+(\.\d)?|\d+s|\d+:\d\d)$/, `frame text "${t}"`);
   });
 }
 

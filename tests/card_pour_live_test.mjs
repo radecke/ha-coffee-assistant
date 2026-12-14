@@ -589,15 +589,14 @@ let scenarios = 0;
   let svg = svgOf(card);
   assert.match(svg, /^<svg width="600" height="300"/);
   // Axes by the rules of the espresso chart (1.4.0b1): time in whole seconds (0-180 s, a label every 30 s, each with
-  // its tick), the pace on a grid of 4 intervals (0-10 g/s in steps of 2.5, 225 g of weight on the same grid: 0-400 g in
-  // steps of 100); no unit text on the chart but the "s" of the time labels.
+  // its tick), the pace on the shared grid of 3 intervals (0-15 g/s in steps of 5; the 225 g of weight on the same
+  // grid: 0-300 g in steps of 100, the least headroom of the 3 or 4 intervals); no unit text on the chart but the "s" of the time labels.
   const fr = frameOf(svg);
-  assert.deepEqual(fr.time.map((t) => t.text), ["0s", "30s", "60s", "90s", "120s", "150s", "180s"]);
+  assert.deepEqual(fr.time.map((t) => t.text), ["0s", "30s", "1:00", "1:30", "2:00", "2:30", "3:00"]);
   assert.equal(fr.marks.length, fr.time.length, "a tick for every time label");
-  assert.doesNotMatch(svg, />3:00</);
-  assert.equal(fr.grid.length, 5, "grid lines at 0, 1/4, 1/2, 3/4 and the top");
-  assert.deepEqual(fr.left.map((t) => t.text), ["0", "2.5", "5", "7.5", "10"]);
-  assert.deepEqual(fr.right.map((t) => t.text), ["0", "100", "200", "300", "400"]);
+  assert.equal(fr.grid.length, 4, "grid lines at 0, 1/3, 2/3 and the top");
+  assert.deepEqual(fr.left.map((t) => t.text), ["0", "5", "10", "15"]);
+  assert.deepEqual(fr.right.map((t) => t.text), ["0", "100", "200", "300"]);
   assert.deepEqual(fr.left.map((t) => t.y), fr.grid.map((y) => y + 4), "left ticks on the grid");
   assert.deepEqual(fr.right.map((t) => t.y), fr.grid.map((y) => y + 4), "right ticks on the same grid lines");
   assert.equal(fr.axisHeads, 0, "no axis captions with units (the legend names the lines)");
@@ -661,7 +660,7 @@ let scenarios = 0;
   const tf = frameOf(ts);
   assert.deepEqual(tf.left.map((t) => t.text), ["0", "2", "4", "6"]);
   assert.deepEqual(tf.right.map((t) => t.text), ["0", "200", "400", "600"]);
-  assert.deepEqual(tf.time.map((t) => t.text), ["0s", "30s", "60s", "90s", "120s", "150s"]);
+  assert.deepEqual(tf.time.map((t) => t.text), ["0s", "30s", "1:00", "1:30", "2:00", "2:30"]);
   assert.match(ts, /Target time 2:00–2:10/);
   // The axes only widen for what does not fit: a pace above the band, a longer brew.
   const ax = Card.pourChart.axes;
@@ -1407,13 +1406,14 @@ r2("T2-4", () => {
   // (Shared time axis: at most 9 intervals, only whole-second labels; past 60 s steps only multiples of 60.)
   assert.ok(ticks.length >= 3 && ticks.length <= 10, `ticks ${ticks.length}`);
   for (let i = 1; i < ticks.length; i++) assert.ok(ticks[i].x - ticks[i - 1].x >= 40, `ticks ${ticks[i - 1].t} / ${ticks[i].t}`);
-  for (const t of ticks) assert.equal(t.t, `${card._fmt(t.v, 0)}s`);
+  const tl = (v) => (v < 60 ? `${v}s` : `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`);
+  for (const t of ticks) assert.equal(t.t, tl(t.v));
   assert.equal((ticks[1].v - ticks[0].v) % 60, 0, "past one minute the steps are whole minutes");
   // The short run keeps its 30 s ticks.
   const c2 = makeCard({ realChart: true });
   c2._onLive(at(33, { water: 46, flow: 0 }));
   const t2 = frameOf(svgOf(c2)).time.map((t) => t.text);
-  assert.deepEqual(t2.slice(0, 3), ["0s", "30s", "60s"]);
+  assert.deepEqual(t2.slice(0, 3), ["0s", "30s", "1:00"]);
 });
 
 // T2-6: the now-line stands at the running clock, the curve ends at the last point.

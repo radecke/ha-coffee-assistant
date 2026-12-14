@@ -65,7 +65,7 @@ export async function makePage(browser, width = 600, opts = {}) {
   await page.evaluate(() => {
     window.customElements.define("ha-card", class extends HTMLElement { constructor() { super(); this.style.display = "block"; } });
   });
-  await page.addScriptTag({ path: CARD_PATH });
+  await page.addScriptTag({ path: CARD_PATH, type: "module" });
   return { ctx, page, errors };
 }
 

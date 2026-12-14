@@ -166,8 +166,8 @@ function makeCard(config = {}) {
   const brew = card._chartBrew();
   assert.deepEqual(brew, { profile: [], duration: null, live: true });
   const g = card._geometry(brew);
-  // (The weight scale sits on the flow grid: 3 intervals of 20 g.)
-  assert.deepEqual([g.tMax, g.fMax, g.wMax], [30, 3, 60], "live start axes");
+  // (The shared grid takes 3 or 4 flow intervals, whichever leaves the least headroom: 4 intervals of 1 g/s and 10 g, 0-4 and 0-40, not 0-3 and 0-60.)
+  assert.deepEqual([g.tMax, g.fMax, g.wMax], [30, 4, 40], "live start axes");
   card._renderLiveStats();
   assert.equal(card._els.when.textContent, "Ready – brew starts soon");
   const values = [...card._els.stats.innerHTML.matchAll(/class="value">([^<]*)/g)].map((m) => m[1]);
@@ -186,7 +186,7 @@ function makeCard(config = {}) {
   assert.ok(liveBrew.live);
   assert.deepEqual(
     [card._liveAxes.t.target, card._liveAxes.f.target, card._liveAxes.w.target],
-    [30, 3, 40],
+    [30, 4, 40],
     "same axes as the ready view: seamless"
   );
   // Server order at the end: ready off, then live_end -> history.

@@ -236,7 +236,7 @@ const inShadow = (page, fn, arg) => page.evaluate(({ src, arg }) => {
   const helper = await import("./pw_helper.mjs");
   await page.setContent(helper.pageHtml(360).replace("<head>", '<head><meta name="viewport" content="width=device-width, initial-scale=1">'));
   await page.evaluate(() => window.customElements.define("ha-card", class extends HTMLElement {}));
-  await page.addScriptTag({ path: helper.CARD_PATH });
+  await page.addScriptTag({ path: helper.CARD_PATH, type: "module" });
   await mountFeature(page);
   await inShadow(page, (root) => root.querySelector("button.rbtn").click());
   await page.waitForTimeout(150);

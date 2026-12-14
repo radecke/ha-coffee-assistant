@@ -606,8 +606,15 @@ const EXPAND_INSET_MAX = 64; // a measured inset above this is not the padding
 // mid-way retargets and never snaps. ``scale`` multiplies every duration and
 // delay (the tests slow the motion down with it, see ``.motion`` at the end).
 // =====================================================================
-const MOTION = {
-  scale: 1,
+// The only thing that may change at run time is ``scale`` (the tests slow the motion down with it; 1 = as designed).
+let motionScale = 1;
+const MOTION = Object.freeze({
+  get scale() {
+    return motionScale;
+  },
+  set scale(v) {
+    motionScale = Number(v) > 0 ? Number(v) : 1;
+  },
   // Curves: things that enter / on-screen moves (axes, surface, FLIP) / exits.
   EASE_ENTER: "cubic-bezier(0.23, 1, 0.32, 1)",
   EASE_MOVE: "cubic-bezier(0.77, 0, 0.175, 1)",
@@ -625,7 +632,9 @@ const MOTION = {
   HOLD_MS: 1000, // end of a brew: the result shown large before the collapse
   BACKDROP_MS: 220,
   REDUCED_MS: 150, // reduced motion: opacity crossfades only, this long
-};
+  CHART_ENTER_DELAY_MS: 40, // the layer's chart starts this long after the surface's content
+  CHART_ENTER_MS: 260, // and comes in this long
+});
 const mt = (ms) => ms * MOTION.scale;
 // The expand overlay's own timings, on the shared curves.
 const EXPAND_MS = MOTION.MOVE_MS; // surface reveal
@@ -633,8 +642,8 @@ const EXPAND_EASE = MOTION.EASE_MOVE;
 const BACKDROP_MS = MOTION.BACKDROP_MS;
 const ENTER_MS = MOTION.ENTER_MS; // the layer's content coming in
 const ENTER_STAGGER = MOTION.STAGGER_MS;
-const CHART_ENTER_DELAY = 40;
-const CHART_ENTER_MS = 260;
+const CHART_ENTER_DELAY = MOTION.CHART_ENTER_DELAY_MS;
+const CHART_ENTER_MS = MOTION.CHART_ENTER_MS;
 const COLLAPSE_MS = MOTION.MOVE_MS;
 const COLLAPSE_EASE = MOTION.EASE_MOVE;
 // Ancestors that mean "dashboard edit mode / card editor": never expand.
@@ -720,6 +729,19 @@ function sharedWeightAxis(fAxis, need) {
 // brew's axis ends on a label as it always did.
 const TIME_TICK_STEPS = [1, 2, 5, 10, 15, 30, 60];
 const TIME_TICKS_MAX = 9;
+// A time label (both charts): whole seconds below a minute ("45s"), from 60 s on m:ss ("1:00", "12:30").
+function timeLabel(t) {
+  const n = Math.round(t);
+  return n < 60 ? `${n}s` : `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+}
+// How many time labels fit a plot of ``plotW`` px up to ``max`` s (both charts): the label's
+// width is measured on its text (the widest, the one of ``max``), with the gap between two.
+const TIME_LABEL_CHAR_PX = 6.4;
+const TIME_LABEL_GAP_PX = 44.4;
+function timeBudget(plotW, max) {
+  const chars = Math.max(4, timeLabel(max).length);
+  return Math.max(2, Math.floor(plotW / (chars * TIME_LABEL_CHAR_PX + TIME_LABEL_GAP_PX)));
+}
 function timeTicks(max, count, roundUp) {
   const budget = Math.max(1, Math.min(TIME_TICKS_MAX, count));
   let step = null;
@@ -987,6 +1009,43 @@ function axis(value, minimum, count) {
   return { max, step, ticks };
 }
 
+// The flow grid with exactly ``n`` intervals: the smallest nice step (1, 2, 2.5, 5 x 10^k) with
+// n * step >= value; the range is n * step.
+function gridAxis(value, minimum, n) {
+  const v = Math.max(value, minimum);
+  const raw = v / n;
+  const exp = Math.pow(10, Math.floor(Math.log10(raw)));
+  let step = 10 * exp;
+  for (const m of [1, 2, 2.5, 5]) {
+    if (m * exp >= raw - 1e-9) {
+      step = m * exp;
+      break;
+    }
+  }
+  const max = Math.round(step * n * 1e6) / 1e6;
+  const ticks = [];
+  for (let i = 0; i <= n; i++) ticks.push(Math.round(i * step * 100) / 100);
+  return { max, step, ticks };
+}
+
+// The shared grid of the value axes (both charts): 3 or 4 flow intervals, whichever leaves the
+// least headroom over what the flow, the weight and (with a sensor) the pressure need - the
+// weight and pressure labels lie on the flow grid's lines (sharedWeightAxis, sharedPressureAxis).
+// A tie keeps 4. {fAxis, wAxis, pAxis}.
+function sharedGrid(fPeak, fMin, wNeed, pNeed) {
+  const over = (max, need) => (need > 0 ? max / need - 1 : 0);
+  let best = null;
+  for (const n of [4, 3]) {
+    const fAxis = gridAxis(fPeak, fMin, n);
+    const wAxis = sharedWeightAxis(fAxis, wNeed);
+    const pAxis = pNeed != null ? sharedPressureAxis(fAxis, pNeed) : null;
+    // (The weight and the pressure are what the labels read; the flow range is the grid itself and counts three quarters.)
+    const head = 0.75 * over(fAxis.max, Math.max(fPeak, fMin)) + over(wAxis.max, Math.max(wNeed, 1e-9)) + (pAxis ? over(pAxis.top, pNeed) : 0);
+    if (!best || head < best.head - 1e-9) best = { fAxis, wAxis, pAxis, head };
+  }
+  return best;
+}
+
 // The live axes' glide: each drawn range moves from where it was to its new
 // target on MOTION's on-screen curve (time-based); true while one moves.
 function glideAxes(axes, now) {
@@ -1035,10 +1094,12 @@ function axesFrameItems(g, fmt, shown) {
   const text = (attrs, label, o) =>
     items.push({ tag: "text", layer: "frame", attrs: { "font-size": 11, fill: "var(--secondary-text-color)", ...attrs }, text: label, o });
   // Grid + left (flow) axis
+  // (One number of decimals for the whole axis: "0.0 0.5 1.0", "0 5 10".)
+  const fDec = g.fAxis.ticks.every((v) => Number.isInteger(v)) ? 0 : g.fAxis.ticks.every((v) => Number.isInteger(Math.round(v * 10 * 1e6) / 1e6)) ? 1 : 2;
   for (const { v: f, o } of shown.f) {
     const y = g.yF(f);
     line("frame", { x1: pad.left, x2: pad.left + g.plotW, y1: y, y2: y, stroke: "var(--divider-color)", "stroke-width": 1 }, o);
-    text({ x: pad.left - 6, y: y + 4, "text-anchor": "end" }, fmt(f, Number.isInteger(f) ? 0 : 1), o);
+    text({ x: pad.left - 6, y: y + 4, "text-anchor": "end" }, fmt(f, fDec), o);
   }
   // Right (weight) axis on the flow grid: the label k * wStep at the flow grid line k * fStep.
   for (const { v: key, o } of shown.w) {
@@ -1061,7 +1122,7 @@ function axesFrameItems(g, fmt, shown) {
     const x = g.x(t);
     mark("marks", markY, "time-mark", t, x, o);
     if (lowY != null) mark("marksLow", lowY, "time-mark-low", t, x, o);
-    text({ x, y: g.chartH - 6, "text-anchor": "middle", "data-role": "time-tick", "data-v": t }, `${fmt(t, 0)}s`, o);
+    text({ x, y: g.chartH - 6, "text-anchor": "middle", "data-role": "time-tick", "data-v": t }, timeLabel(t), o);
   }
   return items;
 }
@@ -1456,9 +1517,8 @@ function pourAxes(spec, plotW = 400) {
     if (p[1] > wPeak) wPeak = p[1];
     if (p[2] > fPeak) fPeak = p[2];
   }
-  const tAxis = timeTicks(tNeed, Math.max(2, Math.floor(plotW / 70)), true);
-  const fAxis = axis(fPeak, POUR_FLOW_MIN, 4);
-  const wAxis = sharedWeightAxis(fAxis, wPeak);
+  const tAxis = timeTicks(tNeed, timeBudget(plotW, tNeed), true);
+  const { fAxis, wAxis } = sharedGrid(fPeak, POUR_FLOW_MIN, wPeak, null);
   // The countdown (live, before 0:00) is an empty phase: the time axis then
   // starts at minus its length.
   const tMin = spec.pre > 0 ? -spec.pre : 0;
@@ -1474,6 +1534,7 @@ function pourGeometryRaw(spec, W, H) {
   const a = pourAxes(spec, plotW);
   return {
     mode: "pour",
+    kind: "pour",
     pad: P,
     width: W,
     chartH: H,
@@ -1582,7 +1643,7 @@ function pourChartParts(spec, W, H, labels, fmt, geo) {
   const fr = axesFrameMarkup(g, fmt);
   const marks = fr.marks;
   const frame = fr.frame;
-  s = "";
+  let s = "";
   // Countdown (live, before 0:00): an empty phase, tinted from the Theme's
   // text colour, with the seconds left beside it (the zone itself is narrow:
   // its width follows the axis, 5 s of a brew's minutes).
@@ -1749,7 +1810,7 @@ class PourChart {
     const curve = spec.curve || null;
     const full = curve ? curve.pts : spec.pts || [];
     const key = [
-      W, H, labels.zone, labels.end, labels.aria, glide, g.tMin, g.tMax, g.fMax, g.wMax, g.chartH, g.plotW, g.plotH, g.padRight,
+      W, H, labels.zone, labels.end, labels.aria, glide, g.tMin, g.tMax, g.fMax, g.wMax, g.chartH, g.plotW, g.plotH, g.padRight, g.pad.left, g.pad.top, g.pad.bottom,
       `${g.fAxis.step}:${g.fAxis.ticks.join(",")}`, `${g.wAxis.step}:${g.wAxis.ratio}`, `${g.tAxis.step}:${g.tAxis.ticks.join(",")}`,
       spec.mode, !!spec.replay, spec.cur, spec.pre, finiteNum(spec.preLeft) ? Math.max(0, Math.ceil(spec.preLeft - 1e-6)) : "",
       spec.zeit ? spec.zeit.join(",") : "", spec.steps.map((s) => `${s.start}:${s.target}:${s.band ? s.band.join("-") : ""}`).join(","),
@@ -1791,16 +1852,19 @@ class PourChart {
       put(E.nowW, "cy", n1(m.cyW));
       put(E.nowF, "cx", n1(m.xc));
       put(E.nowF, "cy", n1(m.cyF));
-      // (The figures dodge each other and the plot's edge; where one jumps, it glides: at most 6 px (sideways) or 2 px (up and down) per frame.)
+      // (The figures dodge each other and the plot's edge; where one jumps, it glides: at most 3 px (sideways) or 2 px (up and down) per frame.)
       this._text(E.nowWText, m.tx, m.wy, m.anchor, m.wLabel, n1, this.smooth);
       if (m.fLabel != null) this._text(E.nowFText, m.tx, m.fy, m.anchor, m.fLabel, n1, this.smooth);
     }
   }
 
   // A figure of the "now" marker: its text and place. ``smooth``: it stands left-anchored (a figure that
-  // changes sides keeps its anchor) and moves towards its place by at most 6 px (sideways) or 2 px (up and down) per frame.
+  // changes sides keeps its anchor) and moves towards its place by at most 3 px (sideways) or 2 px (up and down) per frame.
   _text(node, x, y, anchor, label, n1, smooth) {
     const put = setAttr;
+    // Where it stood (drawn, before this call): a smoothing that starts now goes on from there.
+    const c0 = node._cv || {};
+    const was = { x: parseFloat(c0.x), y: parseFloat(c0.y), end: c0["text-anchor"] === "end" };
     put(node, "x", n1(x));
     put(node, "y", n1(y));
     put(node, "text-anchor", anchor);
@@ -1814,13 +1878,20 @@ class PourChart {
       const w = typeof node.getComputedTextLength === "function" ? node.getComputedTextLength() : label.length * 7.5;
       x -= w;
     }
-    const step = (key, target, max) => {
-      const cur = node[key];
+    const wText = () => (typeof node.getComputedTextLength === "function" ? node.getComputedTextLength() : node.textContent.length * 7.5);
+    // (The step is per frame, by the time since the last drawing: a frame drawn twice, or on a 120 Hz screen, moves it no further.)
+    const nowT = performance.now();
+    const frames = node._gt == null ? 1 : Math.min(4, Math.max(0, (nowT - node._gt) / (1000 / 60)));
+    const step = (key, target, max0) => {
+      const max = max0 * frames;
+      let cur = node[key];
+      if (cur == null && Number.isFinite(was[key === "_gx" ? "x" : "y"])) cur = key === "_gx" ? was.x - (was.end ? wText() : 0) : was.y;
       node[key] = cur == null || Math.abs(target - cur) > 260 ? target : cur + Math.max(-max, Math.min(max, target - cur));
       return node[key];
     };
-    put(node, "x", n1(step("_gx", x, 6)));
+    put(node, "x", n1(step("_gx", x, 3)));
     put(node, "y", n1(step("_gy", y, 2)));
+    node._gt = nowT;
     put(node, "text-anchor", "start");
   }
 
@@ -1833,6 +1904,7 @@ class PourChart {
     const goneF = !withFlow ? oldF : null;
     const seenO = oldF ? parseFloat(getComputedStyle(oldF).opacity) : 0;
     E.nowFText = null;
+    const oldW = E.nowWText;
     E.now.replaceChildren();
     E.nowLine = svgEl("line", { "data-role": "now", x1: 0, x2: 0, y1: P.top, y2: this.parts.n1(this.parts.base), stroke: POUR_NOW.line.stroke, "stroke-width": POUR_NOW.line["stroke-width"], opacity: POUR_NOW.line.opacity });
     E.nowW = svgEl("circle", { cx: 0, cy: 0, ...POUR_NOW.wDot });
@@ -1840,6 +1912,11 @@ class PourChart {
     const text = (role, fill) =>
       svgEl("text", { x: 0, y: 0, "text-anchor": "start", "font-size": 13, fill, "font-weight": 700, "data-role": role, style: POUR_HALO });
     E.nowWText = text("now-weight", "var(--primary-text-color)");
+    // (Made again: it stands where the old one stood.)
+    if (oldW) {
+      E.nowWText._gx = oldW._gx;
+      E.nowWText._gy = oldW._gy;
+    }
     for (const n of [E.nowLine, E.nowW, E.nowF, E.nowWText]) E.now.appendChild(n);
     if (withFlow) {
       E.nowFText = text("now-flow", "var(--primary-color)");
@@ -1904,7 +1981,7 @@ class PourChart {
       this.fresh = true;
     }
     const E = this.els;
-    const motion = !!this.motion && !this.fresh;
+    const motion = !!this.motion && !this.fresh && !this.xfade;
     // A view with other pieces (ready, running, stored, replay): its groups crossfade.
     const modeKey = `${spec.mode}|${!!spec.replay}|${finiteNum(spec.pre) && spec.pre > 0}`;
     const modeChanged = this.mode != null && this.mode !== modeKey;
@@ -1957,7 +2034,11 @@ class PourChart {
         const n = {};
         return new Map(els.map((el) => {
           const role = el.getAttribute("data-role") || "";
+          // (The seconds left of the countdown are one piece whatever number they show: only the text changes.)
+          if (role === "countdown-left") return [el, role];
           if (el.localName === "text") return [el, `${role}|${el.textContent}`];
+          // A pour's band is that pour's: it never slides to another pour (it fades in or out).
+          if (el.hasAttribute("data-pour")) return [el, `${el.localName}|${role}|pour${el.getAttribute("data-pour")}`];
           const k = `${el.localName}|${role}`;
           n[k] = (n[k] || 0) + 1;
           return [el, `${k}|${n[k]}`];
@@ -1988,6 +2069,12 @@ class PourChart {
           const my = seen.get(o).top - r.top;
           // (A piece that is rewritten every frame while the chart's scale glides moves a little each time; that is its way, not a hop. Only what it moves beyond its last step is a move to glide: the same step again goes on by itself.)
           const was = E[`${htmlKey}Mv`] && E[`${htmlKey}Mv`].get(freshKeys.get(el));
+          // The same frame drawn again (a chart frame and a layout glide both draw it): what moved now is more of
+          // that frame's step, not a step of its own.
+          if (was && now - was.t < 4 && Math.hypot(mx, my) < 12) {
+            steps.set(freshKeys.get(el), { x: was.x + mx, y: was.y + my, t: was.t });
+            continue;
+          }
           const ex = was && now - was.t < 80 ? was.x : 0;
           const ey = was && now - was.t < 80 ? was.y : 0;
           const dx = mx - ex;
@@ -1997,15 +2084,15 @@ class PourChart {
           if (hop) {
             animateM(el, [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0px, 0px)" }], { duration: MOTION.MOVE_MS, easing: MOTION.EASE_MOVE, composite: "add", fill: "backwards" });
           }
-        } else if (motion && modeChanged) {
+        } else if (motion && (modeChanged || el.hasAttribute("data-pour"))) {
           animateM(el, [{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.ENTER_MS, easing: MOTION.EASE_ENTER });
         }
       }
       E[`${htmlKey}Mv`] = steps;
       if (!motion) return;
-      if (modeChanged) {
+      if (modeChanged || old.some((o) => !kept.has(o) && o.hasAttribute("data-pour"))) {
         const stale = svgEl("g", { "data-layer": "copy", "aria-hidden": "true" });
-        for (const o of old) if (!kept.has(o)) stale.appendChild(o);
+        for (const o of old) if (!kept.has(o) && (modeChanged || o.hasAttribute("data-pour"))) stale.appendChild(o);
         if (stale.children.length) copies.push([node, stale]);
       }
     };
@@ -2928,7 +3015,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // Motion: from the ready view the axes glide from its range (no snap).
       if (!this._instant && this._ready && !this._liveAxes) {
         const at = (v) => ({ cur: v, target: v, from: v, t0: null });
-        this._liveAxes = { t: at(LIVE_MIN.t), f: at(LIVE_MIN.f), w: at(LIVE_MIN.w) };
+        this._liveAxes = { t: at(LIVE_MIN.t), f: at(this._liveStartF()), w: at(LIVE_MIN.w) };
       }
       this._growAxes(!!this._instant);
       this._live.drawT = this._live.points.length ? this._live.points[this._live.points.length - 1][0] : 0;
@@ -4140,6 +4227,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return l.elapsed + Math.max(0, ahead);
   }
 
+  // The flow range a live brew starts with: the shared grid's for the start ranges (with the pressure
+  // sensor's range, when there is one).
+  _liveStartF() {
+    const pn = this._pressureMax != null ? this._pressureNeedOf({ pressure: [], max_pressure: this._pressureMax }) : null;
+    return sharedGrid(LIVE_MIN.f, LIVE_MIN.f, LIVE_MIN.w, pn).fAxis.max;
+  }
+
   // Grow-only targets; the drawn range eases towards them (see _frame). The
   // highest flow and weight are running maxima over the closed points (their
   // displayed values never change); the open bucket and the current values
@@ -4172,10 +4266,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const tTarget = th && th.targetT != null ? th.targetT + 1 : 0;
     const tSpan = Math.max(tLast, l.elapsed || 0, tTarget) + 3;
     const tNeed = Math.max(LIVE_MIN.t, Math.ceil(tSpan / LIVE_T_STEP) * LIVE_T_STEP);
-    const fNeed = axis(fMax * 1.1, LIVE_MIN.f, 4).max;
     // Weight: the raw need (the scale's step comes from the flow grid, see
     // sharedWeightAxis); it does not glide itself, the drawn ratio does.
     const wNeed = Math.max(LIVE_MIN.w, wMax * 1.05);
+    const pNeedLive = l.pressureOn ? this._pressureNeedOf({ pressure: l.pressurePts, max_pressure: l.maxPressure }) : null;
+    const fNeed = sharedGrid(fMax * 1.1, LIVE_MIN.f, wNeed, pNeedLive).fAxis.max;
     const prev = this._liveAxes;
     const clock = performance.now();
     // Motion: a new target glides from the drawn value (EASE_MOVE, see glideAxes).
@@ -4536,7 +4631,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._preplayTimer = null;
     if (!this._preplay) return;
     this._preplay = null;
-    this._pvStats = this._pvLegend = this._pvTable = this._pvNo = null;
+    this._pvLegend = this._pvTable = this._pvNo = null;
     this._syncPourClock();
   }
 
@@ -4870,12 +4965,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const dir = dx > 0 ? 1 : -1;
     // Usable when the finger went down and still now.
     this._inSwipe = true;
+    const ghosts = s.usable[dir] ? this._swipeGhosts() : null;
     const moved = s.usable[dir] ? this._navStep(dir) : false;
     this._inSwipe = false;
     if (moved) {
-      this._swipeSlide(dir);
+      this._swipeSlide(dir, ghosts);
       return dir;
     }
+    (ghosts || []).forEach((g) => g && g.el.remove());
     // No step (end of the list, live, ...): no readout left frozen by the
     // swipe's pointermoves; at the end of the list a small spring.
     if (this._hover) {
@@ -4910,16 +5007,29 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return (this._anims.content || []).some((a) => a && a.playState === "running");
   }
 
-  // New brew: slides in from the side the finger came from.
-  _swipeSlide(dir) {
-    if (reducedMotion() || this._contentAnimating()) return;
-    const frames = [
-      { transform: `translateX(${-dir * SWIPE_SLIDE_PX}px)`, opacity: 0.4 },
-      { transform: "none", opacity: 1 },
-    ];
-    for (const el of this._swipeTargets()) {
-      el.animate(frames, { duration: mt(SWIPE_ANIM_MS), easing: MOTION.EASE_ENTER });
-    }
+  // The content a swipe moves as it is now (copies in the motion layer): they leave as the new brew comes in.
+  _swipeGhosts() {
+    if (!this._motionOn() || !this._mLayer || reducedMotion() || this._contentAnimating()) return null;
+    return this._swipeTargets().map((el) => (el.offsetParent ? this._ghost(el, undefined, true) : null));
+  }
+
+  // New brew: slides in from the side the finger came from while the old one slides out
+  // the other way (``ghosts``: copies of what was there), a crossfade - nothing jumps.
+  _swipeSlide(dir, ghosts) {
+    const drop = () => (ghosts || []).forEach((g) => g && g.el.remove());
+    if (reducedMotion() || this._contentAnimating()) return drop();
+    // (The slide adds to what the layout's glide moves (composite add), the fade is its own animation: neither hides the other.)
+    const delay = ghosts ? mt(MOTION.EXIT_MS * MOTION.ENTER_AFTER_EXIT) : 0;
+    this._swipeTargets().forEach((el, i) => {
+      el.animate([{ opacity: ghosts ? 0 : 0.4 }, { opacity: 1 }], { duration: mt(SWIPE_ANIM_MS), delay, easing: MOTION.EASE_ENTER, fill: "backwards" });
+      el.animate([{ transform: `translateX(${-dir * SWIPE_SLIDE_PX}px)` }, { transform: "translateX(0px)" }], { duration: mt(SWIPE_ANIM_MS), delay, easing: MOTION.EASE_ENTER, composite: "add", fill: "backwards" });
+      const g = ghosts && ghosts[i];
+      if (g) {
+        const a = animateM(g.el, [{ opacity: g.opacity, transform: "none" }, { opacity: 0, transform: `translateX(${dir * SWIPE_SLIDE_PX}px)` }], { duration: MOTION.EXIT_MS, easing: MOTION.EASE_EXIT, fill: "forwards" });
+        if (a) a.onfinish = a.oncancel = () => g.el.remove();
+        else g.el.remove();
+      }
+    });
   }
 
   // End of the list: a small spring in the swipe's direction, no change.
@@ -5312,7 +5422,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _layerCrossfade(apply, backdropTo) {
     const r = this._card.getBoundingClientRect();
     const copy = cloneShown(this._card, false);
-    copy.style.opacity = "";
+    // The copy shows the card as it is drawn now: a crossfade still under way (interrupted) is in its opacity.
+    const co = parseFloat(getComputedStyle(this._card).opacity);
+    const o1 = Number.isFinite(co) ? co : 1;
+    copy.style.opacity = String(o1);
     copy.classList.add("m-card-copy");
     copy.setAttribute("aria-hidden", "true");
     Object.assign(copy.style, { position: "fixed", left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, margin: "0", zIndex: String(EXPAND_Z + 1), pointerEvents: "none", clipPath: "none" });
@@ -5320,7 +5433,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const b0 = parseFloat(getComputedStyle(this._backdrop).opacity) || 0;
     apply();
     const o = { duration: MOTION.REDUCED_MS, easing: "linear" };
-    const out = animateM(copy, [{ opacity: 1 }, { opacity: 0 }], { ...o, fill: "forwards" });
+    const out = animateM(copy, [{ opacity: o1 }, { opacity: 0 }], { ...o, fill: "forwards" });
     if (out) out.onfinish = () => copy.remove();
     else copy.remove();
     animateM(this._card, [{ opacity: 0 }, { opacity: 1 }], o);
@@ -5348,11 +5461,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   _collapse(animate) {
-    this._cgReset();
     // (The layer's copy is made before the animations stop: it shows what is on screen.)
     const slotH = this._heightMode === "fill" ? null : typeof this._heightMode === "number" ? this._heightMode : CHART_HEIGHT;
     const sameSlot = slotH != null && !!this._expandRect && Math.abs(this.getBoundingClientRect().width - this._expandRect.width) <= 2;
     const copy = animate && this._expandRect && !sameSlot ? this._layerCopy(this._expandRect) : null;
+    // A chart glide under way (the expanded chart's top) goes on through the morph, from where it is drawn;
+    // it ends with the collapse (_finishCollapse). Every other way back starts from the settled chart.
+    if (!(animate && this._expandRect && sameSlot)) this._cgReset();
     const seen = this._stopExpandAnims();
     this._enterPending = false;
     if (!animate || !this._expandRect) {
@@ -5428,7 +5543,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // (its labels would stand twice at other places) changes as fast as an
     // expand's content does: the copy's chart leaves first, the slot's comes in.
     const cc = copy.querySelector(":scope > .chart");
-    const chartOut = this._copyAnim(animateM(cc, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.EXIT_MS, easing: MOTION.EASE_EXIT, fill: "forwards" }));
+    // (From what the layer's chart shows: it may still be coming in.)
+    const cc0 = cc && cc.style.opacity !== "" && Number.isFinite(parseFloat(cc.style.opacity)) ? parseFloat(cc.style.opacity) : 1;
+    const chartOut = this._copyAnim(animateM(cc, [{ opacity: cc0 }, { opacity: 0 }], { duration: MOTION.EXIT_MS, easing: MOTION.EASE_EXIT, fill: "forwards" }));
     for (const el of Array.from(card.children)) {
       if (el === this._mLayer || el === bd || el.classList.contains("hidden")) continue;
       const isChart = el === this._chartBox;
@@ -5495,6 +5612,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _finishCollapse(fade) {
     this._stopExpandAnims();
     this._unfix();
+    this._cgReset();
     this._xPhase = "idle";
     this._chartHGoal = null;
     this._restoreHeight();
@@ -5634,9 +5752,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // A copy of `el` as it looks now (running animations included, then
   // stopped) in the card's motion layer, at its place. `wrap`: classes of
   // a holder the copy needs for its styles (e.g. "legend" for a key).
-  _ghost(el, wrap) {
-    // What the original's animated nodes show goes onto the copy.
-    const clone = cloneShown(el, true);
+  _ghost(el, wrap, keep = false) {
+    // What the original's animated nodes show goes onto the copy (``keep``: the original goes on animating).
+    const clone = cloneShown(el, !keep);
     clone.style.opacity = "";
     // The element's own opacity as shown; its place as drawn (incl. moves,
     // which the motion layer shares when they are the content's).
@@ -5776,7 +5894,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (reducedMotion()) {
       // No movement: a copy fades where it was, the element fades in where it is.
       const wrapOf = (el) => (el.parentElement && el.parentElement !== this._card ? el.parentElement.className : undefined);
-      const ghosts = els.map((el) => (el.offsetParent ? this._ghost(el, wrapOf(el)) : null));
+      // (The pieces inside go on animating: the copy only shows how they are drawn now.)
+      const ghosts = els.map((el) => (el.offsetParent ? this._ghost(el, wrapOf(el), true) : null));
       mutate();
       els.forEach((el, i) => {
         const g = ghosts[i];
@@ -5798,6 +5917,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const dx = (b.x - r.left);
       const dy = (b.y - r.top);
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      // The expanded chart takes the rest of the layer: its top glides and its height with it (a drawn move alone
+      // would leave the height to change at once). Inside a render the render's own glide does it (_glideApply).
+      if (b.el === this._chartBox && this._expanded) {
+        moved = true;
+        if (!this._inGlide) {
+          this._fit();
+          this._chartGlideStart(dy);
+        }
+        continue;
+      }
       moved = true;
       animateM(b.el, [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0px, 0px)" }], {
         duration: MOTION.MOVE_MS,
@@ -5879,12 +6008,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // Writes the figure tiles. Between tile sets (stored <-> live) the old
   // tiles fade out and the new ones come in one by one, slightly blurred;
   // what lies below moves to its new place (see _swapLayout).
-  _swapStats(html, live, pv = false) {
+  _swapStats(html, live, pv = false, pour = false) {
     const el = this._els.stats;
     const p5 = !!this._pressureLayout;
     // The set of tiles: another set (stored <-> live, a pour-over view's
     // ready tiles <-> its running ones) crossfades; the same set is written in place.
-    const set = pv ? `pv-${pv}` : live ? "live" : "stored";
+    const set = pv ? `pv-${pv}` : live ? "live" : pour ? "stored-pour" : "stored";
     const write = () => {
       el.classList.toggle("live", live);
       el.classList.toggle("p5", p5);
@@ -5954,8 +6083,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // of the layer) changes its height with the same curve, so no label jumps.
   // `fn` renders; places are compared by what is drawn (running moves count).
   _glideLayout(fn) {
+    if (reducedMotion() && !this._inGlide && this._motionOn() && (this._xPhase === "idle" || this._xPhase === "expanded") && !this._morphing) return this._fadeLayout(fn);
     const steady =
-      !this._inGlide && this._motionOn() && !reducedMotion() && ((this._xPhase === "idle" || this._xPhase === "expanded") && !this._morphing || (this._xPhase === "expanding" && this._morphing));
+      !this._inGlide && this._motionOn() && !reducedMotion() && ((this._xPhase === "idle" || this._xPhase === "expanded") && !this._morphing || ((this._xPhase === "expanding" || this._xPhase === "collapsing") && this._morphing));
     if (!steady) return fn();
     if (this._shrinkDone) this._shrinkDone();
     const card = this._card;
@@ -5974,6 +6104,31 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._glideApply(true);
     this._glide = null;
     if (!this._fills()) this._cardEdge(card.offsetHeight - h0);
+  }
+
+  // Reduced motion: nothing moves; what the layout puts elsewhere (legend, chart) is shown at its
+  // new place under a crossfade: a copy fades out where it was, the block fades in where it is.
+  _fadeLayout(fn) {
+    const blocks = [this._els.legend, this._chartBox];
+    const top0 = blocks.map((el) => (el.offsetParent ? el.getBoundingClientRect().top : null));
+    const ghosts = blocks.map((el, i) => (top0[i] == null ? null : this._ghost(el, undefined, true)));
+    this._inGlide = true;
+    try {
+      fn();
+    } finally {
+      this._inGlide = false;
+    }
+    if (this._expanded) this._fit();
+    blocks.forEach((el, i) => {
+      const g = ghosts[i];
+      if (!g) return;
+      if (!el.offsetParent || Math.abs(el.getBoundingClientRect().top - top0[i]) < 0.5) {
+        g.el.remove();
+        return;
+      }
+      this._ghostOut(g, { still: true, duration: MOTION.REDUCED_MS });
+      animateM(el, [{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.REDUCED_MS });
+    });
   }
 
   // Draws legend and chart from where they were to where the layout has
@@ -6009,6 +6164,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // (A glide under way goes on: its remaining offset is part of the start.)
     const rest = prev ? prev.o0 * (1 - EASE_MOVE_FN(Math.min(1, (now - prev.t0) / Math.max(1, mt(MOTION.MOVE_MS))))) : 0;
     this._cg = { o0: o0 + rest, t0: now, H1: prev ? prev.H1 : this._chartH };
+    // (Drawn from the old place in this very frame, not from the next one.)
+    this._chartGlideTick();
     this._chartKick();
   }
 
@@ -6391,7 +6548,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   _renderContent() {
     const e = this._els;
-    e.title.textContent = this._config.title || this._titleText();
+    this._setLine(e.title, this._config.title || this._titleText());
     e.prev.title = this._t("older");
     e.prev.setAttribute("aria-label", this._t("older"));
     e.next.title = this._t("newer");
@@ -6415,7 +6572,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (!pourView) {
       this._presence(e.pourNo, false);
       this._presence(e.pourFinish, false);
-      this._pvStats = this._pvLegend = this._pvTable = this._pvNo = this._pvDetail = null;
+      this._pvLegend = this._pvTable = this._pvNo = this._pvDetail = null;
     }
     this._pourViewShown = pourView;
     if (pourView) {
@@ -6535,7 +6692,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       stat(this._t(pourBrew ? "pv_ratio" : "ratio"), ratio, "") +
       timeStat +
       pressureStat,
-      false
+      false,
+      false,
+      pourBrew
     );
     // (1.1.0b3, decision 0063: no target-time chip under a stored pour-over brew; the chart carries it.)
     // (The table's content stays while it fades out; _renderPourView rewrites it.)
@@ -6576,9 +6735,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         }
       }
     }
-    if (name) setText(e.recipeChipText, name);
+    const writeChip = () => {
+      if (name) setText(e.recipeChipText, name);
+      if (e.recipeChipPath && e.recipeChipPath.setAttribute) setAttr(e.recipeChipPath, "d", profileOnly ? ICON_PROFILE : ICON_RECIPE);
+    };
+    // A shown chip that gets another name (another brew, the other method) crossfades.
+    if (name && e.recipeChipText.textContent !== name && !e.recipeChip.classList.contains("hidden") && e.recipeChipText.textContent) this._crossfade(e.recipeChip, writeChip);
+    else writeChip();
     this._presence(e.recipeChip, !!name);
-    if (e.recipeChipPath && e.recipeChipPath.setAttribute) setAttr(e.recipeChipPath, "d", profileOnly ? ICON_PROFILE : ICON_RECIPE);
     const base = this._t(profileOnly ? "profile_chip_hint" : "recipe_chip_hint");
     const hint = summary && summary.recipe_modified && !profileOnly
       ? `${base}: ${name} (${this._t("recipe_chip_modified")})`
@@ -6912,15 +7076,22 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // was, a new one fades in.
     const wasKeys = this._motionOn() && !!e.legend.querySelector(".key");
     if (readout || !wasKeys || e.legend.classList.contains("hidden") || html === this._legendHtml) {
+      if (!readout) this._legendMethod = pour ? "pour" : "esp";
       if (html !== this._legendHtml || readout) write();
       else e.legend.classList.toggle("wrap", !!pressureKey); // (the render clears it)
       this._legendHtml = readout ? null : html;
     } else {
-      const idOf = (k) => Array.from(k.classList).find((c) => c !== "key" && c !== "observe");
+      // (Another method's keys - the pour-over chart's pace and weight symbols - are other pieces: they come and go, none slides or changes in place.)
+      const method = pour ? "pour" : "esp";
+      const was = this._legendMethod != null ? this._legendMethod : method;
+      this._legendMethod = method;
+      const idIn = (m) => (k) => `${m}|${Array.from(k.classList).find((c) => c !== "key" && c !== "observe")}`;
+      const idOf = idIn(method);
+      const oldIdOf = idIn(was);
       const old = new Map(
         Array.from(e.legend.querySelectorAll(".key")).map((k) => {
           const anims = k.getAnimations().filter((a) => !a.animationName && a.playState === "running");
-          return [idOf(k), { el: k, anims, r: k.getBoundingClientRect(), g: this._ghost(k, "legend") }];
+          return [oldIdOf(k), { el: k, anims, r: k.getBoundingClientRect(), g: this._ghost(k, "legend") }];
         })
       );
       write();
@@ -7092,15 +7263,18 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const ratio = raw.pAxis ? raw.pAxis.ratio : prev ? prev.target.ratio : 1;
     // The weight scale's ratio (flow per gram) glides the same way.
     const wRatio = raw.wAxis.ratio;
-    const vals = { tMin: raw.tMin || 0, tMax: raw.tMax, fMax: raw.fMax, wMax: raw.wMax, band: raw.band, padRight: raw.padRight, chartH: raw.chartH, ratio, wRatio };
+    // (The plot's padding glides too: another chart - the pour-over one needs a strip above its plot - has other paddings.)
+    const rp = raw.pad || PAD;
+    const vals = { tMin: raw.tMin || 0, tMax: raw.tMax, fMax: raw.fMax, wMax: raw.wMax, band: raw.band, padRight: raw.padRight, chartH: raw.chartH, ratio, wRatio, padL: rp.left, padT: rp.top, padB: rp.bottom };
     let tw = this._geoTw;
     // (Only a swipe: it slides the content in; another brew by the buttons glides like any view.)
-    const swiped = prev && prev.mode !== raw.mode && /^stored:/.test(prev.mode) && /^stored:/.test(raw.mode) && !!this._inSwipe;
+    // (Between the two methods' charts it glides: they have other paddings and scales.)
+    const swiped = prev && prev.mode !== raw.mode && prev.kind === raw.kind && /^stored:/.test(prev.mode) && /^stored:/.test(raw.mode) && !!this._inSwipe;
     if (!prev || swiped) this._tickReset = true;
     const jump =
       !!prev &&
       (prev.mode !== raw.mode ||
-        ["band", "padRight", "chartH"].some((k) => Math.abs(vals[k] - prev.target[k]) > 0.01) ||
+        ["band", "padRight", "chartH", "padL", "padT", "padB"].some((k) => Math.abs(vals[k] - prev.target[k]) > 0.01) ||
         Math.abs(vals.ratio - prev.target.ratio) > 1e-9 ||
         Math.abs(vals.wRatio - prev.target.wRatio) > 1e-9 ||
         (!/^live/.test(raw.mode) && ["tMin", "tMax", "fMax", "wMax"].some((k) => Math.abs(vals[k] - prev.target[k]) > 1e-6)));
@@ -7122,8 +7296,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // Drawn weight range: tied to the flow scale (wMax = drawn fMax / wRatio).
     shown.wMax = shown.fMax / shown.wRatio;
     this._geoTw = tw;
-    const pad = raw.pad || PAD;
-    this._geo = { mode: raw.mode, width: raw.width, target: vals, shown, pad };
+    const pad = { left: shown.padL, top: shown.padT, bottom: shown.padB, right: shown.padRight };
+    this._geo = { mode: raw.mode, kind: raw.kind, width: raw.width, target: vals, shown, pad };
     const plotW = Math.max(10, raw.width - pad.left - shown.padRight);
     const plotH = shown.chartH - pad.top - pad.bottom - shown.band;
     const { tMin, tMax, fMax, wMax } = shown;
@@ -7158,10 +7332,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const pNeed = this._pressureNeedOf(brew);
     const padRight = pNeed != null ? PRESSURE_PAD_RIGHT : PAD.right;
     const plotW = Math.max(10, width - PAD.left - padRight);
-    const tCount = Math.max(2, Math.floor(plotW / 70));
     let tAxis;
     let fAxis;
     let wAxis;
+    let pAxis;
     let tMax;
     let fMax;
     let wMax;
@@ -7173,14 +7347,17 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // Ticks from the target range, drawn on the (easing) current range.
       // Ready view (no live axes yet): the range a live brew starts with.
       const start = (v) => ({ cur: v, target: v });
-      const a = this._liveAxes || { t: start(LIVE_MIN.t), f: start(LIVE_MIN.f), w: start(LIVE_MIN.w) };
+      // (The start range of the flow axis is the shared grid's for the start ranges.)
+      const a = this._liveAxes || { t: start(LIVE_MIN.t), f: start(this._liveStartF()), w: start(LIVE_MIN.w) };
       const keep = (ax, max) => ({ ...ax, ticks: ax.ticks.filter((v) => v <= max + 1e-6) });
       tMax = a.t.cur;
       fMax = a.f.cur;
-      tAxis = keep(timeTicks(a.t.target, tCount), tMax);
-      fAxis = keep(axis(a.f.target, LIVE_MIN.f, 4), fMax);
+      tAxis = keep(timeTicks(a.t.target, timeBudget(plotW, a.t.target)), tMax);
       // On the flow grid of the target flow axis; drawn on the current one.
-      wAxis = sharedWeightAxis(fAxis, a.w.target);
+      const grid = sharedGrid(a.f.target, LIVE_MIN.f, a.w.target, pNeed);
+      fAxis = keep(grid.fAxis, fMax);
+      wAxis = grid.wAxis;
+      pAxis = grid.pAxis;
       wMax = fMax / wAxis.ratio;
     } else {
       let fPeak = 0;
@@ -7196,14 +7373,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const tTarget = view && view.targetT != null ? view.targetT + 1 : 0;
       const pLast = pNeed != null && brew.pressure.length ? brew.pressure[brew.pressure.length - 1][0] : 0;
       // Exact whole-second ticks; the range ends on the last one.
-      tAxis = timeTicks(Math.max(pts.length ? pts[pts.length - 1][0] : 0, tTarget, pLast, 5), tCount, true);
+      const tNeed = Math.max(pts.length ? pts[pts.length - 1][0] : 0, tTarget, pLast, 5);
+      tAxis = timeTicks(tNeed, timeBudget(plotW, tNeed), true);
       tMax = tAxis.max;
-      fAxis = axis(fPeak, 1, 4);
-      wAxis = sharedWeightAxis(fAxis, Math.max(wPeak, 10));
+      ({ fAxis, wAxis, pAxis } = sharedGrid(fPeak, 1, Math.max(wPeak, 10), pNeed));
       fMax = fAxis.max;
       wMax = wAxis.max;
     }
-    const pAxis = pNeed != null ? sharedPressureAxis(fAxis, pNeed) : null;
+    if (pAxis === undefined) pAxis = pNeed != null ? sharedPressureAxis(fAxis, pNeed) : null;
     const th = this._chartThrottle();
     // A replay keeps the stored view's pump band from its first frame (its
     // power trace fills in later).
@@ -7214,6 +7391,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const mode = fixed ? `fixed:${l.fixedId}` : brew.live ? "live" : `stored:${brew.id || refId(brew)}`;
     return {
       mode,
+      kind: "esp",
       pad: PAD,
       tMin: 0,
       chartH,
@@ -7238,6 +7416,45 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   _renderChart() {
+    this._renderChartNow();
+    if (this._xswitch) this._chartSwitchEnd();
+  }
+
+  // Another chart takes the box (an espresso brew <-> a pour-over brew): the old picture, as it
+  // is drawn, stays as a copy that fades out above the new chart, which fades in
+  // (_chartSwitchEnd); the scales and paddings glide from the old ones (_glideGeometry).
+  _chartSwitchBegin(box, kind) {
+    if (!this._chartKind || this._chartKind === kind || !this._motionOn()) return;
+    const old = box.querySelector(":scope > svg:not(.m-chart-copy)");
+    if (!old || !old.firstChild) return;
+    const copy = cloneShown(old, false);
+    this._xswitch = { copy };
+    this._chartXfade = false;
+    this._tickReset = true;
+  }
+
+  _chartSwitchEnd() {
+    const { copy } = this._xswitch;
+    this._xswitch = null;
+    // (The geometry's jump set the reduced crossfade flag in this very drawing: the copy is that crossfade.)
+    this._chartXfade = false;
+    const box = this._chartBox;
+    const svg = box.querySelector(":scope > svg:not(.m-chart-copy)");
+    for (const old of box.querySelectorAll(".m-chart-copy")) old.remove();
+    Object.assign(copy.style, { position: "absolute", left: "0", top: "0" });
+    copy.setAttribute("aria-hidden", "true");
+    copy.setAttribute("data-switch", "1");
+    copy.classList.add("m-chart-copy");
+    box.appendChild(copy);
+    const r = reducedMotion();
+    const o0 = parseFloat(copy.style.opacity);
+    const out = animateM(copy, [{ opacity: Number.isFinite(o0) ? o0 : 1 }, { opacity: 0 }], { duration: r ? MOTION.REDUCED_MS : MOTION.EXIT_MS, easing: r ? "linear" : MOTION.EASE_EXIT, fill: "forwards" });
+    if (out) out.onfinish = out.oncancel = () => copy.remove();
+    else copy.remove();
+    if (svg) animateM(svg, [{ opacity: 0 }, { opacity: 1 }], { duration: r ? MOTION.REDUCED_MS : MOTION.ENTER_MS, delay: r ? 0 : MOTION.EXIT_MS * MOTION.ENTER_AFTER_EXIT, easing: r ? "linear" : MOTION.EASE_ENTER, fill: "backwards" });
+  }
+
+  _renderChartNow() {
     const box = this._chartBox;
     if (!box) return;
     const cgMoving = this._chartGlideTick();
@@ -7257,6 +7474,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const width = this._width || box.clientWidth || 300;
       // The chart stays; each part is written when its inputs changed (see PourChart).
       if (this._chartKind !== "pour" || !this._pc || this._pc.box !== box) {
+        this._chartSwitchBegin(box, "pour");
         this._chartKind = "pour";
         this._es = null;
         this._pc = new PourChart(box);
@@ -7264,14 +7482,15 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       }
       const g = this._pourGeometry(pour, width);
       // (Reduced motion) the old chart fades out above the new one.
-      if (this._chartXfade && this._pc.svg && this._pc.svg.firstChild) this._crossfadeChart(this._pc.svg, box);
+      // (The whole picture crossfades then: the chart's own fades of what comes and goes stay out of it.)
+      this._pc.xfade = !!(this._chartXfade && this._pc.svg && this._pc.svg.firstChild);
+      if (this._pc.xfade) this._crossfadeChart(this._pc.svg, box);
       this._chartXfade = false;
       // Something still on its way (the curve's end): a frame follows (_pourFrame); an axis or a tick that still moves: a chart frame.
       const tr = this._pourTrack();
       const curve = this._preplay ? this._preplay.src : tr._pourPts;
       if (pour.mode === "live" && tr._pourRev && tr._pourRev.drawT != null && curve.length && tr._pourRev.drawT < curve[curve.length - 1][0]) this._pourKick();
       this._pc.motion = this._motionOn();
-      this._pc.smooth = this._pc.motion && !reducedMotion();
       this._pc.smooth = this._pc.motion && !reducedMotion();
       const frame = {
         draw: (f, m) => this._chartFrame(f, g, m, null),
@@ -7287,6 +7506,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   // (Reduced motion) the chart's old picture fades out above the new one; the chart's SVG fades in.
   _crossfadeChart(svg, box) {
+    // (The other chart is still fading in over the old one's copy: that is the crossfade.)
+    if (box.querySelector(".m-chart-copy[data-switch]")) return;
     const copy = cloneShown(svg, false);
     copy.style.position = "absolute";
     copy.style.left = "0";
@@ -7339,6 +7560,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // line, pump band ...).
   _renderEspresso(box) {
     if (this._chartKind !== "esp" || !this._es || this._es.box !== box) {
+      this._chartSwitchBegin(box, "esp");
       box.textContent = "";
       this._chartKind = "esp";
       this._es = { box, svg: null, layout: "", frame: "", data: "", hoverKey: "", els: {}, revealing: null };
@@ -7392,6 +7614,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const prevE = svg.firstChild ? es.els : null;
       const prevMode = es.mode;
       const ghostO = es.ghost && es.ghost.isConnected ? parseFloat(getComputedStyle(es.ghost).opacity) : null;
+      // Pieces still leaving from an earlier change (a view cancelled half-way) go on leaving.
+      const leaving = prevE && prevE.plot ? Array.from(prevE.plot.children).filter((n) => /^(out|exit)$/.test(n.getAttribute("data-layer") || "")) : [];
       svg.replaceChildren();
       es.frame = es.data = "";
       es.els = {};
@@ -7545,7 +7769,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       es.layout = layout;
       es.revealing = null;
       es.hoverKey = "";
-      this._chartArrive(es, prevE, prevMode, mode, ghostO);
+      this._chartArrive(es, prevE, prevMode, mode, ghostO, leaving);
       es.mode = mode;
     }
     const E = es.els;
@@ -7554,8 +7778,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     put(svg, "height", this._chartH);
     put(svg, "viewBox", `0 0 ${g.width} ${this._chartH}`);
     put(svg, "aria-label", aria);
-    put(E.plotRect, "x", PAD.left - 6);
-    put(E.plotRect, "y", PAD.top - 6);
+    put(E.plotRect, "x", g.pad.left - 6);
+    put(E.plotRect, "y", g.pad.top - 6);
     put(E.plotRect, "width", g.plotW + 12);
     put(E.plotRect, "height", g.plotH + g.band + 12);
 
@@ -7578,7 +7802,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       frame, refId(pts), pts.length, brew.rev || 0, refId(press), press ? press.length : 0, lost,
       refId(brew.trend), brew.duration, refId(view), view ? view.power.length : 0, view ? view.targetT : "", view && view.observe ? 1 : 0,
     ].join("|");
-    const base = PAD.top + g.plotH;
+    const base = g.pad.top + g.plotH;
     if (data !== es.data) {
       es.data = data;
       const f1 = (v) => v.toFixed(1);
@@ -7590,8 +7814,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         put(E.flow, "d", flowPath);
       }
       if (hasPress) {
-        put(E.pressRect, "x", PAD.left);
-        put(E.pressRect, "y", PAD.top);
+        put(E.pressRect, "x", g.pad.left);
+        put(E.pressRect, "y", g.pad.top);
         put(E.pressRect, "width", g.plotW);
         put(E.pressRect, "height", g.plotH);
         const pp = lost == null ? press : press.filter((p) => p[0] <= lost + 1e-6);
@@ -7604,10 +7828,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       }
       if (hasTrend) put(E.trend, "d", monotonePath(brew.trend.map((p) => [g.x(p[0]), g.yF(p[1])])));
       if (band) {
-        const top = PAD.top + g.plotH + BAND_GAP;
+        const top = g.pad.top + g.plotH + BAND_GAP;
         const h = g.band - BAND_GAP - 2;
-        put(E.bandLine, "x1", PAD.left);
-        put(E.bandLine, "x2", PAD.left + g.plotW);
+        put(E.bandLine, "x1", g.pad.left);
+        put(E.bandLine, "x2", g.pad.left + g.plotW);
         put(E.bandLine, "y1", top + h);
         put(E.bandLine, "y2", top + h);
         const bo = Math.max(0, Math.min(1, g.band / BAND_H)).toFixed(3);
@@ -7617,11 +7841,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         const xt = g.x(view.targetT);
         put(E.target, "x1", xt);
         put(E.target, "x2", xt);
-        put(E.target, "y1", PAD.top);
-        put(E.target, "y2", PAD.top + g.plotH + (g.band ? g.band - 2 : 0));
+        put(E.target, "y1", g.pad.top);
+        put(E.target, "y2", g.pad.top + g.plotH + (g.band ? g.band - 2 : 0));
       }
       if (pump) {
-        const top = PAD.top + g.plotH + BAND_GAP;
+        const top = g.pad.top + g.plotH + BAND_GAP;
         const h = g.band - BAND_GAP - 2;
         const yP = this._bandY(g);
         // The step line runs to the newest point (a stored brew: to its timer stop).
@@ -7711,7 +7935,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       if (E.pressHold) {
         put(E.pressHold, "d", hold ? `M${g.x(lastP[0]).toFixed(1)},${g.yP(lastP[1]).toFixed(1)}L${g.x(endT).toFixed(1)},${g.yP(lastP[1]).toFixed(1)}` : "");
       }
-      put(E.pressRect, "width", cut ? Math.min(g.plotW, Math.max(0, g.x(Math.max(0, endT)) - PAD.left)) : g.plotW);
+      put(E.pressRect, "width", cut ? Math.min(g.plotW, Math.max(0, g.x(Math.max(0, endT)) - g.pad.left)) : g.plotW);
       if (pressDot) {
         const pp = press;
         let k = pp.length;
@@ -7763,10 +7987,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   //   the replay's lines and markers fade out above them;
   // - otherwise an element that is new fades in (the smoothed flow line
   //   draws in from the left), one that is gone fades out.
-  _chartArrive(es, prevE, prevMode, mode, ghostO) {
+  _chartArrive(es, prevE, prevMode, mode, ghostO, leaving = []) {
     const E = es.els;
     const svg = es.svg;
     const motion = !!prevE && this._motionOn();
+    for (const n of leaving) E.plot.appendChild(n);
     const lineKeys = ["area", "weight", "flow", "press", "trend", "pumpArea", "pumpLine"];
     if (mode === "replay") {
       if (prevE && prevMode === "stored") {
@@ -7833,6 +8058,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         out = svgEl("g", { "data-layer": "out" });
         E.plot.appendChild(out);
       }
+      prevE[k].setAttribute("data-k", k);
       out.appendChild(prevE[k]);
     }
     if (out) {
@@ -7848,6 +8074,19 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // does not keep.
     const tw = this._geoTw;
     const glideLeft = tw ? Math.max(0, mt(MOTION.MOVE_MS) - (performance.now() - tw.t0)) / MOTION.scale : 0;
+    // A curve that was leaving and comes back (a cancel) takes over from what is on screen: it rises
+    // from its opacity (not while the scales still glide: it then waits, see above).
+    const takeover = (k) => {
+      if (glideLeft > 0) return null;
+      for (const n of leaving) {
+        const old = n.querySelector(`:scope > [data-k="${k}"]`);
+        if (!old) continue;
+        const o = (parseFloat(getComputedStyle(old).opacity) || 0) * (parseFloat(getComputedStyle(n).opacity) || 0);
+        old.remove();
+        return o;
+      }
+      return null;
+    };
     for (const k of Object.keys(E)) {
       if (skip.has(k) || !E[k] || typeof E[k].animate !== "function") continue;
       if (prevE[k]) {
@@ -7869,7 +8108,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       } else if (k === "dot" || k === "pumpDot" || k === "pressDot") {
         E[k]._mShown = false; // fades in when it is first shown (_dotShown)
       } else {
-        E[k]._mAnim = animateM(E[k], [{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.ENTER_MS, delay: glideLeft, easing: MOTION.EASE_ENTER, fill: "backwards" });
+        const o0 = takeover(k);
+        E[k]._mAnim = animateM(E[k], [{ opacity: o0 != null ? o0 : 0 }, { opacity: 1 }], { duration: MOTION.ENTER_MS, delay: glideLeft, easing: MOTION.EASE_ENTER, fill: "backwards" });
       }
     }
   }
@@ -7896,6 +8136,19 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
     const m = all[kind] || (all[kind] = new Map());
     const cur = (st) => Math.max(0, Math.min(1, st.o0 + (st.dir * (now - st.t0)) / dur(st.dir)));
+    // What is drawn (a tick coming in is eased, one going is linear): a tick that turns round
+    // continues from that, not from its progress.
+    const drawn = (st) => (st.dir > 0 ? EASE_ENTER_FN(cur(st)) : cur(st));
+    const progressOf = (o) => {
+      let lo = 0;
+      let hi = 1;
+      for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2;
+        if (EASE_ENTER_FN(mid) < o) lo = mid;
+        else hi = mid;
+      }
+      return (lo + hi) / 2;
+    };
     const want = new Set(wanted);
     // While the scales glide to another view's, new ticks come in late (the
     // old ones go at once): never two sets of labels at full strength.
@@ -7903,9 +8156,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     for (const v of wanted) {
       const st = m.get(v);
       if (!st) m.set(v, { dir: 1, t0: now + late, o0: 0 });
-      else if (st.dir < 0) m.set(v, { dir: 1, t0: now, o0: cur(st) });
+      else if (st.dir < 0) m.set(v, { dir: 1, t0: now, o0: progressOf(cur(st)) });
     }
-    for (const [v, st] of m) if (!want.has(v) && st.dir > 0) m.set(v, { dir: -1, t0: now, o0: cur(st) });
+    for (const [v, st] of m) if (!want.has(v) && st.dir > 0) m.set(v, { dir: -1, t0: now, o0: drawn(st) });
     const out = [];
     for (const [v, st] of m) {
       const o = cur(st);
@@ -7958,8 +8211,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         svgEl("line", {
           x1: xs,
           x2: xs,
-          y1: PAD.top,
-          y2: PAD.top + g.plotH,
+          y1: g.pad.top,
+          y2: g.pad.top + g.plotH,
           stroke: "var(--secondary-text-color)",
           "stroke-width": 1,
           "stroke-dasharray": "2 3",
@@ -7976,7 +8229,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const [t, w, f] = hover;
     const xh = g.x(t);
     layer.appendChild(
-      svgEl("line", { x1: xh, x2: xh, y1: PAD.top, y2: base, stroke: "var(--primary-text-color)", "stroke-width": 1, opacity: 0.35 })
+      svgEl("line", { x1: xh, x2: xh, y1: g.pad.top, y2: base, stroke: "var(--primary-text-color)", "stroke-width": 1, opacity: 0.35 })
     );
     layer.appendChild(
       svgEl("circle", {
@@ -8005,7 +8258,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   // y of a pump power (0-100 %) in the band.
   _bandY(g) {
-    const top = PAD.top + g.plotH + BAND_GAP;
+    const top = g.pad.top + g.plotH + BAND_GAP;
     const h = g.band - BAND_GAP - 2;
     return (d) => top + h - (Math.max(0, Math.min(100, d)) / 100) * h;
   }
@@ -16155,7 +16408,7 @@ class CoffeeAssistantPouroverEditor extends HTMLElement {
 }
 
 // Pure helpers, for tests (tests/card_flow_test.mjs).
-CoffeeAssistantBrewCard.math = { LiveDisplay, StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, foldText, recipeShortName, pickerModel, formatLastUsed, recipeValuesLine, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems, sharedPressureAxis, sharedWeightAxis, timeTicks, pressureAt };
+CoffeeAssistantBrewCard.math = { LiveDisplay, StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, foldText, recipeShortName, pickerModel, formatLastUsed, recipeValuesLine, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems, sharedPressureAxis, sharedWeightAxis, sharedGrid, gridAxis, timeTicks, timeLabel, timeBudget, pressureAt };
 // The motion settings, for tests (``scale`` slows every transition down).
 CoffeeAssistantBrewCard.motion = MOTION;
 

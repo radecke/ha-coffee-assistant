@@ -4,7 +4,7 @@
 //   a  stored -> Prepare brew          b  ready -> brew start
 //   c  brew end -> morph, hold, collapse (provisional -> detail swap inside)
 //   d  replay start                    e  replay end (natural, and the Stop button)
-//   interruptions: Prepare on -> off; replay start -> stop
+//   interruptions: Prepare on -> off at nine moments (0 ... 1500 ms at 0.25x); replay start -> stop
 // Per scenario, in every frame of the slowed motion (Card.motion.scale = 4,
 // the mockup's 0.25x): 0 pops (opacity step > 0.3), 0 jumps of HTML pieces
 // (> 14 px), of axis labels and of the chart scales (> 6 %), 0 console errors,
@@ -23,7 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPlaywright } from "./pw_helper.mjs";
-import { openMotion, analyse, tickChecks, POP, JUMP_PX, SCALE_JUMP } from "./motion_harness.mjs";
+import { openMotion, analyse, tickChecks, effectiveOpacity, POP, JUMP_PX, SCALE_JUMP } from "./motion_harness.mjs";
 
 const pw = loadPlaywright();
 if (!pw) {
@@ -116,16 +116,20 @@ function fingerprint(live) {
     return l;
   });
   fp.legend = [...r.querySelectorAll(".legend .key")].filter((e) => !inLayer(e)).map(look);
-  const es = c._es;
+  // (The espresso chart or the pour-over chart: their parts are named alike.)
+  const es = c._es || c._pc;
   const E = (es && es.els) || {};
   const d = (k) => (E[k] && E[k].getAttribute ? E[k].getAttribute("d") : null);
-  fp.paths = live ? null : { flow: d("flow"), weight: d("weight"), trend: d("trend"), press: d("press"), pumpLine: d("pumpLine"), area: d("area") };
+  fp.kind = c._chartKind;
+  fp.paths = live ? null : { flow: d("flow"), weight: d("weight"), trend: d("trend"), press: d("press"), pumpLine: d("pumpLine"), area: d("area"), ramp: d("ramp") };
   fp.frame = es && es.svg ? [...es.svg.querySelectorAll('[data-layer="frame"] text')].map((t) => `${t.getAttribute("data-role") || ""}:${t.getAttribute("x")},${t.getAttribute("y")}:${t.textContent}:${t.getAttribute("opacity") || ""}`).sort() : null;
-  fp.layers = es && es.svg ? ["ghost", "exit", "out"].map((k) => es.svg.querySelectorAll(`[data-layer="${k}"]`).length) : null;
+  fp.plotText = c._pc && c._pc.svg ? [...c._pc.svg.querySelectorAll('[data-layer="plot"] text')].map((t) => `${t.getAttribute("data-role") || ""}:${t.getAttribute("x")},${t.getAttribute("y")}:${t.textContent}`).sort() : null;
+  fp.bands = c._pc && c._pc.svg ? [...c._pc.svg.querySelectorAll('[data-role="band"]')].map((t) => `${t.getAttribute("data-pour")}:${t.getAttribute("x")},${t.getAttribute("y")},${t.getAttribute("width")},${t.getAttribute("height")}`) : null;
+  fp.layers = es && es.svg ? ["ghost", "exit", "out", "copy"].map((k) => es.svg.querySelectorAll(`[data-layer="${k}"]`).length) : null;
   fp.copies = { mLayer: r.querySelectorAll(".m-layer > *").length, haCards: r.querySelectorAll("ha-card").length };
   fp.state = { x: c._xPhase, expanded: !!c._expanded, live: !!c._live, ready: !!c._ready, chartH: c._chartH };
   const sh = c._geo && c._geo.shown;
-  fp.shown = sh ? { t: +sh.tMax.toFixed(6), f: +sh.fMax.toFixed(6), w: +sh.wMax.toFixed(6), h: +sh.chartH.toFixed(3) } : null;
+  fp.shown = sh ? { t0: +(sh.tMin || 0).toFixed(6), t: +sh.tMax.toFixed(6), f: +sh.fMax.toFixed(6), w: +sh.wMax.toFixed(6), h: +sh.chartH.toFixed(3) } : null;
   return fp;
 }
 
@@ -224,6 +228,29 @@ const finish = async (M) => {
   await M.until(() => !window.__mh.busy(), null, 3000);
 };
 
+// Prepare brew on, then off ``ms`` fake ms later (the stored curve must never be
+// seen off its final scale; nothing pops or jumps whenever the cancel comes).
+function cancelAfter(ms) {
+  return {
+    label: `a-cancel Prepare on -> off after ${ms / SCALE} ms (x${SCALE}: ${ms} ms)`,
+    end: "stored",
+    pixels: true,
+    cancel: true,
+    async run(M) {
+      await M.mount("stored");
+      const from = await armed(M, { curves: true }, () => M.ev(() => window.__mh.setSwitch(true)));
+      await M.stepMs(ms);
+      const cancelAt = await probeFrom(M);
+      await M.ev(() => window.__mh.setSwitch(false));
+      await M.stepMs(250);
+      await finish(M);
+      return { from, cancelAt };
+    },
+  };
+}
+// The cancel moments (fake ms at 0.25x; the Prepare expand lasts about 1.4 s): before, during and after its parts.
+const CANCEL_AT = [0, 40, 80, 160, 240, 400, 600, 800, 1500];
+
 const SCENARIOS = {
   a: {
     label: "a stored -> Prepare brew",
@@ -316,21 +343,8 @@ const SCENARIOS = {
       return { from, replayEnd: true };
     },
   },
-  cancel: {
-    label: "a-cancel Prepare on -> off",
-    end: "stored",
-    pixels: true,
-    async run(M) {
-      await M.mount("stored");
-      const from = await armed(M, { curves: true }, () => M.ev(() => window.__mh.setSwitch(true)));
-      await M.stepMs(200 * SCALE);
-      const cancelAt = await probeFrom(M);
-      await M.ev(() => window.__mh.setSwitch(false));
-      await M.stepMs(250);
-      await finish(M);
-      return { from, cancelAt };
-    },
-  },
+  // The cancel at 800 ms (the mockup's check); the others below sweep the moment (CANCEL_AT).
+  cancel: cancelAfter(200 * SCALE),
   flip: {
     label: "d-flip replay start -> stop",
     end: "stored-new",
@@ -346,6 +360,8 @@ const SCENARIOS = {
     },
   },
 };
+for (const ms of CANCEL_AT) if (ms !== 200 * SCALE) SCENARIOS[`cancel${ms}`] = cancelAfter(ms);
+const SWEEP = (k) => /^cancel\d+$/.test(k);
 
 // ---- fresh cards (end-state references) --------------------------------
 const freshCache = new Map();
@@ -452,7 +468,7 @@ async function runOne(bname, browser, key, stage, expand, reduced, layout = "ful
         if (!reduced) check(run, "replay end: replay lines fade above it, dots fade", ex.length > 0 && nonInc(ex) && (od.length === 0 || nonInc(od)), () => `exit frames ${ex.length}, dots frames ${od.length}`);
       }
     }
-    if (key === "cancel") {
+    if (sc.cancel) {
       // Prepare cancelled right away: the stored curve is never visible at a
       // scale other than its final one (from the cancel on).
       const fin = (await M.ev(() => {
@@ -510,61 +526,148 @@ async function runOne(bname, browser, key, stage, expand, reduced, layout = "ful
 
 // ---- pour-over views ---------------------------------------------------
 // The shared components (badge, note, date line, detail line, stats, nav,
-// legend) on the pour-over views, with the same metric and thresholds: stored
-// (navigation between two stored brews), replay (start, natural end, Stop
-// button) and live (Prepare brew, the run, the end). Only pops, jumps, errors.
+// legend) and the chart on the pour-over views, with the same metric and
+// thresholds as the espresso ones: stored (navigation between two stored
+// brews), replay (start, natural end, Stop button), live (Prepare brew, the
+// countdown, the run, the end), and the switch between an espresso and a
+// pour-over brew in one card (buttons and swipe). Pops, jumps, errors, the
+// end state against a fresh card and the pixels of the chart.
+const swipeJs = (dir) => {
+  const c = window.__mh.card;
+  const t0 = performance.now();
+  c._swipeStart({ isPrimary: true, pointerType: "touch", button: 0, pointerId: 1, clientX: 300, clientY: 300, timeStamp: t0 });
+  for (let t = 8; t < 150; t += 8) c._swipeMove({ pointerId: 1, clientX: 300 + dir * 200 * (t / 150), clientY: 300, timeStamp: t0 + t });
+  return c._swipeEnd({ pointerId: 1, clientX: 300 + dir * 200, clientY: 300, timeStamp: t0 + 150 });
+};
+// Two steps through a list of two brews (older, then newer) by ``how``; checks the chart kind at each stop.
+async function twoSteps(M, stage, how, kinds) {
+  await M.mount(stage);
+  const from = await armed(M, {}, async () => {});
+  const seen = [];
+  for (const dir of [1, -1]) {
+    if (how === "nav") await M.ev((dir) => window.__mh.card.shadowRoot.querySelector(dir > 0 ? ".nav .prev" : ".nav .next").click(), dir);
+    else await M.ev(`(${swipeJs.toString()})(${dir})`);
+    await finish(M);
+    seen.push(await M.ev(() => ({ i: window.__mh.card._index, kind: window.__mh.card._chartKind })));
+  }
+  const ok = seen[0].i === 1 && seen[1].i === 0 && seen[0].kind === kinds[0] && seen[1].kind === kinds[1];
+  return { from, ok, what: `after older ${JSON.stringify(seen[0])}, after newer ${JSON.stringify(seen[1])}` };
+}
 const POUR_SCENARIOS = {
-  nav: async (M) => {
-    await M.mount("pour-stored");
-    const from = await armed(M, {}, () => M.ev(() => window.__mh.card.shadowRoot.querySelector(".nav .prev").click()));
-    await finish(M);
-    const i1 = await M.ev(() => window.__mh.card._index);
-    await M.ev(() => window.__mh.card.shadowRoot.querySelector(".nav .next").click());
-    await finish(M);
-    const i2 = await M.ev(() => window.__mh.card._index);
-    return { from, ok: i1 === 1 && i2 === 0, what: `index after prev ${i1}, after next ${i2}` };
-  },
-  replay: async (M) => {
-    await M.mount("pour-stored");
-    const from = await armed(M, {}, () => M.ev(() => window.__mh.clickReplay()));
-    await M.stepMs(3000);
-    const on = await M.ev(() => !!window.__mh.card._preplay);
-    await M.ev(() => window.__mh.pourReplaySeek(1.5, 600));
-    await M.until(() => !window.__mh.card._preplay, null, 12000);
-    await finish(M);
-    return { from, ok: on, what: "the pour-over replay did not start" };
-  },
-  replayStop: async (M) => {
-    await M.mount("pour-stored");
-    const from = await armed(M, {}, () => M.ev(() => window.__mh.clickReplay()));
-    await M.stepMs(2000);
-    const on = await M.ev(() => !!window.__mh.card._preplay);
-    await M.ev(() => window.__mh.clickReplay());
-    await M.stepMs(250);
-    await finish(M);
-    return { from, ok: on, what: "the pour-over replay did not start" };
-  },
-  live: async (M) => {
-    await M.mount("pour-stored");
-    const from = await armed(M, {}, () => M.ev(() => window.__mh.pourReady()));
-    await M.stepMs(600);
-    const ready = await M.ev(() => window.__mh.pourView());
-    await M.ev(() => window.__mh.pourRun(0));
-    await M.stepMs(6000);
-    const running = await M.ev(() => window.__mh.pourView() && window.__mh.card._pour.phase === "running");
-    await M.ev(() => window.__mh.pourEnd());
-    // (Measured whether it settles, not thrown: the pops and jumps are judged either way.)
-    let settled = true;
-    try {
+  nav: { end: "pour-stored", run: (M) => twoSteps(M, "pour-stored", "nav", ["pour", "pour"]) },
+  mixNav: { end: "mix-stored", mix: true, run: (M) => twoSteps(M, "mix-stored", "nav", ["pour", "esp"]) },
+  mixSwipe: { end: "mix-stored", mix: true, run: (M) => twoSteps(M, "mix-stored", "swipe", ["pour", "esp"]) },
+  replay: {
+    end: "pour-stored",
+    replayOf: "pour",
+    async run(M) {
+      await M.mount("pour-stored");
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.clickReplay()));
+      await M.stepMs(3000);
+      const on = await M.ev(() => !!window.__mh.card._preplay);
+      await M.ev(() => window.__mh.pourReplaySeek(1.5, 600));
+      await M.until(() => !window.__mh.card._preplay, null, 12000);
       await finish(M);
-    } catch (_e) {
-      settled = false;
-      await M.step(200);
-    }
-    return { from, ok: ready && running, what: `pour view: ready ${ready}, running ${running}`, settled, why: settled ? "" : await M.ev(() => ({ x: window.__mh.card._xPhase, geoTween: !!window.__mh.card._geoTw })) };
+      return { from, ok: on, what: "the pour-over replay did not start" };
+    },
+  },
+  replayStop: {
+    end: "pour-stored",
+    replayOf: "pour",
+    async run(M) {
+      await M.mount("pour-stored");
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.clickReplay()));
+      await M.stepMs(2000);
+      const on = await M.ev(() => !!window.__mh.card._preplay);
+      await M.ev(() => window.__mh.clickReplay());
+      await M.stepMs(250);
+      await finish(M);
+      return { from, ok: on, what: "the pour-over replay did not start" };
+    },
+  },
+  live: {
+    async run(M) {
+      await M.mount("pour-stored");
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.pourReady()));
+      await M.stepMs(600);
+      const ready = await M.ev(() => window.__mh.pourView());
+      await M.ev(() => window.__mh.pourRun(0));
+      await M.stepMs(6000);
+      const running = await M.ev(() => window.__mh.pourView() && window.__mh.card._pour.phase === "running");
+      await M.ev(() => window.__mh.pourEnd());
+      // (Measured whether it settles, not thrown: the pops and jumps are judged either way.)
+      let settled = true;
+      try {
+        await finish(M);
+      } catch (_e) {
+        settled = false;
+        await M.step(200);
+      }
+      return { from, ok: ready && running, what: `pour view: ready ${ready}, running ${running}`, settled, why: settled ? "" : await M.ev(() => ({ x: window.__mh.card._xPhase, geoTween: !!window.__mh.card._geoTw })) };
+    },
+  },
+  // The weight reaches past the axis: the range glides to the new one (not at once, the plot clipped while it moves),
+  // the labels move with it. (Reduced motion: no glide; the check "scales snap" judges it.)
+  grow: {
+    async run(M, reduced) {
+      await M.mount("pour-stored");
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.pourReady()));
+      await M.stepMs(600);
+      await M.ev(() => window.__mh.pourRun(0));
+      await M.stepMs(5000);
+      const w0 = await M.ev(() => window.__mh.card._geo.shown.wMax);
+      await M.ev(() => window.__mh.pourGrow(5.5));
+      const seen = [];
+      for (let i = 0; i < 330; i++) {
+        seen.push(await M.ev(() => {
+          const c = window.__mh.card;
+          const plot = c._pc && c._pc.svg && c._pc.svg.querySelector('[data-layer="plot"]');
+          return { w: c._geo.shown.wMax, target: c._geo.target.wMax, clip: !!(plot && plot.getAttribute("clip-path")) };
+        }));
+        await M.step(1);
+      }
+      // (The run is left running and the probe ends with it: a feed that stops, or a stored curve taking over, would move the marker, which is no glide to judge.)
+      const w1 = seen[seen.length - 1].target;
+      const between = seen.filter((o) => o.w > w0 + 1 && o.w < w1 - 1).length;
+      const mono = seen.every((o, i) => i === 0 || o.w >= seen[i - 1].w - 1e-9);
+      const clipped = seen.filter((o) => o.w > w0 + 1 && o.w < w1 - 1).every((o) => o.clip);
+      const ok = w1 > w0 && Math.abs(seen[seen.length - 1].w - w1) < 1e-6 * w1 && mono && (reduced || (between >= 10 && clipped));
+      return { from, ok, what: `weight range ${w0} -> ${w1}, ${between} frames between, monotonic ${mono}, clipped while it glides ${clipped}` };
+    },
+  },
+  // Prepare brew, the countdown (the time axis starts at minus its length), the run: the axis glides to 0 s at the
+  // run's start (not at once, the plot clipped while it glides), and no label, line or curve jumps.
+  countdown: {
+    async run(M, reduced) {
+      await M.mount("pour-stored");
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.pourReady()));
+      await M.stepMs(600);
+      await M.ev(() => window.__mh.pourCountdown(5));
+      await M.stepMs(4850);
+      const origin = [];
+      for (let i = 0; i < 130; i++) {
+        origin.push(await M.ev(() => {
+          const c = window.__mh.card;
+          const plot = c._pc && c._pc.svg && c._pc.svg.querySelector('[data-layer="plot"]');
+          return { t0: c._geo ? c._geo.shown.tMin : null, clip: !!(plot && plot.getAttribute("clip-path")), run: !!c._pour && c._pour.phase === "running" };
+        }));
+        await M.step(1);
+      }
+      await M.ev(() => window.__mh.pourEnd());
+      await finish(M);
+      const t = origin.map((o) => o.t0);
+      const between = t.filter((v) => v > -4.9 && v < -0.1).length;
+      const mono = t.every((v, i) => i === 0 || v >= t[i - 1] - 1e-9);
+      const clipped = origin.filter((o) => o.t0 != null && o.t0 < -0.01 && o.t0 > -4.99 && o.run).every((o) => o.clip);
+      const endClip = !origin[origin.length - 1].clip;
+      // (Reduced motion: no glide, the origin snaps under the chart's crossfade.)
+      const ok = t[0] < -4 && Math.abs(t[t.length - 1]) < 0.01 && mono && endClip && (reduced ? between === 0 : between >= 10 && clipped);
+      return { from, ok, what: `origin ${t[0]} -> ${t[t.length - 1]}, ${between} frames between, monotonic ${mono}, clipped while it glides ${clipped}, no clip at the end ${endClip}` };
+    },
   },
 };
 async function runPour(bname, browser, key, expand, layout, reduced) {
+  const sc = POUR_SCENARIOS[key];
   const run = `${bname}${layout === "full" ? "" : " " + layout} pour-over${reduced ? " reduced" : ""} expand=${expand ? "on" : "off"} ${key}`;
   let M;
   try {
@@ -574,7 +677,7 @@ async function runPour(bname, browser, key, expand, layout, reduced) {
     return;
   }
   try {
-    const res = await POUR_SCENARIOS[key](M);
+    const res = await sc.run(M, !!reduced);
     const out = await M.stopProbe();
     const samples = out.samples;
     check(run, "pour-over: the view was reached", res.ok, res.what);
@@ -586,7 +689,7 @@ async function runPour(bname, browser, key, expand, layout, reduced) {
     check(run, `pour-over: 0 pops (opacity step > ${POP})`, a.pops.length === 0, () => `${a.pops.length}: ${show(a.pops)}`);
     check(run, "pour-over: 0 console / page errors", M.errors.length === 0, () => show(M.errors));
     // The pour-over chart draws the shared frame: weight labels on the flow grid, time labels and ticks exact.
-    check(run, "pour-over: weight labels on the flow grid", tk.weightOff < 1e-6, `weight ${tk.weightOff}`);
+    check(run, "pour-over: weight labels on the flow grid (and there are some)", tk.weightOff < 1e-6, `weight ${tk.weightOff}`);
     check(run, "pour-over: time labels exact, marks at the label's x and opacity", tk.timeBad.length === 0 && tk.markBad.length === 0, () => show([...tk.timeBad, ...tk.markBad]));
     check(run, "pour-over: time labels were seen", tk.timeLabels > 0, "none");
     if (!reduced) {
@@ -597,8 +700,39 @@ async function runPour(bname, browser, key, expand, layout, reduced) {
       // Reduced motion: only opacity animates; the scales snap (no glide), under the chart's crossfade.
       const bad = out.anims.filter((x) => x.props.some((p) => p !== "opacity"));
       check(run, "pour-over reduced: only opacity animations", bad.length === 0, () => `${bad.length}: ${show(bad.map((x) => `${x.tag}.${x.cls} ${x.props}`))}`);
-      const off = samples.filter((s) => s.shown && s.target && ["tMin", "tMax", "fMax", "wMax", "chartH", "ratio", "wRatio", "band", "padRight"].some((k) => Math.abs((s.shown[k] || 0) - (s.target[k] || 0)) > 1e-6 * Math.max(1, Math.abs(s.target[k] || 0))));
+      const off = samples.filter((s) => s.shown && s.target && ["tMin", "tMax", "fMax", "wMax", "chartH", "ratio", "wRatio", "band", "padRight", "padL", "padT", "padB"].some((k) => Math.abs((s.shown[k] || 0) - (s.target[k] || 0)) > 1e-6 * Math.max(1, Math.abs(s.target[k] || 0))));
       check(run, "pour-over reduced: scales snap (drawn scale = target in every frame)", off.length === 0, () => `${off.length} frames, first ${JSON.stringify(off[0] && { shown: off[0].shown, target: off[0].target })}`);
+    }
+    // ---- the replay's ghost (the stored curves dim to 0.2 under the replay, rise to full at its end)
+    if (sc.replayOf) {
+      const after = samples.slice(Math.max(0, res.from));
+      const g = after.map((s) => s.ghostO).filter((o) => o != null);
+      const last = g[g.length - 1];
+      check(run, "replay start: stored curves become a 0.2 ghost", g.length > 5 && Math.abs(last - 0.2) < 0.01 && (reduced || Math.min(...g) >= 0.2 - 0.01), () => `ghost frames ${g.length}, last ${last}, min ${Math.min(...g)}`);
+      if (!reduced) check(run, "replay start: ghost only fades down", g.every((o, i) => i === 0 || o <= g[i - 1] + 1e-3), "ghost opacity went up");
+      const iEnd = after.reduce((k, s, i) => (s.ghostO != null ? i : k), -1);
+      const f = after.slice(iEnd + 1).map((s) => s.flowO).filter((o) => o != null);
+      check(run, "replay end: stored curve starts at the ghost and rises to 1, only rises", f.length > 3 && f[0] <= 0.5 && Math.abs(f[f.length - 1] - 1) < 0.01 && f.every((o, k) => k === 0 || o >= f[k - 1] - 1e-3), () => `flow opacity first ${f[0]}, last ${f[f.length - 1]}, frames ${f.length}`);
+    }
+    // ---- the end state equals a fresh card in that view (stats, legend, labels, paths, bands, layers), then its pixels
+    if (sc.end) {
+      const fp = await M.ev(fingerprint, false);
+      const ref = await fresh(browser, sc.end, 4, expand, reduced, true, layout);
+      const d = diffFp(fp, ref.fp);
+      check(run, "pour-over: end state equals a fresh card (stats, legend, classes, paths, labels, bands, layers)", d.length === 0, () => `${d.length} differences: ${d.slice(0, 4).join(" | ")}`);
+      if (ref.png) {
+        let png = await shoot(M);
+        let refPng = ref.png;
+        let px = png ? await pixelDiff(M, png, refPng) : { n: -1 };
+        if (png && px.n !== 0) {
+          await M.step(2);
+          await ref.M.step(2);
+          png = await shoot(M);
+          refPng = await shoot(ref.M);
+          px = await pixelDiff(M, png, refPng);
+        }
+        check(run, "pour-over: end state pixel-identical to a fresh card (chart area)", px.n === 0, () => `${JSON.stringify(px)}`);
+      }
     }
   } catch (err) {
     check(run, "ran to the end", false, String(err.stack || err).split("\n").slice(0, 3).join(" / "));
@@ -713,12 +847,50 @@ function metricSelfTest() {
   // 2. a crossfade (the new rises in steps of 0.1 as the old falls) is no pop
   const xf = mk(12, (i) => ({ items: { "t:A": { o: 1, x: 0, y: 0, kind: "html" } }, els: { 1: ["t:A", Math.max(0.01, 1 - i * 0.1), 0, 0], 2: ["t:A", Math.min(1, i * 0.1) || 0.01, 0, 0] } }));
   check(run, "metric: a crossfade is no pop", analyse(xf, 0).pops.length === 0, () => JSON.stringify(analyse(xf, 0).pops.slice(0, 2)));
+  // 2b. a card copy that takes over the card's look in one frame (the card itself starts over) beside a fading ghost is none
+  const swap = mk(4, (i) => ({ items: { "t:A": { o: 1, x: 0, y: 0, kind: "html" } }, els: i < 2 ? { 1: ["t:A", 0.64, 0, 0], 3: ["t:A", 0.4 - i * 0.04, 0, 0] } : { 1: ["t:A", 0.05, 0, 0], 2: ["t:A", 0.64, 0, 0], 3: ["t:A", 0.32 - (i - 2) * 0.04, 0, 0] } }));
+  check(run, "metric: a copy handing the card's look over in one frame is no pop", analyse(swap, 0).pops.length === 0, () => JSON.stringify(analyse(swap, 0).pops.slice(0, 2)));
   // 3. a jump spread over two frames (9 + 9 px) is a jump; one glide (smooth, 6 px a frame) is not
   const path = (ys) => mk(ys.length, (i) => ({ inst: { 7: ["chart", 32, ys[i]] } }));
   const two = path([0, 0, 0, 9, 18, 18, 18, 18]);
   check(run, "metric: a jump over two frames is a jump", analyse(two, 0).pos.length === 1, () => JSON.stringify(analyse(two, 0).pos));
   const glide = path([0, 1, 3, 6, 10, 15, 21, 27, 33, 39, 44, 48, 51, 53, 54, 54]);
   check(run, "metric: a glide is no jump", analyse(glide, 0).pos.length === 0, () => JSON.stringify(analyse(glide, 0).pos));
+  // 4. a lone step of 6 px or more (neighbours at ~0) is a jump, below 14 px too; a steady glide of 6 px a frame is none
+  const lone7 = path([0, 0, 0, 7, 7, 7, 7]);
+  check(run, "metric: a lone 7 px step is a jump", analyse(lone7, 0).pos.length === 1, () => JSON.stringify(analyse(lone7, 0).pos));
+  const lone12 = path([0, 0, 0, 12, 12, 12, 12]);
+  check(run, "metric: a lone 12 px step is a jump", analyse(lone12, 0).pos.length === 1, () => JSON.stringify(analyse(lone12, 0).pos));
+  const lone5 = path([0, 0, 0, 5, 5, 5, 5]);
+  check(run, "metric: a lone 5 px step is below the absolute rule", analyse(lone5, 0).pos.length === 0, () => JSON.stringify(analyse(lone5, 0).pos));
+  const steady = path([0, 6, 12, 18, 24, 30, 36, 42, 48, 48, 48]);
+  check(run, "metric: a steady 6 px/frame glide is no jump", analyse(steady, 0).pos.length === 0, () => JSON.stringify(analyse(steady, 0).pos));
+  // ... the same for an axis label (a text piece at opacity 1)
+  // (A label is followed by its text: the chart's frame is written anew at every frame; its places per element.)
+  const lbl = (xs) => mk(xs.length, (i) => ({ items: { "svg:text:::30s": { o: 1, x: xs[i], y: 0, kind: "label" } }, els: { [100 + i]: ["svg:text:::30s", 1, xs[i], 0] } }));
+  // ... two labels of one text (an old chart fading out beside the new one) are two pieces: no jump when the stronger one changes
+  const two2 = mk(6, (i) => ({ els: { [10 + i]: ["svg:text:::30s", i < 3 ? 0.9 : 0.6, 100, 0], [20 + i]: ["svg:text:::30s", i < 3 ? 0.6 : 0.9, 400, 0] } }));
+  check(run, "metric: two labels of one text crossfading beside each other are no jump", analyse(two2, 0).axis.length === 0, () => JSON.stringify(analyse(two2, 0).axis));
+  // ... and a label that appears beside an old one at another place (a new chart, seen > 0.5) is no step
+  const appear = mk(6, (i) => ({ els: i < 3 ? { [10 + i]: ["svg:text:::30s", 0.9, 100, 0] } : { [10 + i]: ["svg:text:::30s", 0.9, 100, 0], [30 + i]: ["svg:text:::30s", 0.7, 400, 0] } }));
+  check(run, "metric: a label coming in beside an old one is no step", analyse(appear, 0).axis.length === 0, () => JSON.stringify(analyse(appear, 0).axis));
+  check(run, "metric: a lone 7 px step of an axis label is a jump", analyse(lbl([0, 0, 0, 7, 7, 7]), 0).axis.length === 1, () => JSON.stringify(analyse(lbl([0, 0, 0, 7, 7, 7]), 0).axis));
+  check(run, "metric: a steady 6 px/frame glide of an axis label is no jump", analyse(lbl([0, 6, 12, 18, 24, 30, 36, 36]), 0).axis.length === 0, "flagged");
+  // 5. the effective opacity counts the computed opacity once (it includes the SVG opacity attribute)
+  const el = (cs, parent, extra) => ({ nodeType: 1, localName: "g", parentNode: parent || null, cs, ...extra });
+  const root = { nodeType: 11 };
+  const haCard = el({ display: "block", visibility: "visible", opacity: "1" }, root, { localName: "ha-card" });
+  const piece = el({ display: "inline", visibility: "visible", opacity: "0.5" }, haCard, { localName: "text", attr: 0.5 });
+  const eff = effectiveOpacity(piece, root, (n) => n.cs);
+  check(run, "metric: a piece with the attribute opacity 0.5 is measured 0.5, not 0.25", Math.abs(eff - 0.5) < 1e-9, `${eff}`);
+  const grp = el({ display: "inline", visibility: "visible", opacity: "0.5" }, haCard);
+  const inner = el({ display: "inline", visibility: "visible", opacity: "0.5" }, grp);
+  check(run, "metric: a parent at 0.5 and a child at 0.5 are measured 0.25", Math.abs(effectiveOpacity(inner, root, (n) => n.cs) - 0.25) < 1e-9, "wrong product");
+  // 6. no weight label seen is a failure of the tick check
+  const smp = (wN, wOff) => ({ tN: 0, tBad: [], mBad: [], tickN: 0, tickOff: null, wN, wOff });
+  check(run, "metric: no weight labels seen fails weightOff", !(tickChecks([smp(0, null), smp(0, null)], 0).weightOff < 1e-6), () => `${tickChecks([smp(0, null)], 0).weightOff}`);
+  check(run, "metric: weight labels on the grid pass weightOff", tickChecks([smp(3, 0), smp(3, 0)], 0).weightOff < 1e-6, "failed");
+  check(run, "metric: weight labels off the grid fail weightOff", !(tickChecks([smp(3, 0), smp(3, 2.5)], 0).weightOff < 1e-6), "passed");
 }
 metricSelfTest();
 
@@ -747,20 +919,22 @@ async function perBrowser([bname, browser]) {
   // Is there a motion system at all? (The base card has none.)
   const probeM = await openMotion({ browser, brew: real(4), expand: true, scale: SCALE });
   const hasMotion = !probeM.noMotion;
+  // The card is loaded as an ES module, as Home Assistant loads it (strict mode): an undeclared variable is a ReferenceError.
+  const loadErrors = probeM.errors.slice();
   await probeM.close();
   check(`${bname}`, "the card has a motion system (Card.motion)", hasMotion, "Card.motion is missing");
+  check(`${bname}`, "the card loads as a module with 0 page errors", loadErrors.length === 0, () => JSON.stringify(loadErrors.slice(0, 3)));
   const stages = QUICK ? [1, 4] : [1, 2, 3, 4];
   const jobs = [];
-  for (const stage of stages) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, false, "full"]);
+  // (The cancel moments, a sweep, on the stages 1 and 4 only: 2 and 3 differ from them in the chart's pieces, not in the transitions.)
+  for (const stage of stages) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) if (!SWEEP(key) || stage === 1 || stage === 4) jobs.push([key, stage, expand, false, "full"]);
   // Reduced motion: the same matrix, stage 1 and 4 (stage 2 and 3 differ only in the chart's pieces).
   for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, true, "full"]);
   // Narrow layouts (phone; a slot narrower than the expanded layer), stage 1 (no
   // pressure legend: two keys) and 4 (the legend that wraps), every scenario.
   for (const layout of ["phone390", "slot360", "slot768"]) for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, false, layout]);
-  for (const layout of ["full", "phone390", "slot360", "slot768"]) for (const expand of [true, false]) for (const key of Object.keys(POUR_SCENARIOS)) jobs.push([key, 0, expand, false, layout, true]);
-  // Reduced motion (the pour-over chart's axes snap under a crossfade): a wide and a narrow layout. (Not the
-  // live run: in reduced motion its first frames still pop - the new curves and the brew switch - see the report.)
-  for (const layout of ["full", "phone390"]) for (const expand of [true, false]) for (const key of Object.keys(POUR_SCENARIOS)) if (key !== "live") jobs.push([key, 0, expand, true, layout, true]);
+  // Pour-over (and the switch between an espresso and a pour-over brew): every layout, normal and reduced motion, every scenario.
+  for (const reduced of [false, true]) for (const layout of ["full", "phone390", "slot360", "slot768"]) for (const expand of [true, false]) for (const key of Object.keys(POUR_SCENARIOS)) jobs.push([key, 0, expand, reduced, layout, true]);
   const only = process.env.MOTION_ONLY; // e.g. "stage1 expand=on c" (a run's name contains it)
   const name = ([key, stage, expand, reduced, layout, pour]) => (pour ? `${bname}${layout === "full" ? "" : " " + layout} pour-over${reduced ? " reduced" : ""} expand=${expand ? "on" : "off"} ${key}` : runName(bname, key, stage, expand, reduced, layout));
   const queue = jobs.filter((j) => !only || (only !== "long" && name(j).includes(only)));

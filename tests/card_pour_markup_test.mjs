@@ -3,7 +3,7 @@
 // history; three widths) give markup whose hashes are those of the card at the
 // time the chart took the espresso chart's axes (1.4.0b1; the hashes taken
 // at 65946e4, when the chart was made persistent, held until then:
-// tests/fixtures/pour_chart_markup_1.4.0b1.json). Every chart also keeps the
+// tests/fixtures/pour_chart_markup.json). Every chart also keeps the
 // shared frame's rules (whole-second time labels with a tick each, flow and
 // weight labels on the same grid lines, no unit captions). The persistent
 // chart is held to this function in tests/card_dom_test.mjs.
@@ -36,10 +36,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CARD = process.env.CARD_JS || path.join(here, "../custom_components/coffee_assistant/www/coffee-assistant-card.js");
 await import(CARD);
 const Card = customElements.get("coffee-assistant-brew-card");
-const FIXTURE = path.join(here, "fixtures/pour_chart_markup_1.4.0b1.json");
+const FIXTURE = path.join(here, "fixtures/pour_chart_markup.json");
 
 // The shared frame's rules, read from the markup.
-function frameRules(svg, it) {
+const STEPS = [1, 2, 5, 10, 15, 30, 60]; // the card's time tick step list
+function frameRules(svg, it, spec) {
   const attrs = (tag) => Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
   const texts = [...svg.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)].map((m) => ({ ...attrs(m[1]), text: m[2] }));
   const lines = [...svg.matchAll(/<line\b([^>]*?)\/?>/g)].map((m) => attrs(m[1]));
@@ -49,10 +50,26 @@ function frameRules(svg, it) {
   const right = texts.filter((t) => t["data-role"] === "weight-tick");
   const grid = lines.filter((l) => l.y1 === l.y2 && l.stroke === "var(--divider-color)" && !l["data-role"]).map((l) => Number(l.y1));
   assert.ok(time.length >= 1, `chart ${it}: time labels`);
-  for (const t of time) assert.equal(t.text, `${Number(t["data-v"]).toFixed(0)}s`, `chart ${it}: a time label is its value in whole seconds`);
+  // A time label: whole seconds below a minute, from 60 s on m:ss.
+  const tl = (v) => (v < 60 ? `${v}s` : `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`);
+  for (const t of time) assert.equal(t.text, tl(Number(t["data-v"])), `chart ${it}: a time label is its value, "Ns" below a minute, m:ss from then on`);
   assert.deepEqual(marks.map((m) => m["data-v"]), time.map((t) => t["data-v"]), `chart ${it}: a tick for every time label`);
+  // Every label has its tick line at the same x.
+  for (const t of time) assert.ok(marks.some((m) => m["data-v"] === t["data-v"] && Number(m.x1) === Number(t.x) && Number(m.x2) === Number(t.x)), `chart ${it}: the tick of ${t.text} sits at the label's x`);
+  // The labels are the step list's ticks up to the drawn range; a range of two or more steps has at least two labels.
+  const gridLine = lines.find((l) => l.y1 === l.y2 && l.stroke === "var(--divider-color)" && !l["data-role"]);
+  assert.ok(gridLine, `chart ${it}: a grid line gives the plot width`);
+  const plotW = Number(gridLine.x2) - Number(gridLine.x1);
+  assert.ok(plotW > 0, `chart ${it}: the plot width is readable`);
+  const tAxis = Card.pourChart.axes(spec, plotW).tAxis;
+  const tMax = spec.axes ? spec.axes.tMax : tAxis.max;
+  assert.ok(STEPS.includes(tAxis.step) || tAxis.step % 60 === 0, `chart ${it}: the time step ${tAxis.step} is from the step list`);
+  for (const t of time) assert.ok(Number.isInteger(Number(t["data-v"])) && Number(t["data-v"]) % tAxis.step === 0, `chart ${it}: the label ${t.text} is a multiple of the ${tAxis.step} s step`);
+  if (tMax >= 2 * tAxis.step - 1e-9) assert.ok(time.length >= 2, `chart ${it}: a range of ${tMax.toFixed(1)} s (step ${tAxis.step}) has at least two time labels, has ${time.length}`);
   assert.equal(left.length, right.length, `chart ${it}: flow and weight labels in pairs`);
   assert.equal(left.length, grid.length, `chart ${it}: one grid line each`);
+  // (A gliding axis shows the ticks it has reached.)
+  if (!spec.axes) assert.ok(grid.length === 4 || grid.length === 5, `chart ${it}: the shared grid has 3 or 4 intervals, has ${grid.length - 1}`);
   assert.doesNotMatch(svg, /data-role="axis-/, `chart ${it}: no axis captions with units`);
 }
 
@@ -94,7 +111,7 @@ for (let it = 0; it < 400; it++) {
   const W = [280, 400, 600][Math.floor(rnd() * 3)];
   const H = 200 + Math.floor(rnd() * 100);
   const svg = Card.pourChart.svg(spec, W, H, labels, fmt);
-  frameRules(svg, it);
+  frameRules(svg, it, spec);
   hashes.push(crypto.createHash("sha256").update(svg).digest("hex").slice(0, 16));
 }
 if (process.env.WRITE === "1") {
@@ -104,6 +121,6 @@ if (process.env.WRITE === "1") {
   const want = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
   assert.equal(hashes.length, want.length);
   const bad = hashes.map((h, i) => (h === want[i] ? -1 : i)).filter((i) => i >= 0);
-  assert.deepEqual(bad, [], `the markup of ${bad.length} charts changed (first: ${bad[0]})`);
-  console.log(`card pour markup: ${hashes.length} charts the same as at 1.4.0b1 (the shared frame) - 1 scenarios OK`);
+  assert.deepEqual(bad, [], `the markup of ${bad.length} charts changed (regenerate with WRITE=1 after a deliberate change) (first: ${bad[0]})`);
+  console.log(`card pour markup: ${hashes.length} charts the same as at the last deliberate change (shared frame, m:ss labels, 3/4-interval grid) - 1 scenarios OK`);
 }

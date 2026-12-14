@@ -17,6 +17,24 @@ export const FRAME_MS = 16; // the fake clock's requestAnimationFrame spacing
 export const TICK_MS = 250; // the integration's live push
 
 // ---------------------------------------------------------------- page side
+// The effective opacity of ``el``: its computed opacity times that of every
+// ancestor up to ``root`` / ha-card, each counted once. The computed opacity
+// of an SVG element already includes its ``opacity`` attribute, so the
+// attribute is not multiplied in again. 0 when not rendered. (Injected into
+// the page as text: it must not use anything from this module.)
+export function effectiveOpacity(el, root, gcs) {
+  let o = 1;
+  for (let n = el; n && n !== root; n = n.parentNode || n.host) {
+    if (n.nodeType !== 1) continue;
+    const cs = gcs(n);
+    if (cs.display === "none") return 0;
+    if (n === el && cs.visibility === "hidden") return 0;
+    o *= parseFloat(cs.opacity);
+    if (n.localName === "ha-card") break;
+  }
+  return o;
+}
+
 // Runs in the page, before the card's script. ``opts.record``: wrap the
 // animation methods (off for the real-time pass).
 function pageLib(opts) {
@@ -219,6 +237,10 @@ function pageLib(opts) {
     mh.brews = stage === "stored-new" ? [mh.NEW, mh.PREV] : [mh.PREV];
     mh.details = { [mh.PREV.id]: mh.PREV, [mh.NEW.id]: mh.NEW };
     // Pour-over: the stored list of two pour-over brews (the newer first).
+    if (stage === "mix-stored") {
+      mh.brews = [mh.NEW, mh.POUR];
+      mh.details = { [mh.NEW.id]: mh.NEW, [mh.POUR.id]: mh.POUR };
+    }
     if (stage === "pour-stored") {
       mh.brews = [mh.POUR, mh.POURPREV];
       mh.details = { [mh.POUR.id]: mh.POUR, [mh.POURPREV.id]: mh.POURPREV };
@@ -362,6 +384,22 @@ function pageLib(opts) {
     const nx = P.pours[k + 1];
     return { ...pourBase(), phase: "running", dose: P.dose, dose_known: true, total: pourTotal(), steps, elapsed: t, water: now[1], pour: k + 1, pours: P.pours.length, target: P.pours[k].target, deviation: 0, progress: 0.5, pour_start: P.pours[k].start, next_in: nx ? nx.start - t : null, flow: now[2], flow_min: P.pours[k].flow_min, flow_max: P.pours[k].flow_max, brew_id: null, point: now, profile: pts.concat([now]) };
   };
+  // The countdown before a run: "ready" with the seconds left (every tick), then the run starts at 0.
+  mh.pourCountdown = (total = 5) => {
+    const P = mh.POUR;
+    let left = total;
+    const send = () => mh.send({ ...mh.pourMsg("ready"), dose: P.dose, dose_source: "auto", countdown: true, countdown_total: total, countdown_left: left });
+    send();
+    const timer = setInterval(() => {
+      left = Math.max(0, left - TICK / 1000);
+      if (left <= 0) {
+        clearInterval(timer);
+        mh.pourRun(0);
+      } else send();
+    }, TICK);
+    mh.stream = { timer, st: { t: -left } };
+  };
+  // Pour-over stage "mix-stored": an espresso and a pour-over brew in one list (the newer first).
   mh.pourReady = () => {
     mh.setSwitch(true);
     setTimeout(() => mh.send(mh.pourMsg("ready")), 45);
@@ -372,6 +410,30 @@ function pageLib(opts) {
     const timer = setInterval(() => {
       t += TICK / 1000;
       mh.send(mh.pourMsg("running", t));
+    }, TICK);
+    mh.stream = { timer, st: { t } };
+  };
+  // The run goes on from ``t0`` with the weight rising past the axis (a steady 100 g/s up to 380 g): the axis has to grow.
+  mh.pourGrow = (t0) => {
+    mh.stop();
+    let t = t0;
+    const base = mh.POUR.profile.filter((q) => q[0] < t0);
+    const grown = [];
+    const send = () => {
+      const m = mh.pourMsg("running", t);
+      // (A steady pour of 100 g/s to 380 g: the weight and its figure move on, no leap; it passes the 300 g axis.)
+      const w = 46 + Math.min(334, 100 * (t - t0));
+      m.water = w;
+      m.flow = 9;
+      m.point = [t, w, 9];
+      grown.push(m.point);
+      m.profile = base.concat(grown);
+      mh.send(m);
+    };
+    send();
+    const timer = setInterval(() => {
+      t += TICK / 1000;
+      send();
     }, TICK);
     mh.stream = { timer, st: { t } };
   };
@@ -422,22 +484,9 @@ function pageLib(opts) {
     const card = mh.card;
     if (!card || !card.shadowRoot) return;
     const root = card.shadowRoot;
-    // What the eye sees of an element: its own opacity times its ancestors'
-    // up to ha-card (SVG opacity attributes included); 0 when not rendered.
-    const eff = (el) => {
-      let o = 1;
-      for (let n = el; n && n !== root; n = n.parentNode || n.host) {
-        if (n.nodeType !== 1) continue;
-        const cs = getComputedStyle(n);
-        if (cs.display === "none") return 0;
-        if (n === el && cs.visibility === "hidden") return 0;
-        o *= parseFloat(cs.opacity);
-        const op = n.getAttribute && n.getAttribute("opacity");
-        if (op != null && n instanceof SVGElement) o *= parseFloat(op);
-        if (n.localName === "ha-card") break;
-      }
-      return o;
-    };
+    // What the eye sees of an element: its own computed opacity times its
+    // ancestors' up to ha-card (effectiveOpacity).
+    const eff = (el) => window.__effOf(el, root, getComputedStyle);
     const keyOf = (el) => {
       for (const s of HTML_SEL) {
         if (el.matches(s)) {
@@ -455,7 +504,8 @@ function pageLib(opts) {
       const a = (n) => el.getAttribute(n) || "";
       // (A value that follows the clock - the pour-over "now" figures, the countdown - is one piece whatever number it shows, as a tile is by its label.)
       if (el.tagName === "text" && /^(now-weight|now-flow|countdown-left)$/.test(a("data-role"))) return "text:value:" + a("data-role");
-      if (el.tagName === "text") return "text:" + a("fill").slice(0, 20) + ":" + a("text-anchor") + ":" + norm(el.textContent);
+      // (No anchor in the key: a label that changes its anchor - it dodges the plot's edge - is the same piece, moving.)
+      if (el.tagName === "text") return "text:" + a("fill").slice(0, 20) + ":" + norm(el.textContent);
       if (el.tagName === "line" && !a("data-role") && !a("stroke-dasharray")) return null; // grid lines (their labels carry them)
       if (a("data-role") === "time-mark" || a("data-role") === "time-mark-low") return a("data-role") + ":" + a("data-v");
       return [el.tagName, a("stroke"), a("fill"), a("stroke-width"), a("stroke-dasharray"), a("data-role"), a("r")].join("|");
@@ -486,7 +536,10 @@ function pageLib(opts) {
     for (const el of all(".chart svg text, .chart svg path, .chart svg circle, .chart svg line")) {
       const k = svgKey(el);
       if (!k) continue;
-      add("svg:" + k, eff(el), el.getBoundingClientRect(), el.tagName === "text" ? "label" : "svg");
+      const o = eff(el);
+      const r = el.getBoundingClientRect();
+      add("svg:" + k, o, r, el.tagName === "text" ? "label" : "svg");
+
     }
     for (const c of cards) add("card", eff(c), c.getBoundingClientRect(), "html");
     const g = card._geo && card._geo.shown;
@@ -509,7 +562,7 @@ function pageLib(opts) {
       if (!id) P.ids.set(el, (id = ++P.n));
       return id;
     };
-    for (const p of pos) sample.inst[idOf(p.el)] = [p.k, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10];
+    for (const p of pos) sample.inst[idOf(p.el)] = [p.k, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10, p.o == null ? 1 : +p.o.toFixed(3)];
     // Every element (HTML pieces and chart labels) by identity: key, opacity
     // seen, place - so that a new element appearing next to a visible copy of
     // the same text (a ghost) is told from the ghost fading (a pop is judged afterwards).
@@ -570,7 +623,8 @@ function pageLib(opts) {
       for (const el of labels) {
         if (eff(el) <= 0.01) continue;
         const v = parseFloat(el.getAttribute("data-v"));
-        const want = card._fmt(v, 0) + "s";
+        // (A label below a minute is whole seconds, from a minute on m:ss: the card's own label rule.)
+        const want = v < 60 ? card._fmt(v, 0) + "s" : `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`;
         const xWant = pad.left + ((v - tMin) / (gs.shown.tMax - tMin)) * plotW;
         const x = parseFloat(el.getAttribute("x"));
         sample.tN++;
@@ -595,8 +649,9 @@ function pageLib(opts) {
       }
     }
     // Replay pieces and the stored curves (for the specific assertions).
-    const es = card._es;
-    const gh = es && es.ghost && es.ghost.isConnected ? es.ghost : null;
+    // (The espresso chart's elements or the pour-over chart's: ``ghost`` and ``flow`` are named alike.)
+    const es = card._es || card._pc;
+    const gh = es && (es.ghost || (es.els && es.els.ghost)) && (es.ghost || es.els.ghost).isConnected ? es.ghost || es.els.ghost : null;
     sample.ghostO = gh ? eff(gh) : null;
     sample.flowO = es && es.els && es.els.flow && es.els.flow.isConnected ? eff(es.els.flow) : null;
     const exitG = esSvg && esSvg.querySelector('[data-layer="exit"]');
@@ -622,12 +677,18 @@ function pageLib(opts) {
     mh.frames++;
     if (mh.seek && mh.seek.left-- > 0) mh.seek.r.startedAt -= mh.seek.per;
     sync();
+    // The probe samples after every other animation-frame callback of this frame (the card's drawing among them): in
+    // a timer of this very instant, which the fake clock runs after the frame's callbacks, so that no frame is seen
+    // before the card's drawing and the next one after it, whatever the order in which they were registered.
     if (mh.probe.on) {
-      try {
-        probe();
-      } catch (e) {
-        mh.probe.err = mh.probe.err || String(e && e.stack || e);
-      }
+      setTimeout(() => {
+        sync();
+        try {
+          probe();
+        } catch (e) {
+          mh.probe.err = mh.probe.err || String(e && e.stack || e);
+        }
+      }, 0);
     }
     requestAnimationFrame(loop);
   };
@@ -659,12 +720,19 @@ function pageLib(opts) {
 //   o.fake      fake clock (default); false = real time, no animation driver
 export async function openMotion(o) {
   const fake = o.fake !== false;
-  const init = `(${pageLib.toString()})(${JSON.stringify({ record: fake })})`;
+  const init = `window.__effOf = ${effectiveOpacity.toString()};(${pageLib.toString()})(${JSON.stringify({ record: fake })})`;
   const { ctx, page, errors } = await makePage(o.browser, 900, { reducedMotion: !!o.reduced, init });
   if (fake) {
     await page.clock.install({ time: 0 });
     // Paused: time moves only when the test plays frames (else it flows with real time).
-    await page.clock.pauseAt(1000);
+    // After install the fake clock still runs with real time until it is paused,
+    // and pauseAt() throws for a time already passed. Pausing at the clock's own
+    // current time plus a margin of ten minutes (far above any stall of the two
+    // calls, even on a loaded machine) cannot land in the past, so no retry is
+    // needed. Nothing depends on the absolute time: the card and the harness
+    // only use differences of performance.now() / Date.now().
+    const nowMs = await page.evaluate(() => Date.now());
+    await page.clock.pauseAt(nowMs + 600000);
   }
   // The slot is as wide as the expanded layer (a full-width dashboard card,
   // 16 px inset): the surface morphs in place, as the card does on a tablet.
@@ -754,6 +822,7 @@ export async function openMotion(o) {
 // ---------------------------------------------------------------- analysis
 export const POP = 0.3; // opacity step per frame that counts as a pop
 export const JUMP_PX = 14; // px per frame at 0.25x that counts as a jump
+export const ABS_JUMP_PX = 6; // a lone one-frame step of this size is a jump (see loneSteps)
 export const SCALE_JUMP = 0.06; // relative scale step per frame at 0.25x
 
 // A jump: a step far bigger than the steps around it (a glide's steps are
@@ -767,6 +836,26 @@ function spikes(series, min) {
     if (d > 3 * around + 2) out.push(series[i]);
   }
   return out;
+}
+
+// An absolute rule: a one-frame step of at least ``min`` px that is not part
+// of a running glide. A glide's neighbouring steps are of similar size; a step
+// above 1.6 times the larger neighbour plus 2 px stands alone.
+function loneSteps(series, min) {
+  const out = [];
+  for (let i = 0; i < series.length; i++) {
+    const d = series[i].d;
+    if (d < min) continue;
+    const around = Math.max(i > 0 ? series[i - 1].d : 0, i + 1 < series.length ? series[i + 1].d : 0);
+    if (d > 1.6 * around + 2) out.push(series[i]);
+  }
+  return out;
+}
+
+// The jumps of a position series: the relative rules above ``min`` and the
+// absolute one (each step once).
+function jumps(series, min) {
+  return [...new Set([...spikes(series, min), ...spikes2(series, min), ...loneSteps(series, ABS_JUMP_PX)])];
 }
 
 // A jump spread over two consecutive frames: neither step is above ``min``
@@ -807,11 +896,6 @@ export function analyse(samples, from = 0, t0 = 0) {
       const oa = a.items[k] ? a.items[k].o : 0;
       const ob = b.items[k] ? b.items[k].o : 0;
       if (Math.abs(ob - oa) > POP) pops.push({ frame: fr, ms: Math.round(b.t - t0), key: k.slice(0, 90), from: +oa.toFixed(2), to: +ob.toFixed(2) });
-      const ia = a.items[k];
-      const ib = b.items[k];
-      if (ia && ib && ia.kind === "label" && ia.o > 0.5 && ib.o > 0.5) {
-        (lab[k] || (lab[k] = [])).push({ frame: fr, key: k.slice(0, 60), d: Math.round(Math.hypot(ib.x - ia.x, ib.y - ia.y) * 10) / 10 });
-      } else if (lab[k]) lab[k].push({ d: 0 });
     }
     // By identity: an element that steps up by more than POP while a second
     // element of its key is visible. (A key's step the merged check above
@@ -830,7 +914,9 @@ export function analyse(samples, from = 0, t0 = 0) {
           // gone in this frame - carries on its opacity. (A ghost that is
           // still there does not count: that is a duplicate.)
           if (!ea && a.els) {
-            const gone = Object.keys(a.els).filter((j) => !b.els[j] && a.els[j][0] === k);
+            // (Or one that handed its look over in this very frame: it drops by about what the new one rises; a card
+            // copy made of the card as drawn, while the card itself starts over.)
+            const gone = Object.keys(a.els).filter((j) => a.els[j][0] === k && (!b.els[j] || (a.els[j][1] - b.els[j][1] > POP && Math.abs(a.els[j][1] - eb[1]) <= POP)));
             gone.sort((x, y) => Math.abs(a.els[x][1] - eb[1]) - Math.abs(a.els[y][1] - eb[1]));
             if (gone.length) ea = a.els[gone[0]];
           }
@@ -843,11 +929,39 @@ export function analyse(samples, from = 0, t0 = 0) {
         }
       }
     }
+    // Axis labels: the chart's frame is written again at every frame (its elements are new each time), so a label
+    // is followed by its text. Of one text there can be several at once (an old chart fading out above the new one, a
+    // label on the left and on the right): the labels seen (> 0.5) in both frames are paired one to one, nearest
+    // first; a pair's distance is the step. A label that only comes (or goes) has no pair and no step.
+    if (a.els && b.els) {
+      const seenA = {};
+      const seenB = {};
+      for (const id of Object.keys(a.els)) if (/^svg:/.test(a.els[id][0]) && a.els[id][1] > 0.5) (seenA[a.els[id][0]] ||= []).push(a.els[id]);
+      for (const id of Object.keys(b.els)) if (/^svg:/.test(b.els[id][0]) && b.els[id][1] > 0.5) (seenB[b.els[id][0]] ||= []).push(b.els[id]);
+      for (const k of new Set([...Object.keys(seenA), ...Object.keys(seenB)])) {
+        const A = seenA[k] || [];
+        const B = seenB[k] || [];
+        const pairs = [];
+        for (const x of A) for (const y of B) pairs.push([Math.hypot(y[2] - x[2], y[3] - x[3]), x, y]);
+        pairs.sort((p, q) => p[0] - q[0]);
+        const usedA = new Set();
+        const usedB = new Set();
+        let step = 0;
+        for (const [dist, x, y] of pairs) {
+          if (usedA.has(x) || usedB.has(y)) continue;
+          usedA.add(x);
+          usedB.add(y);
+          step = Math.max(step, dist);
+        }
+        (lab[k] || (lab[k] = [])).push({ frame: fr, key: k.slice(0, 60), d: Math.round(step * 10) / 10 });
+      }
+    }
     for (const id of Object.keys(b.inst || {})) {
       const pa = a.inst && a.inst[id];
       const pb = b.inst[id];
       if (!pa) continue;
-      (inst[id] || (inst[id] = [])).push({ frame: fr, key: pb[0], d: Math.round(Math.hypot(pb[1] - pa[1], pb[2] - pa[2]) * 10) / 10, from: [pa[1], pa[2]], to: [pb[1], pb[2]] });
+      const d = Math.round(Math.hypot(pb[1] - pa[1], pb[2] - pa[2]) * 10) / 10;
+      (inst[id] || (inst[id] = [])).push({ frame: fr, key: pb[0], d, from: [pa[1], pa[2]], to: [pb[1], pb[2]] });
     }
     if (a.geo && b.geo) {
       for (const ax of ["t", "f", "w", "h"]) {
@@ -855,8 +969,8 @@ export function analyse(samples, from = 0, t0 = 0) {
       }
     }
   }
-  for (const k of Object.keys(lab)) axis.push(...spikes(lab[k], JUMP_PX), ...spikes2(lab[k], JUMP_PX));
-  for (const id of Object.keys(inst)) pos.push(...spikes(inst[id], JUMP_PX), ...spikes2(inst[id], JUMP_PX));
+  for (const k of Object.keys(lab)) axis.push(...jumps(lab[k], JUMP_PX));
+  for (const id of Object.keys(inst)) pos.push(...jumps(inst[id], JUMP_PX));
   for (const ax of Object.keys(geo)) scale.push(...spikes(geo[ax], SCALE_JUMP));
   return { pops, axis, scale, pos };
 }
@@ -868,8 +982,9 @@ export function tickChecks(samples, from = 0) {
   return {
     pressureOff: ss.reduce((m, s) => (s.tickOff != null ? Math.max(m, s.tickOff) : m), 0),
     pressureLabels: ss.reduce((n, s) => n + s.tickN, 0),
-    weightOff: ss.reduce((m, s) => (s.wOff != null ? Math.max(m, s.wOff) : m), 0),
     weightLabels: ss.reduce((n, s) => n + s.wN, 0),
+    // No weight label seen is a failure (Infinity), not a pass: both charts always draw them.
+    weightOff: ss.reduce((n, s) => n + s.wN, 0) > 0 ? ss.reduce((m, s) => (s.wOff != null ? Math.max(m, s.wOff) : m), 0) : Infinity,
     timeLabels: ss.reduce((n, s) => n + s.tN, 0),
     timeBad: bad((s) => s.tBad),
     markBad: bad((s) => s.mBad),
