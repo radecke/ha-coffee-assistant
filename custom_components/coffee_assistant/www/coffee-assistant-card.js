@@ -774,6 +774,7 @@ function pressureAt(points, t, lost) {
 }
 // Live axes start at an espresso-sized range and only grow.
 const LIVE_MIN = { t: 30, f: 3, w: 40 };
+const LIVE_GRID_ROOM = 1.2; // a new live grid reaches this much beyond what the brew needs
 const LIVE_T_STEP = 10; // seconds the time axis extends by
 const NOTE_MS = 6000;
 // Backoff (ms) for retrying a failed subscribe/load; the last value repeats.
@@ -1045,6 +1046,35 @@ function sharedGrid(fPeak, fMin, wNeed, pNeed) {
     const head = 0.75 * over(fAxis.max, Math.max(fPeak, fMin)) + over(wAxis.max, Math.max(wNeed, 1e-9)) + (pAxis ? over(pAxis.top, pNeed) : 0);
     if (!best || head < best.head - 1e-9) best = { n, fAxis, wAxis, pAxis, head };
   }
+  return best;
+}
+
+// The live brew's grid: one decision per moment, and a range never shrinks. The grid in force stays as long as it reaches
+// what the flow (``fPeak``, with its headroom), the weight and the pressure need; only then another is chosen (sharedGrid), from
+// ranges no smaller than the ones drawn. An n that was left is not taken again in this brew (``left``, a Set of the n values):
+// no label set crossfades back to where it came from.
+function liveGrid(prev, fPeak, wNeed, pNeed, left) {
+  if (prev) {
+    const fits = prev.fAxis.max >= fPeak - 1e-9 && prev.wAxis.max >= wNeed - 1e-9 && (pNeed == null || (prev.pAxis && prev.pAxis.top >= pNeed - 1e-9));
+    if (fits) return prev;
+  }
+  // (A change comes with room to grow into: a brew that is rising does not ask for the next grid a moment later.)
+  const room = prev ? LIVE_GRID_ROOM : 1;
+  fPeak *= room;
+  const fMin = Math.max(LIVE_MIN.f, prev ? prev.fAxis.max : 0);
+  const w = Math.max(wNeed, prev ? prev.wAxis.max : 0);
+  const p = pNeed == null ? null : Math.max(pNeed, prev && prev.pAxis ? prev.pAxis.top : 0);
+  const over = (max, need) => (need > 0 ? max / need - 1 : 0);
+  let best = null;
+  for (const n of [4, 5, 3]) {
+    if (left && left.has(n) && !(prev && prev.n === n)) continue;
+    const fAxis = gridAxis(Math.max(fPeak, fMin), fMin, n);
+    const wAxis = sharedWeightAxis(fAxis, w);
+    const pAxis = p != null ? sharedPressureAxis(fAxis, p) : null;
+    const head = 0.75 * over(fAxis.max, Math.max(fPeak, fMin)) + over(wAxis.max, Math.max(w, 1e-9)) + (pAxis ? over(pAxis.top, p) : 0);
+    if (!best || head < best.head - 1e-9) best = { n, fAxis, wAxis, pAxis, head };
+  }
+  if (prev && left && best.n !== prev.n) left.add(prev.n);
   return best;
 }
 
@@ -4373,7 +4403,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     let pNeedLive = l.pressureOn ? this._pressureNeedOf({ pressure: l.pressurePts, max_pressure: l.maxPressure }) : null;
     if (pNeedLive != null) pNeedLive = l.axP = Math.max(pNeedLive, l.axP || 0);
     const wGrid = Math.max(wNeed, prev ? prev.w.target : 0);
-    const grid = sharedGrid(Math.max(fMax * 1.1, prev ? prev.f.target : 0), LIVE_MIN.f, wGrid, pNeedLive);
+    if (!l.gridLeft) l.gridLeft = new Set();
+    const grid = liveGrid(prev ? prev.grid : null, Math.max(fMax * 1.1, LIVE_MIN.f), wGrid, pNeedLive, l.gridLeft);
     const fNeed = grid.fAxis.max;
     const clock = performance.now();
     // Motion: a new target glides from the drawn value (EASE_MOVE, see glideAxes).

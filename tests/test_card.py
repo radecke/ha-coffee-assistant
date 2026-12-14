@@ -139,6 +139,16 @@ def test_card_replay_pump() -> None:
 
 
 @pytest.mark.usefixtures("_need_node")
+def test_card_live_grid() -> None:
+    """1.4.0b2: the live chart's grid over a sweep (stage, yield 20-60 g, peak flow
+    1.5-6 g/s, 6-12 bar) at every moment: no range shrinks, n never returns to one it
+    left, a change only when the grid in force no longer reaches the need and not faster
+    than one glide, labels on the flow lines, curves inside the ranges."""
+    out = subprocess.run([NODE, str(HERE / "card_live_grid_test.mjs")], check=True, capture_output=True, text=True, timeout=120)
+    assert "240 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
 def test_card_live_follow() -> None:
     """1.4.0b2: the live espresso line's end follows the brew clock minus a lag
     measured from the arrivals (the pour-over chart's rule, one code path): no
