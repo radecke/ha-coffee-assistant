@@ -683,10 +683,11 @@ def keepable_pair(pair: tuple[float, float] | None) -> tuple[float, float] | Non
     upper limit) and its flow in (0, PAIR_FLOW_MAX]."""
     if pair is None:
         return None
-    power, flow = pair
+    power, flow = round(pair[0], 2), round(pair[1], 3)
+    # Checked after rounding: 99.996 would be stored as 100.0.
     if not (0 < power < POWER_MAX) or not 0 < flow <= PAIR_FLOW_MAX:
         return None
-    return round(power, 2), round(flow, 3)
+    return power, flow
 
 
 def usable_pair(

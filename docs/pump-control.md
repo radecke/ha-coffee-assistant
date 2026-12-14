@@ -148,7 +148,7 @@ Both issues close when the cause no longer exists.
 A flow phase holds a flow target on the scale flow.
 
 - The start power comes from the pump model. It uses the flow that the scale measures, if that flow is reliable.
-- If not, it uses the last steady pair of power and flow of the chosen recipe. A brew gives the recipe a pair only when you keep the brew: a discarded run, a run without a brew and a pair at 100 % give none. If you delete the brew that gave the pair, the pair of the newest remaining brew of the recipe that has one applies.
+- If not, it uses the last steady pair of power and flow of the chosen recipe. A brew gives the recipe a pair only when you keep the brew: a discarded run, a run that is not stored and a pair at 100 % give none. If you delete the brew that gave the pair, the pair of the newest remaining brew of the recipe that has one applies.
 - If there is no pair, a flow phase after a pause (or while the flow still rises) uses *Flow at 100 %*.
 - Without this setting, a flow phase starts at 100 % after a pause. Else it starts at the power before.
 - A slow controller then corrects the power and learns the delay of your pump.

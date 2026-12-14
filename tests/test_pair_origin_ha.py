@@ -86,6 +86,11 @@ def test_keepable_pair_limits(pair) -> None:
     assert tm.keepable_pair(pair) is None
 
 
+def test_a_power_that_rounds_to_100_is_no_pair_to_keep() -> None:
+    assert tm.keepable_pair((99.996, 2.8)) is None
+    assert tm.keepable_pair((99.994, 2.8)) == (99.99, 2.8)
+
+
 def test_brew_flow_pair_reads_only_valid_pairs_of_espresso_brews() -> None:
     assert brew_flow_pair({"throttle": {"flow_pair": [56.0, 3.1]}}) == (56.0, 3.1)
     assert brew_flow_pair({"throttle": {"flow_pair": [100.0, 3.1]}}) is None
@@ -198,6 +203,31 @@ async def test_deleting_the_brew_that_gave_the_pair_takes_it_back(
     assert recipes.pair_for(b["id"]) == (70.0, 2.0)
     station.brews.async_delete(other["id"])
     assert recipes.pair_for(b["id"]) is None
+
+
+async def test_a_continued_brew_keeps_the_recipe_pair_consistent(
+    hass: HomeAssistant, entry
+) -> None:
+    station, recipes, a, _ = await _manager(hass, entry)
+    first = _store_brew(station, a, 1, (56.0, 3.1))
+    assert recipes.pair_for(a["id"]) == (56.0, 3.1)
+    # The same brew continued (same start) with a new throttle record.
+    cont = station.brews.async_add_result(
+        BrewResult(
+            start=_ts(1), duration=40.0, dose=18.0, yield_g=40.0,
+            profile=[(0.0, 0.0, 0.0), (40.0, 40.0, 1.9)], updated=True,
+        ),
+        recipe={"id": a["id"], "name": a["name"]},
+        throttle={"mode": "throttle", "flow_pair": [55.0, 3.0]},
+    )
+    assert cont["id"] == first["id"] and len(station.brews.brews) == 1
+    # The recipe pair stays (it is that of the first record; no use counted).
+    assert recipes.pair_for(a["id"]) == (56.0, 3.1)
+    assert recipes.usage[a["id"]]["uses"] == 1
+    # Deleting the continued brew takes the pair back correctly.
+    station.brews.async_delete(cont["id"])
+    assert recipes.pair_for(a["id"]) is None
+    assert a["id"] not in recipes.usage
 
 
 async def test_the_pair_of_an_older_brew_of_the_recipe_is_not_lost_with_a_newer_pairless_one(
@@ -345,6 +375,35 @@ async def test_the_migration_step_keeps_all_but_100_percent(
     assert (await store._async_migrate_func(1, 2, cur)) == cur  # noqa: SLF001
     with pytest.raises(NotImplementedError):
         await store._async_migrate_func(2, 1, data)  # noqa: SLF001
+
+
+async def test_a_second_migration_keeps_legacy_values_and_brew_pairs(
+    hass: HomeAssistant,
+) -> None:
+    """b3 -> rollback to b2 (store rewritten as minor 1, new-shape content kept)
+    -> b3 again: legacy values stay, brew pairs keep their link, only
+    old-shape pairs become legacy values."""
+    from custom_components.coffee_assistant.const import RECIPES_STORAGE_VERSION
+    from custom_components.coffee_assistant.recipes import _RecipeStore
+
+    store = _RecipeStore(hass, RECIPES_STORAGE_VERSION, "test", minor_version=2)
+    data = {
+        "pairs": {
+            "brew": {"power": 56.0, "flow": 3.1, "brew": "b1"},
+            "old": {"power": 50.0, "flow": 3.0},
+            "high": {"power": 100.0, "flow": 3.0},
+        },
+        "legacy_pairs": {
+            "l1": {"power": 59.0, "flow": 3.0},
+            "l2": {"power": 100.0, "flow": 3.0},
+        },
+    }
+    out = await store._async_migrate_func(1, 1, data)  # noqa: SLF001
+    assert out["pairs"] == {"brew": {"power": 56.0, "flow": 3.1, "brew": "b1"}}
+    assert out["legacy_pairs"] == {
+        "l1": {"power": 59.0, "flow": 3.0},
+        "old": {"power": 50.0, "flow": 3.0},
+    }
 
 
 async def test_garbage_in_the_pair_keys_is_dropped(

@@ -572,15 +572,33 @@ class _RecipeStore(Store[dict[str, Any]]):
             raise NotImplementedError
         data = dict(old_data or {})
         if old_minor_version < 2:
+            # A store that is migrated again (rolled back to an older version
+            # and forward again) already has ``legacy_pairs`` and pairs of the
+            # new shape (with a ``brew`` id): those stay as they are; only a
+            # pair of the old shape (no ``brew`` key) becomes a legacy value.
             old = data.pop("pairs", None)
+            current = data.get("legacy_pairs")
             legacy: dict[str, Any] = {}
+            if isinstance(current, Mapping):
+                legacy.update(current)
+            kept: dict[str, Any] = {}
             if isinstance(old, Mapping):
                 for rid, pair in old.items():
-                    power = _number(pair.get("power")) if isinstance(pair, Mapping) else None
-                    if power is not None and power >= POWER_MAX:
-                        continue  # a pair at the upper limit is no base
-                    legacy[rid] = pair
-            data["legacy_pairs"] = legacy
+                    if isinstance(pair, Mapping) and "brew" in pair:
+                        kept[rid] = pair
+                    else:
+                        legacy[rid] = pair
+            data["legacy_pairs"] = {
+                rid: pair
+                for rid, pair in legacy.items()
+                if not (
+                    isinstance(pair, Mapping)
+                    and (power := _number(pair.get("power"))) is not None
+                    and power >= POWER_MAX
+                )  # a pair at the upper limit is no base
+            }
+            if kept:
+                data["pairs"] = kept
         return data
 
 
