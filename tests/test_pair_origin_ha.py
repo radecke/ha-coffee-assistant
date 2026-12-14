@@ -221,13 +221,42 @@ async def test_a_continued_brew_keeps_the_recipe_pair_consistent(
         throttle={"mode": "throttle", "flow_pair": [55.0, 3.0]},
     )
     assert cont["id"] == first["id"] and len(station.brews.brews) == 1
-    # The recipe pair stays (it is that of the first record; no use counted).
-    assert recipes.pair_for(a["id"]) == (56.0, 3.1)
+    # The recipe pair follows the new record (it gave the pair); no use added.
+    assert station.brews.get(first["id"])["throttle"]["flow_pair"] == [55.0, 3.0]
+    assert recipes.pair_for(a["id"]) == (55.0, 3.0)
+    assert recipes.pairs[a["id"]]["brew"] == first["id"]
     assert recipes.usage[a["id"]]["uses"] == 1
     # Deleting the continued brew takes the pair back correctly.
     station.brews.async_delete(cont["id"])
     assert recipes.pair_for(a["id"]) is None
     assert a["id"] not in recipes.usage
+
+
+async def test_a_continued_brew_without_a_pair_gives_the_pair_back(
+    hass: HomeAssistant, entry
+) -> None:
+    station, recipes, a, _ = await _manager(hass, entry)
+    older = _store_brew(station, a, 1, (54.0, 3.0))
+    newer = _store_brew(station, a, 2, (56.0, 3.1))
+    assert recipes.pair_for(a["id"]) == (56.0, 3.1)
+    cont = station.brews.async_add_result(
+        BrewResult(
+            start=_ts(2), duration=40.0, dose=18.0, yield_g=40.0,
+            profile=[(0.0, 0.0, 0.0), (40.0, 40.0, 1.9)], updated=True,
+        ),
+        recipe={"id": a["id"], "name": a["name"]},
+        throttle={"mode": "throttle"},
+    )
+    assert cont["id"] == newer["id"]
+    # No usable pair in the new record: the next newest stored brew gives it.
+    assert recipes.pair_for(a["id"]) == (54.0, 3.0)
+    assert recipes.pairs[a["id"]]["brew"] == older["id"]
+    assert recipes.usage[a["id"]]["uses"] == 2
+    # Then the legacy value, then none.
+    station.brews.async_delete(older["id"])
+    assert recipes.pair_for(a["id"]) is None
+    recipes.legacy_pairs[a["id"]] = {"power": 60.0, "flow": 2.5}
+    assert recipes.pair_for(a["id"]) == (60.0, 2.5)
 
 
 async def test_the_pair_of_an_older_brew_of_the_recipe_is_not_lost_with_a_newer_pairless_one(
@@ -272,6 +301,9 @@ async def test_the_pair_is_stored_and_survives_a_reload(
     assert saved["data"]["pairs"] == {a["id"]: {"power": 56.0, "flow": 3.1, "brew": giver["id"]}}
     assert saved["data"]["legacy_pairs"] == {b["id"]: {"power": 60.0, "flow": 2.5}}
     assert all("pair" not in r and "pairs" not in r for r in saved["data"]["recipes"])
+    # The pair lives only in ``pairs``/``legacy_pairs``, never in the recipe dict.
+    for r in [*saved["data"]["recipes"], *recipes.recipes]:
+        assert "pair" not in r and "flow_pair" not in r and "pairs" not in r
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     recipes = entry.runtime_data.autostop.recipes

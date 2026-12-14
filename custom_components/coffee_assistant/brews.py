@@ -678,6 +678,8 @@ class BrewHistory:
             brew["dose_source"] = DOSE_SET
             brew["counted_dose"] = round(max(counted, dose), 1)
         brew["ratio"] = compute_ratio(brew.get("dose"), brew["yield"])
+        if self.recipe_hooks is not None:
+            self.recipe_hooks.brew_replaced(brew)
         self._async_completed(brew, updated=True)
         return brew
 

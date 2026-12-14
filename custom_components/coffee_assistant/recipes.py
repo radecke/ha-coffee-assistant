@@ -822,6 +822,35 @@ class RecipeManager:
         self._store.async_delay_save(self._data_to_save, 1)
 
     @callback
+    def brew_replaced(self, brew: dict[str, Any]) -> None:
+        """A stored brew was continued (same start, new record; no use
+        counted): the pair follows the new record when this brew gives the
+        recipe's pair; without a usable pair it is taken back as on delete;
+        another brew becomes the giver when it is now the newest stored brew
+        of the recipe with a pair (decision 0086)."""
+        rid = self._recipe_id_of(brew)
+        if rid is None:
+            return
+        current = self.pairs.get(rid)
+        pair = brew_flow_pair(brew)
+        if current is not None and current.get("brew") == brew.get("id"):
+            if pair is not None:
+                self.pairs[rid] = {"power": pair[0], "flow": pair[1], "brew": brew["id"]}
+            else:
+                self._pair_after_delete(rid, brew)
+        elif pair is not None and not any(
+            brew_flow_pair(other) is not None and self._recipe_id_of(other) == rid
+            for other in self.autostop.station.brews.brews[
+                self.autostop.station.brews.brews.index(brew) + 1:
+            ]
+        ):
+            self.pairs[rid] = {"power": pair[0], "flow": pair[1], "brew": brew["id"]}
+        else:
+            return
+        self._dirty = True
+        self._store.async_delay_save(self._data_to_save, 1)
+
+    @callback
     def brew_deleted(self, brew: dict[str, Any]) -> None:
         """A brew was deleted (already out of the history): if it gave the
         recipe's pair, the pair of the newest remaining stored brew of the
