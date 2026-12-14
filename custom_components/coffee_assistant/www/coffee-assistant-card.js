@@ -1656,7 +1656,8 @@ const POUR_NOW = {
 };
 
 // The hatching of a pace band: the lines x + y = 8 k at 45 degrees (one every 8 px, the same phase in every band), cut to the
-// band's rectangle by arithmetic.
+// band's rectangle by arithmetic. The stroke is 0.75 px: the old pattern tile cut its 1.5 px line in half, and the band
+// keeps that weight.
 function hatchPath(pour, x0, y0, w, h, n1) {
   const STEP = 8;
   let d = "";
@@ -1667,7 +1668,7 @@ function hatchPath(pour, x0, y0, w, h, n1) {
     if (xb - xa < 0.05) continue;
     d += `M${n1(xa)} ${n1(c - xa)}L${n1(xb)} ${n1(c - xb)}`;
   }
-  return d ? `<path data-role="band-hatch" data-pour="${pour}" d="${d}" fill="none" stroke="var(--primary-color)" stroke-opacity="0.5" stroke-width="1.5"/>` : "";
+  return d ? `<path data-role="band-hatch" data-pour="${pour}" d="${d}" fill="none" stroke="var(--primary-color)" stroke-opacity="0.5" stroke-width="0.75"/>` : "";
 }
 
 // The pour-over chart in parts: the frame (axes, grid), the fixed part of the
