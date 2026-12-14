@@ -1655,6 +1655,21 @@ const POUR_NOW = {
   fDot: { r: "4", fill: "var(--primary-color)", stroke: "var(--card-background-color, var(--ha-card-background))", "stroke-width": "2" },
 };
 
+// The hatching of a pace band: the lines x + y = 8 k at 45 degrees (one every 8 px, the same phase in every band), cut to the
+// band's rectangle by arithmetic.
+function hatchPath(pour, x0, y0, w, h, n1) {
+  const STEP = 8;
+  let d = "";
+  for (let k = Math.ceil((x0 + y0) / STEP); k * STEP <= x0 + w + y0 + h; k++) {
+    const c = k * STEP;
+    const xa = Math.max(x0, c - (y0 + h));
+    const xb = Math.min(x0 + w, c - y0);
+    if (xb - xa < 0.05) continue;
+    d += `M${n1(xa)} ${n1(c - xa)}L${n1(xb)} ${n1(c - xb)}`;
+  }
+  return d ? `<path data-role="band-hatch" data-pour="${pour}" d="${d}" fill="none" stroke="var(--primary-color)" stroke-opacity="0.5" stroke-width="1.5"/>` : "";
+}
+
 // The pour-over chart in parts: the frame (axes, grid), the fixed part of the
 // plot (countdown, target time, bands, pour marks), the data of the curves,
 // the target labels and the end mark as markup, and a function for the "now"
@@ -1681,10 +1696,9 @@ function pourChartParts(spec, W, H, labels, fmt, geo) {
   const text = (X, Y, anchor, label, size, fill, weight, extra) =>
     `<text x="${n1(X)}" y="${n1(Y)}" text-anchor="${anchor}" font-size="${size || 11}" fill="${fill || "var(--secondary-text-color)"}"${weight ? ` font-weight="${weight}"` : ""}${extra ? ` ${extra}` : ""}>${label}</text>`;
   const head = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${labels.aria}">`;
-  // The pace bands' hatching: diagonal lines in a whole-pixel tile anchored at the chart's origin, no rotated pattern (a
-  // rotated or fractional pattern is rasterised a little differently from one draw to the next by WebKit). The lines
-  // x + y = 0, 8 and 16 of the 8 px tile join to one line per 8 px at 45 degrees.
-  const hatch = `<pattern id="pv-hatch" x="0" y="0" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M-2 2L2 -2M0 8L8 0M6 10L10 6" stroke="var(--primary-color)" stroke-opacity="0.5" stroke-width="1.5" fill="none"/></pattern>`;
+  // The pace bands' hatching is drawn as plain diagonal lines (hatchPath), not as a pattern: a pattern tile is rasterised
+  // a little differently from one draw to the next by WebKit.
+  const hatch = "";
   const clip = `<clipPath id="pv-clip"><rect x="${P.left - 2}" y="0" width="${plotW + 4}" height="${H}"/></clipPath>`;
   const defs = `<defs>${glide ? clip : ""}${hatch}</defs>`;
   const defsAll = clip + hatch;
@@ -1730,7 +1744,8 @@ function pourChartParts(spec, W, H, labels, fmt, geo) {
     const x1 = x(ramps.rampEnd[i]);
     const y0 = yF(st.band[1]);
     const y1 = yF(st.band[0]);
-    s += `<rect data-role="band" data-pour="${i + 1}" x="${n1(x0)}" y="${n1(y0)}" width="${n1(x1 - x0)}" height="${n1(y1 - y0)}" fill="url(#pv-hatch)" stroke="var(--primary-color)" stroke-opacity="0.7" stroke-width="1" stroke-dasharray="4 3"/>`;
+    s += `<rect data-role="band" data-pour="${i + 1}" x="${n1(x0)}" y="${n1(y0)}" width="${n1(x1 - x0)}" height="${n1(y1 - y0)}" fill="none" stroke="var(--primary-color)" stroke-opacity="0.7" stroke-width="1" stroke-dasharray="4 3"/>`;
+    s += hatchPath(i + 1, x0, y0, x1 - x0, y1 - y0, n1);
   });
   // Pour marks (faint) with their number in a header strip.
   spec.steps.forEach((st, i) => {

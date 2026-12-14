@@ -296,7 +296,7 @@ const allErrors = [];
   const r = await page.evaluate(async () => {
     const c = window.__card;
     const box = c.shadowRoot.querySelector(".chart");
-    const info = () => ({ svgs: box.querySelectorAll("svg").length, reveal: !!box.querySelector("#ca-reveal"), hatch: !!box.querySelector("#pv-hatch"), aria: (box.querySelector("svg") || { getAttribute: () => null }).getAttribute("aria-label") });
+    const info = () => ({ svgs: box.querySelectorAll("svg").length, reveal: !!box.querySelector("#ca-reveal"), hatch: !!box.querySelector("[data-role=\"band-hatch\"]"), aria: (box.querySelector("svg") || { getAttribute: () => null }).getAttribute("aria-label") });
     const out = [];
     c._onLive({ type: "live_start", live_format: 2, start_ts: 0, dose: 18, points: [[0, 0, 0], [0.25, 0, 0], [0.5, 1, 4]], weight: 1, flow: 4, timer: 0.5, elapsed: 0.6, phase: "brewing", stop: null, cut: null, target: 36, target_source: "ratio", throttle: null, open_point: null });
     out.push(info());

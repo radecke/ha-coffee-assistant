@@ -631,10 +631,10 @@ let scenarios = 0;
   assert.ok(Math.abs(Number(bands[0][4]) - (px(36) - px(30))) < 0.2, "6 s wide: the ramp, not the time to the next start");
   const yF = (f) => 34 + (300 - 34 - 26) - (f / 12.5) * (300 - 34 - 26); // (the pace axis: 11.8 g/s -> 0-12.5 in steps of 2.5: 5 intervals, the least headroom)
   assert.ok(Math.abs(Number(bands[0][3]) - yF(10)) < 0.2 && Math.abs(Number(bands[0][3]) + Number(bands[0][5]) - yF(5)) < 0.2, "5 to 10 g/s");
-  assert.match(svg, /fill="url\(#pv-hatch\)"/);
+  assert.match(svg, /data-role="band-hatch" data-pour="2" d="M[\d.]+ [\d.]+L/);
   // Pour 1 (before): its band is gone again; pour 3: the band of 9-10 over 14.2 s.
   card._onLive(at(10, { water: 45, flow: 0 }));
-  assert.deepEqual([...svgOf(card).matchAll(/data-pour="(\d)"/g)].map((m) => m[1]), ["1"]);
+  assert.deepEqual([...svgOf(card).matchAll(/data-role="band" data-pour="(\d)"/g)].map((m) => m[1]), ["1"]);
   card._onLive(at(70));
   const b3 = [...svgOf(card).matchAll(/data-role="band" data-pour="3" x="[\d.]+" y="[\d.]+" width="([\d.]+)"/g)];
   assert.ok(Math.abs(Number(b3[0][1]) - (px(74.2) - px(60))) < 0.3);
@@ -643,7 +643,7 @@ let scenarios = 0;
   c2._onLive(ready());
   arm(c2);
   const rs = svgOf(c2);
-  assert.deepEqual([...rs.matchAll(/data-pour="(\d)"/g)].map((m) => m[1]), ["1", "2", "3"]);
+  assert.deepEqual([...rs.matchAll(/data-role="band" data-pour="(\d)"/g)].map((m) => m[1]), ["1", "2", "3"]);
   assert.doesNotMatch(rs, /data-role="weight"|data-role="now"/);
   assert.match(rs, /data-role="ramp"/);
   // Countdown (a dose weighed): the line at the start with 0 g, no curve.
@@ -655,7 +655,7 @@ let scenarios = 0;
   c3._onLive(ready({ recipe: "Two and Done", steps: TWO_STEPS, time_window: { min: 120, max: 130 } }));
   arm(c3);
   const ts = svgOf(c3);
-  assert.deepEqual([...ts.matchAll(/data-pour="(\d)"/g)].map((m) => m[1]), ["1"]);
+  assert.deepEqual([...ts.matchAll(/data-role="band" data-pour="(\d)"/g)].map((m) => m[1]), ["1"]);
   // Shared rules: pace 0-6 in steps of 2 (3 intervals), 450 g on the same grid: the smallest whole-gram step with 3 x step >= 450 is 200 (0-600); time 0-150 s.
   const tf = frameOf(ts);
   assert.deepEqual(tf.left.map((t) => t.text), ["0", "2", "4", "6"]);
@@ -795,7 +795,7 @@ let scenarios = 0;
   card._index = 1;
   card._renderContent();
   assert.match(svgOf(card), /aria-label="Flow \/ Weight"/, "the espresso chart took the box over");
-  assert.doesNotMatch(svgOf(card), /data-role="weight"|pv-hatch/, "no pour-over chart is left in the box");
+  assert.doesNotMatch(svgOf(card), /data-role="weight"|band-hatch/, "no pour-over chart is left in the box");
   card._index = 0;
   card._renderContent();
   assert.equal(svgOf(card), before, "back at the pour-over brew: its chart is there again");

@@ -691,11 +691,11 @@ function pageLib(opts) {
         // (A path with no extent - an empty curve - has nothing to judge.)
         // (An axis label or line is judged at full strength: one on its way in or out - a tick of the old range - is not. And not while the chart's height glides: the frame is drawn on the gliding height, the SVG still has the one of the layout.)
         const hGlide = !!gs2 && Math.abs(vb.height - gs2.shown.chartH) > 1;
-        if (judged && (cls !== "axis" || (o > 0.999 && !hGlide)) && b.every(Number.isFinite) && (b[2] - b[0] > 0.01 || b[3] - b[1] > 0.01)) {
+        if (judged && (cls !== "axis" || o > 0.999) && b.every(Number.isFinite) && (b[2] - b[0] > 0.01 || b[3] - b[1] > 0.01)) {
           // (An axis label or line may reach past the box by up to a label's half height: while the scale glides, the tick of an old range fades out above or below the plot's edge.)
           // (A dot stands on the plot's edge with half of itself outside: the start of a curve at 0.)
           const t = TOL + sw / 2 + (cls === "axis" ? 7 : 0) + (tag === "circle" ? (b[2] - b[0]) / 2 : 0);
-          if (!clipped && (b[0] < -t || b[1] < -t || b[2] > vb.width + t || b[3] > vb.height + t)) sample.bad.push(["box", key, +o.toFixed(2), ...b.map((v) => Math.round(v * 10) / 10)]);
+          if (!clipped && (b[0] < -t || b[1] < -t || b[2] > vb.width + t || (!hGlide && b[3] > vb.height + t))) sample.bad.push(["box", key, +o.toFixed(2), ...b.map((v) => Math.round(v * 10) / 10)]);
           else if (gs2 && !old && (cls === "curve" || cls === "shape")) {
             const pd = gs2.pad;
             const pl = pd.left;
