@@ -10,6 +10,7 @@ export class FakeSvg {
   constructor(tag) {
     this.tag = tag;
     this.attrs = {};
+    this.style = {};
     this.children = [];
     this.parentNode = null;
     this._text = "";

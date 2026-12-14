@@ -1046,6 +1046,18 @@ function sharedGrid(fPeak, fMin, wNeed, pNeed) {
   return best;
 }
 
+// The scales of a chart as functions - the one place of these formulas, for both charts, drawn and target geometry:
+// time to x, flow to y, weight and pressure on the flow grid (y of w = y of w * wRatio flow).
+function chartScales({ pad, plotW, plotH, tMin, tMax, fMax, wRatio, pRatio }) {
+  const yF = (f) => pad.top + plotH - (Math.max(0, f) / fMax) * plotH;
+  return {
+    x: (t) => pad.left + ((t - tMin) / (tMax - tMin)) * plotW,
+    yF,
+    yW: (w) => yF(w * wRatio),
+    yP: pRatio != null ? (v) => yF(v * pRatio) : null,
+  };
+}
+
 // The live axes' glide: each drawn range moves from where it was to its new
 // target on MOTION's on-screen curve (time-based); true while one moves.
 function glideAxes(axes, now) {
@@ -1410,6 +1422,25 @@ function parseFlowSmoothing(value) {
   );
 }
 
+// ---- the replay's ghost and its end, one path for the espresso and the pour-over chart
+// The stored curves under a replay: a group dimmed to MOTION.GHOST (from full opacity when they
+// come from the stored view, a glide of the dimming).
+function dimGhost(g, motion, fromStored) {
+  g.style.opacity = String(MOTION.GHOST);
+  if (motion && fromStored) animateM(g, [{ opacity: 1 }, { opacity: MOTION.GHOST }], { duration: MOTION.ENTER_MS, easing: MOTION.EASE_ENTER });
+}
+
+// The replay's end: the stored curves rise from the ghost's opacity ``o0`` (after ``delay``: the scales
+// glide first, a curve is never drawn at a scale it does not keep), the replay's own lines
+// (``exit``, copies clipped where they were) stay a beat above them, then fade.
+function replayEnd(host, curves, exit, o0, delay = 0) {
+  for (const n of curves) animateM(n, [{ opacity: o0 }, { opacity: 1 }], { duration: MOTION.ENTER_MS, delay, easing: MOTION.EASE_ENTER, fill: "backwards" });
+  host.appendChild(exit);
+  const a = animateM(exit, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.EXIT_MS, delay: MOTION.ENTER_MS + delay, easing: MOTION.EASE_EXIT, fill: "forwards" });
+  if (a) a.onfinish = a.oncancel = () => exit.remove();
+  else exit.remove();
+}
+
 // ------------------------------------------------ pour-over guidance chart
 // (1.1.0, T3c, D95-D101). Pure functions: the card turns a live_pour state or
 // a stored pour-over brew into a spec and draws the SVG as markup. Colours are
@@ -1559,10 +1590,10 @@ function pourGeometryRaw(spec, W, H) {
 // target ones while an axis glides ({tMin, tMax, fMax, wMax}).
 function pourScales(raw, over) {
   const g = { ...raw, ...(over || {}), bandShown: false };
-  const { pad, plotW, plotH } = g;
-  g.x = (v) => pad.left + ((v - g.tMin) / (g.tMax - g.tMin)) * plotW;
-  g.yF = (v) => pad.top + plotH - (Math.max(0, v) / g.fMax) * plotH;
-  g.yW = (v) => pad.top + plotH - (Math.max(0, v) / g.wMax) * plotH;
+  const { x, yF, yW } = chartScales({ pad: g.pad, plotW: g.plotW, plotH: g.plotH, tMin: g.tMin, tMax: g.tMax, fMax: g.fMax, wRatio: g.fMax / g.wMax });
+  g.x = x;
+  g.yF = yF;
+  g.yW = yW;
   return g;
 }
 
@@ -2149,13 +2180,13 @@ class PourChart {
       if (a) a.onfinish = a.oncancel = () => copy.remove();
       else copy.remove();
     }
-    this._ghost(spec, c, motion, wasMode, wasRevealing);
+    this._ghost(spec, c, motion, wasMode, wasRevealing, frame && frame.glideLeft ? frame.glideLeft() : 0);
     this.fresh = false;
   }
 
   // A replay: the stored curves stay below it as a ghost; when it ends they rise
   // to full and the replay's lines (copies, clipped where they were) fade out above.
-  _ghost(spec, c, motion, wasMode, wasRevealing) {
+  _ghost(spec, c, motion, wasMode, wasRevealing, glideLeft = 0) {
     const E = this.els;
     const want = !!spec.replay && !!c.flowD;
     if (want) {
@@ -2168,9 +2199,7 @@ class PourChart {
         });
         E.content.insertBefore(E.ghost, E.content.children[1] || null);
         // (From the stored view: its curves dim to the ghost.)
-        const fromStored = motion && wasMode && /^history/.test(wasMode);
-        E.ghost.setAttribute("opacity", String(MOTION.GHOST));
-        if (fromStored) animateM(E.ghost, [{ opacity: 1 }, { opacity: MOTION.GHOST }], { duration: MOTION.ENTER_MS, easing: MOTION.EASE_ENTER });
+        dimGhost(E.ghost, motion, !!(wasMode && /^history/.test(wasMode)));
       }
       const d = { area: c.areaD, flow: c.flowD, weight: c.weightD };
       for (const [k, n] of E.ghostPaths) setAttr(n, "d", d[k]);
@@ -2195,18 +2224,16 @@ class PourChart {
     const clip = E.clipPath.cloneNode(true);
     clip.setAttribute("id", `pv-reveal-x${seq}`);
     defs.appendChild(clip);
+    const curves = [];
     for (const k of ["area", "flow", "weight"]) {
       if (E[k].parentNode !== E.content) continue;
       const n = E[k].cloneNode(true);
       if (wasRevealing === true) n.setAttribute("clip-path", `url(#pv-reveal-x${seq})`);
       else n.removeAttribute("clip-path");
       exit.appendChild(n);
-      animateM(E[k], [{ opacity: o0 }, { opacity: 1 }], { duration: MOTION.ENTER_MS, easing: MOTION.EASE_ENTER, fill: "backwards" });
+      curves.push(E[k]);
     }
-    E.content.appendChild(exit);
-    const a = animateM(exit, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.EXIT_MS, delay: MOTION.ENTER_MS, easing: MOTION.EASE_EXIT, fill: "forwards" });
-    if (a) a.onfinish = a.oncancel = () => exit.remove();
-    else exit.remove();
+    replayEnd(E.content, curves, exit, o0, glideLeft);
   }
 }
 
@@ -7301,9 +7328,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const plotW = Math.max(10, raw.width - pad.left - shown.padRight);
     const plotH = shown.chartH - pad.top - pad.bottom - shown.band;
     const { tMin, tMax, fMax, wMax } = shown;
-    const yF = (f) => pad.top + plotH - (Math.max(0, f) / fMax) * plotH;
     // Drawn pressure scale: tied to the flow scale (top = drawn fMax / ratio).
     const pAxis = raw.pAxis ? { ...raw.pAxis, ratio: shown.ratio, top: fMax / shown.ratio } : null;
+    const sc = chartScales({ pad, plotW, plotH, tMin, tMax, fMax, wRatio: shown.wRatio, pRatio: pAxis ? shown.ratio : null });
     return {
       ...raw,
       moving: !!tw,
@@ -7318,10 +7345,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       fMax,
       wMax,
       pAxis,
-      yP: pAxis ? (v) => yF(v * pAxis.ratio) : null,
-      x: (t) => pad.left + ((t - tMin) / (tMax - tMin)) * plotW,
-      yF,
-      yW: (w) => yF(w * shown.wRatio),
+      yP: sc.yP,
+      x: sc.x,
+      yF: sc.yF,
+      yW: sc.yW,
     };
   }
 
@@ -7389,6 +7416,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const plotH = chartH - PAD.top - PAD.bottom - band;
     const l = this._live;
     const mode = fixed ? `fixed:${l.fixedId}` : brew.live ? "live" : `stored:${brew.id || refId(brew)}`;
+    const sc = chartScales({ pad: PAD, plotW, plotH, tMin: 0, tMax, fMax, wRatio: wAxis.ratio, pRatio: pAxis ? pAxis.ratio : null });
     return {
       mode,
       kind: "esp",
@@ -7400,7 +7428,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       pts,
       width,
       pAxis,
-      yP: pAxis ? (v) => PAD.top + plotH - (Math.max(0, v * pAxis.ratio) / fMax) * plotH : null,
+      yP: sc.yP,
       tAxis,
       fAxis,
       wAxis,
@@ -7409,9 +7437,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       wMax,
       plotW,
       plotH,
-      x: (t) => PAD.left + (t / tMax) * plotW,
-      yF: (f) => PAD.top + plotH - (Math.max(0, f) / fMax) * plotH,
-      yW: (w) => PAD.top + plotH - (Math.max(0, w * wAxis.ratio) / fMax) * plotH,
+      x: sc.x,
+      yF: sc.yF,
+      yW: sc.yW,
     };
   }
 
@@ -7495,6 +7523,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const frame = {
         draw: (f, m) => this._chartFrame(f, g, m, null),
         stamp: () => (this._ticksAnimating ? performance.now() : ""),
+        glideLeft: () => this._glideLeft(),
       };
       this._pc.update(pour, width, this._chartH, this._pourChartLabels(), (v, d) => this._fmt(v, d), g, frame);
       if (g.moving || this._ticksAnimating || this._cg) this._chartKick();
@@ -7987,6 +8016,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   //   the replay's lines and markers fade out above them;
   // - otherwise an element that is new fades in (the smoothed flow line
   //   draws in from the left), one that is gone fades out.
+  // What is left of the scales' glide (ms, as the animations' delays are given: before the slowing by MOTION.scale).
+  _glideLeft() {
+    const tw = this._geoTw;
+    return tw ? Math.max(0, mt(MOTION.MOVE_MS) - (performance.now() - tw.t0)) / MOTION.scale : 0;
+  }
+
   _chartArrive(es, prevE, prevMode, mode, ghostO, leaving = []) {
     const E = es.els;
     const svg = es.svg;
@@ -8005,9 +8040,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         }
         es.ghost = g;
         E.plot.insertBefore(g, E.plot.firstChild);
-        const a = motion ? animateM(g, [{ opacity: 1 }, { opacity: MOTION.GHOST }], { duration: MOTION.ENTER_MS, easing: MOTION.EASE_ENTER }) : null;
-        g.style.opacity = String(MOTION.GHOST);
-        if (!a) g.style.opacity = String(MOTION.GHOST);
+        dimGhost(g, motion, true);
       } else if (es.ghost) {
         E.plot.insertBefore(es.ghost, E.plot.firstChild);
       }
@@ -8037,13 +8070,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const ad = animateM(dots, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.EXIT_MS, easing: MOTION.EASE_EXIT, fill: "forwards" });
       if (ad) ad.onfinish = () => dots.remove();
       else dots.remove();
-      const o0 = ghostO != null ? ghostO : MOTION.GHOST;
-      for (const k of lineKeys) {
-        if (E[k]) animateM(E[k], [{ opacity: o0 }, { opacity: 1 }], { duration: MOTION.ENTER_MS, easing: MOTION.EASE_ENTER, fill: "backwards" });
-      }
-      const a = animateM(exit, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.EXIT_MS, delay: MOTION.ENTER_MS, easing: MOTION.EASE_EXIT, fill: "forwards" });
-      if (a) a.onfinish = () => exit.remove();
-      else exit.remove();
+      replayEnd(E.plot, lineKeys.map((k) => E[k]).filter(Boolean), exit, ghostO != null ? ghostO : MOTION.GHOST, this._glideLeft());
       es.ghost = null;
       return;
     }
@@ -8072,8 +8099,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // While the scales still glide (a view cancelled half-way, for example)
     // the new curves wait for the glide to end: never a curve at a scale it
     // does not keep.
-    const tw = this._geoTw;
-    const glideLeft = tw ? Math.max(0, mt(MOTION.MOVE_MS) - (performance.now() - tw.t0)) / MOTION.scale : 0;
+    const glideLeft = this._glideLeft();
     // A curve that was leaving and comes back (a cancel) takes over from what is on screen: it rises
     // from its opacity (not while the scales still glide: it then waits, see above).
     const takeover = (k) => {

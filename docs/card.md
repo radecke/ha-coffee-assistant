@@ -117,9 +117,11 @@ With `expand_when_active: true`, the card covers the dashboard view while it is 
 
 The espresso chart and the pour-over chart follow the same rules. Both have one shared grid. The flow lines are the grid lines. The weight scale (and, for espresso, the pressure scale) has no lines of its own. Its labels sit on the flow lines.
 
-- **Scales.** The card divides the flow axis into equal intervals. It chooses the smallest whole-gram weight step that covers the brew. With a pressure sensor it also chooses the smallest pressure step (1, 2, 3, 4 or 5 bar). Each weight label and each pressure label is on a flow line.
-- **Time axis.** The time axis shows whole seconds. It uses only exact steps (1, 2, 5, 10, 15, 30 and 60 s, then whole minutes) and has at most 9 intervals. A short tick marks each time label. The tick points up from the 0 line. With a pump band, a second tick points up from the bottom line of the band.
-- **Units.** The chart shows no unit except *s* on the time axis. The legend names the units.
+- **Scales.** The card divides the flow axis into 3 or 4 equal intervals. It takes the number that leaves the least free space above the flow, the weight and (with a pressure sensor) the pressure. For example, a pour-over plan of 225 g gets a weight axis of 0 to 300 g, not 0 to 400 g. It chooses the smallest whole-gram weight step that covers the brew. With a pressure sensor it also chooses the smallest pressure step (1, 2, 3, 4 or 5 bar). Each weight label and each pressure label is on a flow line.
+- **Time axis.** The time axis shows whole seconds. Below a minute a label reads *45s*, from 60 s on it reads *1:00*, *2:00*, *3:30*. It uses only exact steps (1, 2, 5, 10, 15, 30 and 60 s, then whole minutes) and has at most 9 intervals. The width of the widest label decides how many labels fit. A short tick marks each time label. The tick points up from the 0 line. With a pump band, a second tick points up from the bottom line of the band.
+- **Units.** The axes show no unit except *s* on the time labels below a minute. The legend names the units. The pour-over chart keeps the unit at its target and *now* figures (for example *47 g*, *91 g*, *4.2 g/s*) and at the seconds left of the countdown.
+- **Flow labels.** All labels of the flow axis have the same number of decimals (*0.0 0.5 1.0*, *0 5 10*).
+- **Curve symbols.** The espresso chart draws the flow as a 2.25 px line and the weight as a dashed line. The pour-over chart draws the pace as a 1.5 px line and the weight as a 3 px solid line. The legend names them *Flow* and *Pace*.
 - **Dose tile.** In the live, ready and replay views, the Dose tile looks like the Time tile. The figure tiles of the pour-over views look like those of the espresso views.
 - **Pour-over.** The pour-over chart also shows the pours (the numbers above the plot), the target time, the target pace band, the target ramp, the target weight of each pour and, while a brew runs, a mark for *now*.
 
@@ -142,7 +144,9 @@ The card changes between its states in calm transitions. Nothing jumps.
 
 The pour-over views use the same transitions. This includes the chart: the axes move to the range of the new view, the ticks and labels fade in and out, and the stored curves stay as a faint trace under a replay of a pour-over brew.
 
-If a new state starts during a transition, the card continues from what is on screen. With the system setting *Reduce motion*, the card only crossfades, and the axes change at once. With `expand_when_active` off, the same transitions run in the space of the card.
+An espresso brew and a pour-over brew can be in one list. When you move from one to the other (with the buttons or with a swipe), the title, the recipe chip, the tiles and the keys of the legend crossfade, and the old chart fades out as the new chart fades in. The space around the plot (the strip above it for the pour numbers) and the scales glide from the old values to the new ones. A swipe also slides the old content out and the new content in.
+
+If a new state starts during a transition, the card continues from what is on screen. This includes the cancel of *Prepare brew* at any moment: the card glides back from what is on screen, and the stored curve is never seen at a scale it does not keep. A pace band of the pour-over chart belongs to its pour: when the next pour starts, the old band fades out and the new band fades in. With the system setting *Reduce motion*, the card only crossfades, and the axes change at once. A move of the chart or of the legend then also happens under a crossfade. With `expand_when_active` off, the same transitions run in the space of the card.
 
 This is the same at every card width, on a phone and in a narrow dashboard column. When the layout of the card changes in a transition (for example, the legend has two rows in the history and one row in the live view), the chart and its labels glide to their new place. When the full-screen view is wider than the card, the card grows to the full screen and shrinks back, and its content fades to the new look. The result of a brew shrinks into the card without a blank card between.
 

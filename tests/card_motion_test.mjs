@@ -163,12 +163,13 @@ async function shoot(M) {
   // pages); hiding the chart for two frames rasterises it from the current DOM.
   await M.ev(() => {
     const ch = window.__mh.card.shadowRoot.querySelector(".chart");
-    ch.style.visibility = "hidden";
+    // (display: none, not visibility: the chart's layers are dropped, and WebKit makes them anew.)
+    ch.style.display = "none";
     void ch.offsetHeight;
   });
   await M.step(2);
   await M.ev(() => {
-    window.__mh.card.shadowRoot.querySelector(".chart").style.visibility = "";
+    window.__mh.card.shadowRoot.querySelector(".chart").style.display = "";
   });
   await M.step(3);
   return (await M.page.screenshot({ clip: box })).toString("base64");
@@ -730,6 +731,11 @@ async function runPour(bname, browser, key, expand, layout, reduced) {
           png = await shoot(M);
           refPng = await shoot(ref.M);
           px = await pixelDiff(M, png, refPng);
+        }
+        if (px.n !== 0 && process.env.MOTION_SAVE) {
+          const base = path.join(process.env.MOTION_SAVE, run.replace(/\W+/g, "_"));
+          fs.writeFileSync(`${base}-after.png`, Buffer.from(png, "base64"));
+          fs.writeFileSync(`${base}-fresh.png`, Buffer.from(refPng, "base64"));
         }
         check(run, "pour-over: end state pixel-identical to a fresh card (chart area)", px.n === 0, () => `${JSON.stringify(px)}`);
       }

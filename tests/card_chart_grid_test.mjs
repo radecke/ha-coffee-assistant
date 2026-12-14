@@ -610,7 +610,7 @@ function readPour(M) {
     const plotH = sh.chartH - pad.top - pad.bottom - sh.band;
     return {
       hlines, left, weight: role("weight-tick"), time: role("time-tick"), up: marks("time-mark"), low: marks("time-mark-low"), order, frameTexts,
-      ghost: [...svg.querySelectorAll('[data-layer="ghost"]')].map((n) => ({ paths: n.querySelectorAll("path").length, opacity: n.getAttribute("opacity") })),
+      ghost: [...svg.querySelectorAll('[data-layer="ghost"]')].map((n) => ({ paths: n.querySelectorAll("path").length, opacity: getComputedStyle(n).opacity })),
       geo: { tMin: sh.tMin, tMax: sh.tMax, x: (t) => 0, plotH, plotW, padLeft: pad.left, padTop: pad.top, wStep: Number(c._geo.target.wRatio) },
       x: { x0: pad.left + ((0 - sh.tMin) / (sh.tMax - sh.tMin)) * plotW, per: plotW / (sh.tMax - sh.tMin) },
       baseline: pad.top + plotH,
