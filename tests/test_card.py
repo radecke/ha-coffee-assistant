@@ -139,6 +139,16 @@ def test_card_replay_pump() -> None:
 
 
 @pytest.mark.usefixtures("_need_node")
+def test_card_live_follow() -> None:
+    """1.4.0b2: the live espresso line's end follows the brew clock minus a lag
+    measured from the arrivals (the pour-over chart's rule, one code path): no
+    stop about every 1.5 s with the backend's push (0.25 s) against the
+    scale's points (0.3 s), also jittered; never back, never past the newest
+    point, never more than REVEAL_MAX_LAG behind. Every stage, Chromium and WebKit."""
+    assert "16 scenarios OK" in _browser_test("card_live_follow_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
 def test_card_pump_throttle() -> None:
     """0.6.0: pump power band, target time marker, grind finer, shot time;
     0.7.0: pump profile power and name, a profile skipped when not prepared

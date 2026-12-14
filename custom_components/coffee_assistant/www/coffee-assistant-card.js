@@ -782,6 +782,7 @@ const RETRY_MS = [2000, 5000, 10000, 30000];
 // time, faster when behind) instead of jumping with every 0.25 s batch.
 const REVEAL_LAG = 0.3; // s behind the newest point before catching up
 const REVEAL_MAX_LAG = 1.5; // never further behind than this
+const LIVE_PUSH_S = 0.25; // the integration's live push (its brew tick), s; the lag before any arrival was seen
 const BREW_SWITCH_SETTLE_MS = 2500; // after the call: the entity has this long to show the tapped state
 // The pour-over curve's end follows the clock this far behind the newest point
 // (seen: how late the newest point was when the next one came, plus this).
@@ -3082,6 +3083,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       }
       this._growAxes(!!this._instant);
       this._live.drawT = this._live.points.length ? this._live.points[this._live.points.length - 1][0] : 0;
+      this._liveArrived(msg, false);
       this._hover = null;
       this._render();
     } else if (msg.type === "live_points") {
@@ -3112,6 +3114,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const phaseChanged = "phase" in msg && msg.phase !== this._live.phase;
       if (pts.length || msg.pressure_points) this._live.rev++;
       this._applyLiveValues(msg);
+      this._liveArrived(msg, true);
       this._growAxes(false);
       const redraw = pts.length > 0 || phaseChanged || this._live.chartDirty || !!(msg.pressure_points && msg.pressure_points.length);
       this._live.chartDirty = false;
@@ -3452,12 +3455,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     return moving;
   }
 
-  // The live curve's end: the clock minus a fixed lag, never past the newest
-  // point (no signal: it stays there, nothing is guessed ahead) and never
-  // back. The lag covers what was seen between two newest points (so the end
-  // does not catch up with the newest point and wait); a shorter lag is
-  // reached by running a little faster, not by a jump. Reduced motion: the
-  // newest point at once.
+  // The live curve's end (pour-over): see _followEnd. No signal: it stays at
+  // the newest point, nothing is guessed ahead. Reduced motion: the newest
+  // point at once.
   _pourFollowLive(rev, pts) {
     const p = this._pour;
     if (!pts.length || !p || p.phase !== "running") return;
@@ -3468,13 +3468,23 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
     const now = performance.now();
     const clock = (Number(p.elapsed) || 0) + Math.max(0, (now - (p.recvAt || 0)) / 1000);
-    const goal = Math.min(newest, clock - this._pourLag(rev));
+    this._followEnd(rev, newest, clock, now, pts[0][0], (this._pourStep || POUR_PROFILE_STEP) + REVEAL_LAG);
+  }
+
+  // The live curve's end, espresso and pour-over alike: the clock minus a lag,
+  // never past the newest point and never back. The lag covers what was seen
+  // between two newest points (so the end does not catch up with the newest
+  // point and wait: a stop at every batch); a shorter lag is reached by
+  // running a little faster, not by a jump. `first`: where an end that has no
+  // place yet starts; `seen0`: what the lag is before anything was seen.
+  _followEnd(rev, newest, clock, now, first, seen0) {
+    const goal = Math.min(newest, clock - this._liveLag(rev, seen0));
     const from = rev.drawT;
     if (from == null) {
-      rev.drawT = Math.max(pts[0][0], goal);
+      rev.drawT = Math.max(first, goal);
     } else {
       const dt = rev.lastFrame == null ? 0 : Math.min(0.1, (now - rev.lastFrame) / 1000);
-      // Far behind (a hidden tab): no crawling, as the espresso line.
+      // Far behind (a hidden tab): no crawling.
       const start = Math.max(from, goal - REVEAL_MAX_LAG);
       rev.drawT = Math.max(from, Math.min(goal, start + dt * 1.5));
     }
@@ -3482,21 +3492,29 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   // How far behind the newest point the live curve's end runs, in seconds.
-  _pourLag(rev) {
-    const seen = rev.stale && rev.stale.length ? Math.max(...rev.stale) : (this._pourStep || POUR_PROFILE_STEP) + REVEAL_LAG;
+  _liveLag(rev, seen0) {
+    const seen = rev.stale && rev.stale.length ? Math.max(...rev.stale) : seen0;
     return Math.min(REVEAL_MAX_LAG, seen + POUR_LAG_MARGIN);
   }
 
-  // A newest point has come: how late it was is what the lag has to cover.
-  _pourObserve(rev, pts, msg) {
-    if (!pts.length) return;
-    const newest = pts[pts.length - 1][0];
-    if (rev.seenT != null && !msg.profile && newest > rev.seenT + 1e-6) {
-      const late = (Number(msg.elapsed) || 0) - rev.seenT;
+  // A newest point has come (`elapsed`: the clock of its message): how late it
+  // was is what the lag has to cover.
+  _liveObserve(rev, newest, elapsed) {
+    if (rev.seenT != null && newest > rev.seenT + 1e-6) {
+      const late = (Number(elapsed) || 0) - rev.seenT;
       // (A long pause - no signal - says nothing about the usual spacing.)
       if (late > 0 && late <= REVEAL_MAX_LAG) rev.stale = (rev.stale || []).concat(late).slice(-POUR_LAG_SAMPLES);
     }
     rev.seenT = newest;
+  }
+
+  _pourLag(rev) {
+    return this._liveLag(rev, (this._pourStep || POUR_PROFILE_STEP) + REVEAL_LAG);
+  }
+
+  _pourObserve(rev, pts, msg) {
+    if (!pts.length) return;
+    this._liveObserve(rev, pts[pts.length - 1][0], msg.profile ? null : msg.elapsed);
   }
 
   // The replay's drawn end: its clock (the stored points are all known, the
@@ -4242,6 +4260,19 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     l.recvAt = performance.now();
   }
 
+  // A live message came: the brew clock the line's end follows (the message's
+  // time plus what has run since; frozen with the timer, so after the stop it
+  // runs on locally) and how late the newest point was (see _followEnd).
+  _liveArrived(msg, observe) {
+    const l = this._live;
+    if (l.phase === "brewing" && finiteNum(msg.elapsed)) l.clockBase = l.recvAt - msg.elapsed * 1000;
+    const pts = l.points;
+    const newest = l.openPt ? l.openPt[0] : pts.length ? pts[pts.length - 1][0] : null;
+    if (newest == null) return;
+    if (observe) this._liveObserve(l, newest, msg.elapsed);
+    else l.seenT = newest;
+  }
+
   // The highest pressure of the points so far (the tile's "max so far").
   _livePressurePeak(points) {
     const l = this._live;
@@ -4381,27 +4412,25 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (animating) this._schedule(false, true);
   }
 
-  // Moves the drawn end of the live line towards the newest point; true
-  // while it still has to move (keeps the frame loop running).
-  // (The pour-over chart has its own rule: _pourFollowLive.)
+  // Moves the drawn end of the live line one step; true while it still has to
+  // move (keeps the frame loop running). The end follows the brew clock minus
+  // a lag (_followEnd), the same rule as the pour-over chart's. Reduced
+  // motion: the newest point at once. No clock (a view that began after the
+  // stop): the newest point.
   _advanceReveal() {
     const l = this._live;
     const pts = l.points;
     // The curve's end: the open bucket's time, else the newest closed point.
     const target = l.openPt ? l.openPt[0] : pts.length ? pts[pts.length - 1][0] : 0;
     const now = performance.now();
-    if (l.drawT == null || reducedMotion()) l.drawT = target;
+    if (l.drawT == null || reducedMotion() || (l.clockBase == null && !l.replay)) l.drawT = target;
     if (l.replay && !reducedMotion()) return this._advanceReplayReveal(l, target, now);
     if (l.drawT >= target) {
       l.lastFrame = null; // idle: next batch starts moving from here
       return false;
     }
-    const dt = l.lastFrame == null ? 0 : Math.min(0.1, (now - l.lastFrame) / 1000);
-    l.lastFrame = now;
-    const lag = target - l.drawT;
-    const speed = 1 + Math.max(0, lag - REVEAL_LAG) * 3;
-    l.drawT = Math.min(target, Math.max(l.drawT + dt * speed, target - REVEAL_MAX_LAG));
-    return true;
+    this._followEnd(l, target, (now - l.clockBase) / 1000, now, 0, REVEAL_LAG + LIVE_PUSH_S);
+    return l.drawT < target;
   }
 
   // The replay's drawn end: its clock minus a fixed lag, never past the

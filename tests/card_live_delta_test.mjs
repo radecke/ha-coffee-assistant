@@ -144,6 +144,8 @@ for (const smoothing of [0, 1.5]) {
   assert.equal(card._live.drawT, 10);
   card._live.recvAt = performance.now();
   card._live.lastFrame = performance.now() - 50;
+  // (The end follows the brew clock minus a lag, 1.4.0b2: the clock is a second past the open point's time.)
+  card._live.clockBase = performance.now() - 11100;
   card._advanceReveal();
   assert.ok(card._live.drawT > 10 && card._live.drawT <= 10.1 + 1e-9, "the line goes on to the open point");
   // The next message: a new open bucket replaces the old one.
