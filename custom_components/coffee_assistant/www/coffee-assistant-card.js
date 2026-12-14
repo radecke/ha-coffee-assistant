@@ -1916,6 +1916,9 @@ class PourChart {
       this.key = key;
       // (The pieces stand on the final scales while the frame of another chart's switch glides: geo.piece.)
       this.parts = pourChartParts({ ...spec, pts: full }, W, H, labels, fmt, geo ? geo.piece || g : null);
+      // (Another chart came in: its pieces stand at their final place and fade in with the chart - none moves there from where
+      // the pieces of an earlier look of this chart stood.)
+      this.arriving = !!(geo && geo.piece);
       this._write(spec, W, H, labels, glide, frame);
     }
     const c = this.parts;
@@ -2160,7 +2163,7 @@ class PourChart {
           kept.add(o);
           // (One that was coming in or moving goes on from where it was, whether or not a motion starts now.)
           carryAnims(null, el, running.get(o));
-          if (!motion) continue;
+          if (!motion || this.arriving) continue;
           const r = el.getBoundingClientRect();
           const mx = seen.get(o).left - r.left;
           const my = seen.get(o).top - r.top;

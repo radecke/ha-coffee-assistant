@@ -883,6 +883,7 @@ export async function openMotion(o) {
 export const POP = 0.3; // opacity step per frame that counts as a pop
 export const JUMP_PX = 14; // px per frame at 0.25x that counts as a jump
 export const ABS_JUMP_PX = 6; // a lone one-frame step of this size is a jump (see loneSteps)
+export const ORIGIN_SWITCH_PX = 2; // px: on a switch to another chart, a piece of the new chart first shows this near its final place (it fades in there; only the frame glides)
 export const ORIGIN_PX = 40; // px: a piece that fades in stands this near where it is when its fade-in ends
 export const SCALE_JUMP = 0.06; // relative scale step per frame at 0.25x
 
@@ -1092,7 +1093,7 @@ export function analyse(samples, from = 0, t0 = 0, opts = {}) {
       const f = firstAt[k];
       if (fin[k].length !== 1 || fin[k][0][1] < 0.5 || !f || f.start) continue;
       const d = Math.hypot(fin[k][0][2] - f.x, fin[k][0][3] - f.y);
-      if (d > ORIGIN_PX) crawl.push({ key: k.slice(0, 70), from: [f.x, f.y], to: [fin[k][0][2], fin[k][0][3]], d: Math.round(d), settle: true });
+      if (d > (opts.settleMax != null ? opts.settleMax : ORIGIN_PX)) crawl.push({ key: k.slice(0, 70), from: [f.x, f.y], to: [fin[k][0][2], fin[k][0][3]], d: Math.round(d), settle: true });
     }
   }
   for (const k of Object.keys(lab)) axis.push(...jumps(lab[k], JUMP_PX));

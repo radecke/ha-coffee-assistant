@@ -23,7 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPlaywright } from "./pw_helper.mjs";
-import { openMotion, analyse, tickChecks, effectiveOpacity, POP, JUMP_PX, SCALE_JUMP, ORIGIN_PX } from "./motion_harness.mjs";
+import { openMotion, analyse, tickChecks, effectiveOpacity, POP, JUMP_PX, SCALE_JUMP, ORIGIN_PX, ORIGIN_SWITCH_PX } from "./motion_harness.mjs";
 
 const pw = loadPlaywright();
 if (!pw) {
@@ -740,7 +740,7 @@ async function runPour(bname, browser, key, expand, layout, reduced) {
     check(run, "pour-over: the view was reached", res.ok, res.what);
     check(run, "pour-over: the card settles after the run (nothing keeps moving)", res.settled !== false, () => JSON.stringify(res.why));
     check(run, "pour-over: probe ran without error", !out.err && samples.length > 10, out.err || `${samples.length} samples`);
-    const a = analyse(samples, Math.max(0, res.from), samples[0] ? samples[0].t : 0, { settle: sc.mix ? res.legs : false });
+    const a = analyse(samples, Math.max(0, res.from), samples[0] ? samples[0].t : 0, { settle: sc.mix ? res.legs : false, settleMax: ORIGIN_SWITCH_PX });
     const tk = tickChecks(samples, Math.max(0, res.from));
     const show = (list, n = 3) => JSON.stringify(list.slice(0, n)) + (list.length > n ? ` (+${list.length - n} more)` : "");
     check(run, `pour-over: 0 pops (opacity step > ${POP})`, a.pops.length === 0, () => `${a.pops.length}: ${show(a.pops)}`);
@@ -750,7 +750,7 @@ async function runPour(bname, browser, key, expand, layout, reduced) {
     check(run, "pour-over: time labels exact, marks at the label's x and opacity", tk.timeBad.length === 0 && tk.markBad.length === 0, () => show([...tk.timeBad, ...tk.markBad]));
     check(run, "pour-over: time labels were seen", tk.timeLabels > 0, "none");
     check(run, "pour-over: 0 chart pieces outside the chart box, no curve, dot, band or zone outside the plot", a.bounds.length === 0, () => `${a.bounds.length}: ${show(a.bounds)}`);
-    check(run, `pour-over: 0 pieces that fade in more than ${ORIGIN_PX} px from where their fade-in ends`, a.crawl.length === 0, () => `${a.crawl.length}: ${show(a.crawl)}`);
+    check(run, `pour-over: 0 pieces that fade in more than ${ORIGIN_PX} px from where their fade-in ends (on a switch between the methods' charts: ${ORIGIN_SWITCH_PX} px)`, a.crawl.length === 0, () => `${a.crawl.length}: ${show(a.crawl)}`);
     if (!reduced) {
       check(run, `pour-over: 0 position jumps (> ${JUMP_PX} px)`, a.pos.length === 0, () => `${a.pos.length}: ${show(a.pos)}`);
       check(run, "pour-over: 0 axis-label jumps", a.axis.length === 0, () => `${a.axis.length}: ${show(a.axis)}`);
@@ -975,6 +975,7 @@ function metricSelfTest() {
   const endAt = (xs) => mkp(xs, [0.1, 0.3, 0.6, 1, 1, 1]).map((x, i) => (i === 0 ? { ...x, cp: {} } : x)).map((x, i) => ({ ...x, cp: Object.fromEntries(Object.entries(x.cp).map(([, v]) => [i, v])) }));
   const settleA = analyse(endAt([400, 380, 340, 300, 250, 200]), 0, 0, { settle: [6] }).crawl;
   check(run, "metric: a piece that first shows 200 px from where it ends is reported on a settled switch", settleA.some((c) => c.settle), () => JSON.stringify(settleA));
+  check(run, "metric: on a method switch a piece that first shows 10 px from where it ends is reported, one 1 px away is not", analyse(endAt([210, 210, 210, 200, 200, 200]), 0, 0, { settle: [6], settleMax: ORIGIN_SWITCH_PX }).crawl.length === 1 && analyse(endAt([201, 201, 201, 200, 200, 200]), 0, 0, { settle: [6], settleMax: ORIGIN_SWITCH_PX }).crawl.length === 0, "wrong");
   check(run, "metric: a piece that shows where it ends is no crawl on a settled switch", analyse(endAt([200, 200, 200, 200, 200, 200]), 0, 0, { settle: [6] }).crawl.length === 0, "flagged");
   const crawlC = analyse(mkp([100, 150, 200, 250, 300, 350], [1, 1, 1, 1, 1, 1]), 0).crawl;
   check(run, "metric: a piece that was there from the start and moves is no crawl", crawlC.length === 0, () => JSON.stringify(crawlC));
