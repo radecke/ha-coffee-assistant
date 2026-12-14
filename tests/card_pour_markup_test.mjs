@@ -69,7 +69,7 @@ function frameRules(svg, it, spec) {
   assert.equal(left.length, right.length, `chart ${it}: flow and weight labels in pairs`);
   assert.equal(left.length, grid.length, `chart ${it}: one grid line each`);
   // (A gliding axis shows the ticks it has reached.)
-  if (!spec.axes) assert.ok(grid.length === 4 || grid.length === 5, `chart ${it}: the shared grid has 3 or 4 intervals, has ${grid.length - 1}`);
+  if (!spec.axes) assert.ok(grid.length >= 4 && grid.length <= 6, `chart ${it}: the shared grid has 3 to 5 intervals, has ${grid.length - 1}`);
   assert.doesNotMatch(svg, /data-role="axis-/, `chart ${it}: no axis captions with units`);
 }
 
@@ -122,5 +122,5 @@ if (process.env.WRITE === "1") {
   assert.equal(hashes.length, want.length);
   const bad = hashes.map((h, i) => (h === want[i] ? -1 : i)).filter((i) => i >= 0);
   assert.deepEqual(bad, [], `the markup of ${bad.length} charts changed (regenerate with WRITE=1 after a deliberate change) (first: ${bad[0]})`);
-  console.log(`card pour markup: ${hashes.length} charts the same as at the last deliberate change (shared frame, m:ss labels, 3/4-interval grid) - 1 scenarios OK`);
+  console.log(`card pour markup: ${hashes.length} charts the same as at the last deliberate change (shared frame, m:ss labels, 3-5-interval grid) - 1 scenarios OK`);
 }

@@ -23,7 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPlaywright } from "./pw_helper.mjs";
-import { openMotion, analyse, tickChecks, effectiveOpacity, POP, JUMP_PX, SCALE_JUMP } from "./motion_harness.mjs";
+import { openMotion, analyse, tickChecks, effectiveOpacity, POP, JUMP_PX, SCALE_JUMP, ORIGIN_PX } from "./motion_harness.mjs";
 
 const pw = loadPlaywright();
 if (!pw) {
@@ -264,6 +264,41 @@ const SCENARIOS = {
       return { from };
     },
   },
+  // A slow espresso brew (the real one 1.3x longer, no pressure sensor): its flow stays below the first flow range, the
+  // weight and flow ranges grow together - the grid (flow, weight) is one decision per moment, every frame on its lines and inside the plot.
+  slow: {
+    label: "slow live brew (x1.3, no pressure sensor)",
+    end: null,
+    only: { stages: [1], layouts: ["full"], reduced: false },
+    brew: (stage) => stretched(real(stage), 1.3),
+    async run(M) {
+      await M.mount("ready");
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.startStream(0)));
+      // The grid decision of every moment: the flow target is exactly n intervals of a nice step, the weight axis (on the same
+      // lines) reaches the weight so far, the flow range reaches the running flow peak.
+      const grid = [];
+      for (let i = 0; i < 1600 && (await M.ev(() => !!window.__mh.stream)); i++) {
+        await M.step(4);
+        grid.push(
+          await M.ev(() => {
+            const c = window.__mh.card;
+            const m = customElements.get("coffee-assistant-brew-card").math;
+            const la = c._liveAxes;
+            if (!la) return null;
+            const now = c._liveNow();
+            // (The grid the chart draws: the one decided with the axes; a card that decides none draws the one of its flow target.)
+            const grid = la.grid || m.sharedGrid(la.f.target, 3, la.w.target, null);
+            const n = grid.fAxis.ticks.length - 1;
+            return { n, fT: la.f.target, again: m.gridAxis(la.f.target, 0, n).max, wTop: la.f.target / grid.wAxis.ratio, w: now.weight, ticks: n };
+          })
+        );
+      }
+      await M.until(() => !window.__mh.stream, null, 6000, 4);
+      await M.until(() => window.__mh.liveDone() && window.__mh.loaded() && !window.__mh.busy(), null, 4000);
+      await finish(M);
+      return { from, grid: grid.filter(Boolean) };
+    },
+  },
   b: {
     label: "b ready -> brew start",
     end: "live",
@@ -362,6 +397,19 @@ const SCENARIOS = {
   },
 };
 for (const ms of CANCEL_AT) if (ms !== 200 * SCALE) SCENARIOS[`cancel${ms}`] = cancelAfter(ms);
+// A real brew stretched in time (the same shape, slower: the flow lower by the same factor).
+function stretched(b, k) {
+  const o = structuredClone(b);
+  o.profile = o.profile.map(([t, w, f, ...r]) => [t * k, w, f / k, ...r]);
+  if (o.pressure) o.pressure = o.pressure.map(([t, v]) => [t * k, v]);
+  o.duration *= k;
+  if (o.throttle) {
+    delete o.throttle.power;
+    delete o.throttle.power_measured;
+    o.throttle.pump = false;
+  }
+  return o;
+}
 const SWEEP = (k) => /^cancel\d+$/.test(k);
 
 // ---- fresh cards (end-state references) --------------------------------
@@ -401,7 +449,7 @@ async function runOne(bname, browser, key, stage, expand, reduced, layout = "ful
   const run = runName(bname, key, stage, expand, reduced, layout);
   let M;
   try {
-    M = await open(browser, { brew: real(stage), expand, reduced, layout });
+    M = await open(browser, { brew: sc.brew ? sc.brew(stage) : real(stage), expand, reduced, layout });
   } catch (err) {
     check(run, "opens", false, String(err.message).split("\n")[0]);
     return;
@@ -419,6 +467,12 @@ async function runOne(bname, browser, key, stage, expand, reduced, layout = "ful
     check(run, "tick labels on the flow grid (pressure, weight)", tk.pressureOff < 1e-6 && tk.weightOff < 1e-6, `pressure ${tk.pressureOff} weight ${tk.weightOff}`);
     check(run, "time labels exact, marks at the label's x and opacity", tk.timeBad.length === 0 && tk.markBad.length === 0, () => show([...tk.timeBad, ...tk.markBad]));
     check(run, "time labels were seen", tk.timeLabels > 0, "none");
+    if (res.grid) {
+      const badG = res.grid.filter((g) => Math.abs(g.again - g.fT) > 1e-9 || g.ticks !== g.n || g.wTop < g.w - 1e-9);
+      check(run, "live grid: one decision per moment (n intervals of the flow target, weight range reaches the weight)", res.grid.length > 50 && badG.length === 0, () => `${res.grid.length} moments, ${badG.length} off: ${show(badG)}`);
+    }
+    check(run, "0 chart pieces outside the chart box, no curve, dot, band or zone outside the plot", a.bounds.length === 0, () => `${a.bounds.length}: ${show(a.bounds)}`);
+    check(run, `0 pieces that fade in more than ${ORIGIN_PX} px from where their fade-in ends`, a.crawl.length === 0, () => `${a.crawl.length}: ${show(a.crawl)}`);
     if (!reduced) {
       check(run, `0 position jumps (> ${JUMP_PX} px)`, a.pos.length === 0, () => `${a.pos.length}: ${show(a.pos)}`);
       check(run, "0 axis-label jumps", a.axis.length === 0, () => `${a.axis.length}: ${show(a.axis)}`);
@@ -545,14 +599,16 @@ async function twoSteps(M, stage, how, kinds) {
   await M.mount(stage);
   const from = await armed(M, {}, async () => {});
   const seen = [];
+  const legs = [];
   for (const dir of [1, -1]) {
     if (how === "nav") await M.ev((dir) => window.__mh.card.shadowRoot.querySelector(dir > 0 ? ".nav .prev" : ".nav .next").click(), dir);
     else await M.ev(`(${swipeJs.toString()})(${dir})`);
     await finish(M);
     seen.push(await M.ev(() => ({ i: window.__mh.card._index, kind: window.__mh.card._chartKind })));
+    legs.push(await M.ev(() => window.__mh.probe.samples.length));
   }
   const ok = seen[0].i === 1 && seen[1].i === 0 && seen[0].kind === kinds[0] && seen[1].kind === kinds[1];
-  return { from, ok, what: `after older ${JSON.stringify(seen[0])}, after newer ${JSON.stringify(seen[1])}` };
+  return { from, legs, ok, what: `after older ${JSON.stringify(seen[0])}, after newer ${JSON.stringify(seen[1])}` };
 }
 const POUR_SCENARIOS = {
   nav: { end: "pour-stored", run: (M) => twoSteps(M, "pour-stored", "nav", ["pour", "pour"]) },
@@ -684,7 +740,7 @@ async function runPour(bname, browser, key, expand, layout, reduced) {
     check(run, "pour-over: the view was reached", res.ok, res.what);
     check(run, "pour-over: the card settles after the run (nothing keeps moving)", res.settled !== false, () => JSON.stringify(res.why));
     check(run, "pour-over: probe ran without error", !out.err && samples.length > 10, out.err || `${samples.length} samples`);
-    const a = analyse(samples, Math.max(0, res.from), samples[0] ? samples[0].t : 0);
+    const a = analyse(samples, Math.max(0, res.from), samples[0] ? samples[0].t : 0, { settle: sc.mix ? res.legs : false });
     const tk = tickChecks(samples, Math.max(0, res.from));
     const show = (list, n = 3) => JSON.stringify(list.slice(0, n)) + (list.length > n ? ` (+${list.length - n} more)` : "");
     check(run, `pour-over: 0 pops (opacity step > ${POP})`, a.pops.length === 0, () => `${a.pops.length}: ${show(a.pops)}`);
@@ -693,6 +749,8 @@ async function runPour(bname, browser, key, expand, layout, reduced) {
     check(run, "pour-over: weight labels on the flow grid (and there are some)", tk.weightOff < 1e-6, `weight ${tk.weightOff}`);
     check(run, "pour-over: time labels exact, marks at the label's x and opacity", tk.timeBad.length === 0 && tk.markBad.length === 0, () => show([...tk.timeBad, ...tk.markBad]));
     check(run, "pour-over: time labels were seen", tk.timeLabels > 0, "none");
+    check(run, "pour-over: 0 chart pieces outside the chart box, no curve, dot, band or zone outside the plot", a.bounds.length === 0, () => `${a.bounds.length}: ${show(a.bounds)}`);
+    check(run, `pour-over: 0 pieces that fade in more than ${ORIGIN_PX} px from where their fade-in ends`, a.crawl.length === 0, () => `${a.crawl.length}: ${show(a.crawl)}`);
     if (!reduced) {
       check(run, `pour-over: 0 position jumps (> ${JUMP_PX} px)`, a.pos.length === 0, () => `${a.pos.length}: ${show(a.pos)}`);
       check(run, "pour-over: 0 axis-label jumps", a.axis.length === 0, () => `${a.axis.length}: ${show(a.axis)}`);
@@ -897,6 +955,29 @@ function metricSelfTest() {
   check(run, "metric: no weight labels seen fails weightOff", !(tickChecks([smp(0, null), smp(0, null)], 0).weightOff < 1e-6), () => `${tickChecks([smp(0, null)], 0).weightOff}`);
   check(run, "metric: weight labels on the grid pass weightOff", tickChecks([smp(3, 0), smp(3, 0)], 0).weightOff < 1e-6, "failed");
   check(run, "metric: weight labels off the grid fail weightOff", !(tickChecks([smp(3, 0), smp(3, 2.5)], 0).weightOff < 1e-6), "passed");
+  // 7. the bounds rules: a piece outside its room is reported (once per piece and kind), pieces inside are not
+  const badAt = (list) => mk(4, (i) => ({ bad: i === 2 ? list : [], cp: {} }));
+  const outBox = analyse(badAt([["box", "text||| 233 g", 1, 600, 300, 640, 314]]), 0).bounds;
+  check(run, "metric: a piece outside the chart box is reported", outBox.length === 1 && outBox[0].kind === "box" && outBox[0].frame === 2, () => JSON.stringify(outBox));
+  const outPlot = analyse(badAt([["plot", "path|weight||", 1, 40, -135.6, 900, 100]]), 0).bounds;
+  check(run, "metric: a curve outside the plot is reported", outPlot.length === 1 && outPlot[0].kind === "plot", () => JSON.stringify(outPlot));
+  check(run, "metric: a clean run has no bound violations", analyse(badAt([]), 0).bounds.length === 0, "flagged");
+  const twice = analyse(mk(5, () => ({ bad: [["box", "rect|band|1|", 1, -20, 10, 20, 60]], cp: {} })), 0).bounds;
+  check(run, "metric: one piece outside in every frame is one entry", twice.length === 1 && twice[0].frames === 5, () => JSON.stringify(twice));
+  // 8. the origin rule: a piece that fades in far from where its fade-in ends is reported; in place, or there from the start, it is not
+  const mkp = (xs, os, id = 4) => mk(xs.length, (i) => ({ bad: [], cp: { [id]: ["text|||233 g", os[i], xs[i], 100 + 0 * i] } }));
+  const fade = [0.1, 0.3, 0.5, 0.7, 0.9, 1];
+  const crawlA = analyse(mkp([300, 250, 220, 190, 160, 150], fade).map((x, i) => (i === 0 ? { ...x, cp: {} } : x)), 0).crawl;
+  check(run, "metric: a piece that fades in and crawls 100 px is reported", crawlA.length === 1 && crawlA[0].d > ORIGIN_PX, () => JSON.stringify(crawlA));
+  const crawlB = analyse(mkp([150, 150, 150, 150, 150, 150], fade).map((x, i) => (i === 0 ? { ...x, cp: {} } : x)), 0).crawl;
+  check(run, "metric: a piece that fades in in place is no crawl", crawlB.length === 0, () => JSON.stringify(crawlB));
+  // (A switch to another chart, ending still: a piece that is there at the end stands near it from its first frame.)
+  const endAt = (xs) => mkp(xs, [0.1, 0.3, 0.6, 1, 1, 1]).map((x, i) => (i === 0 ? { ...x, cp: {} } : x)).map((x, i) => ({ ...x, cp: Object.fromEntries(Object.entries(x.cp).map(([, v]) => [i, v])) }));
+  const settleA = analyse(endAt([400, 380, 340, 300, 250, 200]), 0, 0, { settle: [6] }).crawl;
+  check(run, "metric: a piece that first shows 200 px from where it ends is reported on a settled switch", settleA.some((c) => c.settle), () => JSON.stringify(settleA));
+  check(run, "metric: a piece that shows where it ends is no crawl on a settled switch", analyse(endAt([200, 200, 200, 200, 200, 200]), 0, 0, { settle: [6] }).crawl.length === 0, "flagged");
+  const crawlC = analyse(mkp([100, 150, 200, 250, 300, 350], [1, 1, 1, 1, 1, 1]), 0).crawl;
+  check(run, "metric: a piece that was there from the start and moves is no crawl", crawlC.length === 0, () => JSON.stringify(crawlC));
 }
 metricSelfTest();
 
@@ -932,13 +1013,17 @@ async function perBrowser([bname, browser]) {
   check(`${bname}`, "the card loads as a module with 0 page errors", loadErrors.length === 0, () => JSON.stringify(loadErrors.slice(0, 3)));
   const stages = QUICK ? [1, 4] : [1, 2, 3, 4];
   const jobs = [];
+  const fits = (key, stage, reduced, layout) => {
+    const o = SCENARIOS[key].only;
+    return !o || (o.stages.includes(stage) && o.layouts.includes(layout) && o.reduced === reduced);
+  };
   // (The cancel moments, a sweep, on the stages 1 and 4 only: 2 and 3 differ from them in the chart's pieces, not in the transitions.)
-  for (const stage of stages) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) if (!SWEEP(key) || stage === 1 || stage === 4) jobs.push([key, stage, expand, false, "full"]);
+  for (const stage of stages) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) if ((!SWEEP(key) || stage === 1 || stage === 4) && fits(key, stage, false, "full")) jobs.push([key, stage, expand, false, "full"]);
   // Reduced motion: the same matrix, stage 1 and 4 (stage 2 and 3 differ only in the chart's pieces).
-  for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, true, "full"]);
+  for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) if (fits(key, stage, true, "full")) jobs.push([key, stage, expand, true, "full"]);
   // Narrow layouts (phone; a slot narrower than the expanded layer), stage 1 (no
   // pressure legend: two keys) and 4 (the legend that wraps), every scenario.
-  for (const layout of ["phone390", "slot360", "slot768"]) for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) jobs.push([key, stage, expand, false, layout]);
+  for (const layout of ["phone390", "slot360", "slot768"]) for (const stage of [1, 4]) for (const expand of [true, false]) for (const key of Object.keys(SCENARIOS)) if (fits(key, stage, false, layout)) jobs.push([key, stage, expand, false, layout]);
   // Pour-over (and the switch between an espresso and a pour-over brew): every layout, normal and reduced motion, every scenario.
   for (const reduced of [false, true]) for (const layout of ["full", "phone390", "slot360", "slot768"]) for (const expand of [true, false]) for (const key of Object.keys(POUR_SCENARIOS)) jobs.push([key, 0, expand, reduced, layout, true]);
   const only = process.env.MOTION_ONLY; // e.g. "stage1 expand=on c" (a run's name contains it)

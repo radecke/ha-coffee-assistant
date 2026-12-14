@@ -360,10 +360,10 @@ for (const width of [390, 900]) {
 // The card's flow axis (four-ish steps of 1, 2, 2.5, 5 x 10^k) yields 2 to 4 intervals for a stored brew; the
 // drawn charts above cover those. 5 and 6 intervals are checked on the scales' own arithmetic: the
 // label k * step lies on flow line k * fStep exactly (ratio * step = fStep).
-group("flow interval counts 3 and 4 were drawn, no other", () => {
-  // (The shared grid has 3 or 4 flow intervals, whichever leaves the least headroom.)
-  for (const n of [3, 4]) assert.ok(seenN.has(n), `n=${n} missing, saw ${[...seenN]}`);
-  for (const n of seenN) assert.ok(n === 3 || n === 4, `n=${n} is neither 3 nor 4`);
+group("flow interval counts 3, 4 and 5 were drawn, no other", () => {
+  // (The shared grid has 3, 4 or 5 flow intervals, whichever leaves the least headroom.)
+  for (const n of [3, 4, 5]) assert.ok(seenN.has(n), `n=${n} missing, saw ${[...seenN]}`);
+  for (const n of seenN) assert.ok(n === 3 || n === 4 || n === 5, `n=${n} is not 3, 4 or 5`);
 });
 {
   const { ctx, page } = await makePage(browser, 600);
@@ -388,7 +388,7 @@ group("flow interval counts 3 and 4 were drawn, no other", () => {
     }
     return out;
   });
-  // The grid's n is 3 or 4, whichever leaves the least headroom over weight and pressure (the flow range counts three quarters); labels on the lines.
+  // The grid's n is 3, 4 or 5, whichever leaves the least headroom over weight and pressure (the flow range counts three quarters); labels on the lines.
   const grids = await page.evaluate(() => {
     const m = customElements.get("coffee-assistant-brew-card").math;
     if (!m.sharedGrid) return null;
@@ -397,7 +397,7 @@ group("flow interval counts 3 and 4 were drawn, no other", () => {
       for (const wNeed of [10, 40, 99, 180, 225, 300, 400]) {
         for (const pNeed of [null, 3, 9]) {
           const pick = m.sharedGrid(fPeak, 1, wNeed, pNeed);
-          const heads = [3, 4].map((n) => {
+          const heads = [3, 4, 5].map((n) => {
             const f = m.gridAxis(fPeak, 1, n);
             const w = m.sharedWeightAxis(f, wNeed);
             const p = pNeed != null ? m.sharedPressureAxis(f, pNeed) : null;
@@ -409,10 +409,10 @@ group("flow interval counts 3 and 4 were drawn, no other", () => {
     }
     return out;
   });
-  group("the shared grid: n is 3 or 4, the least headroom, weight and pressure ticks exactly on the flow lines", () => {
+  group("the shared grid: n is 3, 4 or 5, the least headroom, weight and pressure ticks exactly on the flow lines", () => {
     assert.ok(grids, "sharedGrid is not exported");
     for (const g of grids) {
-      assert.ok(g.n === 3 || g.n === 4, `n ${g.n}`);
+      assert.ok(g.n === 3 || g.n === 4 || g.n === 5, `n ${g.n}`);
       const sum = (h) => 0.75 * h.f + h.w + h.p;
       assert.ok(g.head <= Math.min(...g.heads.map(sum)) + 1e-9, `headroom ${g.head} is not minimal for ${JSON.stringify(g.heads)}`);
       g.wTicks.forEach((y, k) => assert.ok(Math.abs(y - k * g.fStep) < EPS, `weight tick ${k} off the flow line: ${y}`));

@@ -1028,20 +1028,21 @@ function gridAxis(value, minimum, n) {
   return { max, step, ticks };
 }
 
-// The shared grid of the value axes (both charts): 3 or 4 flow intervals, whichever leaves the
+// The shared grid of the value axes (both charts): 3, 4 or 5 flow intervals, whichever leaves the
 // least headroom over what the flow, the weight and (with a sensor) the pressure need - the
 // weight and pressure labels lie on the flow grid's lines (sharedWeightAxis, sharedPressureAxis).
-// A tie keeps 4. {fAxis, wAxis, pAxis}.
+// The flow range counts three quarters (it is the grid itself, the labels read weight and pressure).
+// A tie keeps 4, then 5, then 3 (the order tried). {n, fAxis, wAxis, pAxis, head}.
 function sharedGrid(fPeak, fMin, wNeed, pNeed) {
   const over = (max, need) => (need > 0 ? max / need - 1 : 0);
   let best = null;
-  for (const n of [4, 3]) {
+  for (const n of [4, 5, 3]) {
     const fAxis = gridAxis(fPeak, fMin, n);
     const wAxis = sharedWeightAxis(fAxis, wNeed);
     const pAxis = pNeed != null ? sharedPressureAxis(fAxis, pNeed) : null;
     // (The weight and the pressure are what the labels read; the flow range is the grid itself and counts three quarters.)
     const head = 0.75 * over(fAxis.max, Math.max(fPeak, fMin)) + over(wAxis.max, Math.max(wNeed, 1e-9)) + (pAxis ? over(pAxis.top, pNeed) : 0);
-    if (!best || head < best.head - 1e-9) best = { fAxis, wAxis, pAxis, head };
+    if (!best || head < best.head - 1e-9) best = { n, fAxis, wAxis, pAxis, head };
   }
   return best;
 }
@@ -1085,12 +1086,21 @@ function glideAxes(axes, now) {
 // What the frame wants to show, by axis: [flow values], ["gram@flow" labels],
 // ["bar@flow" labels], [seconds]. A tick is wanted while it lies inside the
 // drawn range (a range that is still gliding shows the ticks it has reached).
+// The number of decimals of the whole flow axis ("0.0 0.5 1.0", "0 5 10").
+function flowDecimals(ticks) {
+  return ticks.every((v) => Number.isInteger(v)) ? 0 : ticks.every((v) => Number.isInteger(Math.round(v * 10 * 1e6) / 1e6)) ? 1 : 2;
+}
+
 function axesWanted(g) {
   const upTo = (ticks, max) => ticks.filter((v) => v <= max * 1.0005 + 1e-9);
-  const f = upTo(g.fAxis.ticks, g.fMax);
+  // A flow tick is keyed "value#decimals": when the axis changes its decimals, the old label fades out and the new one
+  // fades in (a text never changes in place).
+  const fDec = flowDecimals(g.fAxis.ticks);
+  const f = upTo(g.fAxis.ticks, g.fMax).map((v) => `${v}#${fDec}`);
   // Keyed "unit@flow" like the pressure labels: a label stays on its line and
   // fades when the pairing changes (the ratio glides).
-  const pair = (step) => f.map((v) => `${Math.round(v / g.fAxis.step) * step}@${v}`);
+  const fv = f.map((k) => Number(k.split("#")[0]));
+  const pair = (step) => fv.map((v) => `${Math.round(v / g.fAxis.step) * step}@${v}`);
   return { f, w: pair(g.wAxis.step), p: g.pAxis ? pair(g.pAxis.step) : [], t: upTo(g.tAxis.ticks, g.tMax) };
 }
 
@@ -1107,8 +1117,8 @@ function axesFrameItems(g, fmt, shown) {
     items.push({ tag: "text", layer: "frame", attrs: { "font-size": 11, fill: "var(--secondary-text-color)", ...attrs }, text: label, o });
   // Grid + left (flow) axis
   // (One number of decimals for the whole axis: "0.0 0.5 1.0", "0 5 10".)
-  const fDec = g.fAxis.ticks.every((v) => Number.isInteger(v)) ? 0 : g.fAxis.ticks.every((v) => Number.isInteger(Math.round(v * 10 * 1e6) / 1e6)) ? 1 : 2;
-  for (const { v: f, o } of shown.f) {
+  for (const { v: key, o } of shown.f) {
+    const [f, fDec] = String(key).split("#").map(Number);
     const y = g.yF(f);
     line("frame", { x1: pad.left, x2: pad.left + g.plotW, y1: y, y2: y, stroke: "var(--divider-color)", "stroke-width": 1 }, o);
     text({ x: pad.left - 6, y: y + 4, "text-anchor": "end" }, fmt(f, fDec), o);
@@ -1548,6 +1558,11 @@ function pourAxes(spec, plotW = 400) {
     if (p[1] > wPeak) wPeak = p[1];
     if (p[2] > fPeak) fPeak = p[2];
   }
+  // (The curve that is drawn counts too: its points may run ahead of the spec's.)
+  if (spec.curve && spec.curve.pts && spec.curve.pts !== pts) for (const p of spec.curve.pts) {
+    if (p[1] > wPeak) wPeak = p[1];
+    if (p[2] > fPeak) fPeak = p[2];
+  }
   const tAxis = timeTicks(tNeed, timeBudget(plotW, tNeed), true);
   const { fAxis, wAxis } = sharedGrid(fPeak, POUR_FLOW_MIN, wPeak, null);
   // The countdown (live, before 0:00) is an empty phase: the time axis then
@@ -1666,7 +1681,10 @@ function pourChartParts(spec, W, H, labels, fmt, geo) {
   const text = (X, Y, anchor, label, size, fill, weight, extra) =>
     `<text x="${n1(X)}" y="${n1(Y)}" text-anchor="${anchor}" font-size="${size || 11}" fill="${fill || "var(--secondary-text-color)"}"${weight ? ` font-weight="${weight}"` : ""}${extra ? ` ${extra}` : ""}>${label}</text>`;
   const head = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${labels.aria}">`;
-  const hatch = `<pattern id="pv-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--primary-color)" stroke-opacity="0.5" stroke-width="1.5"/></pattern>`;
+  // The pace bands' hatching: diagonal lines in a whole-pixel tile anchored at the chart's origin, no rotated pattern (a
+  // rotated or fractional pattern is rasterised a little differently from one draw to the next by WebKit). The lines
+  // x + y = 0, 8 and 16 of the 8 px tile join to one line per 8 px at 45 degrees.
+  const hatch = `<pattern id="pv-hatch" x="0" y="0" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M-2 2L2 -2M0 8L8 0M6 10L10 6" stroke="var(--primary-color)" stroke-opacity="0.5" stroke-width="1.5" fill="none"/></pattern>`;
   const clip = `<clipPath id="pv-clip"><rect x="${P.left - 2}" y="0" width="${plotW + 4}" height="${H}"/></clipPath>`;
   const defs = `<defs>${glide ? clip : ""}${hatch}</defs>`;
   const defsAll = clip + hatch;
@@ -1849,7 +1867,8 @@ class PourChart {
     ].join("|");
     if (key !== this.key || !this.svg) {
       this.key = key;
-      this.parts = pourChartParts({ ...spec, pts: full }, W, H, labels, fmt, geo ? g : null);
+      // (The pieces stand on the final scales while the frame of another chart's switch glides: geo.piece.)
+      this.parts = pourChartParts({ ...spec, pts: full }, W, H, labels, fmt, geo ? geo.piece || g : null);
       this._write(spec, W, H, labels, glide, frame);
     }
     const c = this.parts;
@@ -3042,7 +3061,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // Motion: from the ready view the axes glide from its range (no snap).
       if (!this._instant && this._ready && !this._liveAxes) {
         const at = (v) => ({ cur: v, target: v, from: v, t0: null });
-        this._liveAxes = { t: at(LIVE_MIN.t), f: at(this._liveStartF()), w: at(LIVE_MIN.w) };
+        const grid = this._liveStartGrid();
+        this._liveAxes = { t: at(LIVE_MIN.t), f: at(grid.fAxis.max), w: at(LIVE_MIN.w), grid };
       }
       this._growAxes(!!this._instant);
       this._live.drawT = this._live.points.length ? this._live.points[this._live.points.length - 1][0] : 0;
@@ -4256,9 +4276,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   // The flow range a live brew starts with: the shared grid's for the start ranges (with the pressure
   // sensor's range, when there is one).
+  _liveStartGrid(pn) {
+    if (pn === undefined) pn = this._pressureMax != null ? this._pressureNeedOf({ pressure: [], max_pressure: this._pressureMax }) : null;
+    return sharedGrid(LIVE_MIN.f, LIVE_MIN.f, LIVE_MIN.w, pn);
+  }
+
   _liveStartF() {
-    const pn = this._pressureMax != null ? this._pressureNeedOf({ pressure: [], max_pressure: this._pressureMax }) : null;
-    return sharedGrid(LIVE_MIN.f, LIVE_MIN.f, LIVE_MIN.w, pn).fAxis.max;
+    return this._liveStartGrid().fAxis.max;
   }
 
   // Grow-only targets; the drawn range eases towards them (see _frame). The
@@ -4296,9 +4320,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // Weight: the raw need (the scale's step comes from the flow grid, see
     // sharedWeightAxis); it does not glide itself, the drawn ratio does.
     const wNeed = Math.max(LIVE_MIN.w, wMax * 1.05);
-    const pNeedLive = l.pressureOn ? this._pressureNeedOf({ pressure: l.pressurePts, max_pressure: l.maxPressure }) : null;
-    const fNeed = sharedGrid(fMax * 1.1, LIVE_MIN.f, wNeed, pNeedLive).fAxis.max;
     const prev = this._liveAxes;
+    // ONE grid decision per moment (n, flow, weight and pressure range together), grow-only in every
+    // range; the geometry draws exactly this grid, never a recomputed one (_geometryRaw).
+    let pNeedLive = l.pressureOn ? this._pressureNeedOf({ pressure: l.pressurePts, max_pressure: l.maxPressure }) : null;
+    if (pNeedLive != null) pNeedLive = l.axP = Math.max(pNeedLive, l.axP || 0);
+    const wGrid = Math.max(wNeed, prev ? prev.w.target : 0);
+    const grid = sharedGrid(Math.max(fMax * 1.1, prev ? prev.f.target : 0), LIVE_MIN.f, wGrid, pNeedLive);
+    const fNeed = grid.fAxis.max;
     const clock = performance.now();
     // Motion: a new target glides from the drawn value (EASE_MOVE, see glideAxes).
     const grow = (key, need) => {
@@ -4308,8 +4337,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       if (target === a.target) return a;
       return { cur: a.cur, target, from: a.cur, t0: clock };
     };
-    const wTarget = Math.max(wNeed, prev ? prev.w.target : 0);
-    this._liveAxes = { t: grow("t", tNeed), f: grow("f", fNeed), w: { cur: wTarget, target: wTarget, from: wTarget, t0: null } };
+    const wTarget = wGrid;
+    this._liveAxes = { t: grow("t", tNeed), f: grow("f", fNeed), w: { cur: wTarget, target: wTarget, from: wTarget, t0: null }, grid };
   }
 
   _schedule(stats, chart) {
@@ -7325,31 +7354,24 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._geoTw = tw;
     const pad = { left: shown.padL, top: shown.padT, bottom: shown.padB, right: shown.padRight };
     this._geo = { mode: raw.mode, kind: raw.kind, width: raw.width, target: vals, shown, pad };
-    const plotW = Math.max(10, raw.width - pad.left - shown.padRight);
-    const plotH = shown.chartH - pad.top - pad.bottom - shown.band;
-    const { tMin, tMax, fMax, wMax } = shown;
-    // Drawn pressure scale: tied to the flow scale (top = drawn fMax / ratio).
-    const pAxis = raw.pAxis ? { ...raw.pAxis, ratio: shown.ratio, top: fMax / shown.ratio } : null;
-    const sc = chartScales({ pad, plotW, plotH, tMin, tMax, fMax, wRatio: shown.wRatio, pRatio: pAxis ? shown.ratio : null });
-    return {
-      ...raw,
-      moving: !!tw,
-      band: shown.band,
-      bandShown: raw.band > 0 || shown.band > 0.5,
-      chartH: shown.chartH,
-      pad,
-      plotW,
-      plotH,
-      tMin,
-      tMax,
-      fMax,
-      wMax,
-      pAxis,
-      yP: sc.yP,
-      x: sc.x,
-      yF: sc.yF,
-      yW: sc.yW,
+    // The geometry of a set of drawn values (the frame's, or the final one for the pieces).
+    const make = (sh, moving) => {
+      const pd = { left: sh.padL, top: sh.padT, bottom: sh.padB, right: sh.padRight };
+      const plotW = Math.max(10, raw.width - pd.left - sh.padRight);
+      const plotH = sh.chartH - pd.top - pd.bottom - sh.band;
+      const { tMin, tMax, fMax, wMax } = sh;
+      // Drawn pressure scale: tied to the flow scale (top = drawn fMax / ratio).
+      const pAxis = raw.pAxis ? { ...raw.pAxis, ratio: sh.ratio, top: fMax / sh.ratio } : null;
+      const sc = chartScales({ pad: pd, plotW, plotH, tMin, tMax, fMax, wRatio: sh.wRatio, pRatio: pAxis ? sh.ratio : null });
+      return { ...raw, moving, band: sh.band, bandShown: raw.band > 0 || sh.band > 0.5, chartH: sh.chartH, pad: pd, plotW, plotH, tMin, tMax, fMax, wMax, pAxis, yP: sc.yP, x: sc.x, yF: sc.yF, yW: sc.yW };
     };
+    const out = make(shown, !!tw);
+    // Another chart came in (the method changed): its frame - the axes, the grid, the paddings - glides from the old one's,
+    // but its pieces (curves, bands, zones, figures) are drawn on the final scales: they never carry a place from the old
+    // chart (``piece``).
+    if (this._kindGlide && tw) out.piece = make({ ...vals, wMax: vals.fMax / vals.wRatio }, false);
+    if (!tw) this._kindGlide = false;
+    return out;
   }
 
   // The chart's target geometry (no motion): scales, ticks, band, sizes.
@@ -7375,16 +7397,18 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // Ready view (no live axes yet): the range a live brew starts with.
       const start = (v) => ({ cur: v, target: v });
       // (The start range of the flow axis is the shared grid's for the start ranges.)
-      const a = this._liveAxes || { t: start(LIVE_MIN.t), f: start(this._liveStartF()), w: start(LIVE_MIN.w) };
+      const startGrid = this._liveAxes ? null : this._liveStartGrid(pNeed);
+      const a = this._liveAxes || { t: start(LIVE_MIN.t), f: start(startGrid.fAxis.max), w: start(LIVE_MIN.w), grid: startGrid };
       const keep = (ax, max) => ({ ...ax, ticks: ax.ticks.filter((v) => v <= max + 1e-6) });
       tMax = a.t.cur;
       fMax = a.f.cur;
       tAxis = keep(timeTicks(a.t.target, timeBudget(plotW, a.t.target)), tMax);
-      // On the flow grid of the target flow axis; drawn on the current one.
-      const grid = sharedGrid(a.f.target, LIVE_MIN.f, a.w.target, pNeed);
+      // The grid decided in _growAxes (n, flow, weight, pressure together; its flow range is the
+      // target flow axis), drawn on the current range.
+      const grid = a.grid;
       fAxis = keep(grid.fAxis, fMax);
       wAxis = grid.wAxis;
-      pAxis = grid.pAxis;
+      pAxis = pNeed != null ? grid.pAxis || sharedPressureAxis(grid.fAxis, pNeed) : null;
       wMax = fMax / wAxis.ratio;
     } else {
       let fPeak = 0;
@@ -7457,6 +7481,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (!old || !old.firstChild) return;
     const copy = cloneShown(old, false);
     this._xswitch = { copy };
+    this._kindGlide = true;
     this._chartXfade = false;
     this._tickReset = true;
   }
@@ -7537,14 +7562,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _crossfadeChart(svg, box) {
     // (The other chart is still fading in over the old one's copy: that is the crossfade.)
     if (box.querySelector(".m-chart-copy[data-switch]")) return;
+    // (A crossfade of an earlier change still runs - the data of the new view came a moment after its first drawing: it goes on, the new chart's content is already the newest.)
+    if (box.querySelector(".m-chart-copy")) return;
     const copy = cloneShown(svg, false);
     copy.style.position = "absolute";
     copy.style.left = "0";
     copy.style.top = "0";
     copy.setAttribute("aria-hidden", "true");
     copy.classList.add("m-chart-copy");
-    // (A copy still fading from an earlier change goes at once.)
-    for (const old of box.querySelectorAll(".m-chart-copy")) old.remove();
     box.appendChild(copy);
     const a = animateM(copy, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.REDUCED_MS, fill: "forwards" });
     if (a) a.onfinish = a.oncancel = () => copy.remove();
@@ -7606,6 +7631,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       return;
     }
     const g = this._geometry(brew);
+    // (The pieces of the plot stand on the final scales while the frame of another chart's switch glides: see _glideGeometry.)
+    const gp = g.piece || g;
     if (this._chartXfade && es.svg && es.svg.firstChild) this._crossfadeChart(es.svg, box);
     this._chartXfade = false;
     const view = this._chartThrottle();
@@ -7831,61 +7858,61 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       frame, refId(pts), pts.length, brew.rev || 0, refId(press), press ? press.length : 0, lost,
       refId(brew.trend), brew.duration, refId(view), view ? view.power.length : 0, view ? view.targetT : "", view && view.observe ? 1 : 0,
     ].join("|");
-    const base = g.pad.top + g.plotH;
+    const base = gp.pad.top + gp.plotH;
     if (data !== es.data) {
       es.data = data;
       const f1 = (v) => v.toFixed(1);
       if (hasPts) {
-        const line = (yFn, idx) => monotonePath(pts.map((p) => [g.x(p[0]), yFn(p[idx])]));
-        const flowPath = line(g.yF, 2);
-        put(E.area, "d", `${flowPath}L${f1(g.x(last[0]))},${base}L${f1(g.x(first[0]))},${base}Z`);
-        put(E.weight, "d", line(g.yW, 1));
+        const line = (yFn, idx) => monotonePath(pts.map((p) => [gp.x(p[0]), yFn(p[idx])]));
+        const flowPath = line(gp.yF, 2);
+        put(E.area, "d", `${flowPath}L${f1(gp.x(last[0]))},${base}L${f1(gp.x(first[0]))},${base}Z`);
+        put(E.weight, "d", line(gp.yW, 1));
         put(E.flow, "d", flowPath);
       }
       if (hasPress) {
-        put(E.pressRect, "x", g.pad.left);
-        put(E.pressRect, "y", g.pad.top);
-        put(E.pressRect, "width", g.plotW);
-        put(E.pressRect, "height", g.plotH);
+        put(E.pressRect, "x", gp.pad.left);
+        put(E.pressRect, "y", gp.pad.top);
+        put(E.pressRect, "width", gp.plotW);
+        put(E.pressRect, "height", gp.plotH);
         const pp = lost == null ? press : press.filter((p) => p[0] <= lost + 1e-6);
-        put(E.press, "d", monotonePath(pp.map((p) => [g.x(p[0]), g.yP(p[1])])));
+        put(E.press, "d", monotonePath(pp.map((p) => [gp.x(p[0]), gp.yP(p[1])])));
         if (pressDot) {
           const q = pp[pp.length - 1];
-          put(E.pressDot, "cx", g.x(q[0]));
-          put(E.pressDot, "cy", g.yP(q[1]));
+          put(E.pressDot, "cx", gp.x(q[0]));
+          put(E.pressDot, "cy", gp.yP(q[1]));
         }
       }
-      if (hasTrend) put(E.trend, "d", monotonePath(brew.trend.map((p) => [g.x(p[0]), g.yF(p[1])])));
+      if (hasTrend) put(E.trend, "d", monotonePath(brew.trend.map((p) => [gp.x(p[0]), gp.yF(p[1])])));
       if (band) {
-        const top = g.pad.top + g.plotH + BAND_GAP;
-        const h = g.band - BAND_GAP - 2;
-        put(E.bandLine, "x1", g.pad.left);
-        put(E.bandLine, "x2", g.pad.left + g.plotW);
+        const top = gp.pad.top + gp.plotH + BAND_GAP;
+        const h = gp.band - BAND_GAP - 2;
+        put(E.bandLine, "x1", gp.pad.left);
+        put(E.bandLine, "x2", gp.pad.left + gp.plotW);
         put(E.bandLine, "y1", top + h);
         put(E.bandLine, "y2", top + h);
-        const bo = Math.max(0, Math.min(1, g.band / BAND_H)).toFixed(3);
+        const bo = Math.max(0, Math.min(1, gp.band / BAND_H)).toFixed(3);
         put(E.bandLine, "opacity", bo);
       }
       if (target) {
-        const xt = g.x(view.targetT);
+        const xt = gp.x(view.targetT);
         put(E.target, "x1", xt);
         put(E.target, "x2", xt);
-        put(E.target, "y1", g.pad.top);
-        put(E.target, "y2", g.pad.top + g.plotH + (g.band ? g.band - 2 : 0));
+        put(E.target, "y1", gp.pad.top);
+        put(E.target, "y2", gp.pad.top + gp.plotH + (gp.band ? gp.band - 2 : 0));
       }
       if (pump) {
-        const top = g.pad.top + g.plotH + BAND_GAP;
-        const h = g.band - BAND_GAP - 2;
-        const yP = this._bandY(g);
+        const top = gp.pad.top + gp.plotH + BAND_GAP;
+        const h = gp.band - BAND_GAP - 2;
+        const yP = this._bandY(gp);
         // The step line runs to the newest point (a stored brew: to its timer stop).
-        const steps = this._pumpSteps(view, brew, g, hasPts ? last[0] : null);
+        const steps = this._pumpSteps(view, brew, gp, hasPts ? last[0] : null);
         es.pumpSteps = steps;
         if (steps.length) {
           const d = steps
-            .map((p, i) => `${i ? "L" : "M"}${g.x(Math.max(0, p[0])).toFixed(1)},${yP(p[1]).toFixed(1)}`)
+            .map((p, i) => `${i ? "L" : "M"}${gp.x(Math.max(0, p[0])).toFixed(1)},${yP(p[1]).toFixed(1)}`)
             .join("");
-          const x0 = g.x(Math.max(0, steps[0][0])).toFixed(1);
-          const x1 = g.x(Math.max(0, steps[steps.length - 1][0])).toFixed(1);
+          const x0 = gp.x(Math.max(0, steps[0][0])).toFixed(1);
+          const x1 = gp.x(Math.max(0, steps[steps.length - 1][0])).toFixed(1);
           put(E.pumpArea, "d", `${d}L${x1},${(top + h).toFixed(1)}L${x0},${(top + h).toFixed(1)}Z`);
           put(E.pumpLine, "d", d);
         } else {
@@ -7902,7 +7929,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const endT = hasPts ? Math.min(brew.drawT == null ? last[0] : brew.drawT, last[0]) : 0;
       put(E.revealRect, "x", 0);
       put(E.revealRect, "y", 0);
-      put(E.revealRect, "width", hasPts ? Math.max(0, g.x(Math.max(0, endT))) : 0);
+      put(E.revealRect, "width", hasPts ? Math.max(0, gp.x(Math.max(0, endT))) : 0);
       put(E.revealRect, "height", this._chartH);
       for (const n of E.pumpNodes) put(n, "clip-path", "url(#ca-reveal)");
       if (E.pumpDot) {
@@ -7911,8 +7938,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         const tDot = st.length ? Math.min(endT, st[st.length - 1][0]) : endT;
         const v = hasPts ? stepAt(st, tDot) : null;
         if (v != null) {
-          put(E.pumpDot, "cx", g.x(Math.max(0, tDot)));
-          put(E.pumpDot, "cy", this._bandY(g)(v));
+          put(E.pumpDot, "cx", gp.x(Math.max(0, tDot)));
+          put(E.pumpDot, "cy", this._bandY(gp)(v));
           this._dotShown(E.pumpDot, true);
         } else this._dotShown(E.pumpDot, false);
       }
@@ -7923,7 +7950,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const drawT = brew.drawT == null ? last[0] : brew.drawT;
       const revealing = drawT < last[0] - 1e-9;
       if (revealing) {
-        const xr = g.x(Math.max(0, drawT));
+        const xr = gp.x(Math.max(0, drawT));
         put(E.revealRect, "width", Math.max(0, xr));
         put(E.revealRect, "height", this._chartH);
         if (es.revealing !== true) for (const n of E.reveal) put(n, "clip-path", "url(#ca-reveal)");
@@ -7945,8 +7972,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         }
       }
       if (q) {
-        put(E.dot, "cx", g.x(q[0]));
-        put(E.dot, "cy", g.yF(q[2]));
+        put(E.dot, "cx", gp.x(q[0]));
+        put(E.dot, "cy", gp.yF(q[2]));
         this._dotShown(E.dot, true);
       } else this._dotShown(E.dot, false);
     }
@@ -7962,9 +7989,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // the curve path is not rebuilt per frame.
       const hold = pressDot && hasPts && lost == null && brew.drawT != null && endT > lastP[0] + 1e-9;
       if (E.pressHold) {
-        put(E.pressHold, "d", hold ? `M${g.x(lastP[0]).toFixed(1)},${g.yP(lastP[1]).toFixed(1)}L${g.x(endT).toFixed(1)},${g.yP(lastP[1]).toFixed(1)}` : "");
+        put(E.pressHold, "d", hold ? `M${gp.x(lastP[0]).toFixed(1)},${gp.yP(lastP[1]).toFixed(1)}L${gp.x(endT).toFixed(1)},${gp.yP(lastP[1]).toFixed(1)}` : "");
       }
-      put(E.pressRect, "width", cut ? Math.min(g.plotW, Math.max(0, g.x(Math.max(0, endT)) - g.pad.left)) : g.plotW);
+      put(E.pressRect, "width", cut ? Math.min(gp.plotW, Math.max(0, gp.x(Math.max(0, endT)) - gp.pad.left)) : gp.plotW);
       if (pressDot) {
         const pp = press;
         let k = pp.length;
@@ -7980,9 +8007,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
             q = [endT, a[1] + (b[1] - a[1]) * r];
           }
         }
-        if (q && q[0] >= 0 && q[1] <= g.pAxis.top) {
-          put(E.pressDot, "cx", g.x(q[0]));
-          put(E.pressDot, "cy", g.yP(q[1]));
+        if (q && q[0] >= 0 && q[1] <= gp.pAxis.top) {
+          put(E.pressDot, "cx", gp.x(q[0]));
+          put(E.pressDot, "cy", gp.yP(q[1]));
           this._dotShown(E.pressDot, true);
         } else this._dotShown(E.pressDot, false);
       }
@@ -7994,7 +8021,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (hoverKey !== es.hoverKey) {
       es.hoverKey = hoverKey;
       E.hover.replaceChildren();
-      if (hover) this._espHover(E.hover, g, brew, hover, base);
+      if (hover) this._espHover(E.hover, gp, brew, hover, base);
     }
     // Motion: a scale or a tick still on its way: another frame.
     if (g.moving || this._ticksAnimating || this._cg) this._chartKick();

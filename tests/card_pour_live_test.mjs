@@ -589,14 +589,14 @@ let scenarios = 0;
   let svg = svgOf(card);
   assert.match(svg, /^<svg width="600" height="300"/);
   // Axes by the rules of the espresso chart (1.4.0b1): time in whole seconds (0-180 s, a label every 30 s, each with
-  // its tick), the pace on the shared grid of 3 intervals (0-15 g/s in steps of 5; the 225 g of weight on the same
-  // grid: 0-300 g in steps of 100, the least headroom of the 3 or 4 intervals); no unit text on the chart but the "s" of the time labels.
+  // its tick), the pace on the shared grid of 5 intervals (0-10 g/s in steps of 2; the 225 g of weight on the same
+  // grid: 0-250 g in steps of 50, the least headroom of the 3, 4 or 5 intervals); no unit text on the chart but the "s" of the time labels.
   const fr = frameOf(svg);
   assert.deepEqual(fr.time.map((t) => t.text), ["0s", "30s", "1:00", "1:30", "2:00", "2:30", "3:00"]);
   assert.equal(fr.marks.length, fr.time.length, "a tick for every time label");
-  assert.equal(fr.grid.length, 4, "grid lines at 0, 1/3, 2/3 and the top");
-  assert.deepEqual(fr.left.map((t) => t.text), ["0", "5", "10", "15"]);
-  assert.deepEqual(fr.right.map((t) => t.text), ["0", "100", "200", "300"]);
+  assert.equal(fr.grid.length, 6, "grid lines at 0, 1/5, ... and the top");
+  assert.deepEqual(fr.left.map((t) => t.text), ["0", "2", "4", "6", "8", "10"]);
+  assert.deepEqual(fr.right.map((t) => t.text), ["0", "50", "100", "150", "200", "250"]);
   assert.deepEqual(fr.left.map((t) => t.y), fr.grid.map((y) => y + 4), "left ticks on the grid");
   assert.deepEqual(fr.right.map((t) => t.y), fr.grid.map((y) => y + 4), "right ticks on the same grid lines");
   assert.equal(fr.axisHeads, 0, "no axis captions with units (the legend names the lines)");
@@ -629,7 +629,7 @@ let scenarios = 0;
   assert.deepEqual(bands.map((m) => m[1]), ["2"]);
   assert.ok(Math.abs(Number(bands[0][2]) - px(30)) < 0.2, "from the pour's start");
   assert.ok(Math.abs(Number(bands[0][4]) - (px(36) - px(30))) < 0.2, "6 s wide: the ramp, not the time to the next start");
-  const yF = (f) => 34 + (300 - 34 - 26) - (f / 15) * (300 - 34 - 26); // (the pace axis: 11.8 g/s -> 0-15 in steps of 5)
+  const yF = (f) => 34 + (300 - 34 - 26) - (f / 12.5) * (300 - 34 - 26); // (the pace axis: 11.8 g/s -> 0-12.5 in steps of 2.5: 5 intervals, the least headroom)
   assert.ok(Math.abs(Number(bands[0][3]) - yF(10)) < 0.2 && Math.abs(Number(bands[0][3]) + Number(bands[0][5]) - yF(5)) < 0.2, "5 to 10 g/s");
   assert.match(svg, /fill="url\(#pv-hatch\)"/);
   // Pour 1 (before): its band is gone again; pour 3: the band of 9-10 over 14.2 s.

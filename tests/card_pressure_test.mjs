@@ -306,11 +306,11 @@ const stored = (summary, full, max = 9) => (c) => {
   scenarios++;
 }
 
-// 12. Server-less fallback: no known maximum falls back to the observed peak (4.5 bar: the smallest step
-//     that covers it on the 4 flow intervals is 2 bar).
+// 12. Server-less fallback: no known maximum falls back to the observed peak (4.5 bar: the shared grid takes 5 flow
+//     intervals, the least headroom, and the smallest step that covers it on them is 1 bar).
 {
   const { all } = renderCard(stored(SUMMARY, { ...FULL, pressure: PRESSURE.map(([t, p]) => [t, p * 0.5]) }, null));
-  assert.deepEqual(role(all, "pressure-tick").map((e) => e.textContent), ["0", "2", "4", "6", "8"]);
+  assert.deepEqual(role(all, "pressure-tick").map((e) => e.textContent), ["0", "1", "2", "3", "4", "5"]);
   scenarios++;
 }
 

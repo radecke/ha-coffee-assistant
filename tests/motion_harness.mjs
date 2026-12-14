@@ -648,6 +648,67 @@ function pageLib(opts) {
         if (!labels.some((q) => q.getAttribute("data-v") === v && q.closest("svg") === m.closest("svg") && eff(q) > 0.01)) sample.mBad.push({ v: +v, orphanMark: true });
       }
     }
+    // The chart's pieces against the chart box and the plot (the bounds rules of analyse): every piece seen
+    // (opacity > 0.05) with its box in the SVG's own units. ``bad``: what lies outside its own legitimate room -
+    // any piece outside the chart box; a curve, a dot, a band or a zone outside the plot (what a clip path cuts is
+    // not counted: the clip is the plot). ``cp``: the places of the pieces that come and go, for the origin rule.
+    sample.bad = [];
+    sample.cp = {};
+    {
+      const gs2 = card._geo;
+      const TOL = 1.5;
+      const none = { getAttribute: () => "" };
+      const curSvg = (card._es && card._es.svg) || (card._pc && card._pc.svg);
+      for (const el of all(".chart svg text, .chart svg rect, .chart svg circle, .chart svg path, .chart svg line")) {
+        if (el.closest("defs,clipPath") || el.closest('[data-layer="hover"]')) continue;
+        const o = eff(el);
+        if (o <= 0.05) continue;
+        const svg = el.closest("svg");
+        const vb = svg.viewBox && svg.viewBox.baseVal;
+        const sr = svg.getBoundingClientRect();
+        if (!vb || !vb.width || !sr.width) continue;
+        // (Per axis: a card copy that morphs between two sizes is scaled by x and y on its own.)
+        const scx = sr.width / vb.width;
+        const scy = sr.height / vb.height;
+        const r = el.getBoundingClientRect();
+        const b = [(r.left - sr.left) / scx, (r.top - sr.top) / scy, (r.right - sr.left) / scx, (r.bottom - sr.top) / scy];
+        const role = el.getAttribute("data-role") || "";
+        const layer = (el.closest("[data-layer]") || none).getAttribute("data-layer");
+        const clipped = !!el.closest("[clip-path]");
+        // (Old: a copy of the chart that was there before, fading out - its own geometry, not the drawn one's.)
+        const old = svg !== curSvg || svg.classList.contains("m-chart-copy") || /^(copy|out|exit)$/.test((el.closest('[data-layer="copy"],[data-layer="out"],[data-layer="exit"]') || none).getAttribute("data-layer") || "");
+        const tag = el.tagName;
+        const axis = /^(time-tick|weight-tick|pressure-tick)$/.test(role) || /^time-mark/.test(role) || layer === "frame" || /^time-marks/.test(layer || "");
+        const cls = axis ? "axis" : tag === "path" ? (/^pump/.test(role) ? "band-curve" : "curve") : tag === "text" ? "text" : tag === "line" ? "line" : "shape";
+        const sw = parseFloat(el.getAttribute("stroke-width")) || 0;
+        const key = `${tag}|${role}|${el.getAttribute("data-pour") || ""}|${tag === "text" ? norm(el.textContent) : ""}`;
+        // (A clip path cuts a curve at the plot's edge: what the eye sees is inside, so a curve is judged by its full path -
+        // a weight line that runs over the plot's top is cut there, which is the fault. Not while a range glides: the
+        // plot is clipped then on purpose and the path may reach beyond it for a moment.)
+        const gliding = !!card._geoTw || !!card._cg || (card._liveAxes && Object.values(card._liveAxes).some((a) => a && a.t0 != null));
+        const judged = !clipped || (cls === "curve" && !gliding);
+        // (An axis label or line is judged while it is seen well, above half: the ticks of an old range fade out on their way.)
+        // (A path with no extent - an empty curve - has nothing to judge.)
+        // (An axis label or line is judged at full strength: one on its way in or out - a tick of the old range - is not. And not while the chart's height glides: the frame is drawn on the gliding height, the SVG still has the one of the layout.)
+        const hGlide = !!gs2 && Math.abs(vb.height - gs2.shown.chartH) > 1;
+        if (judged && (cls !== "axis" || (o > 0.999 && !hGlide)) && b.every(Number.isFinite) && (b[2] - b[0] > 0.01 || b[3] - b[1] > 0.01)) {
+          // (An axis label or line may reach past the box by up to a label's half height: while the scale glides, the tick of an old range fades out above or below the plot's edge.)
+          // (A dot stands on the plot's edge with half of itself outside: the start of a curve at 0.)
+          const t = TOL + sw / 2 + (cls === "axis" ? 7 : 0) + (tag === "circle" ? (b[2] - b[0]) / 2 : 0);
+          if (!clipped && (b[0] < -t || b[1] < -t || b[2] > vb.width + t || b[3] > vb.height + t)) sample.bad.push(["box", key, +o.toFixed(2), ...b.map((v) => Math.round(v * 10) / 10)]);
+          else if (gs2 && !old && (cls === "curve" || cls === "shape")) {
+            const pd = gs2.pad;
+            const pl = pd.left;
+            const pr = gs2.width - gs2.shown.padRight;
+            const pt = pd.top;
+            const pb = gs2.shown.chartH - pd.bottom - gs2.shown.band;
+            // (A curve's data may start before the axis's 0: the clip cuts it at the plot's left edge, so the left is not judged for a clipped curve.)
+            if ((!clipped && b[0] < pl - t) || b[2] > pr + t || b[1] < pt - t || b[3] > pb + t) sample.bad.push(["plot", key, +o.toFixed(2), ...b.map((v) => Math.round(v * 10) / 10)]);
+          }
+        }
+        if (cls === "text" || cls === "shape") sample.cp[idOf(el)] = [key, +o.toFixed(3), Math.round(((b[0] + b[2]) / 2) * 10) / 10, Math.round(((b[1] + b[3]) / 2) * 10) / 10];
+      }
+    }
     // Replay pieces and the stored curves (for the specific assertions).
     // (The espresso chart's elements or the pour-over chart's: ``ghost`` and ``flow`` are named alike.)
     const es = card._es || card._pc;
@@ -823,6 +884,7 @@ export async function openMotion(o) {
 export const POP = 0.3; // opacity step per frame that counts as a pop
 export const JUMP_PX = 14; // px per frame at 0.25x that counts as a jump
 export const ABS_JUMP_PX = 6; // a lone one-frame step of this size is a jump (see loneSteps)
+export const ORIGIN_PX = 40; // px: a piece that fades in stands this near where it is when its fade-in ends
 export const SCALE_JUMP = 0.06; // relative scale step per frame at 0.25x
 
 // A jump: a step far bigger than the steps around it (a glide's steps are
@@ -879,7 +941,7 @@ function spikes2(series, min) {
 // A pop is an opacity step > POP of a piece by its key (text), or - by element
 // identity - a new element at once visible (step > POP) while another element
 // of the same key is visible: a duplicate next to its ghost.
-export function analyse(samples, from = 0, t0 = 0) {
+export function analyse(samples, from = 0, t0 = 0, opts = {}) {
   const pops = [];
   const axis = [];
   const scale = [];
@@ -969,10 +1031,75 @@ export function analyse(samples, from = 0, t0 = 0) {
       }
     }
   }
+  // The bounds rules: a piece outside its room in some frame (one entry per piece key and kind, with its first frame
+  // and its worst place), and the origin rule: a piece that comes in (a new element, fading in) stands within
+  // ORIGIN_PX of where it is when its fade-in ends - no long glide from far away (an axis glides: its labels and
+  // lines are not judged here, only the pieces of the picture).
+  const bounds = [];
+  const seenBad = new Map();
+  for (let i = from; i < samples.length; i++) {
+    for (const bd of samples[i].bad || []) {
+      const id = `${bd[0]}|${bd[1]}`;
+      const e = seenBad.get(id);
+      if (!e) {
+        const ent = { frame: i - from, kind: bd[0], key: bd[1].slice(0, 70), o: bd[2], box: bd.slice(3), frames: 1 };
+        seenBad.set(id, ent);
+        bounds.push(ent);
+      } else e.frames++;
+    }
+  }
+  const crawl = [];
+  const life = {};
+  for (let i = from; i < samples.length; i++) {
+    for (const id of Object.keys(samples[i].cp || {})) {
+      const c = samples[i].cp[id];
+      const l = life[id] || (life[id] = { key: c[0], first: null, done: null });
+      if (!l.first && c[1] > 0.05) l.first = { frame: i - from, x: c[2], y: c[3], o: c[1] };
+      // (The pieces that were there from the first frame did not come in.)
+      if (l.first && l.first.frame === 0 && i === from) l.first.old = true;
+      if (l.first && !l.done && c[1] >= 0.95) l.done = { frame: i - from, x: c[2], y: c[3] };
+    }
+  }
+  for (const id of Object.keys(life)) {
+    const l = life[id];
+    if (!l.first || !l.done || l.first.old) continue;
+    // (A figure that follows a moving mark - the pour-over "now" figures, the countdown - travels with it: not judged.)
+    if (/^text\|(now-|countdown)/.test(l.key)) continue;
+    const d = Math.hypot(l.done.x - l.first.x, l.done.y - l.first.y);
+    if (d > ORIGIN_PX) crawl.push({ key: l.key.slice(0, 70), from: [l.first.x, l.first.y], to: [l.done.x, l.done.y], d: Math.round(d), frames: l.done.frame - l.first.frame });
+  }
+  // ``opts.settle`` (a switch to another chart, which ends still): a piece that is there at the end - by its key, as the
+  // chart writes its pieces again and again, the element is not the same - stands, when it first shows, within
+  // ORIGIN_PX of where it ends: the new chart's pieces never glide in from a place of the old one.
+  // (``settle`` is true - one run ending still - or the sample counts at which each step of a run ended.)
+  const ends = opts.settle === true ? [samples.length] : Array.isArray(opts.settle) ? opts.settle : [];
+  let segFrom = from;
+  for (const end of ends) {
+    const seg = samples.slice(segFrom, end);
+    segFrom = end;
+    if (seg.length < 2) continue;
+    const byKey = (sm) => {
+      const m = {};
+      for (const id of Object.keys(sm.cp || {})) (m[sm.cp[id][0]] ||= []).push(sm.cp[id]);
+      return m;
+    };
+    const fin = byKey(seg[seg.length - 1]);
+    const firstAt = {};
+    for (let i = 0; i < seg.length; i++) {
+      const m = byKey(seg[i]);
+      for (const k of Object.keys(m)) if (!firstAt[k] && m[k].length === 1 && m[k][0][1] > 0.05) firstAt[k] = { frame: i, x: m[k][0][2], y: m[k][0][3], start: i === 0 };
+    }
+    for (const k of Object.keys(fin)) {
+      const f = firstAt[k];
+      if (fin[k].length !== 1 || fin[k][0][1] < 0.5 || !f || f.start) continue;
+      const d = Math.hypot(fin[k][0][2] - f.x, fin[k][0][3] - f.y);
+      if (d > ORIGIN_PX) crawl.push({ key: k.slice(0, 70), from: [f.x, f.y], to: [fin[k][0][2], fin[k][0][3]], d: Math.round(d), settle: true });
+    }
+  }
   for (const k of Object.keys(lab)) axis.push(...jumps(lab[k], JUMP_PX));
   for (const id of Object.keys(inst)) pos.push(...jumps(inst[id], JUMP_PX));
   for (const ax of Object.keys(geo)) scale.push(...spikes(geo[ax], SCALE_JUMP));
-  return { pops, axis, scale, pos };
+  return { pops, axis, scale, pos, bounds, crawl };
 }
 
 // The tick, time-label and mark checks over a run of samples.
