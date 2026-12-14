@@ -155,7 +155,7 @@ def test_card_live_follow() -> None:
     stop about every 1.5 s with the backend's push (0.25 s) against the
     scale's points (0.3 s), also jittered; never back, never past the newest
     point, never more than REVEAL_MAX_LAG behind. Every stage, Chromium and WebKit."""
-    assert "16 scenarios OK" in _browser_test("card_live_follow_test.mjs")
+    assert "64 scenarios OK" in _browser_test("card_live_follow_test.mjs")
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -437,7 +437,7 @@ def test_card_pour_motion() -> None:
         text=True,
         timeout=120,
     )
-    assert "24 scenarios OK" in out.stdout
+    assert "25 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")

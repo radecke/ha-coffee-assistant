@@ -140,14 +140,14 @@ for (const smoothing of [0, 1.5]) {
   assert.equal(series.length, pts.length + 1, `${smoothing}: the open bucket is the last point`);
   assert.equal(series[series.length - 1][0], 10.1);
   assert.equal(card._live.points.length, pts.length, "the closed points are untouched");
-  // drawT starts at the newest closed point; the target of the reveal is the open one.
-  assert.equal(card._live.drawT, 10);
+  // Opened mid-brew (1.4.0b2): drawT starts where the clock puts the end (the clock minus the lag, here 10.1 - 0.55 s), not at the newest closed point (10), where it would stand; the target of the reveal is the open one.
+  assert.ok(Math.abs(card._live.drawT - 9.55) < 0.02, `the end starts at the clock's place: ${card._live.drawT}`);
   card._live.recvAt = performance.now();
   card._live.lastFrame = performance.now() - 50;
   // (The end follows the brew clock minus a lag, 1.4.0b2: the clock is a second past the open point's time.)
   card._live.clockBase = performance.now() - 11100;
   card._advanceReveal();
-  assert.ok(card._live.drawT > 10 && card._live.drawT <= 10.1 + 1e-9, "the line goes on to the open point");
+  assert.ok(card._live.drawT > 9.55 && card._live.drawT <= 10.1 + 1e-9, "the line goes on to the open point");
   // The next message: a new open bucket replaces the old one.
   card._onLive(more({ open_point: [10.3, 17, 2.2] }));
   series = card._liveSeries();

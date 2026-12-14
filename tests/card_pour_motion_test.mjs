@@ -360,6 +360,62 @@ scenario("3b Live: no standstill of the curve's end; no signal: it waits at the 
   scenarios++;
 });
 
+// 3c. The curve's end does not stand and never goes back when the stream is the
+//     backend's: elapsed rounded to 0.1 s, the 0.25 s tick at any phase against
+//     the run's start, arrivals late by 60 or 150 ms (the clock the end follows
+//     never steps back on a late arrival). 150 ms is reported (the lag has seen
+//     nothing wider yet): the count must stay small.
+scenario("3c Live: no standstill with rounded times, any tick phase and late arrivals", () => {
+  // (Seeded random: the same stream on every run.)
+  for (const [ph, net, maxStops, step] of [[0.13, 0, 0, 0.5], [0.07, 60, 0, 0.5], [0.19, 150, 2, 0.5], [0.13, 0, 0, 0.25], [0.07, 60, 0, 0.25], [0.19, 150, 2, 0.25]]) {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const card = makeCard({ realChart: true });
+    arm(card);
+    const t0 = 10;
+    const grid = gridRun(t0, step);
+    card._onLive(running({ elapsed: t0, water: grid[grid.length - 1][1], flow: 7, point: grid[grid.length - 1], profile: grid }));
+    // The ticks (brew time) with their arrival; the message carries the tick's time.
+    const due = [];
+    for (let k = 1; k < 40; k++) due.push({ at: t0 + ph + k * 0.25 + (net ? Math.round(rnd() * net) / 1000 : 0), e: t0 + ph + k * 0.25 });
+    const start = NOW;
+    const ends = [];
+    const lags = [];
+    let ahead = 0;
+    while (due.length && due[0].at < 19) {
+      const t = t0 + (NOW - start) / 1000;
+      while (due.length && due[0].at <= t + 1e-9) {
+        const { e } = due.shift();
+        const g = gridRun(e, step);
+        const pt = g[g.length - 1];
+        card._onLive(running({ elapsed: Math.round(e * 10) / 10, water: pt[1], flow: 7, point: pt }));
+      }
+      advance(1000 / 60, () => {
+        const d = card._pourRev.drawT;
+        const newest = card._pourPts[card._pourPts.length - 1][0];
+        ends.push(d);
+        lags.push(newest - d);
+        if (d > newest + 1e-9) ahead++;
+      });
+    }
+    let run = 0;
+    let n = 0;
+    for (let i = 1; i < ends.length; i++) {
+      if (ends[i] === ends[i - 1]) run++;
+      else {
+        if (run >= 4) n++;
+        run = 0;
+      }
+    }
+    if (process.env.COUNT || net === 150) console.log(`pour live step ${step} phase ${ph} jitter ${net} ms: ${n} stops, max lag ${Math.max(...lags).toFixed(2)}`);
+    assert.ok(n <= maxStops, `step ${step}, phase ${ph}, ${net} ms: the end stood still (4 frames or more) ${n}x`);
+    assert.deepEqual(ends, [...ends].sort((a, b) => a - b), `step ${step}, phase ${ph}, ${net} ms: never back`);
+    assert.equal(ahead, 0, "never past the newest point");
+    assert.ok(Math.max(...lags) <= 1.5 + 1e-6, `step ${step}, phase ${ph}, ${net} ms: at most the limit behind: ${Math.max(...lags)} s`);
+  }
+  scenarios++;
+});
+
 // 4. Live: an axis that has to grow (the weight reaches past the axis) gets its
 //    new range on the shared rules; ticks and plot follow. (This DOM has no Web
 //    Animations: the glide to the new range is the card's shared one,

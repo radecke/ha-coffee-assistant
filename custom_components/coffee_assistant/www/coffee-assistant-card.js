@@ -783,6 +783,7 @@ const RETRY_MS = [2000, 5000, 10000, 30000];
 // time, faster when behind) instead of jumping with every 0.25 s batch.
 const REVEAL_LAG = 0.3; // s behind the newest point before catching up
 const REVEAL_MAX_LAG = 1.5; // never further behind than this
+const REVEAL_CREEP = 0.4; // the end's pace (of the clock's) while its goal is behind it
 const LIVE_PUSH_S = 0.25; // the integration's live push (its brew tick), s; the lag before any arrival was seen
 const BREW_SWITCH_SETTLE_MS = 2500; // after the call: the entity has this long to show the tapped state
 // The pour-over curve's end follows the clock this far behind the newest point
@@ -3117,8 +3118,17 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       this._growAxes(!!this._instant);
       this._live.drawT = this._live.points.length ? this._live.points[this._live.points.length - 1][0] : 0;
       this._liveArrived(msg, false);
+      // Opened mid-brew: the end starts where the clock puts it (the newest
+      // point minus the lag), not at the newest point, where it would stand.
+      const lv = this._live;
+      if (lv.clockBase != null && !lv.replay && !reducedMotion() && lv.points.length) {
+        const goal = (performance.now() - lv.clockBase) / 1000 - REVEAL_LAG - LIVE_PUSH_S;
+        lv.drawT = Math.max(lv.points[0][0], Math.min(lv.drawT, goal));
+      }
       this._hover = null;
       this._render();
+      // (An end behind the newest point is on its way to it: frames.)
+      if (lv.drawT < (lv.openPt ? lv.openPt[0] : lv.points.length ? lv.points[lv.points.length - 1][0] : 0)) this._schedule(false, true);
     } else if (msg.type === "live_points") {
       // Start missed (wait for the next subscribe), or a replay is showing.
       if (!this._live || this._live.replay) return;
@@ -3500,7 +3510,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       return;
     }
     const now = performance.now();
-    const clock = (Number(p.elapsed) || 0) + Math.max(0, (now - (p.recvAt || 0)) / 1000);
+    // (The anchor is the earliest start the messages imply: see _clockAnchor.)
+    rev.clockBase = this._clockAnchor(rev.clockBase, (p.recvAt || 0) - (Number(p.elapsed) || 0) * 1000);
+    const clock = (now - rev.clockBase) / 1000;
     this._followEnd(rev, newest, clock, now, pts[0][0], (this._pourStep || POUR_PROFILE_STEP) + REVEAL_LAG);
   }
 
@@ -3511,7 +3523,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // running a little faster, not by a jump. `first`: where an end that has no
   // place yet starts; `seen0`: what the lag is before anything was seen.
   _followEnd(rev, newest, clock, now, first, seen0) {
-    const goal = Math.min(newest, clock - this._liveLag(rev, seen0));
+    // (A clock that is behind never leaves the end further than the limit behind.)
+    const goal = Math.max(newest - REVEAL_MAX_LAG, Math.min(newest, clock - this._liveLag(rev, seen0)));
     const from = rev.drawT;
     if (from == null) {
       rev.drawT = Math.max(first, goal);
@@ -3519,9 +3532,20 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const dt = rev.lastFrame == null ? 0 : Math.min(0.1, (now - rev.lastFrame) / 1000);
       // Far behind (a hidden tab): no crawling.
       const start = Math.max(from, goal - REVEAL_MAX_LAG);
-      rev.drawT = Math.max(from, Math.min(goal, start + dt * 1.5));
+      // (A lag that has just grown leaves the goal behind the end: it creeps on, never stands.)
+      rev.drawT = Math.max(from, goal > from ? Math.min(goal, start + dt * 1.5) : Math.min(newest, from + dt * REVEAL_CREEP));
     }
     rev.lastFrame = now;
+  }
+
+  // The brew clock's anchor (the performance time of the brew's start): every
+  // message implies one (its arrival minus its elapsed time), but a late
+  // arrival or a rounded elapsed time would put the clock back, and the timer
+  // that stands still after the auto-stop's cut would stop it. So the anchor
+  // only ever moves to an earlier start: the clock keeps running locally and
+  // never steps back within a brew. A new brew starts a new anchor.
+  _clockAnchor(old, implied) {
+    return old == null ? implied : Math.min(old, implied);
   }
 
   // How far behind the newest point the live curve's end runs, in seconds.
@@ -4298,7 +4322,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // runs on locally) and how late the newest point was (see _followEnd).
   _liveArrived(msg, observe) {
     const l = this._live;
-    if (l.phase === "brewing" && finiteNum(msg.elapsed)) l.clockBase = l.recvAt - msg.elapsed * 1000;
+    if (l.phase === "brewing" && finiteNum(msg.elapsed)) l.clockBase = this._clockAnchor(l.clockBase, l.recvAt - msg.elapsed * 1000);
     const pts = l.points;
     const newest = l.openPt ? l.openPt[0] : pts.length ? pts[pts.length - 1][0] : null;
     if (newest == null) return;
