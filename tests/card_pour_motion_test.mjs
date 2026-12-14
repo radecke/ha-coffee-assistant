@@ -368,11 +368,11 @@ scenario("3b Live: no standstill of the curve's end; no signal: it waits at the 
 scenario('4 Live: an axis that has to grow gets its new range (the weight reaches past the', () => {
   const card = liveAt(30);
   advance(100);
-  assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300], "weight axis to 300 g (3 intervals on the pace grid: the least headroom)");
+  assert.deepEqual(rightTicks(svgOf(card)), [0, 50, 100, 150, 200, 250], "weight axis to 250 g (5 intervals on the pace grid: the least headroom)");
   card._onLive(running({ elapsed: 31, water: 430, flow: 9, point: [31, 430, 9], pour: 2, target: 90 }));
   card._renderPourView(true);
   advance(1500);
-  assert.deepEqual(rightTicks(svgOf(card)), [0, 200, 400, 600], "the axis of the new range (3 intervals)");
+  assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300, 400, 500], "the axis of the new range (5 intervals: 430 g of weight, the least headroom)");
   assert.ok(!/clip-path/.test(svgOf(card)), "settled: no clip");
   scenarios++;
 });
@@ -383,7 +383,7 @@ scenario('4b A range that shrinks (a new run) shows at once, not gliding down.',
   card._onLive(running({ elapsed: 31, water: 430, flow: 9, point: [31, 430, 9], pour: 2, target: 90 }));
   advance(2000);
   card._onLive(readyMsg());
-  assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300], "ready view: its own range at once");
+  assert.deepEqual(rightTicks(svgOf(card)), [0, 50, 100, 150, 200, 250], "ready view: its own range at once");
   scenarios++;
 });
 
@@ -392,9 +392,9 @@ scenario('4c A range that shrinks in a live run shows at once, not held at the o
   const card = liveAt(30);
   card._onLive(running({ elapsed: 31, water: 430, flow: 9, point: [31, 430, 9], pour: 2, target: 90 }));
   advance(2000);
-  assert.deepEqual(rightTicks(svgOf(card)), [0, 200, 400, 600], "(settled at the large range)");
+  assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300, 400, 500], "(settled at the large range)");
   card._onLive(running({ elapsed: 31, water: 38, flow: 7, point: [31, 38, 7], profile: run(5), pour: 2, target: 90 }));
-  assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300], "the smaller range at once");
+  assert.deepEqual(rightTicks(svgOf(card)), [0, 50, 100, 150, 200, 250], "the smaller range at once");
   scenarios++;
 });
 
@@ -465,7 +465,7 @@ scenario("7 Reduced motion: no frames; the curve's end and the axes are at once"
     card._onLive(running({ elapsed: 21.5, water: pts[pts.length - 1][1], point: pts[pts.length - 1] }));
     near(markT(card), 21.5, PX / timeScale(svgOf(card)).per, "the end is at the newest point at once");
     card._onLive(running({ elapsed: 22, water: 430, flow: 9, point: [22, 430, 9], pour: 2, target: 90 }));
-    assert.deepEqual(rightTicks(svgOf(card)), [0, 200, 400, 600], "the axis at once");
+    assert.deepEqual(rightTicks(svgOf(card)), [0, 100, 200, 300, 400, 500], "the axis at once");
     assert.ok(!/clip-path/.test(svgOf(card)), "no clip");
     const seen = [];
     advance(3000, () => seen.push(lineT(card)));
