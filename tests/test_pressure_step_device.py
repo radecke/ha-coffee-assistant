@@ -158,6 +158,29 @@ async def test_a_newer_marked_target_keeps_exactly_one_press_last(hass: HomeAssi
     assert rec.calls == [("number", "number.t", 9.5), ("button", "button.s", None)]
 
 
+async def test_the_next_tick_of_the_same_phase_keeps_the_press(hass: HomeAssistant) -> None:
+    """A busy worker (the first write is still going): 0.25 s later the same phase sends the same
+    target again. It must not be queued a second time, else it would drop the phase's own press."""
+    gate = asyncio.Event()
+
+    async def slow_set_value(call: ServiceCall) -> None:
+        await gate.wait()
+
+    link, tasks = _link(hass)
+    link.mode = "pressure"
+    hass.services.async_register("number", "set_value", slow_set_value)
+    hass.services.async_register("button", "press", lambda call: None)
+    link.apply(Setpoint("pressure", 9.0, None, True), 3.0)
+    await asyncio.sleep(0)  # the worker has taken the target and waits for the device
+    link.apply(Setpoint("pressure", 9.0, None, False), 3.25)  # the next tick, unchanged
+    assert link._queue == [("button", "button.s", None)]  # noqa: SLF001
+    link.apply(Setpoint("pressure", 9.0, None, True), 3.5)  # even a mark again keeps one press
+    assert link._queue == [("button", "button.s", None)]  # noqa: SLF001
+    gate.set()
+    await asyncio.gather(*tasks)
+    link.close()
+
+
 async def test_an_unmarked_newer_target_drops_a_queued_press(hass: HomeAssistant) -> None:
     """A backlog: target 9 and its press are still queued when a step down to 6 follows without a
     mark. The device must get 6 and no press (it would mark the step down)."""

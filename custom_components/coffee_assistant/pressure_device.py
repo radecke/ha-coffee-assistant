@@ -266,6 +266,7 @@ class DeviceLink:
         self.mode: str | None = None  # the mode last sent successfully
         self._sent: dict[str, Any] = {}
         self._queue: list[tuple[str, str, Any]] = []
+        self._flying: tuple[str, Any] | None = None  # the command being sent (entity, value)
         self._worker: asyncio.Task | None = None
         self._target_t: float | None = None
         self._failing = False
@@ -291,7 +292,7 @@ class DeviceLink:
         if setpoint.mode == MODE_PRESSURE:
             if setpoint.target is not None:
                 target = round(float(setpoint.target), 2)
-                previous = self._sent.get(ents.target)
+                previous = self._last_value(ents.target)
                 moved = previous is None or abs(target - previous) >= TARGET_STEP
                 due = self._target_t is None or now - self._target_t >= TARGET_INTERVAL
                 if moved and (due or self.mode != MODE_PRESSURE or step):
@@ -305,7 +306,7 @@ class DeviceLink:
         # Cap: the cap value (for a pressure phase with a flow limit ProfileRun
         # passes the target as the cap), then the mode; the pump power number
         # (the maximum in this mode) is written by the pump queue.
-        previous = self._sent.get(ents.cap)
+        previous = self._last_value(ents.cap)
         due = self._target_t is None or now - self._target_t >= TARGET_INTERVAL
         if (previous is None or abs(cap - previous) >= TARGET_STEP) and (
             due or self.mode != MODE_CAP or step
@@ -317,6 +318,18 @@ class DeviceLink:
         if step:
             commands.append(("button", ents.step, None))
         return commands
+
+    def _last_value(self, entity: str) -> Any:
+        """The value the device has or will get from this link: the newest still queued, else the one
+        being sent, else the last one sent. A value equal to it is not sent again. Without the queue a backlog made the
+        unchanged target of a phase count as moved, and the number queued again (without the mark)
+        dropped the phase's own press."""
+        for _, queued, value in reversed(self._queue):
+            if queued == entity:
+                return value
+        if self._flying is not None and self._flying[0] == entity:
+            return self._flying[1]
+        return self._sent.get(entity)
 
     @callback
     def apply(self, setpoint: Setpoint, now: float, after: Any = None) -> None:
@@ -363,7 +376,12 @@ class DeviceLink:
                         await asyncio.shield(after)
                 except Exception:  # noqa: BLE001 - the mode goes out anyway
                     _LOGGER.debug("%s: the pump power write did not finish in time", self.address)
-            if await self._call(domain, entity, value):
+            self._flying = (entity, value)
+            try:
+                done = await self._call(domain, entity, value)
+            finally:
+                self._flying = None
+            if done:
                 self.sent_any = True
                 if entity == self.entities.mode:
                     self.mode = value

@@ -1292,7 +1292,9 @@ static void test_step_up_with_pressure() {
     make(c, 3.7f, 3.0f);
     hold(c, 3.7f, 300);
     float target = 3.0f, lv = 100.0f;
-    for (int i = 0; i < 24; i++) {  // 3 -> 9 bar; above 0.7 of the target the old band saturates anyway
+    // 3 -> 12.25 bar in 0.25 steps (37 steps). At a steady 3.7 bar the old band 0.7 saturates only above
+    // 12.33 bar (the pressure below 0.3 x target); every step must be controlled.
+    for (int i = 0; i < 37; i++) {
       target += 0.25f;
       c.set_target(target);
       lv = c.step(0.01f, 3.7f);
