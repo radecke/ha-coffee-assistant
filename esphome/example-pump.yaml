@@ -54,7 +54,9 @@ psm_pump:
   update_interval: 1s
 
   # Optional. Leave this block out if there is no pressure sensor: the pump
-  # then stays in mode power and none of the five entities below exist.
+  # then stays in mode power and none of the entities below exist: Pump mode, Target pressure,
+  # Pressure cap, Pressure, Controller power and (1.4.0b4) the button Pressure step. No YAML is
+  # needed for them; the component creates them with fixed names.
   pressure_sensor:
     adc: pressure_adc
     full_scale: 12        # bar at the sensor's upper voltage (a 0-12 bar sensor)

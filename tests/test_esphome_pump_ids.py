@@ -106,3 +106,17 @@ def test_native_controller_tests_pass() -> None:
     )
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-2000:]
     assert "ALL PASSED" in done.stdout
+
+
+def test_the_optional_step_button_follows_from_its_fixed_name() -> None:
+    """1.4.0b4: the sixth entity (button ``Pressure step``, optional for the integration)."""
+    tree = ast.parse(COMPONENT_INIT.read_text())
+    entity = next(
+        ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "PRESSURE_STEP_ENTITY" for t in node.targets)
+    )
+    const = importlib.import_module("custom_components.coffee_assistant.const")
+    assert sanitize(snake_case(entity[1])) == entity[0]
+    assert (const.PRESSURE_DEVICE_STEP_OBJECT_ID, const.PRESSURE_DEVICE_STEP_NAME) == tuple(entity)

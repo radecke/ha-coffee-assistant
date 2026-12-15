@@ -579,7 +579,9 @@ class ProfileControl:
                 seed = prun.device_seed()
                 if seed is not None:
                     after = self._set(run, seed)
-            self._device_apply(run, setpoint, t, after)  # after the power (cap: its maximum)
+            step = prun.take_device_step() if setpoint[0] != MODE_POWER else False
+            # after the power (cap: its maximum); a step mark goes with the target
+            self._device_apply(run, setpoint, t, after, step)
         phase_changed = len(prun.phases) != phases
         if new is None and phase_changed:
             self.throttle.notify()  # a phase change (select attributes)
@@ -614,7 +616,8 @@ class ProfileControl:
             _LOGGER.exception("%s: handling a refused device mode failed", self.throttle.station.address)
 
     def _device_apply(
-        self, run: _Run, setpoint: Any, t: float, after: asyncio.Task | None = None
+        self, run: _Run, setpoint: Any, t: float, after: asyncio.Task | None = None,
+        step: bool = False,
     ) -> None:
         """Send the device setpoint (mode, target pressure, cap) of this
         update; never raises."""
@@ -625,7 +628,7 @@ class ProfileControl:
         if mode != MODE_POWER and not run.device_dirty:
             run.device_dirty = True
             self.throttle.device_dirty(link.entities)  # stored until it is set back
-        link.apply(Setpoint(mode, target, cap), t, after)
+        link.apply(Setpoint(mode, target, cap, step), t, after)
 
     def _pressure_age(self) -> float | None:
         """How old the newest pressure value is (s, on the station's clock);

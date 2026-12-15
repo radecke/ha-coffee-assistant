@@ -20,6 +20,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/button/button.h"
 #include "esphome/components/number/number.h"
 #include "esphome/components/select/select.h"
 #include "esphome/components/voltage_sampler/voltage_sampler.h"
@@ -55,6 +56,11 @@ class PumpNumber : public number::Number, public Parented<PSMPump> {
  protected:
   void control(float value) override;
   bool is_cap_{false};
+};
+
+class PumpStepButton : public button::Button, public Parented<PSMPump> {
+ protected:
+  void press_action() override;
 };
 
 class PSMPump : public PollingComponent {
@@ -111,6 +117,7 @@ class PSMPump : public PollingComponent {
   void set_mode_select(PumpModeSelect *s) { this->mode_select_ = s; }
   void set_target_number(PumpNumber *n) { this->target_number_ = n; }
   void set_cap_number(PumpNumber *n) { this->cap_number_ = n; }
+  void set_step_button(PumpStepButton *b) { this->step_button_ = b; }
   void set_pressure_sensor(sensor::Sensor *s) { this->pressure_sensor_ = s; }
   void set_controller_power_sensor(sensor::Sensor *s) { this->controller_power_sensor_ = s; }
 
@@ -118,6 +125,8 @@ class PSMPump : public PollingComponent {
   bool request_mode(PumpMode mode);
   void set_target_pressure(float bar) { this->ctrl_.set_target(bar); }
   void set_pressure_cap(float bar) { this->ctrl_.set_cap(bar); }
+  /// Button "Pressure step": the target (or cap) just written steps up; see PumpController::arm_step.
+  void mark_pressure_step() { this->ctrl_.arm_step(); }
 
   /// Wanted power in percent (0..100), rounded to whole percent. In mode
   /// power it is the pump level; in mode cap the start and top value.
@@ -163,6 +172,7 @@ class PSMPump : public PollingComponent {
   PumpModeSelect *mode_select_{nullptr};
   PumpNumber *target_number_{nullptr};
   PumpNumber *cap_number_{nullptr};
+  PumpStepButton *step_button_{nullptr};
   sensor::Sensor *pressure_sensor_{nullptr};
   sensor::Sensor *controller_power_sensor_{nullptr};
   HighFrequencyLoopRequester high_freq_;

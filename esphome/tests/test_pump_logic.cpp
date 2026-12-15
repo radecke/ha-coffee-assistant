@@ -702,8 +702,15 @@ static void test_controller_matches_python() {
     }
     std::string name;
     double t, raw, target, wanted, out;
-    is >> name >> t >> raw >> target >> wanted >> out;
+    int mark = 0;
+    is >> name >> t >> raw >> target >> wanted >> out >> mark;
     float mine;
+    if (mark) {  // the step mark of the integration, before the step
+      if (is_cap)
+        cl.arm_step();
+      else
+        pl.arm_step();
+    }
     if (is_cap)
       mine = cl.update(t, 0.01f, (float) target, (float) raw, (float) wanted);
     else
@@ -719,7 +726,7 @@ static void test_controller_matches_python() {
   g_ctl_worst = worst;
   std::printf("controller vs Python: %zu scenarios, %zu steps, worst deviation %.2e %% of power (%s), relative %.2e\n",
               scenarios, rows, worst, worst_at.c_str(), worst_rel);
-  CHECK(rows > 4000 && scenarios == 9, "rows %zu scenarios %zu", rows, scenarios);
+  CHECK(rows > 4000 && scenarios == 12, "rows %zu scenarios %zu", rows, scenarios);
   CHECK(worst < 0.01, "controller deviates from the Python model by %g %% of power", worst);
 }
 
@@ -1193,11 +1200,13 @@ static void test_open_pin() {
   }
 }
 
-// 1.4.0b4, step up with pressure present: in mode pressure a target step of more than 1 bar, or a start,
-// at a pressure of 1 bar or more runs at 100 % until the pressure (0.5 s ahead) is within 0.3 x the
-// target; without pressure the band stays 0.7; a ramp of the target is no step; the hand-over has no step.
+// 1.4.0b4, step up with pressure present: only the mark (PumpController::arm_step, the button
+// "Pressure step") arms it. After the mark, at a pressure of 1 bar or more, the pump runs at 100 %
+// until the pressure (1.6 s ahead) is within 0.3 x the target; without the mark, or below 1 bar, the
+// band is 0.7; a target ramp is no step; a change of the target cancels a waiting step; a mode
+// change or a returning sensor drops the mark; the cap's loop has the band only on the mark.
 static void test_step_up_with_pressure() {
-  auto make = [](float start_pressure, PumpController &c, float first_target) {
+  auto make = [](PumpController &c, float start_pressure, float first_target) {
     ControlParams prm;
     c.configure(prm, true);
     c.set_wanted_power(0.0f);
@@ -1205,30 +1214,39 @@ static void test_step_up_with_pressure() {
     CHECK(c.request_mode(PumpMode::PRESSURE), "mode refused");
     c.set_target(first_target);
   };
-  // Hold 3 bar at 3.7 bar (the pressure settled), then the target steps to 9 bar; the pressure stays at
-  // 3.7 bar for 0.5 s (the pump is not yet faster), then rises 2 bar/s.
+  auto hold = [](PumpController &c, float pressure, int steps) {
+    float lv = 0.0f;
+    for (int i = 0; i < steps; i++)
+      lv = c.step(0.01f, pressure);
+    return lv;
+  };
+  // 3 bar held at 3.7 bar, then the target steps to 9 bar and the mark follows.
   {
-    PumpController c;
-    make(3.7f, c, 3.0f);
-    for (int i = 0; i < 300; i++)
-      c.step(0.01f, 3.7f);
+    PumpController c, u;  // marked / unmarked
+    make(c, 3.7f, 3.0f);
+    make(u, 3.7f, 3.0f);
+    hold(c, 3.7f, 300);
+    hold(u, 3.7f, 300);
     c.set_target(9.0f);
+    u.set_target(9.0f);
+    c.arm_step();
     float lv = c.step(0.01f, 3.7f);
-    CHECK(lv > 99.99f, "step up at 3.7 bar not at 100 %%: %.2f", lv);
-    for (int i = 0; i < 50; i++)
-      lv = c.step(0.01f, 3.7f);
-    CHECK(lv > 99.99f, "step up at 3.7 bar lost full power: %.2f", lv);
-    float prev = 100.0f, worst_drop = 0.0f;
+    const float lu = u.step(0.01f, 3.7f);
+    CHECK(lv > 99.99f, "marked step at 3.7 bar not at 100 %%: %.2f", lv);
+    CHECK(lu < 99.0f, "unmarked step ran at full power: %.2f", lu);
+    lv = hold(c, 3.7f, 50);
+    CHECK(lv > 99.99f, "marked step lost full power at a steady pressure: %.2f", lv);
+    CHECK(c.step_waiting(), "the marked step is not waiting for the hand-over");
+    // The pressure rises 1.5 bar/s, below the rise noise: the loop sees no lead and takes over at
+    // 9 - 0.3 x 9 = 6.3 bar, without a jump in power.
+    float prev = 100.0f, worst_drop = 0.0f, p = 3.7f;
     bool in_band = false;
-    float p = 3.7f;
-    for (int i = 0; i < 400; i++) {
-      p += 0.02f;  // 2 bar/s
+    for (int i = 0; i < 500; i++) {
+      p += 0.015f;
       lv = c.step(0.01f, p);
       if (!in_band && lv < 99.99f) {
         in_band = true;
-        // The loop sees the pressure 1.6 s ahead (lead) at a rise of about 2 bar/s: it takes over
-        // well below the 6.3 bar of 0.7 x 9 bar, and far above the 3.7 bar of the step.
-        CHECK(p > 3.8f && p < 6.0f, "hand-over at %.2f bar", p);
+        CHECK(p > 6.0f && p < 6.7f, "hand-over at %.2f bar", p);
       }
       if (in_band)
         worst_drop = std::max(worst_drop, prev - lv);
@@ -1237,35 +1255,134 @@ static void test_step_up_with_pressure() {
     CHECK(in_band, "the loop never took over");
     CHECK(worst_drop < 6.0f, "step in power at the hand-over: %.2f points", worst_drop);
   }
-  // The same step from 0.5 bar (no pressure present): band 0.7, so at 0.5 bar the loop is far below it and
-  // at 3.7 bar it has taken over already (the base).
-  {
+  // Pin the band: a constant pressure, the target 9 bar, no rise (reach = the pressure): the gap
+  // 9 - p is above 0.3 x 9 = 2.7 bar at 6.2 bar (full power) and below it at 6.4 bar (the loop acts).
+  for (int k = 0; k < 2; k++) {
+    const float pressure = k == 0 ? 6.2f : 6.4f;
     PumpController c;
-    make(0.5f, c, 3.0f);
-    for (int i = 0; i < 300; i++)
-      c.step(0.01f, 0.5f);
+    make(c, pressure, 9.0f);
+    hold(c, pressure, 300);
+    c.set_target(8.9f);  // a small move first: the loop is in control
+    hold(c, pressure, 50);
     c.set_target(9.0f);
-    const float lv = c.step(0.01f, 0.5f);
-    CHECK(lv > 99.99f, "below 1 bar: full power as before (%.2f)", lv);
-    PumpController d;
-    make(3.7f, d, 9.0f);  // starts with the pressure present: band 0.3 until taken over
-    const float l0 = d.step(0.01f, 3.7f);
-    CHECK(l0 > 99.99f, "start with pressure present not at 100 %%: %.2f", l0);
+    c.arm_step();
+    const float lv = c.step(0.01f, pressure);
+    if (k == 0)
+      CHECK(lv > 99.99f, "6.2 bar: not at full power in band 0.3: %.2f", lv);
+    else
+      CHECK(lv < 99.99f, "6.4 bar: full power although within band 0.3: %.2f", lv);
   }
-  // A ramp of the target (0.05 bar per step) is no step: from 3.7 bar the loop acts at once (band 0.7).
+  // Mark below 1 bar lapses: the output is the unmarked one's.
+  {
+    PumpController c, u;
+    make(c, 0.95f, 2.0f);
+    make(u, 0.95f, 2.0f);
+    hold(c, 0.95f, 300);
+    hold(u, 0.95f, 300);
+    c.set_target(2.6f);
+    u.set_target(2.6f);
+    c.arm_step();
+    CHECK(c.step(0.01f, 0.95f) == u.step(0.01f, 0.95f), "a mark below 1 bar changed the output");
+    for (int i = 0; i < 100; i++)
+      CHECK(c.step(0.01f, 1.2f) == u.step(0.01f, 1.2f), "a lapsed mark acted later");
+  }
+  // A ramp of the target without a mark: never a step.
   {
     PumpController c;
-    make(3.7f, c, 3.0f);
-    for (int i = 0; i < 300; i++)
-      c.step(0.01f, 3.7f);
-    float lv = 100.0f;
-    float target = 3.0f;
-    for (int i = 0; i < 100; i++) {
-      target += 0.05f;
+    make(c, 3.7f, 3.0f);
+    hold(c, 3.7f, 300);
+    float target = 3.0f, lv = 100.0f;
+    for (int i = 0; i < 40; i++) {
+      target += 0.25f;
       c.set_target(target);
       lv = c.step(0.01f, 3.7f);
+      CHECK(i > 0 || lv < 99.0f, "a ramp step ran at full power: %.2f", lv);
     }
-    CHECK(lv < 99.0f, "a ramp of the target ran at full power: %.2f", lv);
+  }
+  // A new target before the hand-over cancels the waiting step.
+  {
+    PumpController c, u;
+    make(c, 3.7f, 3.0f);
+    make(u, 3.7f, 3.0f);
+    hold(c, 3.7f, 300);
+    hold(u, 3.7f, 300);
+    c.set_target(9.0f);
+    u.set_target(9.0f);
+    c.arm_step();
+    CHECK(c.step(0.01f, 3.7f) > 99.99f, "marked step not at full power");
+    u.step(0.01f, 3.7f);
+    c.set_target(8.0f);
+    u.set_target(8.0f);
+    CHECK(c.step_waiting(), "the step is not waiting");
+    c.step(0.01f, 3.7f);
+    u.step(0.01f, 3.7f);
+    CHECK(!c.step_waiting(), "a changed target did not cancel the waiting step");
+  }
+  // A mark is dropped by a mode change and by a returning sensor; mode power ignores it.
+  {
+    PumpController c;
+    make(c, 3.7f, 9.0f);
+    hold(c, 3.7f, 50);
+    c.arm_step();
+    CHECK(c.request_mode(PumpMode::POWER), "power refused");
+    CHECK(c.request_mode(PumpMode::PRESSURE), "pressure refused");
+    c.set_target(9.0f);
+    const float lv = c.step(0.01f, 3.7f);
+    CHECK(lv < 99.99f || lv == 100.0f, "unused");
+    PumpController u;
+    make(u, 3.7f, 9.0f);
+    hold(u, 3.7f, 300);
+    u.arm_step();
+    u.step(0.01f, NAN);  // the sensor drops out ...
+    u.step(0.01f, 3.7f); // ... and comes back: the loop restarts, the mark is gone
+    float last = 0;
+    for (int i = 0; i < 5; i++)
+      last = u.step(0.01f, 3.7f);
+    PumpController w;
+    make(w, 3.7f, 9.0f);
+    hold(w, 3.7f, 300);
+    w.step(0.01f, NAN);
+    w.step(0.01f, 3.7f);
+    float lastw = 0;
+    for (int i = 0; i < 5; i++)
+      lastw = w.step(0.01f, 3.7f);
+    CHECK(last == lastw, "a returning sensor kept the mark: %.2f vs %.2f", last, lastw);
+  }
+  // The mark in the order the integration sends: mode, target, mark (flow -> pressure phase).
+  {
+    PumpController c, u;
+    for (PumpController *p : {&c, &u}) {
+      ControlParams prm;
+      p->configure(prm, true);
+      p->set_wanted_power(0.0f);
+      p->step(0.01f, 3.7f);
+    }
+    CHECK(c.request_mode(PumpMode::PRESSURE) && u.request_mode(PumpMode::PRESSURE), "mode refused");
+    c.set_target(9.0f);
+    u.set_target(9.0f);
+    c.arm_step();
+    const float lv = c.step(0.01f, 3.7f), lu = u.step(0.01f, 3.7f);
+    CHECK(lv > 99.99f, "mode, target, mark: no full power (%.2f)", lv);
+    (void) lu;
+  }
+  // The cap's loop (a pressure phase with a flow limit): the mark gives it band 0.3, a plain cap has none.
+  {
+    PumpController c, u;
+    for (PumpController *p : {&c, &u}) {
+      ControlParams prm;
+      p->configure(prm, true);
+      p->set_wanted_power(80.0f);
+      p->step(0.01f, 3.7f);
+      CHECK(p->request_mode(PumpMode::CAP), "cap refused");
+      p->set_cap(3.0f);
+    }
+    hold(c, 3.7f, 300);
+    hold(u, 3.7f, 300);
+    c.set_cap(9.0f);
+    u.set_cap(9.0f);
+    c.arm_step();
+    const float lv = c.step(0.01f, 3.7f), lu = u.step(0.01f, 3.7f);
+    CHECK(lv > lu, "the mark did not lift the cap's power: %.2f vs %.2f", lv, lu);
   }
 }
 

@@ -28,12 +28,12 @@ part works only inside that band, so the headspace fill of a dry puck cannot
 wind it up. This replaces the soft start and the fill guard of 1.2.x (the
 guard's code and constants stay, it is off, ``fill_guard``).
 
-Step up with pressure present (1.4.0b4): a pressure phase that starts, or a target that steps up
-(more than PRESSURE_STEP_JUMP bar within one step, a transition's ramp is none), while the
-filtered pressure is at least PRESSURE_SEED_MIN_PRESSURE, keeps the saturated power until the
-pressure, seen as above, is within PRESSURE_STEP_BAND of the target; then the loop takes over
-as before and the band above applies for the rest. Without pressure the band above applies.
-Only a pressure phase's loop has it (``step_band``), not the cap's.
+Step up with pressure present (1.4.0b4): the caller marks (``arm_step``) a pressure phase that
+starts after another phase of the brew, or a target that steps up without a transition. At the
+next control step, with the filtered pressure at least PRESSURE_SEED_MIN_PRESSURE, the loop keeps
+the saturated power until the pressure, seen as above, is within PRESSURE_STEP_BAND of the
+target; then it takes over as before and the band above applies for the rest. Without a mark, or
+without pressure, the band above applies. A change of the target cancels a waiting step. The cap's loop has it only on a mark (the device's pressure phase with a flow limit).
 
 ``CapLoop``: the same loop with the cap as target, active only where it
 limits: its output is a ceiling for the wanted power (the lower of both
@@ -106,14 +106,14 @@ PRESSURE_SEED_MIN_PRESSURE = 1.0
 # pump's lag of 0.3-0.6 s, so the loop is in time for a fast rise).
 PRESSURE_HANDOVER_BAND = 0.7
 PRESSURE_HANDOVER_LEAD = 0.5
-# Step up with pressure present (1.4.0b4): a pressure phase starts, or its target steps up
-# (more than PRESSURE_STEP_JUMP bar within one control step: not a transition's ramp), while
-# the filtered pressure is at least PRESSURE_SEED_MIN_PRESSURE. Then the hand-over band is
-# PRESSURE_STEP_BAND until the loop has taken over (full power until the pressure, seen as
-# for the hand-over, is within that share of the target); after that the band above applies.
-# Without pressure at the start or the step the band above applies unchanged.
+# Step up with pressure present (1.4.0b4): the caller marks a pressure phase that starts after
+# another phase of the brew, or a target that steps up (no transition), with ``arm_step``. On the
+# next control step the loop uses the hand-over band PRESSURE_STEP_BAND, if the filtered pressure
+# is at least PRESSURE_SEED_MIN_PRESSURE (else the mark lapses). It keeps the saturated power
+# until the pressure, seen as for the hand-over, is within that share of the target; then the loop
+# takes over and the band above applies for the rest. A change of the target before the
+# hand-over cancels it. Without a mark the band above applies unchanged.
 PRESSURE_STEP_BAND = 0.3
-PRESSURE_STEP_JUMP = 1.0
 # Hysteresis of the cap's hand-over (``CapLoop``; a pressure phase has none): once the cap's loop has
 # taken over it hands the power back to the saturated output only when the pressure (seen as for the
 # hand-over) is more than this share of the cap below it. A dip on the way up (the puck seals, the
@@ -241,6 +241,8 @@ class PressureLoop:
         # Band of a step up with pressure present (None: off, the cap's loop has none).
         self.step_band = step_band
         self.stepping = False  # a step up with pressure present waits for the hand-over
+        self._armed = False  # ``arm_step`` was called, the next control step takes it
+        self._step_target = 0.0
         self.holding = False  # the pressure reached its share once (fill guard)
         self.in_control = False  # the loop has taken over (hand-over hysteresis)
         self._slow: float | None = None
@@ -279,12 +281,24 @@ class PressureLoop:
         self.holding = False
         self.in_control = False
         self.stepping = False
+        self._armed = False
         self._slow = None
         self.u_dry = self.u + math.log(PRESSURE_FILL_BOOST)
         self._obs_t = None
         self._rise.reset()
         self.rise = 0.0
         self._target_prev = None
+
+    def arm_step(self) -> None:
+        """Mark a step up (module doc): the next control step uses the band ``step_band``
+        when the filtered pressure is at least PRESSURE_SEED_MIN_PRESSURE; else the mark lapses.
+        Call it after ``start``."""
+        self._armed = True
+
+    def cancel_step(self) -> None:
+        """Drop a mark and a waiting step (a new phase without a mark)."""
+        self._armed = False
+        self.stepping = False
 
     def observe(self, t: float, pressure: float) -> None:
         """A new sensor value at time ``t`` (1.2.0a3: every value, none is
@@ -337,12 +351,12 @@ class PressureLoop:
         ahead = self.filtered + lead * rise
         if self.handover_band > 0.0:
             reach = self.filtered + max(lead, self.handover_lead) * rise
-            if (
-                self.step_band is not None
-                and self.filtered >= PRESSURE_SEED_MIN_PRESSURE
-                and (self._target_prev is None or target - self._target_prev > PRESSURE_STEP_JUMP)
-            ):
-                self.stepping = True  # a start or a step up with the pressure present
+            if self._armed:
+                self._armed = False
+                self.stepping = self.step_band is not None and self.filtered >= PRESSURE_SEED_MIN_PRESSURE
+                self._step_target = target
+            elif self.stepping and abs(target - self._step_target) > 1e-6:
+                self.stepping = False  # the target moved on before the hand-over
             band = self.release_band if self.in_control else self.handover_band
             if self.stepping and self.step_band is not None:
                 band = self.step_band
@@ -422,6 +436,7 @@ class CapLoop:
         self.release_band = CAP_RELEASE_BAND if release_band is None else release_band
         self.rise_noise = PRESSURE_RISE_NOISE if rise_noise is None else rise_noise
         self.loop = self._new_loop()
+        self._step_pending = False  # ``arm_step`` before the loop started
         self.ceiling: float | None = None  # profile %, None = not limiting
         self._rise = RiseEstimator()
         self._hold = RiseEstimator(max(self.hold_window, CAP_SLOPE_WINDOW))
@@ -433,10 +448,20 @@ class CapLoop:
         # The loop sees the pressure with the cap's lead already added, so its
         # hand-over test adds none.
         return PressureLoop(CAP_KP, CAP_KI, self.ki_over, CAP_STEP_MAX, fill_guard=False, handover_lead=0.0,
-                            handover_band=self.band, release_band=self.release_band)
+                            handover_band=self.band, release_band=self.release_band,
+                            step_band=PRESSURE_STEP_BAND)
+
+    def arm_step(self) -> None:
+        """Mark a step up (device mode, a pressure phase with a flow limit; ``PressureLoop.arm_step``).
+        Only a mark gives the cap's loop the band PRESSURE_STEP_BAND; a plain cap never has it."""
+        if self.ceiling is None:
+            self._step_pending = True
+        else:
+            self.loop.arm_step()
 
     def reset(self) -> None:
         self.loop = self._new_loop()
+        self._step_pending = False
         self.ceiling = None
         self._rise.reset()
         self._hold.reset()
@@ -471,6 +496,9 @@ class CapLoop:
             # the loop saturates there (``PressureLoop`` hand-over).
             self.loop.start(min(100.0, wanted * (1.0 + CAP_HEADROOM)), None)
             self.ceiling = self.loop.power
+            if self._step_pending:
+                self._step_pending = False
+                self.loop.arm_step()
         # The ceiling never runs further above the wanted power than the
         # headroom: tracking, so it limits as soon as the cap is reached.
         top = min(100.0, max(PRESSURE_P_MIN, wanted * (1.0 + CAP_HEADROOM)))

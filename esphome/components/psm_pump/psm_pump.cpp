@@ -80,6 +80,8 @@ void PumpNumber::control(float value) {
   this->publish_state(value);
 }
 
+void PumpStepButton::press_action() { this->parent_->mark_pressure_step(); }
+
 void PSMPump::publish_pressure_() {
   if (this->pressure_sensor_ != nullptr)
     this->pressure_sensor_->publish_state(this->sensor_.bar());  // NaN while not valid

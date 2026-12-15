@@ -215,11 +215,10 @@ struct ControlParams {
   // A start or a step up of the target with pressure present uses ``step_band`` (see below) instead.
   float handover_band{0.7f};
   float handover_lead{0.5f};      // s
-  // Step up with pressure present (pressure_model.PRESSURE_STEP_*): a start or a target step of more
-  // than step_jump bar within one step, at a filtered pressure of at least seed_min_pressure, hands over
-  // at this band until the loop has taken over.
+  // Step up with pressure present (pressure_model.PRESSURE_STEP_BAND): after a mark (arm_step) the
+  // hand-over band is this one until the loop has taken over, if the filtered pressure is at least
+  // seed_min_pressure at the next control step.
   float step_band{0.3f};
-  float step_jump{1.0f};          // bar
   float cap_handover_band{0.7f};  // the cap's loop (pressure_model.DEVICE_CAP)
   float cap_release_band{0.95f};  // CAP_RELEASE_BAND: hysteresis of the cap loop's hand-over
   float cap_rise_noise{0.0f};     // bar/s
@@ -354,12 +353,20 @@ class PressureLoop {
     this->holding_ = false;
     this->in_control_ = false;
     this->stepping_ = false;
+    this->armed_ = false;
     this->slow_valid_ = false;
     this->u_dry_ = this->u_ + std::log(this->prm_->fill_boost);
     this->obs_valid_ = false;
     this->rise_.reset();
     this->rise_now_ = 0.0f;
     this->target_prev_valid_ = false;
+  }
+
+  /// Mark a step up (pressure_model.PressureLoop.arm_step); call it after start().
+  void arm_step() { this->armed_ = true; }
+  void cancel_step() {
+    this->armed_ = false;
+    this->stepping_ = false;
   }
 
   /// A new sensor value at time ``t`` (``dt`` s after the previous one): the
@@ -404,9 +411,13 @@ class PressureLoop {
     const float ref = std::max(target, c.ref_min);
     if (this->handover_band_ > 0.0f) {
       const float reach = this->filtered_ + std::max(lead, this->handover_lead_) * rise;
-      if (this->step_band_ > 0.0f && this->filtered_ >= c.seed_min_pressure &&
-          (!this->target_prev_valid_ || target - this->target_prev_ > c.step_jump))
-        this->stepping_ = true;  // a start or a step up with the pressure present
+      if (this->armed_) {
+        this->armed_ = false;
+        this->stepping_ = this->step_band_ > 0.0f && this->filtered_ >= c.seed_min_pressure;
+        this->step_target_ = target;
+      } else if (this->stepping_ && std::fabs(target - this->step_target_) > 1e-6f) {
+        this->stepping_ = false;  // the target moved on before the hand-over
+      }
       float band = this->in_control_ ? this->release_band_ : this->handover_band_;
       if (this->stepping_ && this->step_band_ > 0.0f)
         band = this->step_band_;
@@ -475,6 +486,7 @@ class PressureLoop {
   }
 
   float power() const { return this->power_; }
+  bool stepping() const { return this->stepping_; }
   bool holding() const { return this->holding_; }
   bool limited() const { return this->limited_; }
   float filtered() const { return this->filtered_; }
@@ -492,6 +504,8 @@ class PressureLoop {
   float release_band_{0.7f};
   float step_band_{0.0f};
   bool stepping_{false};  // a step up with pressure present waits for the hand-over
+  bool armed_{false};     // arm_step() was called, the next control step takes it
+  float step_target_{0.0f};
   bool holding_{false};
   bool in_control_{false};  // the loop has taken over (hand-over hysteresis)
   float slow_{0.0f};
@@ -523,10 +537,20 @@ class CapLoop {
     this->loop_ = PressureLoop(this->prm_, this->prm_->cap_kp, this->prm_->cap_ki, this->prm_->cap_ki_over,
                                this->prm_->cap_step_max_per_s, false, this->prm_->cap_int_max,
                                this->prm_->filter_tau, 0.0f, 0.0f, 0.0f,  // the lead is in its input
-                               this->prm_->cap_handover_band, this->prm_->cap_release_band);
+                               this->prm_->cap_handover_band, this->prm_->cap_release_band, this->prm_->step_band);
+    this->step_pending_ = false;
     this->has_ceiling_ = false;
     this->ceiling_ = 100.0f;
     this->rise_.reset();
+  }
+
+  /// Mark a step up (a pressure phase with a flow limit, see PressureLoop::arm_step). Only a mark
+  /// gives the cap's loop the step band; a plain cap never has it.
+  void arm_step() {
+    if (!this->has_ceiling_)
+      this->step_pending_ = true;
+    else
+      this->loop_.arm_step();
   }
 
   /// The power (%) to command: ``wanted`` limited by the cap; ``pressure`` is the raw value.
@@ -538,6 +562,10 @@ class CapLoop {
       this->loop_.start(std::min(100.0f, wanted * (1.0f + c.cap_headroom)));
       this->ceiling_ = this->loop_.power();
       this->has_ceiling_ = true;
+      if (this->step_pending_) {
+        this->step_pending_ = false;
+        this->loop_.arm_step();
+      }
     }
     const float top = std::min(100.0f, std::max(c.p_min, wanted * (1.0f + c.cap_headroom)));
     const float lead =
@@ -553,6 +581,7 @@ class CapLoop {
   const ControlParams *prm_{nullptr};
   PressureLoop loop_;
   bool has_ceiling_{false};
+  bool step_pending_{false};
   float ceiling_{100.0f};
   RiseEstimator rise_;
 };
@@ -644,6 +673,13 @@ class PumpController {
         }
         this->loop_.start(std::max(this->prm_.p_min, std::min(100.0f, seed)));
         this->started_ = true;
+        if (this->step_pending_) {
+          this->step_pending_ = false;
+          this->loop_.arm_step();
+        }
+      } else if (this->step_pending_) {
+        this->step_pending_ = false;
+        this->loop_.arm_step();
       }
       this->level_ = this->loop_.update(this->time_, dt, this->target_, pressure_bar, 100.0f, this->prm_.lead);
     } else {  // CAP
@@ -655,6 +691,20 @@ class PumpController {
     }
     return this->level_;
   }
+
+  /// The step mark of the integration (button ``Pressure step``), sent after the target (or cap) and
+  /// the mode: the next control step of the pressure loop (mode pressure) or of the cap's loop (mode
+  /// cap, with a cap set) uses the step band. In mode power it does nothing. A mode change or a
+  /// returning sensor drops an earlier mark (reset_loops_); only the mark arms.
+  void arm_step() {
+    if (this->mode_ == PumpMode::PRESSURE)
+      this->step_pending_ = true;
+    else if (this->mode_ == PumpMode::CAP && this->cap_ > 0.0f)
+      this->cap_loop_.arm_step();
+  }
+
+  /// A marked step waits for the hand-over (for the tests).
+  bool step_waiting() const { return this->loop_.stepping(); }
 
   PumpMode mode() const { return this->mode_; }
   float level() const { return this->level_; }
@@ -670,6 +720,7 @@ class PumpController {
                                false, this->prm_.int_max, this->prm_.filter_tau, this->prm_.sp_weight,
                                this->prm_.sp_exp, -1.0f, -1.0f, -1.0f, this->prm_.step_band);
     this->started_ = false;
+    this->step_pending_ = false;
     this->seed_from_power_ = false;
     this->cap_loop_.reset();
   }
@@ -683,6 +734,7 @@ class PumpController {
   float level_{100.0f};
   bool sensor_valid_{false};
   bool started_{false};
+  bool step_pending_{false};  // arm_step() in mode pressure, taken at the next step
   bool seed_from_power_{false};  // mode pressure was entered from power (wanted_ is the seed)
   bool api_ok_{false};
   bool api_known_{false};

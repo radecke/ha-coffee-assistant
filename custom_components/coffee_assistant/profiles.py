@@ -192,8 +192,8 @@ from .pressure_model import (
     PRESSURE_STALE_MIN,
     PRESSURE_SEED_MIN_PRESSURE,
     PRESSURE_SEED_SHARE,
-    CapLoop,
     PRESSURE_STEP_BAND,
+    CapLoop,
     PressureLoop,
 )
 from .stop_model import (
@@ -2430,6 +2430,9 @@ class ProfileRun:
         self._ploop = PressureLoop(step_band=PRESSURE_STEP_BAND)
         self._ploop.int_max = PRESSURE_INT_MAX_FAST
         self._ploop.sp_weight = PRESSURE_SETPOINT_WEIGHT
+        # 1.4.0b4: a pressure phase marks a step up (``_step_marker``); the device gets the mark once
+        # (``take_device_step``).
+        self._dev_step = False
         self._pplateau: float | None = None  # since when the pressure stands at its target
         self._pplateau_power = [0.0, 0.0]
         self._pplateau_sum = [0.0, 0.0, 0.0]
@@ -2725,6 +2728,19 @@ class ProfileRun:
             # No start time: the first update steps at once (a loop far below its
             # target saturates from the first step, ``PressureLoop`` hand-over).
             self._ploop.start(seed, None)
+        # 1.4.0b4: a pressure phase that starts after another phase of the brew, or a target that
+        # steps up without a transition, is a step up (the first phase of a brew never is, steps
+        # down never are); the loop acts on it only with a pressure present.
+        step = (
+            self.index > 0
+            and (phase.transition == TRANSITION_INSTANT or phase.transition_duration <= 0)
+            and (not prev_pressure or self._ptarget is None or phase.pressure > self._ptarget + 1e-9)
+        )
+        if step:
+            self._ploop.arm_step()
+        else:
+            self._ploop.cancel_step()
+        self._dev_step = step and self.device_mode
         self._ploop.sp_exp = self._lag_model().pressure_exp
         self._pplateau = None
         self._ptarget_now = self._pfrom
@@ -3383,6 +3399,12 @@ class ProfileRun:
         if learned is not None:
             seed = learned
         return self._clamp(pump_power(seed, self.pump_min))
+
+    def take_device_step(self) -> bool:
+        """The device is to get the step mark (a pressure phase that starts after another phase,
+        or a target that steps up) once: True once per marked phase, then False."""
+        step, self._dev_step = self._dev_step, False
+        return step and not self.device_held
 
     def device_seed(self) -> float | None:
         """Device mode, a pressure phase starts the device's loop from power

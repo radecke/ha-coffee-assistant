@@ -37,7 +37,12 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
 )
 
-from .const import PRESSURE_DEVICE_OBJECT_IDS, PRESSURE_DEVICE_PLATFORMS
+from .const import (
+    PRESSURE_DEVICE_OBJECT_IDS,
+    PRESSURE_DEVICE_PLATFORMS,
+    PRESSURE_DEVICE_STEP_OBJECT_ID,
+    PRESSURE_DEVICE_STEP_PLATFORM,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,6 +98,9 @@ class DeviceEntities:
     cap: str
     pressure: str
     power: str
+    # 1.4.0b4: the optional button ``Pressure step`` (None: older firmware). Not stored with the
+    # device restore (it needs the five above only).
+    step: str | None = None
 
     def as_dict(self) -> dict[str, str]:
         return {
@@ -121,6 +129,7 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
     if pump is None or pump.device_id is None:
         return None
     found: dict[str, str] = {}
+    step: str | None = None
     for entry in er.async_entries_for_device(registry, pump.device_id):
         if entry.platform != "esphome" or entry.disabled_by is not None:
             continue
@@ -128,6 +137,11 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
         if parsed is None:
             continue
         typ, oid = parsed
+        if (
+            oid == PRESSURE_DEVICE_STEP_OBJECT_ID
+            and typ == entry.domain == PRESSURE_DEVICE_STEP_PLATFORM
+        ):
+            step = entry.entity_id
         if oid in PRESSURE_DEVICE_OBJECT_IDS:
             index = PRESSURE_DEVICE_OBJECT_IDS.index(oid)
             if (
@@ -138,7 +152,7 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
     if len(found) != len(PRESSURE_DEVICE_OBJECT_IDS):
         return None
     ids = [found[o] for o in PRESSURE_DEVICE_OBJECT_IDS]
-    return DeviceEntities(*ids)
+    return DeviceEntities(*ids, step=step)
 
 
 def detect_measured_power(hass: HomeAssistant, pump_entity: str | None) -> str | None:
@@ -226,6 +240,7 @@ class Setpoint:
     mode: str
     target: float | None = None
     cap: float | None = None
+    step: bool = False  # the target steps up: send it at once and mark it (button ``Pressure step``)
 
 
 class DeviceLink:
@@ -266,6 +281,7 @@ class DeviceLink:
             self._refused = None  # another mode is wanted: the next ask is a new one
         cap = 0.0 if setpoint.cap is None else round(float(setpoint.cap), 2)
         commands: list[tuple[str, str, Any]] = []
+        step = setpoint.step and ents.step is not None and setpoint.mode != MODE_POWER
         if setpoint.mode == MODE_POWER:
             if self.mode != MODE_POWER:
                 commands.append(("select", ents.mode, MODE_POWER))
@@ -278,11 +294,13 @@ class DeviceLink:
                 previous = self._sent.get(ents.target)
                 moved = previous is None or abs(target - previous) >= TARGET_STEP
                 due = self._target_t is None or now - self._target_t >= TARGET_INTERVAL
-                if moved and (due or self.mode != MODE_PRESSURE):
+                if moved and (due or self.mode != MODE_PRESSURE or step):
                     commands.append(("number", ents.target, target))
                     self._target_t = now
             if self.mode != MODE_PRESSURE and self._refused != MODE_PRESSURE:
                 commands.append(("select", ents.mode, MODE_PRESSURE))
+            if step:
+                commands.append(("button", ents.step, None))  # last: after the target and the mode
             return commands
         # Cap: the cap value (for a pressure phase with a flow limit ProfileRun
         # passes the target as the cap), then the mode; the pump power number
@@ -290,12 +308,14 @@ class DeviceLink:
         previous = self._sent.get(ents.cap)
         due = self._target_t is None or now - self._target_t >= TARGET_INTERVAL
         if (previous is None or abs(cap - previous) >= TARGET_STEP) and (
-            due or self.mode != MODE_CAP
+            due or self.mode != MODE_CAP or step
         ):
             commands.append(("number", ents.cap, cap))
             self._target_t = now
         if self.mode != MODE_CAP and self._refused != MODE_CAP:
             commands.append(("select", ents.mode, MODE_CAP))
+        if step:
+            commands.append(("button", ents.step, None))
         return commands
 
     @callback
@@ -320,6 +340,9 @@ class DeviceLink:
                     seen.add(item[1])
                     kept.append(item)
             self._queue = list(reversed(kept))
+            # A step mark goes after the target and the mode it belongs to, whatever the order of
+            # the newest-wins pass (the device drops a mark that comes before its mode change).
+            self._queue.sort(key=lambda item: item[0] == "button")
             self._kick()
 
     def _kick(self) -> None:
@@ -394,6 +417,8 @@ class DeviceLink:
         if domain == "select":
             data["option"] = value
             service = "select_option"
+        elif domain == "button":
+            service = "press"
         else:
             data["value"] = value
             service = "set_value"

@@ -9,10 +9,12 @@ calibrated line, 16 Hz sensor with noise and ripple, scale into the run's own fi
     (d) step 2 -> 6 bar on a wet puck
     (e) linear transition 9 -> 6 bar
     (f) 3 bar cap (power phase of 100 % with a 3 bar cap)
+    (g) Classic 9 bar (ease-in 3 -> 9 bar over 2 s) at a 5 Hz, 2 Hz and 1 Hz sensor
 
 Columns: time to 100 % power, time to 90 % of the target (both from the start of the phase
 looked at), overshoot (bar above the target), steady error (mean of the last 3 s of the
-phase against its target). ``hash`` is the hash of the true pressure and the commands of the
+phase against its target; case (e): the overshoot is measured against the final target only after the
+transition has ended, 15 s into the phase). ``hash`` is the hash of the true pressure and the commands of the
 whole shot: equal hashes mean an identical run.
 
     python3 tests/sim/druckphase_anlauf_sim.py run out.json     # in a tree (base or new)
@@ -47,32 +49,39 @@ def _p(pressure, duration=None, **extra):
             "pump": {"target": "pressure", "pressure": pressure}, **extra}
 
 
-# case -> (profile, shot seconds, index of the phase looked at, its target, fill, window end s)
+_CLASSIC = _prof([{"name": "brew", "duration": 120, "pump": {"target": "pressure", "pressure": 9},
+                   "transition": {"type": "ease-in", "duration": 2}}])
+
+# case -> (profile, shot seconds, index of the phase looked at, its target, fill, window end s,
+#          sensor interval, overshoot from s after the phase start)
 CASES = {
     "a": (_prof([
         {"name": "pre", "duration": 12, "pump": {"target": "pressure", "pressure": 3}},
         _p(9, 8),
         _p(6, 120.0, transition={"type": "linear", "duration": 15}),
-    ]), LONG, 1, 9.0, None, 8.0),
-    "b": (_prof([_p(9)]), LONG, 0, 9.0, None, LONG),
-    "c": (_prof([_p(3)]), LONG, 0, 3.0, None, LONG),
-    "d": (_prof([_p(2, 10), _p(6)]), LONG, 1, 6.0, 2.0, LONG),
+    ]), LONG, 1, 9.0, None, 8.0, ps.SENSOR_DT, 0.0),
+    "b": (_prof([_p(9)]), LONG, 0, 9.0, None, LONG, ps.SENSOR_DT, 0.0),
+    "c": (_prof([_p(3)]), LONG, 0, 3.0, None, LONG, ps.SENSOR_DT, 0.0),
+    "d": (_prof([_p(2, 10), _p(6)]), LONG, 1, 6.0, 2.0, LONG, ps.SENSOR_DT, 0.0),
     "e": (_prof([_p(9, 10), _p(6, 120.0, transition={"type": "linear", "duration": 15})]),
-          LONG, 1, 6.0, None, LONG),
+          LONG, 1, 6.0, None, LONG, ps.SENSOR_DT, 15.0),
     "f": (_prof([{"name": "p", "duration": 120.0,
                   "pump": {"target": "power", "power": 100, "pressure": 3.0}}]),
-          LONG, 0, 3.0, None, LONG),
+          LONG, 0, 3.0, None, LONG, ps.SENSOR_DT, 0.0),
+    "g5": (_CLASSIC, LONG, 0, 9.0, None, LONG, 0.2, 0.0),
+    "g2": (_CLASSIC, LONG, 0, 9.0, None, LONG, 0.5, 0.0),
+    "g1": (_CLASSIC, LONG, 0, 9.0, None, LONG, 1.0, 0.0),
 }
 
 
 def one(case: str, puck: str, dead: float, seed: int) -> dict:
-    prof, seconds, idx, target, fill, end = CASES[case]
-    res = ps.simulate(prof, PUCKS[puck], dead, seed, seconds=seconds, fill=fill)
+    prof, seconds, idx, target, fill, end, sdt, over_from = CASES[case]
+    res = ps.simulate(prof, PUCKS[puck], dead, seed, seconds=seconds, fill=fill, sensor_dt=sdt)
     t0 = next((p[0] for p in res["phases"] if p[1] == idx), 0.0)
     rows = [r for r in res["rows"] if t0 <= r[0] <= t0 + end]
     t100 = next((t - t0 for t, _, _, cmd, _ in rows if cmd >= 99.5), None)
     t90 = next((t - t0 for t, p, *_ in rows if p >= 0.9 * target), None)
-    over = max(p for _, p, *_ in rows) - target
+    over = max(p for t, p, *_ in rows if t >= t0 + over_from) - target
     tail = [p for t, p, *_ in rows if t >= rows[-1][0] - 3.0]
     blob = json.dumps([[r[0], round(r[1], 6), round(r[3], 6)] for r in res["rows"]]).encode()
     return {"t100": t100, "t90": t90, "over": round(over, 3), "sse": round(statistics.fmean(tail) - target, 3),

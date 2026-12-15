@@ -35,29 +35,37 @@ import pressure_sim  # noqa: E402
 pm = importlib.import_module("coffee_pure.pressure_model")
 
 DT = 0.01
-# name: (kind, puck, dead, fill, seconds, target(t) or (cap, wanted(t)), seed)
+# name: (kind, puck, dead, fill, seconds, target(t) or (cap, wanted(t)), pre seconds, pre level, mark times)
+# ``mark times``: the control steps (s) at which the integration's step mark (``arm_step``, button
+# "Pressure step" on the device) is set before the step; the last column of every row is 1 there.
 SCENARIOS = {
-    "A": ("pressure", 6.0, 0.2, None, 8.0, lambda t: 9.0),
-    "B": ("pressure", 9.0, 0.1, 15.0, 9.0, lambda t: 3.0 if t < 3.0 else 9.0),
-    "C": ("pressure", 3.5, 0.0, None, 8.0, lambda t: min(9.0, 2.0 + 7.0 * (int(t / 0.2) * 0.2) / 4.0)),
-    "D": ("cap", 9.0, 0.1, 15.0, 8.0, lambda t: (9.0, 100.0)),
-    "E": ("cap", 6.0, 0.3, None, 8.0, lambda t: (5.0, 80.0 if t < 4.0 else 50.0)),
-    # 1.4.0b4, step up with pressure present: 3 -> 9 bar at 3 s (the pressure is above 1 bar by then).
-    "F": ("pressure", 6.0, 0.1, None, 9.0, lambda t: 3.0 if t < 3.0 else 9.0),
-    # The loop starts with the pressure present (the pump ran at 40 % for 2 s before): band 0.3 from the start.
-    "G": ("pressure", 6.0, 0.1, None, 8.0, lambda t: 9.0, 2.0, 40.0),
-    # The same without pressure (30 % for 0.2 s only: below 1 bar): band 0.7 as before.
-    "H": ("pressure", 6.0, 0.1, None, 8.0, lambda t: 9.0, 0.2, 5.0),
-    # A linear transition up (2 -> 8 bar over 3 s, 0.1 s ticks) is no step; a step down and a new step up follow.
-    "I": ("pressure", 6.0, 0.1, None, 12.0,
-          lambda t: 3.0 if t < 2.0 else (min(8.0, 3.0 + 5.0 * (int(t * 10) / 10.0 - 2.0) / 3.0) if t < 6.0
-                                         else (4.0 if t < 8.0 else 9.0))),
+    "A": ("pressure", 6.0, 0.2, None, 8.0, lambda t: 9.0, 0.0, 0.0, ()),
+    "B": ("pressure", 9.0, 0.1, 15.0, 9.0, lambda t: 3.0 if t < 3.0 else 9.0, 0.0, 0.0, ()),
+    "C": ("pressure", 3.5, 0.0, None, 8.0, lambda t: min(9.0, 2.0 + 7.0 * (int(t / 0.2) * 0.2) / 4.0), 0.0, 0.0, ()),
+    "D": ("cap", 9.0, 0.1, 15.0, 8.0, lambda t: (9.0, 100.0), 0.0, 0.0, ()),
+    "E": ("cap", 6.0, 0.3, None, 8.0, lambda t: (5.0, 80.0 if t < 4.0 else 50.0), 0.0, 0.0, ()),
+    # 1.4.0b4, step up with pressure present: 3 -> 9 bar at 3 s, marked. At the step the pressure is
+    # about 2.7 bar: 9 - 2.7 is above 0.3 x 9 (band 0.3: full power) and below 0.7 x 9 (the old band,
+    # scenario B has the same step without the mark).
+    "F": ("pressure", 9.0, 0.1, 15.0, 9.0, lambda t: 3.0 if t < 3.0 else 9.0, 0.0, 0.0, (3.0,)),
+    # A phase starts after another phase (the pump ran at 40 % for 2 s): marked, the pressure is present.
+    "G": ("pressure", 6.0, 0.1, None, 8.0, lambda t: 9.0, 2.0, 40.0, (2.01,)),
+    # Marked with the pressure below 1 bar (5 % for 0.2 s only): the mark lapses, the old band.
+    "H": ("pressure", 6.0, 0.1, None, 8.0, lambda t: 9.0, 0.2, 5.0, (0.21,)),
+    # A fast linear ramp (3 -> 9 bar over 1.2 s in 0.2 s steps) has no mark: never a step.
+    "I": ("pressure", 9.0, 0.1, 15.0, 9.0,
+          lambda t: 3.0 if t < 3.0 else min(9.0, 3.0 + 5.0 * (int((t - 3.0) / 0.2) * 0.2)), 0.0, 0.0, ()),
+    # A marked step down (9 -> 4 bar): the pressure is above the target, no full power.
+    "J": ("pressure", 9.0, 0.1, 15.0, 9.0, lambda t: 9.0 if t < 3.0 else 4.0, 0.0, 0.0, (3.0,)),
+    # The cap's loop (a pressure phase with a flow limit on the device): the cap 3 -> 9 bar at 3 s,
+    # with the mark (band 0.3) and without it (the cap's own band, as before).
+    "K": ("cap", 9.0, 0.1, 15.0, 9.0, lambda t: (3.0 if t < 3.0 else 9.0, 80.0), 0.0, 0.0, (3.0,)),
+    "L": ("cap", 9.0, 0.1, 15.0, 9.0, lambda t: (3.0 if t < 3.0 else 9.0, 80.0), 0.0, 0.0, ()),
 }
 
 
 def run(name: str) -> list[str]:
-    kind, puck, dead, fill, seconds, goal, *pre = SCENARIOS[name]
-    pre_s, pre_level = pre if pre else (0.0, 0.0)
+    kind, puck, dead, fill, seconds, goal, pre_s, pre_level, marks = SCENARIOS[name]
     saved = pm.PRESSURE_DT
     pm.PRESSURE_DT = DT
     try:
@@ -83,8 +91,11 @@ def run(name: str) -> list[str]:
                 raw = max(0.0, m.sensor())
                 loop.observe(t, raw)
                 target = goal(t)
+                mark = 1 if round(t, 2) in marks else 0
+                if mark:
+                    loop.arm_step()
                 out = loop.update(t, target, hi=100.0, lead=pm.PRESSURE_LEAD)
-                rows.append(f"{name} {t:.2f} {raw:.9f} {target:.9f} 0 {out:.9f}")
+                rows.append(f"{name} {t:.2f} {raw:.9f} {target:.9f} 0 {out:.9f} {mark}")
                 level = float(round(out))
                 m.command(t, level)
                 k += 1
@@ -99,8 +110,11 @@ def run(name: str) -> list[str]:
                 m.advance(t)
                 raw = max(0.0, m.sensor())
                 cap_bar, wanted = goal(t)
+                mark = 1 if round(t, 2) in marks else 0
+                if mark:
+                    cap.arm_step()
                 out = cap.update(t, cap_bar, raw, wanted, 9.0)
-                rows.append(f"{name} {t:.2f} {raw:.9f} {cap_bar:.9f} {wanted:.9f} {out:.9f}")
+                rows.append(f"{name} {t:.2f} {raw:.9f} {cap_bar:.9f} {wanted:.9f} {out:.9f} {mark}")
                 m.command(t, float(round(out)))
                 k += 1
         return rows

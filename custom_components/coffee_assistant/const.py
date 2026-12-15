@@ -261,6 +261,12 @@ PRESSURE_DEVICE_NAMES: Final = (
     "Controller power",
 )
 PRESSURE_DEVICE_PLATFORMS: Final = ("select", "number", "number", "sensor", "sensor")
+# 1.4.0b4: a sixth, optional entity of the component: the button ``Pressure step`` marks a step up
+# of the pressure target (a pressure phase that starts after another phase, or a target that steps
+# up). Firmware without it works as before (no mark, the hand-over band 0.7).
+PRESSURE_DEVICE_STEP_OBJECT_ID: Final = "pressure_step"
+PRESSURE_DEVICE_STEP_NAME: Final = "Pressure step"
+PRESSURE_DEVICE_STEP_PLATFORM: Final = "button"
 # The option that turns the device mode off (the pump device then regulates
 # nothing; Home Assistant's own pressure control runs).
 CONF_DEVICE_MODE: Final = "pressure_device_mode"

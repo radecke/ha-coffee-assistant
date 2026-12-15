@@ -7,7 +7,7 @@ und GaggiMate DimmedPump (PSM(sense, ssr, 100, FALLING, 1, 4)).
 
 import esphome.codegen as cg
 from esphome import pins
-from esphome.components import binary_sensor, number, select, sensor, voltage_sampler
+from esphome.components import binary_sensor, button, number, select, sensor, voltage_sampler
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -22,7 +22,7 @@ from esphome.const import (
 )
 
 CODEOWNERS = []
-AUTO_LOAD = ["sensor", "binary_sensor", "number", "select", "voltage_sampler"]
+AUTO_LOAD = ["sensor", "binary_sensor", "button", "number", "select", "voltage_sampler"]
 MULTI_CONF = False
 
 CONF_ZERO_CROSS_PIN = "zero_cross_pin"
@@ -81,6 +81,13 @@ PRESSURE_DEVICE_ENTITIES = (
     ("pressure", "Pressure"),
     ("controller_power", "Controller power"),
 )
+# 1.4.0b4: a sixth, optional entity of the contract (the integration works without it): the button
+# "Pressure step" marks that the target (or cap) just written steps up. The integration presses it
+# after it wrote the target and the mode, so the controller of the new mode takes the mark. It is
+# a button (a press is a one-shot event, not a state), and the press follows the target write in
+# the integration's ordered command queue; a mode change in the same command list drops an earlier
+# mark, so the press always comes last. Fixed name, like the five above (object id pressure_step).
+PRESSURE_STEP_ENTITY = ("pressure_step", "Pressure step")
 PUMP_MODE_OPTIONS = ["power", "pressure", "cap"]  # index = PumpMode in pump_logic.h
 PRESSURE_MAX_TARGET = 16.0  # bar, also the most the cap number takes
 
@@ -88,6 +95,9 @@ psm_pump_ns = cg.esphome_ns.namespace("psm_pump")
 PSMPump = psm_pump_ns.class_("PSMPump", cg.PollingComponent)
 PumpModeSelect = psm_pump_ns.class_(
     "PumpModeSelect", select.Select, cg.Parented.template(PSMPump)
+)
+PumpStepButton = psm_pump_ns.class_(
+    "PumpStepButton", button.Button, cg.Parented.template(PSMPump)
 )
 PumpNumber = psm_pump_ns.class_(
     "PumpNumber", number.Number, cg.Parented.template(PSMPump)
@@ -113,12 +123,14 @@ _ENTITY_SCHEMAS = {
         state_class=STATE_CLASS_MEASUREMENT,
         icon="mdi:pump",
     ),
+    "pressure_step": button.button_schema(PumpStepButton, icon="mdi:stairs-up"),
 }
 
 
 def _fixed_entities(config):
     """Validate the five fixed entities with their fixed names (no user input)."""
     names = dict(PRESSURE_DEVICE_ENTITIES)
+    names[PRESSURE_STEP_ENTITY[0]] = PRESSURE_STEP_ENTITY[1]
     config = dict(config)
     config[CONF_ENTITIES] = {
         key: schema({CONF_NAME: names[key]}) for key, schema in _ENTITY_SCHEMAS.items()
@@ -337,3 +349,6 @@ async def _pressure_to_code(var, conf):
     cg.add(var.set_pressure_sensor(ps))
     cp = await sensor.new_sensor(ents["controller_power"])
     cg.add(var.set_controller_power_sensor(cp))
+    st = await button.new_button(ents["pressure_step"])
+    await cg.register_parented(st, var)
+    cg.add(var.set_step_button(st))

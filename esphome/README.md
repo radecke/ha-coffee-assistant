@@ -70,7 +70,7 @@ A 0.5-4.5 V sensor needs a divider to stay below the ESP32 ADC's input range
 
 ### Entities (fixed names)
 
-The component creates five entities. Their **names are fixed and cannot be
+The component creates six entities (the button is optional for Coffee Assistant). Their **names are fixed and cannot be
 configured**, because ESPHome derives the entity ID from the name and
 Coffee Assistant recognises the device by these IDs:
 
@@ -81,6 +81,7 @@ Coffee Assistant recognises the device by these IDs:
 | Pressure cap | `pressure_cap` | number | bar, 0-16, 0 = off |
 | Pressure | `pressure` | sensor | bar, filtered, `unknown` while the sensor is not valid |
 | Controller power | `controller_power` | sensor | %, what the pump gets |
+| Pressure step | `pressure_step` | button | optional for Coffee Assistant: marks a step up of the target |
 
 Your own power number (the one that calls `set_level`) stays as it is: in mode
 `power` it is the pump power, in mode `cap` it is the start and top value.
