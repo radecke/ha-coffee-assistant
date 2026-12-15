@@ -1292,11 +1292,11 @@ static void test_step_up_with_pressure() {
     make(c, 3.7f, 3.0f);
     hold(c, 3.7f, 300);
     float target = 3.0f, lv = 100.0f;
-    for (int i = 0; i < 40; i++) {
+    for (int i = 0; i < 24; i++) {  // 3 -> 9 bar; above 0.7 of the target the old band saturates anyway
       target += 0.25f;
       c.set_target(target);
       lv = c.step(0.01f, 3.7f);
-      CHECK(i > 0 || lv < 99.0f, "a ramp step ran at full power: %.2f", lv);
+      CHECK(lv < 99.0f, "ramp step %d ran at full power: %.2f", i, lv);
     }
   }
   // A new target before the hand-over cancels the waiting step.
@@ -1320,15 +1320,24 @@ static void test_step_up_with_pressure() {
   }
   // A mark is dropped by a mode change and by a returning sensor; mode power ignores it.
   {
-    PumpController c;
-    make(c, 3.7f, 9.0f);
-    hold(c, 3.7f, 50);
-    c.arm_step();
-    CHECK(c.request_mode(PumpMode::POWER), "power refused");
-    CHECK(c.request_mode(PumpMode::PRESSURE), "pressure refused");
-    c.set_target(9.0f);
-    const float lv = c.step(0.01f, 3.7f);
-    CHECK(lv < 99.99f || lv == 100.0f, "unused");
+    // The same step with the mark kept (k = 0) and with a mode change after the mark (k = 1):
+    // the dropped mark leaves the loop at its seed, far below 100 %.
+    float kept = 0.0f, dropped = 0.0f;
+    for (int k = 0; k < 2; k++) {
+      PumpController c;
+      make(c, 3.7f, 3.0f);
+      hold(c, 3.7f, 300);
+      c.set_target(9.0f);
+      c.arm_step();
+      if (k == 1) {
+        CHECK(c.request_mode(PumpMode::POWER), "power refused");
+        CHECK(c.request_mode(PumpMode::PRESSURE), "pressure refused");
+        c.set_target(9.0f);
+      }
+      (k == 0 ? kept : dropped) = c.step(0.01f, 3.7f);
+    }
+    CHECK(kept > 99.99f, "the kept mark gave %.2f", kept);
+    CHECK(dropped < 60.0f, "a mode change did not drop the mark: %.2f", dropped);
     PumpController u;
     make(u, 3.7f, 9.0f);
     hold(u, 3.7f, 300);

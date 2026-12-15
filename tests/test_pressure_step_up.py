@@ -207,11 +207,18 @@ def test_a_fast_ease_in_is_no_step_at_slow_sensors(monkeypatch, sensor_dt: float
     pressure above 3 bar because of it."""
     calls = _marks_of(monkeypatch)
     prof = pf.parse_profile({"label": "Sim", "type": "pro", "phases": [
+        {"name": "pre", "duration": 12, "pump": {"target": "pressure", "pressure": 3}},
         {"name": "brew", "duration": 120, "pump": {"target": "pressure", "pressure": 9},
          "transition": {"type": "ease-in", "duration": 2}}]}, pressure=True)
     for puck in ("fine", "medium", "coarse"):
-        res = pressure_sim.simulate(prof, pressure_sim.PUCKS[puck], 0.2, 1, seconds=20.0, sensor_dt=sensor_dt)
-        assert res["pressure_phases"][0]["target"] == 9.0
+        res = pressure_sim.simulate(prof, pressure_sim.PUCKS[puck], 0.2, 1, seconds=25.0, sensor_dt=sensor_dt)
+        assert res["pressure_phases"][1]["target"] == 9.0
+        t0 = next(p[0] for p in res["phases"] if p[1] == 1)
+        # No jump to full power at the start of the eased phase: the pressure is present (>= 1 bar)
+        # and the target moves from the preinfusion's 3 bar; a step would give 100 % at once.
+        window = [r for r in res["rows"] if t0 + 0.05 <= r[0] <= t0 + 0.6]
+        assert window and all(r[1] >= pm.PRESSURE_SEED_MIN_PRESSURE for r in window)
+        assert all(r[3] < 99.5 for r in window), (puck, [r[3] for r in window])
     assert calls == []
 
 
@@ -348,8 +355,26 @@ def test_stage_4_device_mode_does_not_run_the_loop_here() -> None:
     assert run.device_setpoint()[0] == "pressure" and run.device_setpoint()[1] == 9.0
 
 
-def test_the_cap_loop_has_no_step_band_without_a_mark() -> None:
+def test_a_plain_cap_is_never_armed(monkeypatch) -> None:
+    """A pressure cap (power or flow phase with a cap) is no step: ProfileRun never arms a loop for it,
+    and the cap's loop, armed or not, only has the band after a mark."""
+    calls = _marks_of(monkeypatch)
+    cap_calls: list[int] = []
+    real = pm.CapLoop.arm_step
+    monkeypatch.setattr(pm.CapLoop, "arm_step", lambda self: (cap_calls.append(1), real(self))[1])
+    run = _run([
+        {"name": "a", "duration": 3, "pump": {"target": "power", "power": 100, "pressure": 3.0}},
+        {"name": "b", "duration": 120, "pump": {"target": "power", "power": 100, "pressure": 9.0}},
+    ])
+    t = 0.0
+    while t < 10.0:
+        run.update(t, None, None, 100.0, False, pressure=3.7, pressure_age=0.0)
+        t = round(t + 0.25, 6)
+    assert calls == [] and cap_calls == []
     cap = pm.CapLoop()
     cap.update(0.1, 3.0, 3.7, 80.0)
     assert cap.loop.stepping is False
+    cap.arm_step()  # a mark (the device's phase with a flow limit) gives the band at the next step
+    cap.update(0.2, 9.0, 3.7, 80.0)
+    assert cap.loop.stepping is True
     assert pm.PressureLoop().step_band is None

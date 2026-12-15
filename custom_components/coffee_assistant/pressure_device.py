@@ -331,6 +331,10 @@ class DeviceLink:
         if commands:
             if after is not None and any(c[1] == self.entities.mode for c in commands):
                 self._after = after
+            # A newer target (or cap) without a mark drops a press that is still queued: that press
+            # belongs to the older target and would mark the new one (a step down).
+            if any(c[0] == "number" for c in commands) and not any(c[0] == "button" for c in commands):
+                self._queue = [item for item in self._queue if item[0] != "button"]
             self._queue.extend(commands)
             # Newest wins per entity: keep the last command of each, in order.
             seen: set[str] = set()
@@ -428,10 +432,13 @@ class DeviceLink:
         except Exception as err:  # noqa: BLE001 - never breaks the shot
             if not self._failing:
                 self._failing = True
+                what = (
+                    f"press {entity}" if domain == "button" else f"set {entity} to {value}"
+                )
                 _LOGGER.warning(
-                    "%s: device mode could not set %s to %s: %s (the device keeps "
+                    "%s: device mode could not %s: %s (the device keeps "
                     "its last setpoint; Home Assistant's own control is not "
-                    "switched on mid-shot)", self.address, entity, value, err,
+                    "switched on mid-shot)", self.address, what, err,
                 )
             else:
                 _LOGGER.debug("%s: device mode: %s still failing: %s", self.address, entity, err)

@@ -145,15 +145,43 @@ async def test_a_step_target_is_not_held_back_by_the_interval(hass: HomeAssistan
     assert rec.calls == []
 
 
-async def test_a_pending_target_does_not_overtake_the_mark(hass: HomeAssistant) -> None:
-    """The queue keeps the newest command per entity; the mark stays behind the target it belongs to."""
+async def test_a_newer_marked_target_keeps_exactly_one_press_last(hass: HomeAssistant) -> None:
     link, tasks = _link(hass)
-    link._queue = [("button", "button.s", None), ("number", "number.t", 9.0)]  # noqa: SLF001
+    link._sent["number.t"] = 3.0  # noqa: SLF001
+    link._target_t = 0.0  # noqa: SLF001
+    link.mode = "pressure"
+    link._queue = [("number", "number.t", 9.0), ("button", "button.s", None)]  # noqa: SLF001
     rec = Recorder(hass)
-    link.apply(Setpoint("pressure", 9.3, None, False), 1.0)  # a newer target for the queue
+    link.apply(Setpoint("pressure", 9.5, None, True), 1.0)
     await asyncio.gather(*tasks)
     link.close()
-    assert [c[0] for c in rec.calls][-1] == "button"
+    assert rec.calls == [("number", "number.t", 9.5), ("button", "button.s", None)]
+
+
+async def test_an_unmarked_newer_target_drops_a_queued_press(hass: HomeAssistant) -> None:
+    """A backlog: target 9 and its press are still queued when a step down to 6 follows without a
+    mark. The device must get 6 and no press (it would mark the step down)."""
+    link, tasks = _link(hass)
+    link._sent["number.t"] = 3.0  # noqa: SLF001
+    link._target_t = 0.0  # noqa: SLF001
+    link.mode = "pressure"
+    link._queue = [("number", "number.t", 9.0), ("button", "button.s", None)]  # noqa: SLF001
+    rec = Recorder(hass)
+    link.apply(Setpoint("pressure", 6.0, None, False), 1.0)
+    await asyncio.gather(*tasks)
+    link.close()
+    assert rec.calls == [("number", "number.t", 6.0)]
+
+
+async def test_a_failing_press_is_named_as_a_press(hass: HomeAssistant, caplog) -> None:
+    async def press(call: ServiceCall) -> None:
+        raise RuntimeError("offline")
+
+    hass.services.async_register("button", "press", press)
+    link, _ = _link(hass)
+    assert await link._call("button", "button.s", None) is False  # noqa: SLF001
+    assert "could not press button.s: offline" in caplog.text
+    assert "to None" not in caplog.text
 
 
 async def test_the_cap_of_a_pressure_phase_with_a_flow_limit_is_marked(hass: HomeAssistant) -> None:
