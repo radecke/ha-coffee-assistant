@@ -28,6 +28,13 @@ part works only inside that band, so the headspace fill of a dry puck cannot
 wind it up. This replaces the soft start and the fill guard of 1.2.x (the
 guard's code and constants stay, it is off, ``fill_guard``).
 
+Step up with pressure present (1.4.0b4): a pressure phase that starts, or a target that steps up
+(more than PRESSURE_STEP_JUMP bar within one step, a transition's ramp is none), while the
+filtered pressure is at least PRESSURE_SEED_MIN_PRESSURE, keeps the saturated power until the
+pressure, seen as above, is within PRESSURE_STEP_BAND of the target; then the loop takes over
+as before and the band above applies for the rest. Without pressure the band above applies.
+Only a pressure phase's loop has it (``step_band``), not the cap's.
+
 ``CapLoop``: the same loop with the cap as target, active only where it
 limits: its output is a ceiling for the wanted power (the lower of both
 is commanded). Far below the cap the ceiling is the wanted power plus
@@ -99,6 +106,14 @@ PRESSURE_SEED_MIN_PRESSURE = 1.0
 # pump's lag of 0.3-0.6 s, so the loop is in time for a fast rise).
 PRESSURE_HANDOVER_BAND = 0.7
 PRESSURE_HANDOVER_LEAD = 0.5
+# Step up with pressure present (1.4.0b4): a pressure phase starts, or its target steps up
+# (more than PRESSURE_STEP_JUMP bar within one control step: not a transition's ramp), while
+# the filtered pressure is at least PRESSURE_SEED_MIN_PRESSURE. Then the hand-over band is
+# PRESSURE_STEP_BAND until the loop has taken over (full power until the pressure, seen as
+# for the hand-over, is within that share of the target); after that the band above applies.
+# Without pressure at the start or the step the band above applies unchanged.
+PRESSURE_STEP_BAND = 0.3
+PRESSURE_STEP_JUMP = 1.0
 # Hysteresis of the cap's hand-over (``CapLoop``; a pressure phase has none): once the cap's loop has
 # taken over it hands the power back to the saturated output only when the pressure (seen as for the
 # hand-over) is more than this share of the cap below it. A dip on the way up (the puck seals, the
@@ -212,7 +227,7 @@ class PressureLoop:
         self, kp: float = PRESSURE_KP, ki: float = PRESSURE_KI, ki_over: float | None = None,
         step_max: float = PRESSURE_STEP_MAX, fill_guard: bool = False,
         handover_band: float | None = None, handover_lead: float | None = None,
-        release_band: float | None = None,
+        release_band: float | None = None, step_band: float | None = None,
     ) -> None:
         self.step_max = step_max
         self.fill_guard = fill_guard
@@ -223,6 +238,9 @@ class PressureLoop:
         # Hysteresis: once the loop has taken over, it hands back only this far under the target
         # (None: at the hand-over band, no hysteresis).
         self.release_band = self.handover_band if release_band is None else release_band
+        # Band of a step up with pressure present (None: off, the cap's loop has none).
+        self.step_band = step_band
+        self.stepping = False  # a step up with pressure present waits for the hand-over
         self.holding = False  # the pressure reached its share once (fill guard)
         self.in_control = False  # the loop has taken over (hand-over hysteresis)
         self._slow: float | None = None
@@ -260,6 +278,7 @@ class PressureLoop:
         self.measured_prev = None
         self.holding = False
         self.in_control = False
+        self.stepping = False
         self._slow = None
         self.u_dry = self.u + math.log(PRESSURE_FILL_BOOST)
         self._obs_t = None
@@ -318,7 +337,15 @@ class PressureLoop:
         ahead = self.filtered + lead * rise
         if self.handover_band > 0.0:
             reach = self.filtered + max(lead, self.handover_lead) * rise
+            if (
+                self.step_band is not None
+                and self.filtered >= PRESSURE_SEED_MIN_PRESSURE
+                and (self._target_prev is None or target - self._target_prev > PRESSURE_STEP_JUMP)
+            ):
+                self.stepping = True  # a start or a step up with the pressure present
             band = self.release_band if self.in_control else self.handover_band
+            if self.stepping and self.step_band is not None:
+                band = self.step_band
             if target - reach > band * ref:
                 self.in_control = False
                 # Far below the target: saturate at the highest power allowed.
@@ -331,6 +358,7 @@ class PressureLoop:
                 self.power = top
                 return top
         self.in_control = self.handover_band > 0.0
+        self.stepping = False
         err_bar = target - ahead
         if abs(err_bar) <= PRESSURE_TOLERANCE:
             err_bar = 0.0

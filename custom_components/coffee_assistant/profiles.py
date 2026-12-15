@@ -193,6 +193,7 @@ from .pressure_model import (
     PRESSURE_SEED_MIN_PRESSURE,
     PRESSURE_SEED_SHARE,
     CapLoop,
+    PRESSURE_STEP_BAND,
     PressureLoop,
 )
 from .stop_model import (
@@ -2426,7 +2427,7 @@ class ProfileRun:
         self._pgaps: list[float] = []
         self.pressure_stale = False  # the reading is too old to steer on (not lost)
         self.pressure_lost = False  # sticky for the run
-        self._ploop = PressureLoop()
+        self._ploop = PressureLoop(step_band=PRESSURE_STEP_BAND)
         self._ploop.int_max = PRESSURE_INT_MAX_FAST
         self._ploop.sp_weight = PRESSURE_SETPOINT_WEIGHT
         self._pplateau: float | None = None  # since when the pressure stands at its target

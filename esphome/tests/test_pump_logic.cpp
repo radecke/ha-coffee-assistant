@@ -695,7 +695,7 @@ static void test_controller_matches_python() {
         is >> hash >> seed;  // "seed <value>"
         // Per-second bounds as the device has them: 3.5 ln/s (0.035 per 10 ms step).
         pl = PressureLoop(&prm, prm.kp, prm.ki, prm.ki, prm.step_max_per_s, false, prm.int_max, prm.filter_tau,
-                          prm.sp_weight, prm.sp_exp);
+                          prm.sp_weight, prm.sp_exp, -1.0f, -1.0f, -1.0f, prm.step_band);
         pl.start((float) seed);
       }
       continue;
@@ -719,7 +719,7 @@ static void test_controller_matches_python() {
   g_ctl_worst = worst;
   std::printf("controller vs Python: %zu scenarios, %zu steps, worst deviation %.2e %% of power (%s), relative %.2e\n",
               scenarios, rows, worst, worst_at.c_str(), worst_rel);
-  CHECK(rows > 4000 && scenarios == 5, "rows %zu scenarios %zu", rows, scenarios);
+  CHECK(rows > 4000 && scenarios == 9, "rows %zu scenarios %zu", rows, scenarios);
   CHECK(worst < 0.01, "controller deviates from the Python model by %g %% of power", worst);
 }
 
@@ -1193,6 +1193,82 @@ static void test_open_pin() {
   }
 }
 
+// 1.4.0b4, step up with pressure present: in mode pressure a target step of more than 1 bar, or a start,
+// at a pressure of 1 bar or more runs at 100 % until the pressure (0.5 s ahead) is within 0.3 x the
+// target; without pressure the band stays 0.7; a ramp of the target is no step; the hand-over has no step.
+static void test_step_up_with_pressure() {
+  auto make = [](float start_pressure, PumpController &c, float first_target) {
+    ControlParams prm;
+    c.configure(prm, true);
+    c.set_wanted_power(0.0f);
+    c.step(0.01f, start_pressure);
+    CHECK(c.request_mode(PumpMode::PRESSURE), "mode refused");
+    c.set_target(first_target);
+  };
+  // Hold 3 bar at 3.7 bar (the pressure settled), then the target steps to 9 bar; the pressure stays at
+  // 3.7 bar for 0.5 s (the pump is not yet faster), then rises 2 bar/s.
+  {
+    PumpController c;
+    make(3.7f, c, 3.0f);
+    for (int i = 0; i < 300; i++)
+      c.step(0.01f, 3.7f);
+    c.set_target(9.0f);
+    float lv = c.step(0.01f, 3.7f);
+    CHECK(lv > 99.99f, "step up at 3.7 bar not at 100 %%: %.2f", lv);
+    for (int i = 0; i < 50; i++)
+      lv = c.step(0.01f, 3.7f);
+    CHECK(lv > 99.99f, "step up at 3.7 bar lost full power: %.2f", lv);
+    float prev = 100.0f, worst_drop = 0.0f;
+    bool in_band = false;
+    float p = 3.7f;
+    for (int i = 0; i < 400; i++) {
+      p += 0.02f;  // 2 bar/s
+      lv = c.step(0.01f, p);
+      if (!in_band && lv < 99.99f) {
+        in_band = true;
+        // The loop sees the pressure 1.6 s ahead (lead) at a rise of about 2 bar/s: it takes over
+        // well below the 6.3 bar of 0.7 x 9 bar, and far above the 3.7 bar of the step.
+        CHECK(p > 3.8f && p < 6.0f, "hand-over at %.2f bar", p);
+      }
+      if (in_band)
+        worst_drop = std::max(worst_drop, prev - lv);
+      prev = lv;
+    }
+    CHECK(in_band, "the loop never took over");
+    CHECK(worst_drop < 6.0f, "step in power at the hand-over: %.2f points", worst_drop);
+  }
+  // The same step from 0.5 bar (no pressure present): band 0.7, so at 0.5 bar the loop is far below it and
+  // at 3.7 bar it has taken over already (the base).
+  {
+    PumpController c;
+    make(0.5f, c, 3.0f);
+    for (int i = 0; i < 300; i++)
+      c.step(0.01f, 0.5f);
+    c.set_target(9.0f);
+    const float lv = c.step(0.01f, 0.5f);
+    CHECK(lv > 99.99f, "below 1 bar: full power as before (%.2f)", lv);
+    PumpController d;
+    make(3.7f, d, 9.0f);  // starts with the pressure present: band 0.3 until taken over
+    const float l0 = d.step(0.01f, 3.7f);
+    CHECK(l0 > 99.99f, "start with pressure present not at 100 %%: %.2f", l0);
+  }
+  // A ramp of the target (0.05 bar per step) is no step: from 3.7 bar the loop acts at once (band 0.7).
+  {
+    PumpController c;
+    make(3.7f, c, 3.0f);
+    for (int i = 0; i < 300; i++)
+      c.step(0.01f, 3.7f);
+    float lv = 100.0f;
+    float target = 3.0f;
+    for (int i = 0; i < 100; i++) {
+      target += 0.05f;
+      c.set_target(target);
+      lv = c.step(0.01f, 3.7f);
+    }
+    CHECK(lv < 99.0f, "a ramp of the target ran at full power: %.2f", lv);
+  }
+}
+
 int main() {
   if (std::getenv("PSM_DUMP_BASELINE")) {  // only to regenerate BASE_*; the checks are void then
     g_dump = true;
@@ -1210,6 +1286,7 @@ int main() {
   test_failsafe();
   test_seed_from_power();
   test_full_power_start();
+  test_step_up_with_pressure();
   test_sensor_ranges();
   test_open_pin();
   std::printf("\n%d checks, %d failed\n", g_checks, g_fail);

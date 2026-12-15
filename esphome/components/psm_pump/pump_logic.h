@@ -212,8 +212,14 @@ struct ControlParams {
   // Hand-over (PRESSURE_HANDOVER_*): far below the target the loop saturates
   // at the highest power; it acts within this share of the target (or cap) of
   // it, seen ``handover_lead`` s ahead at the rise. The fill guard below is off.
+  // A start or a step up of the target with pressure present uses ``step_band`` (see below) instead.
   float handover_band{0.7f};
   float handover_lead{0.5f};      // s
+  // Step up with pressure present (pressure_model.PRESSURE_STEP_*): a start or a target step of more
+  // than step_jump bar within one step, at a filtered pressure of at least seed_min_pressure, hands over
+  // at this band until the loop has taken over.
+  float step_band{0.3f};
+  float step_jump{1.0f};          // bar
   float cap_handover_band{0.7f};  // the cap's loop (pressure_model.DEVICE_CAP)
   float cap_release_band{0.95f};  // CAP_RELEASE_BAND: hysteresis of the cap loop's hand-over
   float cap_rise_noise{0.0f};     // bar/s
@@ -319,7 +325,8 @@ class PressureLoop {
   PressureLoop() = default;
   PressureLoop(const ControlParams *prm, float kp, float ki, float ki_over, float step_max_per_s, bool fill_guard,
                float int_max, float filter_tau, float sp_weight = 0.0f, float sp_exp = 0.0f,
-               float handover_lead = -1.0f, float handover_band = -1.0f, float release_band = -1.0f)
+               float handover_lead = -1.0f, float handover_band = -1.0f, float release_band = -1.0f,
+               float step_band = 0.0f)
       : prm_(prm),
         kp_(kp),
         ki_(ki),
@@ -331,7 +338,8 @@ class PressureLoop {
         sp_weight_(sp_weight),
         sp_exp_(sp_exp),
         handover_lead_(handover_lead < 0.0f ? prm->handover_lead : handover_lead),
-        handover_band_(handover_band < 0.0f ? prm->handover_band : handover_band) {
+        handover_band_(handover_band < 0.0f ? prm->handover_band : handover_band),
+        step_band_(step_band) {
     // Hysteresis (only the cap's loop has one): once the loop has taken over it hands back at this band.
     this->release_band_ = release_band < 0.0f ? this->handover_band_ : release_band;
     this->u_ = std::log(prm->p_min);
@@ -345,6 +353,7 @@ class PressureLoop {
     this->prev_valid_ = false;
     this->holding_ = false;
     this->in_control_ = false;
+    this->stepping_ = false;
     this->slow_valid_ = false;
     this->u_dry_ = this->u_ + std::log(this->prm_->fill_boost);
     this->obs_valid_ = false;
@@ -395,7 +404,12 @@ class PressureLoop {
     const float ref = std::max(target, c.ref_min);
     if (this->handover_band_ > 0.0f) {
       const float reach = this->filtered_ + std::max(lead, this->handover_lead_) * rise;
-      const float band = this->in_control_ ? this->release_band_ : this->handover_band_;
+      if (this->step_band_ > 0.0f && this->filtered_ >= c.seed_min_pressure &&
+          (!this->target_prev_valid_ || target - this->target_prev_ > c.step_jump))
+        this->stepping_ = true;  // a start or a step up with the pressure present
+      float band = this->in_control_ ? this->release_band_ : this->handover_band_;
+      if (this->stepping_ && this->step_band_ > 0.0f)
+        band = this->step_band_;
       if (target - reach > band * ref) {
         this->in_control_ = false;
         // Far below the target: saturate at the highest power allowed. No
@@ -412,6 +426,7 @@ class PressureLoop {
       }
     }
     this->in_control_ = this->handover_band_ > 0.0f;
+    this->stepping_ = false;
     float err_bar = target - ahead;
     if (std::fabs(err_bar) <= c.tolerance)
       err_bar = 0.0f;
@@ -475,6 +490,8 @@ class PressureLoop {
   float handover_lead_{0.5f};
   float handover_band_{0.7f};
   float release_band_{0.7f};
+  float step_band_{0.0f};
+  bool stepping_{false};  // a step up with pressure present waits for the hand-over
   bool holding_{false};
   bool in_control_{false};  // the loop has taken over (hand-over hysteresis)
   float slow_{0.0f};
@@ -651,7 +668,7 @@ class PumpController {
   void reset_loops_() {
     this->loop_ = PressureLoop(&this->prm_, this->prm_.kp, this->prm_.ki, this->prm_.ki, this->prm_.step_max_per_s,
                                false, this->prm_.int_max, this->prm_.filter_tau, this->prm_.sp_weight,
-                               this->prm_.sp_exp);
+                               this->prm_.sp_exp, -1.0f, -1.0f, -1.0f, this->prm_.step_band);
     this->started_ = false;
     this->seed_from_power_ = false;
     this->cap_loop_.reset();
