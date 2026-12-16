@@ -669,10 +669,10 @@ static double g_ctl_worst = 0.0;
 static void test_controller_matches_python() {
   std::ifstream f("controller_reference.txt");
   CHECK(f.good(), "controller_reference.txt not found (run from esphome/tests)");
-  ControlParams prm;
+  ControlParams prm, scen;  // scen: the parameters of the scenario (its own maximum pressure)
   PressureLoop pl;
   CapLoop cl;
-  cl.configure(&prm);
+  cl.configure(&scen);
   std::string line, cur;
   size_t rows = 0, scenarios = 0;
   double worst = 0.0, worst_rel = 0.0;
@@ -688,14 +688,18 @@ static void test_controller_matches_python() {
       cur = name;
       is_cap = kind == "cap";
       scenarios++;
+      double seed = 0.0, pmax = 9.0;
+      if (!is_cap)
+        is >> hash >> seed;  // "seed <value>"
+      is >> hash >> pmax;    // "pmax <value>"
+      scen = prm;
+      scen.max_pressure = (float) pmax;
       if (is_cap) {
         cl.reset();
       } else {
-        double seed;
-        is >> hash >> seed;  // "seed <value>"
         // Per-second bounds as the device has them: 3.5 ln/s (0.035 per 10 ms step).
-        pl = PressureLoop(&prm, prm.kp, prm.ki, prm.ki, prm.step_max_per_s, false, prm.int_max, prm.filter_tau,
-                          prm.sp_weight, prm.sp_exp, -1.0f, -1.0f, -1.0f, prm.step_band);
+        pl = PressureLoop(&scen, scen.kp, scen.ki, scen.ki, scen.step_max_per_s, false, scen.int_max, scen.filter_tau,
+                          scen.sp_weight, scen.sp_exp, -1.0f, -1.0f, -1.0f, scen.step_band, true);
         pl.start((float) seed);
       }
       continue;
@@ -714,7 +718,7 @@ static void test_controller_matches_python() {
     if (is_cap)
       mine = cl.update(t, 0.01f, (float) target, (float) raw, (float) wanted);
     else
-      mine = pl.update(t, 0.01f, (float) target, (float) raw, 100.0f, prm.lead);
+      mine = pl.update(t, 0.01f, (float) target, (float) raw, 100.0f, scen.lead);
     const double d = std::fabs(mine - out);
     if (d > worst) {
       worst = d;
@@ -726,7 +730,7 @@ static void test_controller_matches_python() {
   g_ctl_worst = worst;
   std::printf("controller vs Python: %zu scenarios, %zu steps, worst deviation %.2e %% of power (%s), relative %.2e\n",
               scenarios, rows, worst, worst_at.c_str(), worst_rel);
-  CHECK(rows > 4000 && scenarios == 12, "rows %zu scenarios %zu", rows, scenarios);
+  CHECK(rows > 4000 && scenarios == 19, "rows %zu scenarios %zu", rows, scenarios);
   CHECK(worst < 0.01, "controller deviates from the Python model by %g %% of power", worst);
 }
 
@@ -1206,8 +1210,9 @@ static void test_open_pin() {
 // band is 0.7; a target ramp is no step; a change of the target cancels a waiting step; a mode
 // change or a returning sensor drops the mark; the cap's loop has the band only on the mark.
 static void test_step_up_with_pressure() {
-  auto make = [](PumpController &c, float start_pressure, float first_target) {
+  auto make = [](PumpController &c, float start_pressure, float first_target, float pmax = 0.0f) {
     ControlParams prm;
+    prm.max_pressure = pmax;  // 0: the linear look-ahead (1.4.0b4 behavior); the saturating form has its own tests
     c.configure(prm, true);
     c.set_wanted_power(0.0f);
     c.step(0.01f, start_pressure);
@@ -1397,6 +1402,253 @@ static void test_step_up_with_pressure() {
   }
 }
 
+// 1.4.0b5, saturating look-ahead after a marked step (pressure_model.approach): the look-ahead is an approach to
+// ``max_pressure`` while a marked step is active; the same outputs as the Python model (the reference above).
+static void test_saturating_lookahead() {
+  // approach(): the form and its edge cases.
+  CHECK(std::fabs(approach(4.0f, 3.0f, 1e-4f, 9.0f) - (4.0f + 3e-4f)) < 1e-4f, "same initial slope");
+  CHECK(std::fabs(approach(4.0f, 3.0f, 1.6f, 9.0f) - (9.0f - 5.0f * std::exp(-1.6f * 3.0f / 5.0f))) < 1e-5f, "form");
+  CHECK(approach(5.0f, 0.0f, 1.6f, 9.0f) == 5.0f, "no rise");
+  CHECK(approach(5.0f, 2.0f, 0.0f, 9.0f) == 5.0f, "no lead");
+  CHECK(approach(9.0f, 2.0f, 1.6f, 9.0f) == 9.0f, "at the maximum");
+  CHECK(approach(9.5f, 2.0f, 1.6f, 9.0f) == 9.5f, "above the maximum");
+  CHECK(approach(5.0f, 2.0f, 1.6f, 0.0f) == 5.0f + 1.6f * 2.0f, "no maximum: the line");
+  CHECK(approach(5.0f, 2.0f, 1.6f, -3.0f) == 5.0f + 1.6f * 2.0f, "negative maximum: the line");
+  CHECK(approach_limit(9.0f, 6.0f) == 9.0f && approach_limit(8.0f, 9.0f) == 9.0f && approach_limit(0.0f, 9.0f) == 0.0f,
+        "limit");
+
+  // The pressure of the brew 2026-12-16 07:22 (raw/ha-snapshots/2026-12-16-bezug-0722-druckregelung-1-4-0b4.md) after
+  // the mark, linear between the recorded points (t s from the mark, bar).
+  static const float T[] = {0.0f, 0.14f, 0.25f, 0.49f, 0.61f, 0.71f, 0.81f, 1.10f, 1.60f, 2.10f, 3.10f, 4.10f, 6.10f};
+  static const float P[] = {2.80f, 2.79f, 2.90f, 3.70f, 4.19f, 4.65f, 5.28f, 5.89f, 6.94f, 7.40f, 8.01f, 8.03f, 8.00f};
+  auto brew = [](float t) {
+    for (int i = 0; i + 1 < 13; i++)
+      if (t <= T[i + 1])
+        return P[i] + (P[i + 1] - P[i]) * (t - T[i]) / (T[i + 1] - T[i]);
+    return P[12];
+  };
+  auto run = [&](float pmax, bool mark, float *lowest, float *at_end, bool *saturating_after) {
+    ControlParams prm;
+    prm.max_pressure = pmax;
+    PumpController c;
+    c.configure(prm, true);
+    c.set_wanted_power(0.0f);
+    c.step(0.01f, 2.8f);
+    CHECK(c.request_mode(PumpMode::PRESSURE), "mode refused");
+    c.set_target(3.0f);
+    for (int i = 0; i < 300; i++)
+      c.step(0.01f, 2.8f);
+    c.set_target(9.0f);
+    if (mark)
+      c.arm_step();
+    *lowest = 100.0f;
+    *saturating_after = false;
+    float lv = 100.0f;
+    for (int i = 0; i < 500; i++) {
+      const float p = brew(i * 0.01f);
+      lv = c.step(0.01f, p);
+      if (p < 8.0f)
+        *lowest = std::min(*lowest, lv);
+      if (i == 5)
+        CHECK(c.step_saturating() == mark, "active step at the start: %d", (int) c.step_saturating());
+    }
+    *saturating_after = c.step_saturating();
+    *at_end = lv;
+    return lv;
+  };
+  float lo_new, end_new, lo_lin, end_lin, lo_plain, end_plain;
+  bool sat_new, sat_lin, sat_plain;
+  run(9.0f, true, &lo_new, &end_new, &sat_new);
+  run(0.0f, true, &lo_lin, &end_lin, &sat_lin);
+  run(9.0f, false, &lo_plain, &end_plain, &sat_plain);
+  // The symptom: the linear look-ahead cuts the power to about half; the approach does not.
+  CHECK(lo_lin < 60.0f, "the linear form did not cut the power: %.1f", lo_lin);
+  CHECK(lo_new >= 80.0f, "the saturating form cut the power: %.1f", lo_new);
+  CHECK(end_new > 99.99f, "the power is not 100 %% after the approach: %.1f", end_new);
+  // The step ends at the first reach of the target within the tolerance; the pressure here stays at 8 bar.
+  CHECK(sat_new && sat_lin, "the step of a pressure that never reaches the target stays active: %d %d", (int) sat_new, (int) sat_lin);
+  // Without a mark: the 1.4.0b4 outputs (the saturating form is for a marked step only).
+  CHECK(!sat_plain, "an unmarked step saturates");
+
+  // Without a mark the outputs are the linear ones, to the last digit, for any maximum.
+  for (float pmax : {0.0f, 7.0f, 9.0f, 16.0f}) {
+    ControlParams prm_a, prm_b;
+    prm_a.max_pressure = pmax;
+    prm_b.max_pressure = 0.0f;
+    PumpController a, b;
+    a.configure(prm_a, true);
+    b.configure(prm_b, true);
+    for (PumpController *c : {&a, &b}) {
+      c->set_wanted_power(0.0f);
+      c->step(0.01f, 2.8f);
+      c->request_mode(PumpMode::PRESSURE);
+      c->set_target(3.0f);
+    }
+    for (int i = 0; i < 300; i++) {
+      a.step(0.01f, 2.8f);
+      b.step(0.01f, 2.8f);
+    }
+    a.set_target(9.0f);
+    b.set_target(9.0f);
+    for (int i = 0; i < 500; i++) {
+      const float p = brew(i * 0.01f);
+      CHECK(a.step(0.01f, p) == b.step(0.01f, p), "an unmarked step differs with max pressure %.1f", pmax);
+    }
+  }
+
+  // (The flag says a marked step is active; without a usable maximum the form stays linear.)
+  // The step ends when the pressure first reaches the target (within the tolerance) and does not come back.
+  {
+    ControlParams prm;
+    PumpController c;
+    c.configure(prm, true);
+    c.set_wanted_power(0.0f);
+    c.step(0.01f, 2.8f);
+    c.request_mode(PumpMode::PRESSURE);
+    c.set_target(3.0f);
+    for (int i = 0; i < 300; i++)
+      c.step(0.01f, 2.8f);
+    c.set_target(9.0f);
+    c.arm_step();
+    bool ended = false, back = false;
+    float p = 2.8f;
+    for (int i = 0; i < 1200; i++) {
+      p = i < 600 ? std::min(9.2f, 2.8f + 0.02f * i) : std::max(6.0f, 9.2f - 0.02f * (i - 700));  // up, hold, dip
+      if (i > 700)
+        p = std::min(9.2f, 6.0f + 0.02f * (i - 700) * 1.0f);
+      c.step(0.01f, p);
+      if (!c.step_saturating())
+        ended = true;
+      else if (ended)
+        back = true;
+    }
+    CHECK(ended && !back, "the active step did not end at the first reach (ended %d, back %d)", (int) ended, (int) back);
+  }
+  // A new target ends it; a marked step down ends it at once.
+  {
+    ControlParams prm;
+    PumpController c;
+    c.configure(prm, true);
+    c.set_wanted_power(0.0f);
+    c.step(0.01f, 3.7f);
+    c.request_mode(PumpMode::PRESSURE);
+    c.set_target(3.0f);
+    for (int i = 0; i < 300; i++)
+      c.step(0.01f, 3.7f);
+    c.set_target(9.0f);
+    c.arm_step();
+    c.step(0.01f, 3.7f);
+    CHECK(c.step_saturating(), "marked step not saturating");
+    c.set_target(9.5f);
+    c.step(0.01f, 3.7f);
+    CHECK(!c.step_saturating(), "a new target did not end the step");
+    c.set_target(4.0f);
+    c.arm_step();
+    for (int i = 0; i < 5; i++)
+      c.step(0.01f, 8.8f);
+    CHECK(!c.step_saturating(), "a marked step down is saturating");
+  }
+  // A new mark during an active step starts a new one with the new target.
+  {
+    ControlParams prm;
+    PumpController c;
+    c.configure(prm, true);
+    c.set_wanted_power(0.0f);
+    c.step(0.01f, 2.0f);
+    c.request_mode(PumpMode::PRESSURE);
+    c.set_target(3.0f);
+    for (int i = 0; i < 300; i++)
+      c.step(0.01f, 2.0f);
+    c.set_target(6.0f);
+    c.arm_step();
+    c.step(0.01f, 2.1f);
+    CHECK(c.step_saturating(), "first mark");
+    c.set_target(9.0f);
+    c.arm_step();
+    c.step(0.01f, 2.5f);
+    CHECK(c.step_saturating(), "second mark during the active step ended it");
+  }
+  // The cap's loop: the mark makes it saturate, a plain cap never does; the mark in mode power does nothing.
+  for (int marked = 0; marked < 2; marked++) {
+    ControlParams prm;
+    PumpController c;
+    c.configure(prm, true);
+    c.set_wanted_power(80.0f);
+    c.step(0.01f, 3.7f);
+    CHECK(c.request_mode(PumpMode::CAP), "cap refused");
+    c.set_cap(3.0f);
+    for (int i = 0; i < 300; i++)
+      c.step(0.01f, 3.7f);
+    c.set_cap(9.0f);
+    if (marked)
+      c.arm_step();
+    c.step(0.01f, 3.7f);
+    CHECK(c.step_saturating() == (marked == 1), "cap loop saturating %d with mark %d", (int) c.step_saturating(), marked);
+  }
+  {
+    ControlParams prm;
+    PumpController c;
+    c.configure(prm, true);
+    c.set_wanted_power(60.0f);
+    c.arm_step();
+    c.step(0.01f, 3.7f);
+    CHECK(!c.step_saturating(), "the mark in mode power saturates");
+  }
+  // The maximum pressure at run time (the device number): a controller configured with 0 that gets 9 bar before
+  // the mark gives the outputs of one configured with 9; NaN is ignored.
+  {
+    ControlParams a_prm, b_prm;
+    a_prm.max_pressure = 0.0f;
+    b_prm.max_pressure = 9.0f;
+    PumpController a, b;
+    a.configure(a_prm, true);
+    b.configure(b_prm, true);
+    for (PumpController *c : {&a, &b}) {
+      c->set_wanted_power(0.0f);
+      c->step(0.01f, 2.8f);
+      c->request_mode(PumpMode::PRESSURE);
+      c->set_target(3.0f);
+    }
+    for (int i = 0; i < 300; i++) {
+      a.step(0.01f, 2.8f);
+      b.step(0.01f, 2.8f);
+    }
+    a.set_max_pressure(NAN);
+    CHECK(a.max_pressure() == 0.0f, "NaN changed the maximum pressure");
+    a.set_max_pressure(9.0f);
+    a.set_target(9.0f);
+    b.set_target(9.0f);
+    a.arm_step();
+    b.arm_step();
+    for (int i = 0; i < 500; i++) {
+      const float p = brew(i * 0.01f);
+      CHECK(a.step(0.01f, p) == b.step(0.01f, p), "run-time maximum pressure differs at step %d", i);
+    }
+  }
+  // Other machines: any maximum (1-16 bar) and target; a target above the maximum is its own limit.
+  for (float pmax : {7.0f, 12.0f, 16.0f}) {
+    for (float target : {5.0f, 9.0f, 14.0f}) {
+      ControlParams prm;
+      prm.max_pressure = pmax;
+      PumpController c;
+      c.configure(prm, true);
+      c.set_wanted_power(0.0f);
+      c.step(0.01f, 3.0f);
+      c.request_mode(PumpMode::PRESSURE);
+      c.set_target(2.5f);
+      for (int i = 0; i < 300; i++)
+        c.step(0.01f, 3.0f);
+      c.set_target(target);
+      c.arm_step();
+      float lv = 0.0f;
+      for (int i = 0; i < 50; i++)
+        lv = c.step(0.01f, 3.0f + 0.05f * i);
+      CHECK(std::isfinite(lv) && lv >= 1.0f && lv <= 100.0f, "pmax %.0f target %.0f: level %.2f", pmax, target, lv);
+      CHECK(c.step_saturating() == (3.0f < target - 0.1f), "pmax %.0f target %.0f: saturating %d", pmax, target, (int) c.step_saturating());
+    }
+  }
+}
+
 int main() {
   if (std::getenv("PSM_DUMP_BASELINE")) {  // only to regenerate BASE_*; the checks are void then
     g_dump = true;
@@ -1415,6 +1667,7 @@ int main() {
   test_seed_from_power();
   test_full_power_start();
   test_step_up_with_pressure();
+  test_saturating_lookahead();
   test_sensor_ranges();
   test_open_pin();
   std::printf("\n%d checks, %d failed\n", g_checks, g_fail);

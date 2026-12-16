@@ -35,6 +35,8 @@ the saturated power until the pressure, seen as above, is within PRESSURE_STEP_B
 target; then it takes over as before and the band above applies for the rest. Without a mark, or
 without pressure, the band above applies. A change of the target cancels a waiting step. The cap's loop has it only on a mark (the device's pressure phase with a flow limit).
 
+Saturating look-ahead (1.4.0b5): while a marked step is active (from the mark, with a pressure present, until the filtered pressure first comes within PRESSURE_TOLERANCE of the target, or the target changes, or the phase ends) the loop predicts the pressure ``lead`` s ahead as an approach to the machine's maximum pressure, ``approach``, not on a straight line: the same slope at the start, the maximum as the limit. A straight line at the rise of the first seconds predicts pressures that the machine cannot make and cuts the power for nothing. The prediction feeds the hand-over test, the error and the kick. Outside an active step, and without a usable maximum, the look-ahead is the line.
+
 ``CapLoop``: the same loop with the cap as target, active only where it
 limits: its output is a ceiling for the wanted power (the lower of both
 is commanded). Far below the cap the ceiling is the wanted power plus
@@ -100,10 +102,12 @@ PRESSURE_SEED_SHARE = 0.2
 # With a measured pressure above this (bar) the start power follows from the
 # power commanded before and the pressure it made (linear guess).
 PRESSURE_SEED_MIN_PRESSURE = 1.0
-# Hand-over (module doc): the loop acts only where the pressure (PRESSURE_
-# HANDOVER_LEAD s ahead at its rise) is within this share of the target (or
-# cap) of it; the lead is the cap's (it covers the command's dead time and the
-# pump's lag of 0.3-0.6 s, so the loop is in time for a fast rise).
+# Hand-over (module doc): the loop acts only where the pressure, seen ``max(lead,
+# PRESSURE_HANDOVER_LEAD)`` s ahead at its rise, is within this share of the target (or cap) of
+# it. The loop's own lead (PRESSURE_LEAD, 1.6 s, passed by a pressure phase) is longer than
+# PRESSURE_HANDOVER_LEAD, so a pressure phase tests with its own lead; PRESSURE_HANDOVER_LEAD
+# (0.5 s: it covers the command's dead time and the pump's lag of 0.3-0.6 s) applies only where
+# the loop has no lead (lead 0).
 PRESSURE_HANDOVER_BAND = 0.7
 PRESSURE_HANDOVER_LEAD = 0.5
 # Step up with pressure present (1.4.0b4): the caller marks a pressure phase that starts after
@@ -113,6 +117,11 @@ PRESSURE_HANDOVER_LEAD = 0.5
 # until the pressure, seen as for the hand-over, is within that share of the target; then the loop
 # takes over and the band above applies for the rest. A change of the target before the
 # hand-over cancels it. Without a mark the band above applies unchanged.
+# 1.4.0b5: while a marked step is active the look-ahead saturates (``approach``): the pressure
+# the machine can make has a limit, so a linear look-ahead at the rise of the first seconds
+# predicts pressures that cannot come and cuts the power for nothing. The active step lasts from
+# the mark (with a pressure present) until the filtered pressure first comes within
+# PRESSURE_TOLERANCE of the target, the target changes, or the loop is restarted or cancelled.
 PRESSURE_STEP_BAND = 0.3
 # Hysteresis of the cap's hand-over (``CapLoop``; a pressure phase has none): once the cap's loop has
 # taken over it hands the power back to the saturated output only when the pressure (seen as for the
@@ -179,6 +188,29 @@ RISE_KEEP = 3.0
 RISE_MAX_SAMPLES = 40
 
 
+def approach(pressure: float, rise: float, lead: float, pmax: float | None) -> float:
+    """The pressure ``lead`` s ahead as an approach to ``pmax`` (bar): the same slope as the
+    linear form ``pressure + lead x rise`` at the start, and ``pmax`` as the limit.
+
+    No rise, no lead or no room (``pressure`` at or above ``pmax``) give ``pressure``. Without a
+    usable ``pmax`` (None, zero, negative) the linear form is returned."""
+    if pmax is None or not pmax > 0.0:
+        return pressure + lead * rise
+    room = pmax - pressure
+    if rise <= 0.0 or lead <= 0.0 or room <= 1e-6:
+        return pressure
+    return pmax - room * math.exp(-lead * rise / room)
+
+
+def approach_limit(pmax: float | None, target: float) -> float | None:
+    """The limit of the approach (bar) for ``target``: the machine's maximum pressure, at least the
+    target (a target above the maximum is the wish of the profile: the look-ahead then approaches the
+    target and never predicts less than it). None: no usable maximum, the look-ahead stays linear."""
+    if pmax is None or not pmax > 0.0:
+        return None
+    return max(pmax, target)
+
+
 class RiseEstimator:
     """The rise of the pressure (bar/s): a least-squares slope over the last
     samples (far less noisy than the difference of two). The loops are called
@@ -228,6 +260,7 @@ class PressureLoop:
         step_max: float = PRESSURE_STEP_MAX, fill_guard: bool = False,
         handover_band: float | None = None, handover_lead: float | None = None,
         release_band: float | None = None, step_band: float | None = None,
+        max_pressure: float | None = None,
     ) -> None:
         self.step_max = step_max
         self.fill_guard = fill_guard
@@ -243,6 +276,10 @@ class PressureLoop:
         self.stepping = False  # a step up with pressure present waits for the hand-over
         self._armed = False  # ``arm_step`` was called, the next control step takes it
         self._step_target = 0.0
+        # 1.4.0b5: the machine's maximum pressure (bar; None or 0: off). While a marked step is
+        # active (``saturating``) the look-ahead is an approach to it (``approach``).
+        self.max_pressure = max_pressure
+        self.saturating = False
         self.holding = False  # the pressure reached its share once (fill guard)
         self.in_control = False  # the loop has taken over (hand-over hysteresis)
         self._slow: float | None = None
@@ -281,6 +318,7 @@ class PressureLoop:
         self.holding = False
         self.in_control = False
         self.stepping = False
+        self.saturating = False
         self._armed = False
         self._slow = None
         self.u_dry = self.u + math.log(PRESSURE_FILL_BOOST)
@@ -296,9 +334,10 @@ class PressureLoop:
         self._armed = True
 
     def cancel_step(self) -> None:
-        """Drop a mark and a waiting step (a new phase without a mark)."""
+        """Drop a mark, a waiting step and an active step (a new phase without a mark)."""
         self._armed = False
         self.stepping = False
+        self.saturating = False
 
     def observe(self, t: float, pressure: float) -> None:
         """A new sensor value at time ``t`` (1.2.0a3: every value, none is
@@ -348,15 +387,22 @@ class PressureLoop:
         # filtered one: a falling pressure is not anticipated).
         ref = max(target, PRESSURE_REF_MIN)
         rise = max(0.0, self.rise - PRESSURE_RISE_NOISE)
-        ahead = self.filtered + lead * rise
         if self.handover_band > 0.0:
-            reach = self.filtered + max(lead, self.handover_lead) * rise
             if self._armed:
                 self._armed = False
                 self.stepping = self.step_band is not None and self.filtered >= PRESSURE_SEED_MIN_PRESSURE
+                self.saturating = self.stepping
                 self._step_target = target
             elif self.stepping and abs(target - self._step_target) > 1e-6:
                 self.stepping = False  # the target moved on before the hand-over
+            if self.saturating and (
+                abs(target - self._step_target) > 1e-6 or self.filtered >= target - PRESSURE_TOLERANCE
+            ):
+                self.saturating = False  # the target moved on, or the pressure reached it: linear again
+        pmax = approach_limit(self.max_pressure, target) if self.saturating else None
+        ahead = approach(self.filtered, rise, lead, pmax)
+        if self.handover_band > 0.0:
+            reach = approach(self.filtered, rise, max(lead, self.handover_lead), pmax)
             band = self.release_band if self.in_control else self.handover_band
             if self.stepping and self.step_band is not None:
                 band = self.step_band
@@ -427,7 +473,14 @@ class CapLoop:
         self, lead: float | None = None, ki_over: float | None = None, band: float | None = None,
         rise_noise: float | None = None, hold_window: float | None = None,
         sensor_ref: float | None = None, release_band: float | None = None,
+        max_pressure: float | None = None,
     ) -> None:
+        # 1.4.0b5: with a marked step (``arm_step``) the lead is an approach to the machine's maximum
+        # pressure (``approach``) until the pressure first comes within PRESSURE_TOLERANCE of the cap.
+        self.max_pressure = max_pressure
+        self.saturating = False
+        self._mark = False  # ``arm_step`` was called, the next update takes it
+        self._sat_target = 0.0
         self.hold_window = CAP_HOLD_WINDOW if hold_window is None else hold_window
         self.sensor_ref = CAP_SENSOR_REF if sensor_ref is None else sensor_ref
         self.lead = CAP_LEAD if lead is None else lead
@@ -454,6 +507,7 @@ class CapLoop:
     def arm_step(self) -> None:
         """Mark a step up (device mode, a pressure phase with a flow limit; ``PressureLoop.arm_step``).
         Only a mark gives the cap's loop the band PRESSURE_STEP_BAND; a plain cap never has it."""
+        self._mark = True
         if self.ceiling is None:
             self._step_pending = True
         else:
@@ -462,17 +516,20 @@ class CapLoop:
     def reset(self) -> None:
         self.loop = self._new_loop()
         self._step_pending = False
+        self._mark = False
+        self.saturating = False
         self.ceiling = None
         self._rise.reset()
         self._hold.reset()
         self.engaged = False
         self._pf = self._pf_t = None
 
-    def _lead(self, t: float, pressure: float) -> float:
+    def _lead(self, t: float, pressure: float, cap: float) -> float:
         """``pressure`` plus its rise over ``lead`` s (never below it); sets the loop's gains."""
         rise = max(0.0, self._rise.update(t, pressure) - self.rise_noise)
+        pmax = approach_limit(self.max_pressure, cap) if self.saturating else None
         if self.hold_window <= 0.0:
-            return pressure + self.lead * rise
+            return approach(pressure, rise, self.lead, pmax)
         hold_rise = self._hold.update(t, pressure)
         interval = self._rise.interval()
         slow = 1.0 if interval is None else min(1.0, self.sensor_ref / max(interval, 1e-6)) ** CAP_SLOW_EXP
@@ -482,7 +539,7 @@ class CapLoop:
         gain = slow * (1.0 - share * (1.0 - CAP_HOLD_GAIN))
         self.loop.kp, self.loop.ki, self.loop.ki_over = CAP_KP * gain, CAP_KI * gain, self.ki_over * gain
         held = max(0.0, hold_rise - self.rise_noise)
-        return pressure + self.lead * ((1.0 - share) * rise + share * held)
+        return approach(pressure, (1.0 - share) * rise + share * held, self.lead, pmax)
 
     def update(
         self, t: float, cap: float, pressure: float, wanted: float,
@@ -509,7 +566,13 @@ class CapLoop:
         elif t > self._pf_t:
             self._pf += (pressure - self._pf) * (1.0 - math.exp(-min(1.0, t - self._pf_t) / PRESSURE_FILTER))
         self._pf_t = t
-        ahead = self._lead(t, pressure)
+        if self._mark:
+            self._mark = False
+            self.saturating = self._pf >= PRESSURE_SEED_MIN_PRESSURE
+            self._sat_target = cap
+        if self.saturating and (abs(cap - self._sat_target) > 1e-6 or self._pf >= cap - PRESSURE_TOLERANCE):
+            self.saturating = False
+        ahead = self._lead(t, pressure, cap)
         if self.hold_window <= 0.0:
             pass
         elif self._pf >= cap * (1.0 - CAP_HOLD_NEAR):

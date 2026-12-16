@@ -2427,7 +2427,7 @@ class ProfileRun:
         self._pgaps: list[float] = []
         self.pressure_stale = False  # the reading is too old to steer on (not lost)
         self.pressure_lost = False  # sticky for the run
-        self._ploop = PressureLoop(step_band=PRESSURE_STEP_BAND)
+        self._ploop = PressureLoop(step_band=PRESSURE_STEP_BAND, max_pressure=self.max_pressure)
         self._ploop.int_max = PRESSURE_INT_MAX_FAST
         self._ploop.sp_weight = PRESSURE_SETPOINT_WEIGHT
         # 1.4.0b4: a pressure phase marks a step up (``_step_marker``); the device gets the mark once
@@ -2438,7 +2438,7 @@ class ProfileRun:
         self._pplateau_sum = [0.0, 0.0, 0.0]
         self._pplateau_t = -1e9  # when a steady pair was last learned
         self._ppair_in_shot = False
-        self._pcap = CapLoop()
+        self._pcap = CapLoop(max_pressure=self.max_pressure)
         self._ptarget: float | None = None  # the target of the last pressure phase
         self._ptarget_now: float | None = None
         self._pfrom: float = 0.0

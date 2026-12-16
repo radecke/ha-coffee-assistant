@@ -484,7 +484,7 @@ Safety rules, the profile format, all entities and flow phases: [Pump control](d
 **Set up:** Go to **Settings → Devices & services → Coffee Assistant → Configure → Pressure sensor**.
 
 - **Pressure sensor:** A sensor with the device class `pressure`. Leave the option empty to switch the features off.
-- **Maximum machine pressure:** The setting of the overpressure valve, in bar. It is the top of the pressure axis on the card. It does not limit the pump.
+- **Maximum machine pressure:** The setting of the overpressure valve, in bar. It is the top of the pressure axis on the card. After a step up of a pressure target, the pressure control also uses it to expect the pressure. It does not limit the pump.
 - **Report rate:** The sensor must report a value often. See [Report rate of the sensor](docs/pressure.md#report-rate-of-the-sensor).
 
 **What you get:**

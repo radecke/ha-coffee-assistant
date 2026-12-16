@@ -208,10 +208,12 @@ struct ControlParams {
   float p_min{1.0f};              // % of the pump entity
   float seed_share{0.2f};
   float seed_min_pressure{1.0f};  // bar
-  float max_pressure{9.0f};       // bar, reference of the seed power
+  float max_pressure{9.0f};       // bar, reference of the seed power and the limit of the look-ahead after a marked step (<= 0: linear)
   // Hand-over (PRESSURE_HANDOVER_*): far below the target the loop saturates
   // at the highest power; it acts within this share of the target (or cap) of
-  // it, seen ``handover_lead`` s ahead at the rise. The fill guard below is off.
+  // it, seen ``max(lead, handover_lead)`` s ahead at the rise: a pressure phase
+  // passes its own lead (``lead``, 1.6 s), ``handover_lead`` (0.5 s) applies only
+  // where the loop has no lead (the cap's loop). The fill guard below is off.
   // A start or a step up of the target with pressure present uses ``step_band`` (see below) instead.
   float handover_band{0.7f};
   float handover_lead{0.5f};      // s
@@ -238,6 +240,22 @@ struct ControlParams {
   float cap_lead{1.5f};            // s
   float cap_slope_window{0.4f};    // s
 };
+
+/// The pressure ``lead`` s ahead as an approach to ``pmax`` (pressure_model.approach): the slope of the
+/// linear form ``pressure + lead * rise`` at the start, ``pmax`` as the limit. No rise, no lead or no room
+/// (``pressure`` at or above ``pmax``) give ``pressure``; ``pmax`` <= 0 gives the linear form.
+inline float approach(float pressure, float rise, float lead, float pmax) {
+  if (!(pmax > 0.0f))
+    return pressure + lead * rise;
+  const float room = pmax - pressure;
+  if (rise <= 0.0f || lead <= 0.0f || room <= 1e-6f)
+    return pressure;
+  return pmax - room * std::exp(-lead * rise / room);
+}
+
+/// The limit of the approach for ``target`` (pressure_model.approach_limit): the maximum pressure, at least the
+/// target; 0 (linear look-ahead) without a usable maximum.
+inline float approach_limit(float pmax, float target) { return pmax > 0.0f ? std::max(pmax, target) : 0.0f; }
 
 /// The rise of the pressure (bar/s): a least-squares slope over the last
 /// samples, exactly ``RiseEstimator`` of pressure_model.py: a repeated value
@@ -325,7 +343,7 @@ class PressureLoop {
   PressureLoop(const ControlParams *prm, float kp, float ki, float ki_over, float step_max_per_s, bool fill_guard,
                float int_max, float filter_tau, float sp_weight = 0.0f, float sp_exp = 0.0f,
                float handover_lead = -1.0f, float handover_band = -1.0f, float release_band = -1.0f,
-               float step_band = 0.0f)
+               float step_band = 0.0f, bool saturate = false)
       : prm_(prm),
         kp_(kp),
         ki_(ki),
@@ -338,7 +356,8 @@ class PressureLoop {
         sp_exp_(sp_exp),
         handover_lead_(handover_lead < 0.0f ? prm->handover_lead : handover_lead),
         handover_band_(handover_band < 0.0f ? prm->handover_band : handover_band),
-        step_band_(step_band) {
+        step_band_(step_band),
+        saturate_(saturate) {
     // Hysteresis (only the cap's loop has one): once the loop has taken over it hands back at this band.
     this->release_band_ = release_band < 0.0f ? this->handover_band_ : release_band;
     this->u_ = std::log(prm->p_min);
@@ -353,6 +372,7 @@ class PressureLoop {
     this->holding_ = false;
     this->in_control_ = false;
     this->stepping_ = false;
+    this->saturating_ = false;
     this->armed_ = false;
     this->slow_valid_ = false;
     this->u_dry_ = this->u_ + std::log(this->prm_->fill_boost);
@@ -367,6 +387,7 @@ class PressureLoop {
   void cancel_step() {
     this->armed_ = false;
     this->stepping_ = false;
+    this->saturating_ = false;
   }
 
   /// A new sensor value at time ``t`` (``dt`` s after the previous one): the
@@ -407,17 +428,26 @@ class PressureLoop {
     // The pressure as it will be ``lead`` s ahead (never below the filtered
     // one: a falling pressure is not anticipated).
     const float rise = std::max(0.0f, this->rise_now_ - c.rise_noise);
-    const float ahead = this->filtered_ + lead * rise;
     const float ref = std::max(target, c.ref_min);
     if (this->handover_band_ > 0.0f) {
-      const float reach = this->filtered_ + std::max(lead, this->handover_lead_) * rise;
       if (this->armed_) {
         this->armed_ = false;
         this->stepping_ = this->step_band_ > 0.0f && this->filtered_ >= c.seed_min_pressure;
+        this->saturating_ = this->saturate_ && this->stepping_;
         this->step_target_ = target;
       } else if (this->stepping_ && std::fabs(target - this->step_target_) > 1e-6f) {
         this->stepping_ = false;  // the target moved on before the hand-over
       }
+      // An active marked step ends when the target moves on or the pressure first reaches it.
+      if (this->saturating_ &&
+          (std::fabs(target - this->step_target_) > 1e-6f || this->filtered_ >= target - c.tolerance))
+        this->saturating_ = false;
+    }
+    // While a marked step is active the look-ahead approaches the machine's maximum pressure.
+    const float pmax = this->saturating_ ? approach_limit(c.max_pressure, target) : 0.0f;
+    const float ahead = approach(this->filtered_, rise, lead, pmax);
+    if (this->handover_band_ > 0.0f) {
+      const float reach = approach(this->filtered_, rise, std::max(lead, this->handover_lead_), pmax);
       float band = this->in_control_ ? this->release_band_ : this->handover_band_;
       if (this->stepping_ && this->step_band_ > 0.0f)
         band = this->step_band_;
@@ -487,6 +517,7 @@ class PressureLoop {
 
   float power() const { return this->power_; }
   bool stepping() const { return this->stepping_; }
+  bool saturating() const { return this->saturating_; }
   bool holding() const { return this->holding_; }
   bool limited() const { return this->limited_; }
   float filtered() const { return this->filtered_; }
@@ -503,6 +534,8 @@ class PressureLoop {
   float handover_band_{0.7f};
   float release_band_{0.7f};
   float step_band_{0.0f};
+  bool saturate_{false};    // the loop may use the saturating look-ahead (the cap's loop does it in CapLoop)
+  bool saturating_{false};  // a marked step is active: the look-ahead approaches max_pressure
   bool stepping_{false};  // a step up with pressure present waits for the hand-over
   bool armed_{false};     // arm_step() was called, the next control step takes it
   float step_target_{0.0f};
@@ -542,16 +575,23 @@ class CapLoop {
     this->has_ceiling_ = false;
     this->ceiling_ = 100.0f;
     this->rise_.reset();
+    this->mark_ = false;
+    this->saturating_ = false;
+    this->pf_valid_ = false;
   }
 
   /// Mark a step up (a pressure phase with a flow limit, see PressureLoop::arm_step). Only a mark
   /// gives the cap's loop the step band; a plain cap never has it.
   void arm_step() {
+    this->mark_ = true;
     if (!this->has_ceiling_)
       this->step_pending_ = true;
     else
       this->loop_.arm_step();
   }
+
+  /// A marked step is active: the cap's look-ahead approaches max_pressure (pressure_model.CapLoop.saturating).
+  bool saturating() const { return this->saturating_; }
 
   /// The power (%) to command: ``wanted`` limited by the cap; ``pressure`` is the raw value.
   float update(double t, float dt, float cap, float pressure, float wanted) {
@@ -568,8 +608,22 @@ class CapLoop {
       }
     }
     const float top = std::min(100.0f, std::max(c.p_min, wanted * (1.0f + c.cap_headroom)));
-    const float lead =
-        pressure + c.cap_lead * std::max(0.0f, this->rise_.update(t, pressure, c.cap_slope_window) - c.cap_rise_noise);
+    // The pressure through the loop's low pass (the active step ends when it first reaches the cap).
+    if (!this->pf_valid_) {
+      this->pf_ = pressure;
+      this->pf_valid_ = true;
+    } else {
+      this->pf_ += (pressure - this->pf_) * (1.0f - std::exp(-std::min(1.0f, dt) / c.filter_tau));
+    }
+    if (this->mark_) {
+      this->mark_ = false;
+      this->saturating_ = this->pf_ >= c.seed_min_pressure;
+      this->sat_target_ = cap;
+    }
+    if (this->saturating_ && (std::fabs(cap - this->sat_target_) > 1e-6f || this->pf_ >= cap - c.tolerance))
+      this->saturating_ = false;
+    const float rise = std::max(0.0f, this->rise_.update(t, pressure, c.cap_slope_window) - c.cap_rise_noise);
+    const float lead = approach(pressure, rise, c.cap_lead, this->saturating_ ? approach_limit(c.max_pressure, cap) : 0.0f);
     this->ceiling_ = this->loop_.update(t, dt, cap, lead, top);
     return std::min(wanted, this->ceiling_);
   }
@@ -584,6 +638,11 @@ class CapLoop {
   bool step_pending_{false};
   float ceiling_{100.0f};
   RiseEstimator rise_;
+  bool mark_{false};        // arm_step() was called, the next update takes it
+  bool saturating_{false};  // a marked step is active
+  float sat_target_{0.0f};
+  float pf_{0.0f};
+  bool pf_valid_{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -692,6 +751,15 @@ class PumpController {
     return this->level_;
   }
 
+  /// The machine's maximum pressure (bar) at run time (the device number): the seed reference and the limit
+  /// of the look-ahead after a marked step. The loops read it from the controller's parameters, so the next
+  /// control step uses it. NaN is ignored; 0 or less: no limit, the look-ahead stays linear.
+  void set_max_pressure(float bar) {
+    if (!std::isnan(bar))
+      this->prm_.max_pressure = bar;
+  }
+  float max_pressure() const { return this->prm_.max_pressure; }
+
   /// The step mark of the integration (button ``Pressure step``), sent after the target (or cap) and
   /// the mode: the next control step of the pressure loop (mode pressure) or of the cap's loop (mode
   /// cap, with a cap set) uses the step band. In mode power it does nothing. A mode change or a
@@ -706,6 +774,10 @@ class PumpController {
   /// A marked step waits for the hand-over (for the tests).
   bool step_waiting() const { return this->loop_.stepping(); }
 
+  /// A marked step is active: the look-ahead of the pressure loop (or of the cap's loop) approaches
+  /// ``max_pressure`` (for the tests).
+  bool step_saturating() const { return this->loop_.saturating() || this->cap_loop_.saturating(); }
+
   PumpMode mode() const { return this->mode_; }
   float level() const { return this->level_; }
   float wanted() const { return this->wanted_; }
@@ -718,7 +790,7 @@ class PumpController {
   void reset_loops_() {
     this->loop_ = PressureLoop(&this->prm_, this->prm_.kp, this->prm_.ki, this->prm_.ki, this->prm_.step_max_per_s,
                                false, this->prm_.int_max, this->prm_.filter_tau, this->prm_.sp_weight,
-                               this->prm_.sp_exp, -1.0f, -1.0f, -1.0f, this->prm_.step_band);
+                               this->prm_.sp_exp, -1.0f, -1.0f, -1.0f, this->prm_.step_band, true);
     this->started_ = false;
     this->step_pending_ = false;
     this->seed_from_power_ = false;

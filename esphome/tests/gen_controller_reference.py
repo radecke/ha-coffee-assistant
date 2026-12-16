@@ -61,18 +61,37 @@ SCENARIOS = {
     # with the mark (band 0.3) and without it (the cap's own band, as before).
     "K": ("cap", 9.0, 0.1, 15.0, 9.0, lambda t: (3.0 if t < 3.0 else 9.0, 80.0), 0.0, 0.0, (3.0,)),
     "L": ("cap", 9.0, 0.1, 15.0, 9.0, lambda t: (3.0 if t < 3.0 else 9.0, 80.0), 0.0, 0.0, ()),
+    # 1.4.0b5, saturating look-ahead after a marked step (maximum pressure per scenario, ``PMAX``):
+    # M a lever peak after a preinfusion (the pressure is 2.7 bar at the step, plant limit about 8 bar
+    # under flow: puck 6), N the maximum below the target (8 bar for a 9 bar target: the approach limit is the target), O the maximum
+    # far above the plant (12 bar on a 9 bar puck), P a second mark during an active step (3 -> 6 -> 9
+    # bar), Q a marked step in a cap's loop with the maximum above the cap, R a marked step to a target
+    # above the maximum with a stiff puck, S the maximum off (0: linear look-ahead).
+    "M": ("pressure", 6.0, 0.2, 15.0, 9.0, lambda t: 3.0 if t < 3.0 else 9.0, 0.0, 0.0, (3.0,)),
+    "N": ("pressure", 9.0, 0.1, 15.0, 9.0, lambda t: 3.0 if t < 3.0 else 9.0, 0.0, 0.0, (3.0,)),
+    "O": ("pressure", 9.0, 0.1, 15.0, 9.0, lambda t: 3.0 if t < 3.0 else 9.0, 0.0, 0.0, (3.0,)),
+    "P": ("pressure", 9.0, 0.1, 15.0, 9.0,
+          lambda t: 3.0 if t < 3.0 else 6.0 if t < 4.2 else 9.0, 0.0, 0.0, (3.0, 4.2)),
+    "Q": ("cap", 6.0, 0.1, 15.0, 9.0, lambda t: (3.0 if t < 3.0 else 6.0, 80.0), 0.0, 0.0, (3.0,)),
+    "R": ("pressure", 3.5, 0.1, 15.0, 9.0, lambda t: 3.0 if t < 3.0 else 9.0, 0.0, 0.0, (3.0,)),
+    "S": ("pressure", 9.0, 0.1, 15.0, 9.0, lambda t: 3.0 if t < 3.0 else 9.0, 0.0, 0.0, (3.0,)),
 }
+# The maximum pressure (bar) the controller gets per scenario (``ControlParams.max_pressure``);
+# default 9. The header line of the scenario carries it.
+PMAX = {"M": 9.0, "N": 8.0, "O": 12.0, "Q": 12.0, "R": 7.0, "S": 0.0}
 
 
 def run(name: str) -> list[str]:
     kind, puck, dead, fill, seconds, goal, pre_s, pre_level, marks = SCENARIOS[name]
+    pmax = PMAX.get(name, 9.0)
     saved = pm.PRESSURE_DT
     pm.PRESSURE_DT = DT
     try:
         m = pressure_sim.Machine(puck, dead, 1, fill=fill)
         rows = []
         if kind == "pressure":
-            loop = pm.PressureLoop(step_max=pm.PRESSURE_STEP_MAX * DT / 0.1, step_band=pm.PRESSURE_STEP_BAND)
+            loop = pm.PressureLoop(step_max=pm.PRESSURE_STEP_MAX * DT / 0.1, step_band=pm.PRESSURE_STEP_BAND,
+                                   max_pressure=pmax)
             loop.int_max = pm.PRESSURE_INT_MAX_FAST
             loop.sp_weight = pm.PRESSURE_SETPOINT_WEIGHT
             loop.sp_exp = 1.6
@@ -83,7 +102,7 @@ def run(name: str) -> list[str]:
             while k * DT <= pre_s + 1e-9:  # the plant alone (the loop starts later)
                 m.advance(k * DT)
                 k += 1
-            rows.append(f"# {name} pressure seed {seed:.9f}")
+            rows.append(f"# {name} pressure seed {seed:.9f} pmax {pmax:.9f}")
             level = 0.0
             while k * DT <= seconds + 1e-9:
                 t = k * DT
@@ -100,9 +119,9 @@ def run(name: str) -> list[str]:
                 m.command(t, level)
                 k += 1
         else:
-            cap = pm.CapLoop(**pm.DEVICE_CAP)
+            cap = pm.CapLoop(**pm.DEVICE_CAP, max_pressure=pmax)
             cap.loop.step_max = pm.CAP_STEP_MAX * DT / 0.1
-            rows.append(f"# {name} cap")
+            rows.append(f"# {name} cap pmax {pmax:.9f}")
             m.command(0.0, 0.0)
             k = 1
             while k * DT <= seconds + 1e-9:
