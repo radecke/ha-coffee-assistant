@@ -90,20 +90,19 @@ void PumpMaxPressureNumber::control(float value) {
 }
 
 void PumpMaxPressureNumber::restore(float initial) {
-  float value = initial;
   this->pref_ = this->make_entity_preference<float>();
   float saved = 0.0f;
-  if (this->pref_.load(&saved) && std::isfinite(saved) && saved >= this->traits.get_min_value() &&
-      saved <= this->traits.get_max_value())
-    value = saved;
+  const bool has_saved = this->pref_.load(&saved);
+  const float value = choose_max_pressure(has_saved, saved, initial);
   this->parent_->set_max_pressure(value);
   this->publish_state(value);
 }
 
 void PSMPump::set_max_pressure(float bar) {
-  if (!std::isfinite(bar))
+  const float value = clamp_max_pressure(bar);
+  if (std::isnan(value))
     return;
-  this->params_.max_pressure = std::min(16.0f, std::max(1.0f, bar));
+  this->params_.max_pressure = value;
   // The controller holds its own copy of the parameters; a change in operation reaches the loops here.
   this->ctrl_.set_max_pressure(this->params_.max_pressure);
 }

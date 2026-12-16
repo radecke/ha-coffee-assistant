@@ -398,6 +398,18 @@ def test_f_the_cap_loop_ends_its_step_at_the_cap_and_on_reset() -> None:
     assert cap.saturating is False
 
 
+def test_f_a_change_of_the_cap_ends_the_active_step() -> None:
+    """The mark belongs to the cap it was set for; the pressure stays far below both caps."""
+    cap = pm.CapLoop(**pm.DEVICE_CAP, max_pressure=9.0)
+    cap.update(0.01, 3.0, 3.7, 80.0)
+    cap.arm_step()
+    cap.update(0.02, 9.0, 3.7, 80.0)
+    cap.update(0.03, 9.0, 3.7, 80.0)
+    assert cap.saturating is True
+    cap.update(0.04, 8.0, 3.7, 80.0)
+    assert cap.saturating is False
+
+
 # ------------------------------------------------------- hardware stages and other machines
 
 

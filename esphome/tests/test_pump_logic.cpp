@@ -1260,6 +1260,25 @@ static void test_step_up_with_pressure() {
     CHECK(in_band, "the loop never took over");
     CHECK(worst_drop < 6.0f, "step in power at the hand-over: %.2f points", worst_drop);
   }
+  // The default setting (max pressure 9 bar, the saturating look-ahead): the same step, the hand-over is pinned.
+  // (The first block runs with 0, as in 1.4.0b4; the seed there divides by max(0, 1) and is not under test.)
+  {
+    PumpController c;
+    make(c, 3.7f, 3.0f, 9.0f);
+    hold(c, 3.7f, 300);
+    c.set_target(9.0f);
+    c.arm_step();
+    float lv = c.step(0.01f, 3.7f);
+    CHECK(lv > 99.99f, "default maximum: marked step not at full power: %.2f", lv);
+    float p = 3.7f, handover = 0.0f;
+    for (int i = 0; i < 500 && handover == 0.0f; i++) {
+      p += 0.015f;
+      lv = c.step(0.01f, p);
+      if (lv < 99.99f)
+        handover = p;
+    }
+    CHECK(handover > 7.2f && handover < 7.4f, "default maximum: hand-over at %.2f bar (7.30 expected)", handover);
+  }
   // Pin the band: a constant pressure, the target 9 bar, no rise (reach = the pressure): the gap
   // 9 - p is above 0.3 x 9 = 2.7 bar at 6.2 bar (full power) and below it at 6.4 bar (the loop acts).
   for (int k = 0; k < 2; k++) {
@@ -1568,6 +1587,27 @@ static void test_saturating_lookahead() {
     c.step(0.01f, 2.5f);
     CHECK(c.step_saturating(), "second mark during the active step ended it");
   }
+  // R4: a change of the cap ends the active step of the cap's loop (a mark on the old cap does not carry over).
+  {
+    ControlParams prm;
+    PumpController c;
+    c.configure(prm, true);
+    c.set_wanted_power(80.0f);
+    c.step(0.01f, 3.7f);
+    CHECK(c.request_mode(PumpMode::CAP), "cap refused");
+    c.set_cap(3.0f);
+    for (int i = 0; i < 300; i++)
+      c.step(0.01f, 3.7f);
+    c.set_cap(9.0f);
+    c.arm_step();
+    c.step(0.01f, 3.7f);
+    CHECK(c.step_saturating(), "marked cap step not saturating");
+    c.step(0.01f, 3.7f);
+    CHECK(c.step_saturating(), "the cap step ended without a cause");
+    c.set_cap(8.0f);  // far above the pressure: only the change of the cap can end it
+    c.step(0.01f, 3.7f);
+    CHECK(!c.step_saturating(), "a changed cap did not end the active step");
+  }
   // The cap's loop: the mark makes it saturate, a plain cap never does; the mark in mode power does nothing.
   for (int marked = 0; marked < 2; marked++) {
     ControlParams prm;
@@ -1684,6 +1724,62 @@ static void test_saturating_lookahead() {
   }
 }
 
+// 1.4.0b5, the device number "Max pressure": the start value after a restart and the range (pump_logic.h).
+// Preference load/save and the order restore -> configure are ESPHome API, checked in the Python tests (source check).
+static void test_max_pressure_number_logic() {
+  // A saved value in range wins over the YAML value; the range ends are inside.
+  CHECK(choose_max_pressure(true, 7.5f, 9.0f) == 7.5f, "saved value not used");
+  CHECK(choose_max_pressure(true, 1.0f, 9.0f) == 1.0f && choose_max_pressure(true, 16.0f, 9.0f) == 16.0f, "range ends");
+  // Nothing saved, or a saved value that is not usable: the YAML value.
+  CHECK(choose_max_pressure(false, 7.5f, 9.0f) == 9.0f, "no saved value: not the YAML value");
+  CHECK(choose_max_pressure(false, 0.0f, 12.0f) == 12.0f, "unset preference read as a value");
+  CHECK(choose_max_pressure(true, NAN, 9.0f) == 9.0f, "NaN saved");
+  CHECK(choose_max_pressure(true, INFINITY, 9.0f) == 9.0f && choose_max_pressure(true, -INFINITY, 9.0f) == 9.0f, "inf saved");
+  CHECK(choose_max_pressure(true, 0.9f, 9.0f) == 9.0f && choose_max_pressure(true, 16.5f, 9.0f) == 9.0f, "out of range saved");
+  CHECK(choose_max_pressure(true, -3.0f, 6.0f) == 6.0f, "negative saved");
+  // The value for the controller: inside the range, NaN stays NaN.
+  CHECK(clamp_max_pressure(9.0f) == 9.0f && clamp_max_pressure(0.2f) == 1.0f && clamp_max_pressure(40.0f) == 16.0f, "clamp");
+  CHECK(std::isnan(clamp_max_pressure(NAN)) && std::isnan(clamp_max_pressure(INFINITY)), "clamp of a non-number");
+  // After a restart: the restored value reaches the look-ahead limit and the seed of a controller (three machines).
+  for (float saved : {6.0f, 9.0f, 12.0f}) {
+    float lv[2];
+    for (int k = 0; k < 2; k++) {
+      ControlParams prm;
+      prm.handover_band = 0.0f;
+      prm.max_pressure = k == 0 ? 9.0f : saved;  // k 0: the YAML value 9, then the number restores `saved`
+      PumpController c;
+      if (k == 0)
+        prm.max_pressure = choose_max_pressure(true, saved, 9.0f);
+      c.configure(prm, true);
+      c.set_wanted_power(0.0f);
+      c.step(0.01f, 0.0f);
+      c.request_mode(PumpMode::PRESSURE);
+      c.set_target(3.0f);
+      lv[k] = c.step(0.01f, 0.0f);
+      CHECK(c.max_pressure() == saved, "the controller holds %.1f, not the restored %.1f", c.max_pressure(), saved);
+    }
+    CHECK(lv[0] == lv[1], "restored value %.1f: seed %.3f vs %.3f", saved, lv[0], lv[1]);
+  }
+  // Different maxima give different seeds (the value is used, not dropped).
+  {
+    float lv[2];
+    int k = 0;
+    for (float saved : {6.0f, 12.0f}) {
+      ControlParams prm;
+      prm.handover_band = 0.0f;
+      prm.max_pressure = choose_max_pressure(true, saved, 9.0f);
+      PumpController c;
+      c.configure(prm, true);
+      c.set_wanted_power(0.0f);
+      c.step(0.01f, 0.0f);
+      c.request_mode(PumpMode::PRESSURE);
+      c.set_target(3.0f);
+      lv[k++] = c.step(0.01f, 0.0f);
+    }
+    CHECK(lv[0] > lv[1] + 1.0f, "the seed does not follow the maximum: %.2f vs %.2f", lv[0], lv[1]);
+  }
+}
+
 int main() {
   if (std::getenv("PSM_DUMP_BASELINE")) {  // only to regenerate BASE_*; the checks are void then
     g_dump = true;
@@ -1703,6 +1799,7 @@ int main() {
   test_full_power_start();
   test_step_up_with_pressure();
   test_saturating_lookahead();
+  test_max_pressure_number_logic();
   test_sensor_ranges();
   test_open_pin();
   std::printf("\n%d checks, %d failed\n", g_checks, g_fail);

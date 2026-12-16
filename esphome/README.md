@@ -29,6 +29,10 @@ external_components:
 `example-pump.yaml` is a complete device configuration. Tested with ESPHome
 2026.11.2, ESP32 and ESP-IDF.
 
+**Minimum ESPHome version: 2026.2.0.** The number `Max pressure` saves its value with
+`make_entity_preference`, which older versions do not have. The component does not
+compile with ESPHome 2026.1.0 or 2025.12.0.
+
 ## Power mode (always there)
 
 Behaviour unchanged from the first version:

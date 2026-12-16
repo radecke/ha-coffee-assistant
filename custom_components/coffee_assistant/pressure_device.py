@@ -393,8 +393,12 @@ class DeviceLink:
             if after is not None and any(c[1] == self.entities.mode for c in commands):
                 self._after = after
             # A newer target (or cap) without a mark drops a press that is still queued: that press
-            # belongs to the older target and would mark the new one (a step down).
-            if any(c[0] == "number" for c in commands) and not any(c[0] == "button" for c in commands):
+            # belongs to the older target and would mark the new one (a step down). Only a target or
+            # cap write counts: the write of the maximum pressure is no new target.
+            moves = (self.entities.target, self.entities.cap)
+            if any(c[0] == "number" and c[1] in moves for c in commands) and not any(
+                c[0] == "button" for c in commands
+            ):
                 self._queue = [item for item in self._queue if item[0] != "button"]
             self._queue.extend(commands)
             # Newest wins per entity: keep the last command of each, in order.

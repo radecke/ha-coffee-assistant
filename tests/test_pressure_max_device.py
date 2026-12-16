@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -92,6 +93,37 @@ def test_the_component_number_has_the_range_and_step_of_the_option() -> None:
     assert const.MAX_PRESSURE_MIN == 1.0
     module = importlib.import_module("custom_components.coffee_assistant.pressure")
     assert module.max_pressure_of({const.CONF_MAX_PRESSURE: 99}) <= const.MAX_PRESSURE_MAX
+
+
+def test_the_component_restores_the_number_before_the_controller_takes_its_parameters() -> None:
+    """The parts the native tests cannot run (ESPHome API): the preference load/save, the use of the
+    chosen value and the order restore -> configure. The choice itself is tested in pump_logic."""
+    cpp = (ROOT / "esphome" / "components" / "psm_pump" / "psm_pump.cpp").read_text()
+    restore = cpp[cpp.index("void PumpMaxPressureNumber::restore"):cpp.index("void PSMPump::set_max_pressure")]
+    assert "make_entity_preference<float>()" in restore and "pref_.load(&saved)" in restore
+    assert "choose_max_pressure(has_saved, saved, initial)" in restore
+    assert "parent_->set_max_pressure(value)" in restore and "publish_state(value)" in restore
+    control = cpp[cpp.index("void PumpMaxPressureNumber::control"):cpp.index("void PumpMaxPressureNumber::restore")]
+    assert "parent_->set_max_pressure(value)" in control and "pref_.save(&value)" in control
+    setter = cpp[cpp.index("void PSMPump::set_max_pressure"):cpp.index("void PumpStepButton::press_action")]
+    assert "clamp_max_pressure(bar)" in setter and "ctrl_.set_max_pressure(this->params_.max_pressure)" in setter
+    setup = cpp[cpp.index("void PSMPump::setup()"):]
+    assert 0 < setup.index("max_pressure_number_->restore(") < setup.index("ctrl_.configure(")
+    assert "max_pressure_number_ != nullptr" in setup
+    logic = (ROOT / "esphome" / "components" / "psm_pump" / "pump_logic.h").read_text()
+    assert f"MAX_PRESSURE_MIN = {const.MAX_PRESSURE_MIN}f" in logic
+    assert f"MAX_PRESSURE_MAX = {const.MAX_PRESSURE_MAX}f" in logic
+
+
+def test_the_option_text_and_the_docs_say_the_option_replaces_the_device_value() -> None:
+    for name in ("strings.json", "translations/en.json", "translations/de.json"):
+        data = json.loads((ROOT / "custom_components" / "coffee_assistant" / name).read_text())
+        text = json.dumps(data, ensure_ascii=False)
+        assert "max_pressure" in text and ("Startleistung" in text or "start power" in text)
+    assert "start power" in (ROOT / "docs" / "pressure.md").read_text()
+    assert "2026.2.0" in (ROOT / "esphome" / "README.md").read_text()
+    de = (ROOT / "custom_components" / "coffee_assistant" / "translations" / "de.json").read_text()
+    assert "nutzt sie auch nach einem Sprung" in de
 
 
 # ------------------------------------------------------------- the writer
@@ -185,6 +217,69 @@ async def test_one_write_per_value_and_a_new_one_when_the_option_changes(hass: H
     option.value = 10.0  # and back: the device holds 11.5 now, so it is written
     await _apply(link, tasks, Setpoint("pressure", 7.0), 4.0)
     assert rec.calls[-1] == ("number", "number.mp", 10.0)
+
+
+def _gated(hass: HomeAssistant) -> tuple[list[tuple[str, str, Any]], asyncio.Event]:
+    """Services that record and wait for a gate on the first number write, so a press stays queued."""
+    calls: list[tuple[str, str, Any]] = []
+    gate = asyncio.Event()
+
+    async def set_value(call: ServiceCall) -> None:
+        if not gate.is_set():
+            await gate.wait()
+        calls.append(("number", call.data["entity_id"], call.data["value"]))
+
+    async def select_option(call: ServiceCall) -> None:
+        calls.append(("select", call.data["entity_id"], call.data["option"]))
+
+    async def press(call: ServiceCall) -> None:
+        calls.append(("button", call.data["entity_id"], None))
+
+    hass.services.async_register("number", "set_value", set_value)
+    hass.services.async_register("select", "select_option", select_option)
+    hass.services.async_register("button", "press", press)
+    return calls, gate
+
+
+async def test_a_max_pressure_write_does_not_drop_a_waiting_press(hass: HomeAssistant) -> None:
+    """The option changes while the press of the phase still waits: the write is a number command,
+    but it is no newer target; the press goes out."""
+    calls, gate = _gated(hass)
+    option = Option(10.0)
+    link, tasks = _link(hass, WITH, option)
+    hass.states.async_set("number.mp", "9.0")
+    link.apply(Setpoint("pressure", 9.0, None, True), 0.0)  # queued: write, target, mode, press
+    option.value = 11.5
+    link.apply(Setpoint("pressure", 9.0), 0.5)  # the next tick: the option moved, no press this time
+    gate.set()
+    await asyncio.gather(*tasks)
+    link.close()
+    assert ("button", "button.s", None) in calls
+    assert calls.index(("button", "button.s", None)) > calls.index(("select", "select.m", "pressure"))
+    assert ("number", "number.mp", 11.5) in calls
+
+
+async def test_a_newer_target_still_drops_a_waiting_press(hass: HomeAssistant) -> None:
+    """The rule stays for targets: a press that belongs to an older target would mark the new one."""
+    calls, gate = _gated(hass)
+    link, tasks = _link(hass, WITHOUT, None)
+    link.apply(Setpoint("pressure", 9.0, None, True), 0.0)
+    link.apply(Setpoint("pressure", 6.0), 5.0)
+    gate.set()
+    await asyncio.gather(*tasks)
+    link.close()
+    assert all(c[0] != "button" for c in calls) and ("number", "number.t", 6.0) in calls
+
+
+async def test_a_newer_cap_still_drops_a_waiting_press(hass: HomeAssistant) -> None:
+    calls, gate = _gated(hass)
+    link, tasks = _link(hass, WITHOUT, None)
+    link.apply(Setpoint("cap", None, 9.0, True), 0.0)
+    link.apply(Setpoint("cap", None, 6.0), 5.0)
+    gate.set()
+    await asyncio.gather(*tasks)
+    link.close()
+    assert all(c[0] != "button" for c in calls) and ("number", "number.c", 6.0) in calls
 
 
 @pytest.mark.parametrize("state", ["unavailable", "unknown", "nonsense", None])

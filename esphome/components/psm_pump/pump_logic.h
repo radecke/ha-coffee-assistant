@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 #if defined(__GNUC__)
 #define PSM_INLINE inline __attribute__((always_inline))
@@ -240,6 +241,26 @@ struct ControlParams {
   float cap_lead{1.5f};            // s
   float cap_slope_window{0.4f};    // s
 };
+
+/// Limits of the device number "Max pressure" (bar); the same range as the option of the integration.
+constexpr float MAX_PRESSURE_MIN = 1.0f;
+constexpr float MAX_PRESSURE_MAX = 16.0f;
+
+/// The value of "Max pressure" to take after a restart: the saved value when it is a number inside the
+/// range, else ``initial`` (the YAML ``max_pressure``). ``has_saved`` is false when nothing was saved.
+inline float choose_max_pressure(bool has_saved, float saved, float initial) {
+  if (has_saved && std::isfinite(saved) && saved >= MAX_PRESSURE_MIN && saved <= MAX_PRESSURE_MAX)
+    return saved;
+  return initial;
+}
+
+/// The value the controller gets for a requested "Max pressure": inside the range, or NaN for a value that
+/// is not a number (the caller ignores it).
+inline float clamp_max_pressure(float bar) {
+  if (!std::isfinite(bar))
+    return std::numeric_limits<float>::quiet_NaN();
+  return std::min(MAX_PRESSURE_MAX, std::max(MAX_PRESSURE_MIN, bar));
+}
 
 /// The pressure ``lead`` s ahead as an approach to ``pmax`` (pressure_model.approach): the slope of the
 /// linear form ``pressure + lead * rise`` at the start, ``pmax`` as the limit. No rise, no lead or no room
