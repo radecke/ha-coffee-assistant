@@ -1625,6 +1625,41 @@ static void test_saturating_lookahead() {
       CHECK(a.step(0.01f, p) == b.step(0.01f, p), "run-time maximum pressure differs at step %d", i);
     }
   }
+  // The device number "Max pressure" is also the reference of the seed power: a value set at run time
+  // gives the first level of a controller configured with it (seed = share x 100 x target / maximum).
+  for (float pmax : {7.0f, 12.0f}) {
+    float lv[2];
+    for (int k = 0; k < 2; k++) {
+      ControlParams prm;
+      prm.handover_band = 0.0f;
+      prm.max_pressure = k == 0 ? 9.0f : pmax;
+      PumpController c;
+      c.configure(prm, true);
+      if (k == 0)
+        c.set_max_pressure(pmax);  // configured with 9, the number then gives pmax
+      c.set_wanted_power(0.0f);
+      c.step(0.01f, 0.3f);
+      c.request_mode(PumpMode::PRESSURE);
+      c.set_target(6.0f);
+      lv[k] = c.step(0.01f, 0.3f);
+    }
+    CHECK(lv[0] == lv[1], "seed with the maximum %.0f set at run time: %.3f, configured: %.3f", pmax, lv[0], lv[1]);
+  }
+  {
+    ControlParams prm9, prm12;
+    prm9.handover_band = prm12.handover_band = 0.0f;
+    prm12.max_pressure = 12.0f;
+    PumpController a, b;
+    a.configure(prm9, true);
+    b.configure(prm12, true);
+    for (PumpController *c : {&a, &b}) {
+      c->set_wanted_power(0.0f);
+      c->step(0.01f, 0.3f);
+      c->request_mode(PumpMode::PRESSURE);
+      c->set_target(6.0f);
+    }
+    CHECK(a.step(0.01f, 0.3f) > b.step(0.01f, 0.3f), "a higher maximum gives a lower seed");
+  }
   // Other machines: any maximum (1-16 bar) and target; a target above the maximum is its own limit.
   for (float pmax : {7.0f, 12.0f, 16.0f}) {
     for (float target : {5.0f, 9.0f, 14.0f}) {

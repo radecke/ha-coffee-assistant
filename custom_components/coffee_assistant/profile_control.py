@@ -345,6 +345,8 @@ class ProfileControl:
             run.device = DeviceLink(
                 self.hass, entities, self.throttle.station.address, self.throttle.spawn,
                 on_refused=lambda _mode, run=run: self._device_refused(run),
+                # The option the loops of Home Assistant use (ProfileRun.max_pressure): one source.
+                max_pressure=lambda: self._monitor.max_pressure if self._monitor is not None else None,
             )
         run.run = ProfileRun(
             profile,

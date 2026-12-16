@@ -14,6 +14,10 @@ steers pressure phases and pressure caps through them, and Home Assistant's own
 loop (``pressure_model``) is not used for the shot. Nothing else is guessed: no
 device, an entity missing or disabled, the option off - Home Assistant regulates.
 
+Optional (1.4.0b5): the number ``Max pressure``. ``DeviceLink`` writes the option "Maximum machine
+pressure" to it before the first target or cap of a brew and when the option changes, only when the
+value differs. Firmware without the number: no write, no error.
+
 ``DeviceLink`` is the writer of one shot: ``apply`` sends mode, target pressure
 and cap when they change (newest wins, one worker), ``finish`` sets the device
 back to the power mode with no cap (a safety path: timeout, retry, kept in the
@@ -25,6 +29,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import logging
+import math
 import re
 from typing import Any
 
@@ -38,6 +43,10 @@ from homeassistant.helpers.event import (
 )
 
 from .const import (
+    MAX_PRESSURE_MAX,
+    MAX_PRESSURE_MIN,
+    PRESSURE_DEVICE_MAX_OBJECT_ID,
+    PRESSURE_DEVICE_MAX_PLATFORM,
     PRESSURE_DEVICE_OBJECT_IDS,
     PRESSURE_DEVICE_PLATFORMS,
     PRESSURE_DEVICE_STEP_OBJECT_ID,
@@ -101,6 +110,8 @@ class DeviceEntities:
     # 1.4.0b4: the optional button ``Pressure step`` (None: older firmware). Not stored with the
     # device restore (it needs the five above only).
     step: str | None = None
+    # 1.4.0b5: the optional number ``Max pressure`` (None: older firmware). Also not stored.
+    max_pressure: str | None = None
 
     def as_dict(self) -> dict[str, str]:
         return {
@@ -130,6 +141,7 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
         return None
     found: dict[str, str] = {}
     step: str | None = None
+    max_pressure: str | None = None
     for entry in er.async_entries_for_device(registry, pump.device_id):
         if entry.platform != "esphome" or entry.disabled_by is not None:
             continue
@@ -137,6 +149,11 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
         if parsed is None:
             continue
         typ, oid = parsed
+        if (
+            oid == PRESSURE_DEVICE_MAX_OBJECT_ID
+            and typ == entry.domain == PRESSURE_DEVICE_MAX_PLATFORM
+        ):
+            max_pressure = entry.entity_id
         if (
             oid == PRESSURE_DEVICE_STEP_OBJECT_ID
             and typ == entry.domain == PRESSURE_DEVICE_STEP_PLATFORM
@@ -152,7 +169,7 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
     if len(found) != len(PRESSURE_DEVICE_OBJECT_IDS):
         return None
     ids = [found[o] for o in PRESSURE_DEVICE_OBJECT_IDS]
-    return DeviceEntities(*ids, step=step)
+    return DeviceEntities(*ids, step=step, max_pressure=max_pressure)
 
 
 def detect_measured_power(hass: HomeAssistant, pump_entity: str | None) -> str | None:
@@ -253,8 +270,12 @@ class DeviceLink:
         address: str,
         spawn: Any,
         on_refused: Any = None,
+        max_pressure: Any = None,
     ) -> None:
         self.hass = hass
+        # () -> the option "Maximum machine pressure" in bar (read at every ``apply``, so a change
+        # of the option reaches the device within the shot), None: nothing to transfer.
+        self._max_pressure = max_pressure
         self._on_refused = on_refused  # (mode) -> None, called once per refusal
         self._after: Any = None  # a task the next mode command waits for
         self._confirm: Any = None  # cancel of the pending mode check
@@ -289,6 +310,8 @@ class DeviceLink:
             if self._sent.get(ents.cap) != 0.0:
                 commands.append(("number", ents.cap, 0.0))
             return commands
+        if setpoint.mode != MODE_POWER:
+            commands.extend(self._max_pressure_commands())
         if setpoint.mode == MODE_PRESSURE:
             if setpoint.target is not None:
                 target = round(float(setpoint.target), 2)
@@ -318,6 +341,31 @@ class DeviceLink:
         if step:
             commands.append(("button", ents.step, None))
         return commands
+
+    def _max_pressure_commands(self) -> list[tuple[str, str, Any]]:
+        """The write of the option "Maximum machine pressure" to the device number ``Max pressure``,
+        first in the command list (before the first target or cap of a pressure phase). Only when
+        the device has the number and its value differs from the option; older firmware: nothing."""
+        entity = self.entities.max_pressure
+        if entity is None or self._max_pressure is None:
+            return []
+        try:
+            wanted = float(self._max_pressure())
+        except (TypeError, ValueError):
+            return []
+        if not math.isfinite(wanted):
+            return []
+        wanted = round(min(MAX_PRESSURE_MAX, max(MAX_PRESSURE_MIN, wanted)), 2)
+        have = self._last_value(entity)
+        if have is None:
+            state = self.hass.states.get(entity)
+            try:
+                have = float(state.state) if state is not None else None
+            except (TypeError, ValueError):
+                have = None  # unavailable / unknown: not known, so write
+        if have is not None and abs(have - wanted) < 0.01:
+            return []
+        return [("number", entity, wanted)]
 
     def _last_value(self, entity: str) -> Any:
         """The value the device has or will get from this link: the newest still queued, else the one

@@ -58,6 +58,18 @@ class PumpNumber : public number::Number, public Parented<PSMPump> {
   bool is_cap_{false};
 };
 
+/// Number "Max pressure": the maximum machine pressure the loops use (bar). Initial value: the YAML
+/// `max_pressure`; the last value is restored after a restart.
+class PumpMaxPressureNumber : public number::Number, public Parented<PSMPump> {
+ public:
+  /// Restore the saved value (or take `initial`), publish it and hand it to the controller.
+  void restore(float initial);
+
+ protected:
+  void control(float value) override;
+  ESPPreferenceObject pref_;
+};
+
 class PumpStepButton : public button::Button, public Parented<PSMPump> {
  protected:
   void press_action() override;
@@ -118,6 +130,7 @@ class PSMPump : public PollingComponent {
   void set_target_number(PumpNumber *n) { this->target_number_ = n; }
   void set_cap_number(PumpNumber *n) { this->cap_number_ = n; }
   void set_step_button(PumpStepButton *b) { this->step_button_ = b; }
+  void set_max_pressure_number(PumpMaxPressureNumber *n) { this->max_pressure_number_ = n; }
   void set_pressure_sensor(sensor::Sensor *s) { this->pressure_sensor_ = s; }
   void set_controller_power_sensor(sensor::Sensor *s) { this->controller_power_sensor_ = s; }
 
@@ -125,6 +138,8 @@ class PSMPump : public PollingComponent {
   bool request_mode(PumpMode mode);
   void set_target_pressure(float bar) { this->ctrl_.set_target(bar); }
   void set_pressure_cap(float bar) { this->ctrl_.set_cap(bar); }
+  /// Number "Max pressure": the maximum machine pressure of the loops (bar, 1..16).
+  void set_max_pressure(float bar);
   /// Button "Pressure step": the target (or cap) just written steps up; see PumpController::arm_step.
   void mark_pressure_step() { this->ctrl_.arm_step(); }
 
@@ -173,6 +188,7 @@ class PSMPump : public PollingComponent {
   PumpNumber *target_number_{nullptr};
   PumpNumber *cap_number_{nullptr};
   PumpStepButton *step_button_{nullptr};
+  PumpMaxPressureNumber *max_pressure_number_{nullptr};
   sensor::Sensor *pressure_sensor_{nullptr};
   sensor::Sensor *controller_power_sensor_{nullptr};
   HighFrequencyLoopRequester high_freq_;

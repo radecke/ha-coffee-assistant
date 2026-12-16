@@ -120,3 +120,17 @@ def test_the_optional_step_button_follows_from_its_fixed_name() -> None:
     const = importlib.import_module("custom_components.coffee_assistant.const")
     assert sanitize(snake_case(entity[1])) == entity[0]
     assert (const.PRESSURE_DEVICE_STEP_OBJECT_ID, const.PRESSURE_DEVICE_STEP_NAME) == tuple(entity)
+
+
+def test_the_optional_max_pressure_number_follows_from_its_fixed_name() -> None:
+    """1.4.0b5: the seventh entity (number ``Max pressure``, optional for the integration)."""
+    tree = ast.parse(COMPONENT_INIT.read_text())
+    entity = next(
+        ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "MAX_PRESSURE_ENTITY" for t in node.targets)
+    )
+    const = importlib.import_module("custom_components.coffee_assistant.const")
+    assert sanitize(snake_case(entity[1])) == entity[0]
+    assert (const.PRESSURE_DEVICE_MAX_OBJECT_ID, const.PRESSURE_DEVICE_MAX_NAME) == tuple(entity)

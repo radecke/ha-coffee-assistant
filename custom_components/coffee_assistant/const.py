@@ -267,6 +267,12 @@ PRESSURE_DEVICE_PLATFORMS: Final = ("select", "number", "number", "sensor", "sen
 PRESSURE_DEVICE_STEP_OBJECT_ID: Final = "pressure_step"
 PRESSURE_DEVICE_STEP_NAME: Final = "Pressure step"
 PRESSURE_DEVICE_STEP_PLATFORM: Final = "button"
+# 1.4.0b5: a seventh, optional entity: the number ``Max pressure`` (bar, 1-16). The integration writes
+# the option "Maximum machine pressure" to it, so the loop on the device uses the same maximum as
+# Home Assistant's own loop. Firmware without it keeps its YAML ``max_pressure``.
+PRESSURE_DEVICE_MAX_OBJECT_ID: Final = "max_pressure"
+PRESSURE_DEVICE_MAX_NAME: Final = "Max pressure"
+PRESSURE_DEVICE_MAX_PLATFORM: Final = "number"
 # The option that turns the device mode off (the pump device then regulates
 # nothing; Home Assistant's own pressure control runs).
 CONF_DEVICE_MODE: Final = "pressure_device_mode"

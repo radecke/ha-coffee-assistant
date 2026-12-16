@@ -15,6 +15,7 @@ from esphome.const import (
     DEVICE_CLASS_CONNECTIVITY,
     DEVICE_CLASS_FREQUENCY,
     DEVICE_CLASS_PRESSURE,
+    ENTITY_CATEGORY_CONFIG,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     UNIT_HERTZ,
@@ -88,6 +89,13 @@ PRESSURE_DEVICE_ENTITIES = (
 # the integration's ordered command queue; a mode change in the same command list drops an earlier
 # mark, so the press always comes last. Fixed name, like the five above (object id pressure_step).
 PRESSURE_STEP_ENTITY = ("pressure_step", "Pressure step")
+# Coffee Assistant 1.4.0b5: a seventh, optional entity of the contract: the number "Max pressure"
+# (bar, 1-16). The integration writes its option "Maximum machine pressure" to it, so the pressure
+# loop uses the same maximum as Home Assistant's own loop. The initial value is the YAML
+# `max_pressure` of the controller block; the last value is restored after a restart. Fixed name
+# (object id max_pressure).
+MAX_PRESSURE_ENTITY = ("max_pressure", "Max pressure")
+MAX_PRESSURE_STEP = 0.5  # bar, like the option of the integration
 PUMP_MODE_OPTIONS = ["power", "pressure", "cap"]  # index = PumpMode in pump_logic.h
 PRESSURE_MAX_TARGET = 16.0  # bar, also the most the cap number takes
 
@@ -101,6 +109,9 @@ PumpStepButton = psm_pump_ns.class_(
 )
 PumpNumber = psm_pump_ns.class_(
     "PumpNumber", number.Number, cg.Parented.template(PSMPump)
+)
+PumpMaxPressureNumber = psm_pump_ns.class_(
+    "PumpMaxPressureNumber", number.Number, cg.Parented.template(PSMPump)
 )
 
 _ENTITY_SCHEMAS = {
@@ -124,6 +135,12 @@ _ENTITY_SCHEMAS = {
         icon="mdi:pump",
     ),
     "pressure_step": button.button_schema(PumpStepButton, icon="mdi:stairs-up"),
+    "max_pressure": number.number_schema(
+        PumpMaxPressureNumber,
+        icon="mdi:gauge-full",
+        unit_of_measurement="bar",
+        entity_category=ENTITY_CATEGORY_CONFIG,
+    ),
 }
 
 
@@ -131,6 +148,7 @@ def _fixed_entities(config):
     """Validate the five fixed entities with their fixed names (no user input)."""
     names = dict(PRESSURE_DEVICE_ENTITIES)
     names[PRESSURE_STEP_ENTITY[0]] = PRESSURE_STEP_ENTITY[1]
+    names[MAX_PRESSURE_ENTITY[0]] = MAX_PRESSURE_ENTITY[1]
     config = dict(config)
     config[CONF_ENTITIES] = {
         key: schema({CONF_NAME: names[key]}) for key, schema in _ENTITY_SCHEMAS.items()
@@ -352,3 +370,11 @@ async def _pressure_to_code(var, conf):
     st = await button.new_button(ents["pressure_step"])
     await cg.register_parented(st, var)
     cg.add(var.set_step_button(st))
+    mp = await number.new_number(
+        ents["max_pressure"],
+        min_value=1.0,
+        max_value=PRESSURE_MAX_TARGET,
+        step=MAX_PRESSURE_STEP,
+    )
+    await cg.register_parented(mp, var)
+    cg.add(var.set_max_pressure_number(mp))

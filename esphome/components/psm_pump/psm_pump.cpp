@@ -5,6 +5,7 @@
 #include "esphome/components/api/api_server.h"
 #endif
 
+#include <algorithm>
 #include <cmath>
 
 namespace esphome {
@@ -80,6 +81,33 @@ void PumpNumber::control(float value) {
   this->publish_state(value);
 }
 
+void PumpMaxPressureNumber::control(float value) {
+  if (!std::isfinite(value))
+    return;
+  this->parent_->set_max_pressure(value);
+  this->publish_state(value);
+  this->pref_.save(&value);
+}
+
+void PumpMaxPressureNumber::restore(float initial) {
+  float value = initial;
+  this->pref_ = this->make_entity_preference<float>();
+  float saved = 0.0f;
+  if (this->pref_.load(&saved) && std::isfinite(saved) && saved >= this->traits.get_min_value() &&
+      saved <= this->traits.get_max_value())
+    value = saved;
+  this->parent_->set_max_pressure(value);
+  this->publish_state(value);
+}
+
+void PSMPump::set_max_pressure(float bar) {
+  if (!std::isfinite(bar))
+    return;
+  this->params_.max_pressure = std::min(16.0f, std::max(1.0f, bar));
+  // The controller holds its own copy of the parameters; a change in operation reaches the loops here.
+  this->ctrl_.set_max_pressure(this->params_.max_pressure);
+}
+
 void PumpStepButton::press_action() { this->parent_->mark_pressure_step(); }
 
 void PSMPump::publish_pressure_() {
@@ -112,6 +140,9 @@ void PSMPump::setup() {
   }
   this->last_update_ms_ = millis();
 
+  // The restored "Max pressure" is part of the parameters the controller takes here.
+  if (this->max_pressure_number_ != nullptr)
+    this->max_pressure_number_->restore(this->params_.max_pressure);
   this->ctrl_.configure(this->params_, this->adc_ != nullptr);
   this->ctrl_.set_wanted_power(this->store_.core.value);
   if (this->adc_ != nullptr) {

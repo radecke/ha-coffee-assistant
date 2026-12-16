@@ -496,7 +496,7 @@
         },
         "data_description": {
           "pressure_sensor": "A sensor with the device class pressure. Its unit is converted to bar. A unit that cannot be converted switches the pressure features off and raises a repair.",
-          "max_pressure": "The setting of the machine's overpressure valve, in bar. It is the top of the pressure axis and the reference for the pressure phases in the profile preview.",
+          "max_pressure": "The setting of the machine's overpressure valve, in bar. It is the top of the pressure axis and the reference for the pressure phases in the profile preview. The pressure control also uses it after a step up of the pressure target. A pump device with the number Max pressure gets the value at the start of a brew and when you change it.",
           "pressure_device_mode": "Turn it off to let Home Assistant's own pressure control run even when the pump device has its own (the ESPHome component psm_pump of this integration). The device is found on its own from the pump power entity; leave it on."
         }
       }
