@@ -853,6 +853,7 @@ TOP_RATIO_LIFTED = "lifted"  # now the last phase's exit (adjustable)
 TOP_RATIO_PHASE_WINS = "phase_wins"  # the last phase had a stop exit
 TOP_RATIO_INVALID = "invalid"  # not a number in TOP_RATIO_MIN-MAX: kept
 TOP_RATIO_FULL = "full"  # last phase has TARGETS_MAX exits: kept
+TOP_RATIO_PAUSE = "pause"  # the last phase is a pause: kept
 TOP_RATIO_PARAMS_FULL = "params_full"  # OWN_PARAMS_MAX x_params: kept
 
 
@@ -918,8 +919,10 @@ def lift_top_ratio(data: dict[str, Any]) -> tuple[dict[str, Any], str]:
         or not isinstance(last, dict)
     ):
         return data, TOP_RATIO_INVALID
-    if len(targets) >= TARGETS_MAX or _is_pause(last):
+    if _is_pause(last):
         # A pause has no room for another exit: it ends only by time.
+        return data, TOP_RATIO_PAUSE
+    if len(targets) >= TARGETS_MAX:
         return data, TOP_RATIO_FULL
     params_in = data.get(X_PARAMS)
     if isinstance(params_in, list) and len(params_in) >= OWN_PARAMS_MAX:
@@ -1500,6 +1503,14 @@ def _parse(
                 f"phase adjustable in recipes: the profile already has "
                 f"{OWN_PARAMS_MAX} adjustable values ({X_PARAMS})",
                 CODE_TOO_MANY, max=OWN_PARAMS_MAX,
+            )
+            ok = False
+        elif strict_top and outcome == TOP_RATIO_PAUSE:
+            chk.fail(
+                "targets",
+                "the top-level ratio target cannot become an exit of the last "
+                "phase: the last phase is a pause (a pause ends only by time)",
+                CODE_PAUSE_TIME_ONLY,
             )
             ok = False
         elif strict_top and outcome == TOP_RATIO_FULL:
@@ -2341,18 +2352,31 @@ class ProfileLibrary:
                     if has_top_ratio(profile.raw):
                         # Not taken over (invalid value or a full last
                         # phase): kept as it is, stopped by hand.
-                        _LOGGER.warning(
-                            "Pump profile %s: its top-level ratio target %s "
-                            "cannot become an exit of its last phase (a number "
-                            "from %g to %g, room for an exit and for one more "
-                            "adjustable value are needed); "
-                            "it is kept but not used: the profile is stopped "
-                            "by hand. Add a 'Ratio >=' exit to its last phase "
-                            "in the profile editor",
-                            profile.label,
-                            [t for t in raw["targets"] if _is_top_ratio(t)],
-                            TOP_RATIO_MIN, TOP_RATIO_MAX,
-                        )
+                        phases = profile.raw.get("phases") or []
+                        if phases and _is_pause(phases[-1]):
+                            _LOGGER.warning(
+                                "Pump profile %s: its top-level ratio target %s "
+                                "cannot become an exit of its last phase: the "
+                                "last phase is a pause (it ends only by time); "
+                                "it is kept but not used: the profile is "
+                                "stopped by hand. Add a phase after the pause "
+                                "with a 'Ratio >=' exit in the profile editor",
+                                profile.label,
+                                [t for t in raw["targets"] if _is_top_ratio(t)],
+                            )
+                        else:
+                            _LOGGER.warning(
+                                "Pump profile %s: its top-level ratio target %s "
+                                "cannot become an exit of its last phase (a number "
+                                "from %g to %g, room for an exit and for one more "
+                                "adjustable value are needed); "
+                                "it is kept but not used: the profile is stopped "
+                                "by hand. Add a 'Ratio >=' exit to its last phase "
+                                "in the profile editor",
+                                profile.label,
+                                [t for t in raw["targets"] if _is_top_ratio(t)],
+                                TOP_RATIO_MIN, TOP_RATIO_MAX,
+                            )
                     else:
                         # 1.0.0b4: its top-level ratio moved into the last
                         # phase (``lift_top_ratio``): stored once like that.
@@ -2363,8 +2387,12 @@ class ProfileLibrary:
                 else:
                     self.ids_added = True  # stored before 0.9.0
                 self.add(profile)
-            except (ProfileError, LibraryError):
+            except (ProfileError, LibraryError) as err:
                 skipped += 1
+                _LOGGER.warning(
+                    "Pump profile %s is invalid and was skipped: %s",
+                    raw.get("label") if isinstance(raw, dict) else None, err,
+                )
         active = data.get("active")
         self.active_label = (
             self.get(active).label

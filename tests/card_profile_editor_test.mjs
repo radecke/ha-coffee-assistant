@@ -1496,7 +1496,9 @@ function opButtons(h) {
   assert.deepEqual(M.definitionFromDraft(el._draft).x_params.find((x) => x.field === "duration"), { phase: 1, field: "duration" });
   // Without the time exit the switch goes with it (a pause keeps its time
   // exit, 1.4.2b1: the phase becomes a power phase first).
+  assert.equal(el._hasParam(bph.uid, "duration"), true, "the duration switch is on before the time exit goes");
   el._act("pump-mode", { uid: bph.uid, value: "power" });
+  assert.equal(el._hasParam(bph.uid, "duration"), true, "the time exit stays, so does its switch");
   el._act("add-exit", { uid: bph.uid });
   el._act("remove-time", { uid: bph.uid });
   assert.equal(M.definitionFromDraft(el._draft).x_params.some((x) => x.field === "duration" && x.phase === 1), false);
@@ -1873,6 +1875,10 @@ function opButtons(h) {
 {
   const { el, html } = await makeEditor();
   const [p0, , p2] = el._draft.phases;
+  // A phase that is not a pause shows no pause hint.
+  openPhase(el, 0);
+  el._render();
+  assert.doesNotMatch(html(), /A pause ends only by time/);
   // An existing time stays, the exit and its recipe switch go.
   assert.ok(el._draft.params.some((q) => q.uid === p2.uid && q.field === "target"));
   el._act("pump-mode", { uid: p2.uid, value: "pause" });
@@ -1899,6 +1905,9 @@ function opButtons(h) {
   el._render();
   assert.match(html(), /data-action="add-exit"[^>]* disabled/);
   assert.match(html(), /data-action="remove-time"[^>]* disabled/);
+  // The pause hint is shown, and the disabled remove button says why.
+  assert.match(html(), /data-role="exit-lock">A pause ends only by time</);
+  assert.match(html(), /data-action="remove-time"[^>]* disabled title="A pause ends only by time"/);
   // The definition of a pause has its duration and no exits.
   const def = M.definitionFromDraft(el._draft).phases[0];
   assert.equal(def.duration, 5);

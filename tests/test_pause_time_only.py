@@ -161,7 +161,7 @@ def test_lift_top_ratio_leaves_a_pause_as_last_phase() -> None:
         _flow(), _pause(), targets=[{"type": "ratio", "operator": "gte", "value": 2.0}]
     )
     out, outcome = pf.lift_top_ratio(data)
-    assert outcome == pf.TOP_RATIO_FULL and out is data
+    assert outcome == pf.TOP_RATIO_PAUSE and out is data
     assert "targets" not in out["phases"][-1]
     # control: with a flow phase last the ratio is lifted
     ok, outcome = pf.lift_top_ratio(
@@ -184,3 +184,45 @@ def test_builtin_profiles_still_parse() -> None:
     assert pauses  # the blooming profile has one
     bloom = pf.builtin(pf.PROFILE_BLOOMING)
     assert next(p for p in bloom.phases if p.pause).duration == 30
+
+
+def _gaggi_last_pause() -> dict:
+    return _profile(
+        _flow(), _pause(), label="Gaggi",
+        targets=[{"type": "ratio", "operator": "gte", "value": 2.0}],
+    )
+
+
+def test_import_with_a_top_ratio_and_a_pause_last_has_its_own_message() -> None:
+    err = _refused(
+        _gaggi_last_pause(), pf.CODE_PAUSE_TIME_ONLY, "targets",
+        strict_top=True, strict_min=True, drop_pause_exits=True,
+    )
+    assert "the last phase is a pause" in str(err)
+    assert "already has" not in str(err)
+
+
+def test_stored_top_ratio_with_a_pause_last_is_warned_about(caplog) -> None:
+    import logging
+
+    lib = pf.ProfileLibrary()
+    with caplog.at_level(logging.WARNING):
+        assert lib.load({"user": [_gaggi_last_pause()]}) == 0
+    texts = [r.getMessage() for r in caplog.records if "Pump profile Gaggi" in r.getMessage()]
+    assert len(texts) == 1
+    assert "the last phase is a pause" in texts[0]
+    assert "Add a phase after the pause" in texts[0]
+    assert "Add a 'Ratio >=' exit to its last phase" not in texts[0]
+
+
+def test_stored_pause_without_a_time_is_skipped_with_a_warning(caplog) -> None:
+    import logging
+
+    bad = _profile({"name": "Bloom", "pump": PAUSE}, _flow(), label="Oops")
+    lib = pf.ProfileLibrary()
+    with caplog.at_level(logging.WARNING):
+        assert lib.load({"user": [bad]}) == 1
+    assert any(
+        "Oops" in r.getMessage() and "a pause needs a time" in r.getMessage()
+        for r in caplog.records
+    )
