@@ -421,23 +421,23 @@ The card during a pour-over brew:
   <img alt="Brew card during a pour-over: LIVE, 82 g poured of the 90 g target of pour 2, the next pour in 26 s, time 0:34, and the chart with the weight against the target ramps" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-live-light.png" width="100%">
 </picture>
 
-<sub>Simulated: the first 33 s of the real One and Done brew of 2026-11-30 (15 g, 224.5 g, 127.1 s). The card shows it as a brew in progress.</sub>
+<sub>Simulated: a 15 g One and Done brew at 34 s, 82 g poured. The card shows it as a brew in progress.</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-result-dark.png">
-  <img alt="Brew card with the stored pour-over brew: 15.0 g dose, 224.5 g water, ratio 1:15.0, time 2:07, the weight against the target ramps of the three pours and the target time band" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-result-light.png" width="100%">
+  <img alt="Brew card with the stored pour-over brew: 14.0 g dose, 196.3 g water, ratio 1:14.0, time 2:13, the weight against the target ramps of the three pours and the target time band" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-result-light.png" width="100%">
 </picture>
 
-<sub>A real brew recorded by the integration on 2026-11-30: One and Done, 15.0 g dose, 224.5 g water, 2:07 (127.1 s).</sub>
+<sub>A real brew recorded by the integration on 2026-12-13: One and Done, 14.0 g dose, 196.3 g water, 2:13 (133.8 s).</sub>
 
 Press **Replay** on a stored pour-over brew. The card plays the brew in real time in the pour-over view, with the badge *Replay*.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-replay-dark.png">
-  <img alt="Brew card replaying a stored pour-over brew: badge Replay, 106 g poured of the 225 g target of pour 3 at time 1:04, the next figure Last pour, and the chart with the weight against the target ramps" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-replay-light.png" width="100%">
+  <img alt="Brew card replaying a stored pour-over brew: badge Replay, 107 g poured of the 196 g target of pour 3 at time 1:04, the next figure Last pour, and the chart with the weight against the target ramps" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-replay-light.png" width="100%">
 </picture>
 
-<sub>The replay of a real brew recorded by the integration on 2026-12-04: One and Done, 15.0 g dose, 229.0 g water, 3:14 (193.6 s). The image shows the replay at 1:04.</sub>
+<sub>The replay of a real brew recorded by the integration on 2026-12-13: One and Done, 14.0 g dose, 196.3 g water, 2:13 (133.8 s). The image shows the replay at 1:04.</sub>
 
 **End of the brew and stored data.**
 
