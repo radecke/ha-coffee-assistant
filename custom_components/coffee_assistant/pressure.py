@@ -140,9 +140,13 @@ def thin(points: list[list[float]]) -> list[list[float]]:
 
 
 def pressure_metrics(
-    weight_points: list, pressure_points: list, main: tuple[float, float] | None
+    weight_points: list,
+    pressure_points: list,
+    main: tuple[float, float] | None,
+    until: float | None = None,
 ) -> dict[str, float | None]:
-    """``peak_pressure`` (bar, 1 decimal, the whole shot) and
+    """``peak_pressure`` (bar, 1 decimal, the brew up to ``until``, the timer
+    stop; None: the whole capture) and
     ``mean_pressure`` (bar, 2 decimals) over the main phase ``main`` (start
     and end time of the weight-based main phase of the mean flow, None when
     it cannot be computed). The mean is time weighted (the points are
@@ -150,6 +154,9 @@ def pressure_metrics(
     points: both None."""
     del weight_points  # the main phase comes from the caller (brew_metrics)
     out: dict[str, float | None] = {"peak_pressure": None, "mean_pressure": None}
+    if until is not None:
+        # After the stop the sensor measures against the valve, not the puck.
+        pressure_points = [p for p in pressure_points if float(p[0]) <= until + 1e-9]
     if not pressure_points:
         return out
     out["peak_pressure"] = round(max(float(p[1]) for p in pressure_points), 1)

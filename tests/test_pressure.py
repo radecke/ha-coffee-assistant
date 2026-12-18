@@ -121,6 +121,15 @@ def test_pressure_metrics_peak_and_main_phase_mean() -> None:
     )
 
 
+def test_pressure_metrics_stop_at_the_timer_stop() -> None:
+    """Points after the timer stop (the valve, not the puck) count to neither metric."""
+    pts = [[float(t), 6.0] for t in range(0, 30)] + [[float(t), 9.5] for t in range(30, 42)]
+    # Without a stop the capture tail counts (old behaviour, the default).
+    assert pressure_mod.pressure_metrics([], pts, (5.0, 40.0))["peak_pressure"] == 9.5
+    out = pressure_mod.pressure_metrics([], pts, (5.0, 40.0), 29.0)
+    assert out == {"peak_pressure": 6.0, "mean_pressure": 6.0}
+
+
 # ---------------------------------------------------------------- harness
 
 

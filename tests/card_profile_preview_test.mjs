@@ -1564,4 +1564,36 @@ async function mount(hass) {
   scenarios++;
 }
 
+// A profile whose first phase is a pressure phase starts at that phase's level, not at
+// 100 % (= the maximum pressure): no vertical stroke at t = 0. Power/flow keep their start.
+{
+  const tgt = [{ type: "weight", operator: "gte", value: 1 }];
+  const firstPts = (p) => p.segments.flatMap((s) => (s.pts ? s.pts : [])).filter((q) => q[0] === 0);
+  // The user's copy of the lever profile (websocket shape), 9 bar maximum.
+  const copy = { label: "copy", phases: [
+    { pressure: 3, time_exit: false, duration: 600, transition: "instant", targets: tgt },
+    { pressure: 9, duration: 8 },
+    { pressure: 6, duration: 600, time_exit: false, transition: "linear", transition_duration: 15 },
+  ] };
+  for (const max of [9, null]) {
+    const p = profilePreview(copy, null, 0, null, max);
+    const first = p.segments[0];
+    assert.equal(first.type, "open", "no stroke before the first phase");
+    assert.ok(Math.abs(first.level - (3 / 9) * 100) < 1e-9);
+    assert.ok(!firstPts(p).some((q) => q[1] === 100), "nothing at 100 % at t = 0");
+  }
+  // A ramp into a first pressure phase starts at its own level too.
+  const ramp = profilePreview({ label: "r", phases: [
+    { pressure: 4, duration: 5, transition: "linear", transition_duration: 2 }, { pressure: 9, duration: 600, time_exit: false },
+  ] }, null, 0, null, 8);
+  const r0 = ramp.segments.find((s) => s.pts);
+  assert.ok(r0.pts.every((q) => Math.abs(q[1] - 50) < 1e-9), "the ramp stays at the phase's level");
+  // A later pressure phase still steps from the one before.
+  assert.ok(profilePreview(copy, null, 0, null, 9).segments.some((s) => s.pts && s.pts[0][0] === 10 && s.pts[1][1] === 100));
+  // A power profile still starts at 100 %.
+  const pw = profilePreview({ label: "p", phases: [{ power: 60, duration: 600, time_exit: false }] });
+  assert.equal(pw.segments[0].pts[0][1], 100);
+  scenarios++;
+}
+
 console.log(`card profile preview: ${scenarios} scenarios OK`);

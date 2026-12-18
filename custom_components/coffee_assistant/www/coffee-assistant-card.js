@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
-const CARD_VERSION = "1.4.0b5";
+const CARD_VERSION = "1.4.0b6";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -771,6 +771,27 @@ function pressureAt(points, t, lost) {
   if (!b) return t - a[0] <= PRESSURE_HOVER_GAP ? a[1] : null;
   const r = (t - a[0]) / (b[0] - a[0] || 1);
   return a[1] + (b[1] - a[1]) * r;
+}
+// The pressure points of a brew up to its timer stop (``duration``): after the
+// stop the sensor measures against the valve, not the puck, so nothing later is
+// drawn or read. The same array without a stop (a live brew before it, no pressure).
+const _pressureClipCache = new WeakMap();
+function brewPressure(brew) {
+  const p = brew ? brew.pressure : null;
+  if (!Array.isArray(p) || !p.length) return p;
+  const d = brew.duration != null ? Number(brew.duration) : null;
+  if (d == null || !(d >= 0) || p[p.length - 1][0] <= d + 1e-9) return p;
+  const c = _pressureClipCache.get(p);
+  if (c && c.d === d && c.n === p.length) return c.out;
+  const out = p.filter((q) => q[0] <= d + 1e-9);
+  _pressureClipCache.set(p, { d, n: p.length, out });
+  return out;
+}
+// The pressure at time t of a brew; none after its timer stop.
+function brewPressureAt(brew, t) {
+  if (!brew) return null;
+  if (brew.duration != null && Number(brew.duration) >= 0 && t > Number(brew.duration) + 1e-9) return null;
+  return pressureAt(brewPressure(brew), t, brew.pressure_lost);
 }
 // Live axes start at an espresso-sized range and only grow.
 const LIVE_MIN = { t: 30, f: 3, w: 40 };
@@ -7297,7 +7318,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const pump = this._pumpAt(t);
       const pumpText = pump != null ? ` · ${this._t("pump")} ${this._fmt(pump, 0)} %` : "";
       const hb = !this._live && !this._readyView() ? this._chartBrew() : null;
-      const hp = hb && Array.isArray(hb.pressure) ? pressureAt(hb.pressure, t, hb.pressure_lost) : null;
+      const hp = hb && Array.isArray(hb.pressure) ? brewPressureAt(hb, t) : null;
       const pressureText = hp != null ? ` · ${this._fmt(hp, 1)} bar` : "";
       readout = `${this._fmt(t, 1)} s · ${this._fmt(f, 1)} g/s${smooth} · ${this._fmt(w, 1)} g${pumpText}${pressureText}`;
     }
@@ -7400,7 +7421,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (!brew || !Array.isArray(brew.pressure)) return null;
     const max = brew.max_pressure != null ? Number(brew.max_pressure) : this._pressureMax;
     let peak = 0;
-    for (const p of brew.pressure) if (p[1] > peak) peak = p[1];
+    for (const p of brewPressure(brew)) if (p[1] > peak) peak = p[1];
     return Math.max(max > 0 ? max : 0, peak, 0.5);
   }
 
@@ -7532,7 +7553,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       // ended early still shows where it should have ended).
       const view = this._chartThrottle();
       const tTarget = view && view.targetT != null ? view.targetT + 1 : 0;
-      const pLast = pNeed != null && brew.pressure.length ? brew.pressure[brew.pressure.length - 1][0] : 0;
+      const bp = pNeed != null ? brewPressure(brew) : null;
+      const pLast = bp && bp.length ? bp[bp.length - 1][0] : 0;
       // Exact whole-second ticks; the range ends on the last one.
       const tNeed = Math.max(pts.length ? pts[pts.length - 1][0] : 0, tTarget, pLast, 5);
       tAxis = timeTicks(tNeed, timeBudget(plotW, tNeed), true);
@@ -7751,11 +7773,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const first = hasPts ? pts[0] : null;
     const last = hasPts ? pts[pts.length - 1] : null;
     const lost = brew.pressure_lost != null ? Number(brew.pressure_lost) : null;
-    const press = g.pAxis ? brew.pressure : null;
+    const press = g.pAxis ? brewPressure(brew) : null;
     const hasPress = !!press && press.length > 0 && (lost == null || press[0][0] <= lost + 1e-6);
     // The "now" dot of the pressure line: the newest value, inside the axis.
     let pressDot = false;
-    if (hasPress && brew.live && lost == null) {
+    if (hasPress && brew.live && lost == null && brew.duration == null) {
       const q = press[press.length - 1];
       pressDot = q[1] <= g.pAxis.top && q[0] >= 0;
     }
@@ -8407,7 +8429,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     layer.appendChild(svgEl("circle", { cx: xh, cy: g.yW(w), r: 3, fill: "var(--secondary-text-color)" }));
     const tp = trendAt(brew.trend, t);
     if (tp) layer.appendChild(svgEl("circle", { cx: xh, cy: g.yF(tp[1]), r: 3, fill: "var(--primary-color)" }));
-    const hp = g.pAxis ? pressureAt(brew.pressure, t, brew.pressure_lost) : null;
+    const hp = g.pAxis ? brewPressureAt(brew, t) : null;
     if (hp != null && hp <= g.pAxis.top) {
       layer.appendChild(svgEl("circle", { cx: xh, cy: g.yP(hp), r: 3, fill: PRESSURE_COLOR, "data-role": "pressure-hover" }));
     }
@@ -8741,6 +8763,8 @@ function profilePreview(profile, fullFlow = null, pumpMin = 0, modelMin = null, 
     // The line into a flow (pressure) phase has the phase's colour, as the area has.
     const lineKind = isPressure ? { kind: "pressure" } : isFlow ? { kind: "flow" } : {};
     const pressureLevel = isPressure && mp != null ? Math.min(100, Math.max(0, (Number(ph.pressure) / mp) * 100)) : null;
+    // A first pressure phase starts at its own level (not at the maximum pressure, 100 %).
+    if (i === 0 && pressureLevel != null) prev = pressureLevel;
     if ((isFlow && cal != null) || pressureLevel != null) {
       // Calibrated: the flow's (pressure's) place on the power axis, reached
       // by the phase's transition like a power.

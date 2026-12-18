@@ -420,4 +420,37 @@ const stored = (summary, full, max = 9) => (c) => {
   scenarios++;
 }
 
+// 12. Timer stop: pressure after the stop (the sensor then measures against the valve) is
+//     neither drawn nor read, in the history, the hover and the live view after the stop.
+{
+  const STOP = 20;
+  const sum = { ...SUMMARY, duration: STOP, shot_time: STOP + 0.6 };
+  const full = { ...FULL, duration: STOP };
+  const maxX = (all, g) => Math.max(...[...role(all, "pressure-line")[0].attrs.d.matchAll(/[MC]?([\d.]+),([\d.]+)/g)].map((m) => Number(m[1])));
+  const { card, all } = renderCard(stored(sum, full));
+  const g = card._geometry(card._chartBrew());
+  assert.ok(PRESSURE[PRESSURE.length - 1][0] > STOP + 3, "the data runs on after the stop");
+  assert.equal(role(all, "timer-stop").length, 1);
+  assert.ok(maxX(all, g) <= g.x(STOP) + 0.06, "the line ends at the timer stop");
+  assert.ok(maxX(all, g) >= g.x(STOP) - 5, "and reaches it");
+  // Hover after the stop: no marker, no value; before it: both.
+  const hov = (t) => renderCard((c) => { stored(sum, full)(c); c._hover = [t, 20, 3]; });
+  const after = hov(22);
+  assert.equal(role(after.all, "pressure-hover").length, 0, "no marker after the stop");
+  assert.ok(!/bar/.test(after.card._els.legend.innerHTML), "no pressure in the readout after the stop");
+  const before = hov(15);
+  assert.equal(role(before.all, "pressure-hover").length, 1);
+  assert.match(before.card._els.legend.innerHTML, / bar<\/span>$/);
+  // Live, after the stop (phase tail): the same end, nothing held beyond it.
+  const live = renderCard((c) => c._onLive({
+    type: "live_start", start_ts: 0, dose: 16, points: PROFILE.slice(0, 120), weight: 10, flow: 3.2,
+    elapsed: 24, phase: "tail", stop: STOP, target: 48,
+    pressure_points: PRESSURE.slice(0, 240), max_pressure: 9, pressure: 6, pressure_lost: null,
+  }));
+  const gl = live.card._geometry(live.card._espBrew());
+  assert.ok(maxX(live.all, gl) <= gl.x(STOP) + 0.06, "live: the line ends at the stop");
+  assert.equal(role(live.all, "pressure-hold").length, 0);
+  scenarios++;
+}
+
 console.log(`card_pressure_test: ${scenarios} scenarios OK`);

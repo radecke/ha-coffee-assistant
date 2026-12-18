@@ -135,7 +135,10 @@ def apply_pressure(brew: dict[str, Any], pressure: dict[str, Any] | None) -> Non
     metrics = dict(brew.get("metrics") or {})
     metrics.update(
         pressure_metrics(
-            brew.get("profile") or [], brew["pressure"], main_phase(brew.get("profile") or [])
+            brew.get("profile") or [],
+            brew["pressure"],
+            main_phase(brew.get("profile") or []),
+            brew.get("duration"),
         )
     )
     brew["metrics"] = metrics
