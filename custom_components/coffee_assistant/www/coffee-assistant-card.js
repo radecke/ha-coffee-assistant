@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
-const CARD_VERSION = "1.4.0";
+const CARD_VERSION = "1.4.1b1";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -8992,14 +8992,25 @@ function previewArt(preview, opts) {
     const stroke = seg.fade ? "url(#coffee-assistant-fade)" : lineColor;
     const dash = seg.dashed ? ' stroke-dasharray="4 3"' : "";
     const role = seg.fade ? "end" : seg.dashed ? "uncertain" : "fixed";
-    return `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${dash} data-role="${role}"></path>`;
+    // The ramp into a flow (pressure) phase is hatched like the phase's area: from the axis up to the curve.
+    let ramp = "";
+    if ((seg.kind === "pressure" || seg.kind === "flow") && seg.pts.length > 1 && seg.pts[seg.pts.length - 1][0] > seg.pts[0][0]) {
+      const xa = x(seg.pts[0][0]).toFixed(1);
+      const xb = x(seg.pts[seg.pts.length - 1][0]).toFixed(1);
+      const area = `${d}L${xb},${bottom.toFixed(1)}L${xa},${bottom.toFixed(1)}Z`;
+      const hatchId = seg.kind === "pressure" ? "coffee-assistant-hatch-pressure" : "coffee-assistant-hatch-flow";
+      ramp = `<g data-role="ramp-area"><path d="${area}" fill="${lineColor}" fill-opacity="0.15"></path>`
+        + `<path d="${area}" fill="url(#${hatchId})"></path></g>`;
+    }
+    return `${ramp}<path d="${d}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${dash} data-role="${role}"></path>`;
   }).join("");
   const x0 = x(tailT0).toFixed(1);
   const x1 = x(tailT1).toFixed(1);
   // The flow and pressure hatches only where a phase uses them.
   const open = preview.segments.filter((sg) => sg.type === "open");
-  const usesPressure = open.some((sg) => sg.kind === "pressure");
-  const usesFlow = open.some((sg) => sg.kind !== "pressure" && sg.flow != null);
+  const ramps = preview.segments.filter((sg) => sg.type === "line");
+  const usesPressure = open.some((sg) => sg.kind === "pressure") || ramps.some((sg) => sg.kind === "pressure");
+  const usesFlow = open.some((sg) => sg.kind !== "pressure" && sg.flow != null) || ramps.some((sg) => sg.kind === "flow");
   const defs = `<defs>
             <linearGradient id="coffee-assistant-fade" gradientUnits="userSpaceOnUse" x1="${x0}" y1="0" x2="${x1}" y2="0">
               <stop offset="0" style="stop-color: ${color}; stop-opacity: 1"></stop>
