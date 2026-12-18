@@ -103,7 +103,7 @@ The component creates the entities with these names. You can rename them in Home
 | Name | Type | Use |
 |---|---|---|
 | `Pressure step` | button | The integration presses it when a pressure phase starts after another phase of the same brew, or when a target steps up. With 1 bar or more present, the pump then runs at full power until the pressure is within 30 % of the target. |
-| `Max pressure` | number, bar (1–16, step 0.5) | The integration writes the option *Maximum machine pressure* to it before the first target of a brew and when you change the option. The value replaces `max_pressure` of the `controller:` block. The device keeps the value after a restart. |
+| `Max pressure` | number, bar (1–16, step 0.5) | The integration writes the option *Maximum machine pressure* to it before the first target of a brew and when you change the option. The value replaces `max_pressure` of the `controller:` block, also for the start power of the pressure control on the device. The device keeps the value after a restart. |
 
 If the firmware has no such entity, the pump works as before and the integration shows no error. The component needs ESPHome 2026.2.0 or newer. Device mode also needs a pressure sensor in the options that works and the pump mode `throttle`. If a requirement is missing, Home Assistant controls the pressure itself. The select *Brew profile* has the attribute `pressure_device` with the five entity IDs while the integration finds the device. The integration decides once at the start of each shot.
 
