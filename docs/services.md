@@ -91,7 +91,7 @@ Checks a profile and stores it.
 
 - A label that exists (case-insensitive) is an error, except with `overwrite`. You cannot overwrite a built-in label.
 - Each error names the reason, for example *needs a pressure sensor*.
-- A profile without `"x_format": 2` is a legacy profile (a GaggiMate export, or an earlier export). Its numeric `"pump": 0` becomes a pause. A numeric 0 with the marker is 0 %.
+- A profile without `"x_format": 2` is a legacy profile (a GaggiMate export, or an earlier export). Its numeric `"pump": 0` becomes a pause. A numeric 0 with the marker is 0 %. The import and the load of a stored profile remove other exits from a pause. A pause without a `duration` is refused.
 - A GaggiMate `ratio` target at the **top level** (0.5 to 5) becomes a *ratio ≥* exit of the last phase, adjustable in the recipe. If the last phase already has a *weight ≥* or *ratio ≥* exit, that exit wins.
 
 Returns `label`, `replaced`, `active` and `phases`.

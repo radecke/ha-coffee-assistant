@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
-const CARD_VERSION = "1.4.1";
+const CARD_VERSION = "1.4.2b1";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -13149,6 +13149,9 @@ const EDITOR_STRINGS = {
     err_stage2: "Needs a pressure sensor (not supported)",
     err_param: "Not an adjustable value",
     err_no_exit: "A phase needs at least one exit",
+    err_pause_no_time: "A pause needs a time",
+    err_pause_time_only: "A pause allows only a time exit",
+    pause_time_only: "A pause ends only by time",
     err_duplicate: "This exit is a duplicate: weight, ratio and time once, flow once as ≥ and once as ≤",
     err_invalid: "Invalid value",
     err_in_recipe: "Used by the recipes {names}: not deleted.",
@@ -13331,6 +13334,9 @@ const EDITOR_STRINGS = {
     err_stage2: "Braucht einen Drucksensor (nicht unterstützt)",
     err_param: "Kein einstellbarer Wert",
     err_no_exit: "Eine Phase braucht mindestens einen Ausstieg",
+    err_pause_no_time: "Eine Pause braucht eine Zeit",
+    err_pause_time_only: "Eine Pause erlaubt nur einen Zeit-Ausstieg",
+    pause_time_only: "Eine Pause endet nur nach Zeit",
     err_duplicate: "Dieser Ausstieg ist doppelt: Gewicht, Ratio und Zeit je einmal, Fluss einmal als ≥ und einmal als ≤",
     err_invalid: "Ungültiger Wert",
     err_in_recipe: "Verwendet von den Rezepten {names}: nicht gelöscht.",
@@ -14629,7 +14635,16 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         if (mode === "power" || mode === "flow") ph.lastCap = cap;
         else if (mode === "pressure") ph.lastFlowLimit = ph.raw.pump.flow;
         const carried = mode === "pressure" || mode === "pause" ? ph.lastCap ?? null : cap;
-        if (d.value === "pause") ph.raw.pump = { target: "pause" };
+        if (d.value === "pause") {
+          ph.raw.pump = { target: "pause" };
+          // A pause ends only by time: other exits go, a time stays or starts at 5 s.
+          ph.targets = [];
+          if (!ph.time) {
+            ph.time = true;
+            ph.raw.duration = 5;
+          }
+          ph.order = ["time"];
+        }
         else if (d.value === "pressure") {
           ph.raw.pump = { target: "pressure", pressure: Number.isFinite(ph.lastPressure) ? ph.lastPressure : this._pressureStart() };
         } else if (d.value === "flow") {
@@ -14731,14 +14746,14 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         this._dropUnfit();
         break;
       case "remove-time":
-        if (!ph || !ph.time || this._exitCount(ph) <= 1) return;
+        if (!ph || !ph.time || this._exitCount(ph) <= 1 || this._isPause(ph)) return;
         ph.time = false;
         delete ph.raw.duration;
         this._dropUnfit();
         break;
       case "time-type": {
         // The time exit becomes a weight, flow or ratio exit.
-        if (!ph || !ph.time || d.value === "time" || !(EDITOR_TARGETS.includes(d.value) || (d.value === "pressure" && this._pressureOffered()))) return;
+        if (!ph || !ph.time || this._isPause(ph) || d.value === "time" || !(EDITOR_TARGETS.includes(d.value) || (d.value === "pressure" && this._pressureOffered()))) return;
         if (ph.targets.length >= lim.targets_max || this._typeTaken(ph, d.value, null)) return;
         const order = this._exitOrder(ph);
         const tuid = editorId("t");
@@ -15172,6 +15187,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       case "stage2": return this._t("err_stage2");
       case "param": return this._t("err_param");
       case "no_exit": return this._t("err_no_exit");
+      case "pause_no_time": return this._t("err_pause_no_time");
+      case "pause_time_only": return this._t("err_pause_time_only");
       case "duplicate": return this._t("err_duplicate");
       default: return this._t("err_invalid");
     }
@@ -15584,6 +15601,10 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   // The display order of a phase's exits: keys (an exit's id, or "time").
   // Not stored: a loaded profile shows its time exit last. Edits keep the
   // order the user made.
+  _isPause(ph) {
+    return editorPumpMode(ph.raw) === "pause";
+  }
+
   _exitOrder(ph) {
     const keys = [...ph.targets.map((t) => t.tuid), ...(ph.time ? ["time"] : [])];
     const order = (ph.order || []).filter((k) => keys.includes(k));
@@ -15630,6 +15651,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   // What "add exit" adds: the first free type (weight, ratio, flow with a
   // free operator, time), or null if nothing is free.
   _nextExit(ph) {
+    if (this._isPause(ph)) return null; // a pause has only its time exit
     const room = ph.targets.length < this._limits.targets_max;
     if (room) {
       for (const type of ["volumetric", "ratio"]) if (!this._typeTaken(ph, type, null)) return { type, operator: "gte" };
@@ -15819,9 +15841,9 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       const tu = ` data-uid="${ph.uid}"`;
       // 1.2.0a1: the Pressure exit with a sensor, as in the other exit rows.
       const kinds = EDITOR_TARGETS.concat(!ro && this._pressureOffered() ? ["pressure"] : []);
-      const typeSeg = this._seg("time-type", kinds.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), "time", tu, ro, ph.targets.length >= lim.targets_max ? kinds.slice() : kinds.filter((k) => this._typeTaken(ph, k, null)));
+      const typeSeg = this._seg("time-type", kinds.map((k) => [k, this._t(k === "volumetric" ? "weight" : k)]).concat([["time", this._t("time")]]), "time", tu, ro, this._isPause(ph) || ph.targets.length >= lim.targets_max ? kinds.slice() : kinds.filter((k) => this._typeTaken(ph, k, null)));
       const opSeg = `<div class="seg op" role="group">${["gte", "lte"].map((op) => `<button${ro || op !== "gte" ? " disabled" : ""} data-action="op" data-value="${op}"${tu} aria-pressed="${op === "gte"}" aria-label="${escapeHtml(this._t(op))}" class="${op === "gte" ? "on" : ""}">${op === "gte" ? "≥" : "≤"}</button>`).join("")}</div>`;
-      const remove = ro ? "" : `<button class="btn icon" data-action="remove-time"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}"${total <= 1 ? ` disabled title="${escapeHtml(this._t("last_exit"))}"` : ""}>${this._icon(ICON_CLOSE)}</button>`;
+      const remove = ro ? "" : `<button class="btn icon" data-action="remove-time"${tu} aria-label="${escapeHtml(this._t("remove_exit"))}"${total <= 1 || this._isPause(ph) ? ` disabled title="${escapeHtml(this._t(this._isPause(ph) ? "pause_time_only" : "last_exit"))}"` : ""}>${this._icon(ICON_CLOSE)}</button>`;
       return `<div class="exit" data-role="exit" data-kind="time">
           ${typeSeg}${opSeg}
           ${this._stepper(ph, "duration", raw.duration, "s", { digits: 1, invalid: !!durErr, label: this._t("time") })}
@@ -15836,7 +15858,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       const j = ph.targets.findIndex((t) => t.tuid === k);
       return exitRow(ph.targets[j], j);
     }).join("");
-    const lockHint = !ro && total <= 1 ? `<span class="hint" data-role="exit-lock">${escapeHtml(this._t("last_exit"))}</span>` : "";
+    const lockHint = !ro && (total <= 1 || this._isPause(ph)) ? `<span class="hint" data-role="exit-lock">${escapeHtml(this._t(this._isPause(ph) ? "pause_time_only" : "last_exit"))}</span>` : "";
     const addExit = ro ? "" : `<button class="btn" data-action="add-exit"${uid} aria-label="${escapeHtml(this._t("add_exit_label"))}"${this._nextExit(ph) ? "" : " disabled"}>${this._icon(ICON_PLUS)}<span>${escapeHtml(this._t("add_exit"))}</span></button>`;
     return `
       <div class="phase open" data-uid="${ph.uid}" data-role="phase">

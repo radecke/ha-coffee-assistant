@@ -1494,7 +1494,9 @@ function opButtons(h) {
   openPhase(el, 1);
   el._act("param", { uid: bph.uid, field: "duration" });
   assert.deepEqual(M.definitionFromDraft(el._draft).x_params.find((x) => x.field === "duration"), { phase: 1, field: "duration" });
-  // Without the time exit the switch goes with it.
+  // Without the time exit the switch goes with it (a pause keeps its time
+  // exit, 1.4.2b1: the phase becomes a power phase first).
+  el._act("pump-mode", { uid: bph.uid, value: "power" });
   el._act("add-exit", { uid: bph.uid });
   el._act("remove-time", { uid: bph.uid });
   assert.equal(M.definitionFromDraft(el._draft).x_params.some((x) => x.field === "duration" && x.phase === 1), false);
@@ -1861,6 +1863,55 @@ function opButtons(h) {
   a.time = false;
   el._act("target-type", { uid: a.uid, tuid: "w", value: "flow" });
   assert.deepEqual(flows(), [["lte", 3], ["gte", 6]]);
+  scenarios++;
+}
+
+// 1.4.2b1: a pause ends only by time. Switching to Pause drops the other
+// exits (and their recipe switches) and gives a phase without a time 5 s; an
+// existing time stays. A pause has no "add exit", its time cannot be removed
+// or changed into another exit, and the backend codes have texts.
+{
+  const { el, html } = await makeEditor();
+  const [p0, , p2] = el._draft.phases;
+  // An existing time stays, the exit and its recipe switch go.
+  assert.ok(el._draft.params.some((q) => q.uid === p2.uid && q.field === "target"));
+  el._act("pump-mode", { uid: p2.uid, value: "pause" });
+  assert.equal(p2.targets.length, 0);
+  assert.equal(el._draft.params.some((q) => q.uid === p2.uid && q.field === "target"), false);
+  assert.equal(p2.time, true);
+  assert.equal(p2.raw.duration, 40);
+  // A phase without a time gets 5 s.
+  el._act("remove-time", { uid: p0.uid });
+  assert.equal(p0.time, false);
+  el._act("pump-mode", { uid: p0.uid, value: "pause" });
+  assert.equal(p0.time, true);
+  assert.equal(p0.raw.duration, 5);
+  assert.equal(p0.targets.length, 0);
+  // No more exits on a pause, its time stays.
+  el._act("add-exit", { uid: p0.uid });
+  assert.equal(p0.targets.length, 0);
+  assert.equal(el._nextExit(p0), null);
+  el._act("remove-time", { uid: p0.uid });
+  assert.equal(p0.time, true);
+  el._act("time-type", { uid: p0.uid, value: "volumetric" });
+  assert.equal(p0.time, true);
+  assert.equal(p0.targets.length, 0);
+  el._render();
+  assert.match(html(), /data-action="add-exit"[^>]* disabled/);
+  assert.match(html(), /data-action="remove-time"[^>]* disabled/);
+  // The definition of a pause has its duration and no exits.
+  const def = M.definitionFromDraft(el._draft).phases[0];
+  assert.equal(def.duration, 5);
+  assert.deepEqual(def.pump, { target: "pause" });
+  assert.ok(!def.targets || def.targets.length === 0);
+  // Back to power: the time stays, exits can be added again.
+  el._act("pump-mode", { uid: p0.uid, value: "power" });
+  assert.equal(p0.time, true);
+  assert.equal(p0.raw.duration, 5);
+  assert.ok(el._nextExit(p0));
+  // Backend error codes have texts.
+  assert.equal(el._errorText({ code: "pause_no_time", path: "phases[0].duration" }), "A pause needs a time");
+  assert.equal(el._errorText({ code: "pause_time_only", path: "phases[0].targets" }), "A pause allows only a time exit");
   scenarios++;
 }
 

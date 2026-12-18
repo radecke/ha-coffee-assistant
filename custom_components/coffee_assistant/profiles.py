@@ -318,6 +318,9 @@ CODE_STAGE2 = "stage2"
 CODE_PARAM = "param"
 # A phase has no exit: neither a ``duration`` nor a target (1.1.4b4).
 CODE_NO_EXIT = "no_exit"
+# A pause has no time exit / has another exit than its time (1.4.2b1).
+CODE_PAUSE_NO_TIME = "pause_no_time"
+CODE_PAUSE_TIME_ONLY = "pause_time_only"
 CODE_DUPLICATE = "duplicate"  # the editor only: a repeated exit type in a phase
 
 RESERVED_LABELS = frozenset({"", "none", "unknown", "unavailable"})
@@ -656,6 +659,42 @@ def to_current_format(data: Any) -> Any:
     return out
 
 
+def drop_pause_exits(data: Any) -> tuple[Any, bool]:
+    """A definition without the non-time exits of its pause phases
+    (1.4.2b1: a pause ends only by time), with the ``x_params`` entries that
+    pointed at them. Returns (definition, whether anything was dropped); the
+    input is not changed. A pause without a time is not completed here."""
+    if not isinstance(data, dict) or not isinstance(data.get("phases"), list):
+        return data, False
+    phases = list(data["phases"])
+    cleaned: set[int] = set()
+    for i, ph in enumerate(phases):
+        if (
+            isinstance(ph, dict)
+            and isinstance(ph.get("pump"), dict)
+            and ph["pump"].get("target") == PUMP_TARGET_PAUSE
+            and ph.get("targets")
+        ):
+            phases[i] = {k: v for k, v in ph.items() if k != "targets"}
+            cleaned.add(i)
+    if not cleaned:
+        return data, False
+    out = dict(data)
+    out["phases"] = phases
+    params = out.get(X_PARAMS)
+    if isinstance(params, list):
+        out[X_PARAMS] = [
+            p for p in params
+            if not (
+                isinstance(p, dict) and not isinstance(p.get("phase"), bool)
+                and p.get("phase") in cleaned
+                and isinstance(p.get("field"), str)
+                and _TARGET_FIELD_RE.match(p["field"])
+            )
+        ]
+    return out, True
+
+
 @dataclass(frozen=True)
 class OwnParam:
     """An adjustable value of an own profile (``x_params``, 1.0.0): the
@@ -771,7 +810,7 @@ def with_stop_exit(data: dict[str, Any], ratio: float) -> dict[str, Any]:
     last = phases[-1]
     targets = last.get("targets")
     targets = list(targets) if isinstance(targets, list) else []
-    if _has_stop_exit(targets) or len(targets) >= TARGETS_MAX:
+    if _is_pause(last) or _has_stop_exit(targets) or len(targets) >= TARGETS_MAX:
         return out
     value = min(RATIO_TARGET_MAX, float(ratio))
     targets.append({"type": TARGET_RATIO, "operator": OPERATOR_GTE, "value": round(value, 2)})
@@ -783,6 +822,14 @@ def with_stop_exit(data: dict[str, Any], ratio: float) -> dict[str, Any]:
     )
     out[X_PARAMS] = params
     return assign_param_keys(out)
+
+
+def _is_pause(phase: Any) -> bool:
+    """A raw phase (JSON) is a pause: its only exit is a time (1.4.2b1)."""
+    return (
+        isinstance(phase, dict) and isinstance(phase.get("pump"), dict)
+        and phase["pump"].get("target") == PUMP_TARGET_PAUSE
+    )
 
 
 def _has_stop_exit(targets: list[Any]) -> bool:
@@ -871,7 +918,8 @@ def lift_top_ratio(data: dict[str, Any]) -> tuple[dict[str, Any], str]:
         or not isinstance(last, dict)
     ):
         return data, TOP_RATIO_INVALID
-    if len(targets) >= TARGETS_MAX:
+    if len(targets) >= TARGETS_MAX or _is_pause(last):
+        # A pause has no room for another exit: it ends only by time.
         return data, TOP_RATIO_FULL
     params_in = data.get(X_PARAMS)
     if isinstance(params_in, list) and len(params_in) >= OWN_PARAMS_MAX:
@@ -946,9 +994,16 @@ class _Check:
     collected error is the one ``parse_profile`` raises."""
 
     def __init__(
-        self, collect: bool, strict_min: bool = False, pressure: bool = False
+        self,
+        collect: bool,
+        strict_min: bool = False,
+        pressure: bool = False,
+        drop_pause_exits: bool = False,
     ) -> None:
         self.collect = collect
+        # Load and import (1.4.2b1): the non-time exits of a pause are
+        # dropped, not refused (``drop_pause_exits``).
+        self.drop_pause_exits = drop_pause_exits
         # Pressure phases and pressure exits are accepted (a pressure sensor
         # is set up, or the profile is a built-in or a stored one).
         self.pressure = pressure
@@ -1265,7 +1320,20 @@ def _parse_phase(raw: Any, index: int, chk: _Check) -> Phase | None:
     if raw_targets is None:
         raw_targets = []
     targets: list[Target] = []
-    if not isinstance(raw_targets, list):
+    if pause and not time_exit:
+        # A pause always has a time (1.4.2b1): it is never completed silently.
+        chk.fail(
+            f"{base}.duration", f"{where}: a pause needs a time", CODE_PAUSE_NO_TIME
+        )
+        ok = False
+    if pause and isinstance(raw_targets, list) and raw_targets:
+        # With the pump off no other exit makes sense: a pause ends by time.
+        chk.fail(
+            f"{base}.targets", f"{where}: a pause allows only a time exit",
+            CODE_PAUSE_TIME_ONLY,
+        )
+        ok = False
+    elif not isinstance(raw_targets, list):
         chk.fail(f"{base}.targets", f"{where}: targets must be a list", CODE_TYPE)
         ok = False
     elif len(raw_targets) > TARGETS_MAX:
@@ -1408,6 +1476,8 @@ def _parse(
     else:
         # Legacy (no marker): numeric 0 was a pause (module doc).
         data = to_current_format(data)
+        if chk.drop_pause_exits:
+            data, _ = drop_pause_exits(data)
     if not builtin and isinstance(data, dict):
         # 1.0.0b4: a top-level ratio target becomes the last phase's stop
         # exit (``lift_top_ratio``), on import, in the editor and when a
@@ -1505,6 +1575,7 @@ def parse_profile(
     strict_top: bool = False,
     strict_min: bool = False,
     pressure: bool = False,
+    drop_pause_exits: bool = False,
 ) -> Profile:
     """Validate GaggiMate-subset JSON (an object or its JSON text).
 
@@ -1517,9 +1588,15 @@ def parse_profile(
     ``WEIGHT_TARGET_MIN`` is an error; else (a stored profile) it is read as
     the minimum. ``pressure`` (1.2.0a1): pressure phases and pressure exits
     are accepted (a pressure sensor is set up; built-ins and stored profiles
-    always); else they are refused with "needs a pressure sensor"."""
+    always); else they are refused with "needs a pressure sensor".
+    ``drop_pause_exits`` (load and import, 1.4.2b1): the non-time exits of a
+    pause are dropped; else they are refused (a pause ends only by time)."""
     profile = _parse(
-        data, builtin, _Check(collect=False, strict_min=strict_min, pressure=pressure),
+        data, builtin,
+        _Check(
+            collect=False, strict_min=strict_min, pressure=pressure,
+            drop_pause_exits=drop_pause_exits,
+        ),
         strict_top,
     )
     assert profile is not None  # strict: any problem raised
@@ -2052,6 +2129,7 @@ class ProfileLibrary:
         # 1.0.0b4: a stored profile's top-level ratio target was moved into
         # its last phase at the last ``load``: written once like that.
         self.top_ratio_lifted = False
+        self.pause_cleaned = False
         # 1.2.0a1: a stored profile was renamed at the last ``load`` because
         # its name became a built-in's: written once.
         self.labels_renamed = False
@@ -2228,6 +2306,7 @@ class ProfileLibrary:
         self.params_dropped = False
         self.format_migrated = False
         self.top_ratio_lifted = False
+        self.pause_cleaned = False
         self.labels_renamed = False
         skipped = 0
         if not isinstance(data, dict):
@@ -2244,7 +2323,7 @@ class ProfileLibrary:
         for raw in data.get("user") or []:
             try:
                 try:
-                    profile = parse_profile(raw, pressure=True)
+                    profile = parse_profile(raw, pressure=True, drop_pause_exits=True)
                 except ProfileError as err:
                     # Before 1.0.0 an imported ``x_params`` was ignored
                     # (kept for the round trip): one that is no valid own
@@ -2252,8 +2331,10 @@ class ProfileLibrary:
                     if not (err.path.startswith(X_PARAMS) and isinstance(raw, dict)):
                         raise
                     raw = {k: v for k, v in raw.items() if k != X_PARAMS}
-                    profile = parse_profile(raw, pressure=True)
+                    profile = parse_profile(raw, pressure=True, drop_pause_exits=True)
                     self.params_dropped = True
+                if drop_pause_exits(raw)[1]:
+                    self.pause_cleaned = True  # 1.4.2b1: stored once without them
                 if legacy_format(raw):
                     self.format_migrated = True  # stored before 1.0.0b2
                 if has_top_ratio(raw):

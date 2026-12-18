@@ -497,6 +497,7 @@ Safety rules, the profile format, all entities and flow phases: [Pump control](d
 - **Brew card:** A raspberry pressure line, the tile **Pressure** and the peak pressure of each brew.
 - **Pressure phase:** A pump kind next to Power, Flow and Pause. The integration steers the pump power to a pressure target in bar.
 - **Pressure cap and exit:** A phase can have a maximum pressure. A phase can end at a pressure value.
+- **Pause:** A pause ends only by time. It has no other exit, also not a pressure exit.
 - **Built-in profiles:** *Classic 9 bar* and *Lever 9→6 bar*. They are in the list only if the pressure sensor works.
 
 **Device mode (optional):** If your pump runs the ESPHome component `psm_pump` from [`esphome/`](esphome/README.md), the pressure loop runs on the ESP32. The component needs ESPHome 2026.2.0 or newer. See [Device mode](docs/pressure.md#device-mode-pressure-control-on-the-esp32).

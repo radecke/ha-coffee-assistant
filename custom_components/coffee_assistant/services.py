@@ -425,6 +425,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         try:
             profile = parse_profile(
                 call.data[ATTR_PROFILE], strict_top=True, strict_min=True,
+                drop_pause_exits=True,
                 # 1.2.0a1: pressure phases and exits only with a working
                 # pressure sensor, else "needs a pressure sensor".
                 pressure=throttle.profiles.pressure_active(),

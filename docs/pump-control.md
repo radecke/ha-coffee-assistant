@@ -63,7 +63,7 @@ A pump profile runs only if the **Prepare brew** switch (`switch.<station>_prepa
 
 A pump profile shapes a shot through the *Pump power* entity. It runs from the `off → on` of the pump relay until the shot ends. The select **Brew profile** selects the active profile. The choice applies from the next relay start, and the integration keeps it through restarts. A choice during a brew applies from the next brew. You cannot delete a profile that a [recipe](../README.md#recipes) uses.
 
-- A profile defines phases and their exits. The auto-stop still ends the shot at its target.
+- A profile defines phases and their exits. A pause (pump off) ends only by time. The auto-stop still ends the shot at its target.
 - You [stop an own profile without a target manually](auto-stop.md#targets).
 
 Make your own profiles in the [profile editor](card.md#profile-editor-card). Import, export and delete profiles with the [profile services](services.md#pump-profile-services).
@@ -92,7 +92,7 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
 ```
 
 - **Profile:** `label` (mandatory, unique, at most 60 characters, not `none`, `unknown` or `unavailable`), `type` (`standard` or `pro`), `description`, `phases` (1–20). `temperature` is accepted but ignored.
-- **Phase:** `name`, `duration` (the time exit in s, above 0 and at most 600), `pump`, `transition`, `targets`. A phase needs at least one exit: a `duration` or a target. A phase without a `duration` ends at its other exits, and at 600 s at the latest. `valve` must be 1 or absent.
+- **Phase:** `name`, `duration` (the time exit in s, above 0 and at most 600), `pump`, `transition`, `targets`. A phase needs at least one exit: a `duration` or a target. A phase without a `duration` ends at its other exits, and at 600 s at the latest. A pause (`{"target": "pause"}`) needs a `duration` and has no other exit: it ends only by time. `valve` must be 1 or absent.
 - **`pump`:**
   - A number is a power in **profile %** (0–100).
   - `{"target": "flow", "flow": 2.2}` is a flow target in g/s (at most 10) on the **scale flow**.
@@ -136,7 +136,7 @@ Below a certain power, a pump runs but supplies no water. That point is the **pu
 
 ### Pauses (blooms)
 
-`{"target": "pause"}` turns off the pump for the phase. The integration does not change the valve. On a machine whose three-way valve stays closed while the pump is off, the pressure stays in the puck.
+`{"target": "pause"}` turns off the pump for the phase. A pause ends only by time. The integration does not change the valve. On a machine whose three-way valve stays closed while the pump is off, the pressure stays in the puck.
 
 - A pump entity with `min` above 0 cannot be off. A pause then runs at that minimum, and a **repair issue** shows.
 - **Turn off the automatic timer stop of the scale** for profiles with a pause. With DiFluid Microbalance, this is the switch *Auto timer stop*. The scale can stop its timer when the flow stops, and this ends the brew during the pause. If the function is on, a **repair issue** shows.
