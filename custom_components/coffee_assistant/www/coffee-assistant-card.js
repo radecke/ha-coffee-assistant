@@ -7152,7 +7152,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     let pressureTile = null;
     if (l ? l.pressureOn : this._pressureMax != null) {
       let peak = l ? l.pressurePeak : null;
-      const nowP = l && l.pressureNow != null ? l.pressureNow : null;
+      let nowP = l && l.pressureNow != null ? l.pressureNow : null;
+      // After the timer stop the tile holds the last value up to the stop and
+      // its maximum counts the points up to the stop only (as the line and the stored peak).
+      if (l && l.pressureOn && l.phase === "tail" && l.stop != null && l.pressureLost == null) {
+        const upTo = brewPressure({ pressure: l.pressurePts, duration: l.stop });
+        nowP = upTo.length ? upTo[upTo.length - 1][1] : null;
+        peak = upTo.length ? Math.max(...upTo.map((q) => q[1])) : null;
+      }
       if (nowP != null && (peak == null || nowP > peak)) peak = nowP;
       pressureTile = tile(
         "big pressure",

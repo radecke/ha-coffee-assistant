@@ -251,13 +251,14 @@ const stored = (summary, full, max = 9) => (c) => {
   assert.equal(role(all, "pressure-line").length, 1);
   assert.deepEqual(role(all, "pressure-tick").map((e) => e.textContent), ["0", "3", "6", "9"]);
   const stats = plain(card._els.stats.innerHTML);
-  assert.match(stats, /Pressure\s*6\.5bar\s*max 9\.0 bar so far/);
+  // (1.4.0b6) after the stop (phase tail): the last value up to the stop, not the valve pressure of the message.
+  assert.match(stats, /Pressure\s*9\.0bar\s*max 9\.0 bar so far/);
   assert.ok(card._els.stats.classList.contains("p5"));
   // New points are appended, a later value updates the tile.
   card._onLive({ type: "live_points", points: [], pressure_points: [[15.1, 9.2], [15.2, 9.4]], weight: 10, flow: 3.2, elapsed: 15, phase: "tail", stop: 15, pressure: 9.4, pressure_lost: null });
   assert.equal(card._live.pressurePts.length, 152);
   card._renderLiveStats();
-  assert.match(plain(card._els.stats.innerHTML), /Pressure\s*9\.4bar\s*max 9\.4 bar so far/);
+  assert.match(plain(card._els.stats.innerHTML), /Pressure\s*9\.0bar\s*max 9\.0 bar so far/, "points after the stop change nothing");
   // The time axis follows a pressure line that runs ahead of the flow points.
   assert.ok(card._liveAxes.t.target >= 20);
   // Sensor loss in the live stream: the note and the line stop, the tile keeps its space (dash).
@@ -450,6 +451,50 @@ const stored = (summary, full, max = 9) => (c) => {
   const gl = live.card._geometry(live.card._espBrew());
   assert.ok(maxX(live.all, gl) <= gl.x(STOP) + 0.06, "live: the line ends at the stop");
   assert.equal(role(live.all, "pressure-hold").length, 0);
+  scenarios++;
+}
+
+// 13. After the timer stop the pressure tile (live tail and replay) holds the last value up to
+//     the stop and its maximum counts the points up to the stop; the axis (peak, time end) too.
+{
+  const STOP = 20;
+  const AFTER = [[21, 14], [30, 12], [60, 13]]; // the valve: above the machine maximum, far later
+  const withAfter = PRESSURE.filter((p) => p[0] <= STOP).concat(AFTER);
+  const upTo = withAfter.filter((p) => p[0] <= STOP);
+  const lastUp = upTo[upTo.length - 1][1];
+  const peakUp = Math.max(...upTo.map((p) => p[1]));
+  const live = (phase, stop, pts, now) => renderCard((c) => c._onLive({
+    type: "live_start", start_ts: 0, dose: 16, points: PROFILE.slice(0, 120), weight: 10, flow: 3.2,
+    elapsed: 24, phase, stop, target: 48, pressure_points: pts, max_pressure: 9, pressure: now, pressure_lost: null,
+  }));
+  // Before the stop: unchanged (the current value of the message, the maximum so far).
+  const brewing = live("brewing", null, withAfter, 13);
+  assert.match(plain(brewing.card._els.stats.innerHTML), /Pressure\s*13\.0bar\s*max 14\.0 bar so far/);
+  // Tail: the value at the stop, the maximum up to it.
+  const tail = live("tail", STOP, withAfter, 13);
+  assert.match(plain(tail.card._els.stats.innerHTML), new RegExp(`Pressure\\s*${lastUp.toFixed(1)}bar\\s*max ${peakUp.toFixed(1)} bar so far`));
+  // Replay of the stored brew, run past its stop.
+  const sum = { ...SUMMARY, duration: STOP };
+  const rp = renderCard((c) => {
+    stored(sum, { ...FULL, duration: STOP, pressure: withAfter })(c);
+    c._inView = true;
+    c._toggleReplay();
+    c._live.startedAt = performance.now() - 70000;
+    c._replayTick();
+    c._renderLiveStats();
+  });
+  assert.equal(rp.card._live.phase, "tail");
+  assert.equal(rp.card._live.pressurePts.length, withAfter.length, "all points were replayed");
+  assert.match(plain(rp.card._els.stats.innerHTML), new RegExp(`Pressure\\s*${lastUp.toFixed(1)}bar\\s*max ${peakUp.toFixed(1)} bar so far`));
+  // The axes: the peak (bar) and the end of the time axis ignore what came after the stop.
+  const clean = { ...FULL, duration: STOP, pressure: upTo };
+  const a = renderCard(stored(sum, { ...FULL, duration: STOP, pressure: withAfter })).card;
+  const b = renderCard(stored(sum, clean)).card;
+  const ga = a._geometry(a._chartBrew());
+  const gb = b._geometry(b._chartBrew());
+  assert.equal(ga.pAxis.top, gb.pAxis.top, "the pressure axis ignores the peak after the stop");
+  assert.ok(ga.pAxis.top <= 12, "not scaled to the 14 bar of the valve");
+  assert.equal(ga.tMax, gb.tMax, "the time axis ends where it does without the points after the stop");
   scenarios++;
 }
 

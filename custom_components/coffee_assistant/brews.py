@@ -294,6 +294,16 @@ class BrewHistory:
                 continue
             if metrics:
                 brew["metrics"] = metrics
+        for brew in self.brews:
+            # Pressure metrics stored before 1.4.0b6 counted points after the
+            # timer stop: recomputed in place from the stored points (same keys).
+            if brew.get("method") != METHOD_POUROVER and isinstance(
+                brew.get("pressure"), list
+            ):
+                try:
+                    apply_pressure(brew, None)
+                except (TypeError, ValueError, IndexError, ZeroDivisionError):
+                    _LOGGER.debug("Pressure metrics kept for brew %s", brew["id"])
         if bad:
             _LOGGER.warning(
                 "Metrics left out for %s stored brew(s) with an unreadable "
