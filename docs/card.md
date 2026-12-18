@@ -35,7 +35,7 @@ For dashboards in YAML mode, add the resource manually. Change the `?v=` value t
 ```yaml
 lovelace:
   resources:
-    - url: /coffee_assistant/coffee-assistant-card.js?v=1.2.2
+    - url: /coffee_assistant/coffee-assistant-card.js?v=1.4.1
       type: module
 ```
 
@@ -195,7 +195,7 @@ From top to bottom:
   - The height is **profile %**. 0 % is the *Pump minimum*, and 100 % is full power.
   - A **pause** (pump off) is a dotted line on the axis.
   - If the first phase is a pressure phase, the graph starts at the height of its target and not at 100 %.
-  - A flow phase is hatched in the primary colour of the theme, and a pressure phase in raspberry.
+  - A flow phase is hatched in the primary colour of the theme, and a pressure phase in raspberry. The ramp into such a phase is hatched too.
 - **Names.** The name of each phase, below its section.
 - **Rows.** The rows below the graph depend on the profile:
   - *Target time*: the **Target shot time** with − and +.
@@ -217,8 +217,8 @@ A tile feature for the **Brew profile** select (`custom:coffee-assistant-recipe-
 - `custom:coffee-assistant-grind-select`: see [below](#grind-setting-tile-feature).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="profile-tile-dark.png">
-  <img alt="Recipe tile with the recipe button, the bean and profile selects with icons, the profile preview, and the rows Target, Grind setting, Dose and Heat for steam after brew" src="profile-tile-light.png" width="480">
+  <source media="(prefers-color-scheme: dark)" srcset="recipe-card-dark.png">
+  <img alt="Recipe card with the recipe Lever 9→6 bar for the bean Pacandé El Pital, the bean and profile selects, the preview of the own profile Lever 9→6 bar (copy) with preinfusion at 3 bar, a pause, a peak at 9 bar and a hatched decline to 6 bar, and the rows Target 1 : 2.8, Grind setting 7, Dose 17.0 g and Heat for steam after brew" src="recipe-card-light.png" width="480">
 </picture>
 
 ```yaml

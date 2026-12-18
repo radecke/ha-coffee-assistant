@@ -9,6 +9,11 @@
 
 Coffee Assistant is a custom integration for Home Assistant. It makes a coffee scale into a brew assistant. It records each brew, stops the machine at the target weight, controls the pump power and keeps your beans, recipes and grind settings.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-dark.png">
+  <img alt="Brew card of a real espresso: 17.1 g dose, 47.4 g yield (target 47.9 g from the profile), ratio 1:2.77, 32.4 s shot time, 8.1 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Lever 9→6 bar, shot metrics, the smoothed flow line, the pump power band that shows the measured pump power, and the pressure line that ends at the timer stop" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
+</picture>
+
 It works with **any scale that has a weight sensor in Home Assistant** (basic mode). A **scale integration that provides the Coffee Assistant scale interface** gives the station every frame of the scale, its timer and its commands. An example is [DiFluid Microbalance](https://github.com/radecke/ha-difluid-microbalance) 1.0.
 
 - **Brew history:** The station saves each brew automatically with the dose, yield, ratio, brew time, the flow profile and the shot metrics. Sensors show the latest brew and the totals. An event starts your own automations.
@@ -18,14 +23,11 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
 - **Beans, recipes and grind setting:** A recipe saves a bean, a brew profile, a ratio, a grind setting, a dose and the profile settings. One choice sets them all. A picker with search and filters finds a recipe.
 - **Steam after brew (optional):** An espresso recipe can turn on a steam switch at the end of each brew. The machine is then hot for steam when the cup is out.
 - **Pour-over:** The station guides a hand pour on the scale with a countdown, a target for each pour and the time to the next pour. Built-in profiles are *One and Done* and *Two and Done*. You can make your own.
-- **Profile editor:** A dashboard card to make and change your own pump profiles and pour-over profiles, with a live preview.
-- **Brew card:** A dashboard card with the live flow curve, the pump power, the metrics of each brew and the last 200 brews. A replay plays a brew again. Tile features show the profile, bean, recipe and grind setting.
+- **Dashboard cards:** The **brew card** shows the live flow curve, the pump power, the metrics of each brew and the last 200 brews. A replay plays a brew again. The **recipe card** sets the recipe, bean, profile, grind setting and dose, and shows a preview of the profile. The **profile editor** makes and changes your own pump profiles and pour-over profiles.
 - **Pressure sensor (optional, not tuned):** The card shows the pressure of each brew. Pump profiles can hold a pressure, limit it in a phase and end a phase at a pressure value.
 - **Device mode (optional):** An ESP32 with the ESPHome component `psm_pump` controls the pump pressure itself. The card then shows the pump power that the device reports.
 - **Import from DiFluid:** The station takes brews, learning data, beans, recipes and options from DiFluid Microbalance 0.7.0 / 1.0.0b.
 - **Services, events, diagnostics** and repair issues.
-
-> Not affiliated with or endorsed by DiFluid or any other scale or machine maker.
 
 ## Contents
 
@@ -36,7 +38,10 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
 - [Entities](#entities)
 - [Brew recording](#brew-recording)
 - [Brew switch](#brew-switch)
-- [Brew card](#brew-card)
+- [Dashboard cards](#dashboard-cards)
+  - [Brew card](#brew-card)
+  - [Recipe card](#recipe-card)
+  - [Profile editor](#profile-editor)
 - [Auto-stop](#auto-stop)
 - [Bean profiles](#bean-profiles)
 - [Recipes](#recipes)
@@ -111,7 +116,7 @@ Several stations can work at the same time, for example one for each machine.
 
 ## First brew
 
-1. Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**. See [Brew card](#brew-card).
+1. Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**. See [Brew card](#brew-card). Add the [recipe card](#recipe-card) to set the bean, profile and dose.
 2. Weigh the dose: tare the portafilter or dosing cup and add the beans. See [Brew recording](#brew-recording).
 3. Start a brew. How depends on the machine switch:
    - No machine switch: start the timer of the scale. Without a timer, turn on the **Brew** switch of the station.
@@ -158,9 +163,26 @@ Each station has a switch **Brew** (`switch.kitchen_brew`). The switch is on whi
 
 A start with the timer of the scale only records the brew. It does not switch the relay. The scale must be connected and must send a weight. The brew card has the same control as a button. Details: [Brew switch](docs/brews.md#brew-switch).
 
-## Brew card
+## Dashboard cards
 
-The integration includes a dashboard card. It adds the card as a dashboard resource automatically (storage mode). The card shows the **flow rate** of a brew over time, with the weight as a second curve. Browse the stored brews with the arrow buttons. On touch devices, swipe to the right for older brews.
+The integration includes three dashboard cards. It adds them as a dashboard resource automatically (storage mode).
+
+- [Brew card](#brew-card): the live brew and the stored brews.
+- [Recipe card](#recipe-card): the settings for the next brew, with a preview of the profile.
+- [Profile editor](#profile-editor): your own pump profiles and pour-over profiles.
+
+For a dashboard in YAML mode, add the resource manually. Add the version of the integration as `?v=`. Change this value at each update.
+
+```yaml
+lovelace:
+  resources:
+    - url: /coffee_assistant/coffee-assistant-card.js?v=1.4.1
+      type: module
+```
+
+### Brew card
+
+The brew card shows the **flow rate** of a brew over time, with the weight as a second curve. Browse the stored brews with the arrow buttons. On touch devices, swipe to the right for older brews.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-dark.png">
@@ -184,43 +206,26 @@ flow_smoothing: 3                       # optional: seconds (0–10), 0 = raw sc
 - **Chart:** The espresso chart and the pour-over chart follow the same rules. The weight scale (and the pressure scale) share the flow grid. The chart shows no unit except *s* on the time axis. The card changes between states with calm transitions. See [Chart](docs/card.md#chart) and [Transitions](docs/card.md#transitions).
 - **Pump control:** A band below the chart shows the pump power (with a *Pump power* entity). If the pump device reports its controller power, the band shows that measured power. Otherwise it shows the commanded power.
 
-For a dashboard in YAML mode, add the resource manually. Add the version of the integration as `?v=`. Change this value at each update.
-
-```yaml
-lovelace:
-  resources:
-    - url: /coffee_assistant/coffee-assistant-card.js?v=1.4.0
-      type: module
-```
-
 All options and views: [Brew card](docs/card.md).
 
-### Profile preview
+### Recipe card
 
-A tile feature for the *Brew profile* select. Below the dropdown, it draws the pump power of the selected profile, the condition that ends each phase and the phase names.
+The recipe card is a tile card of the *Brew profile* select with five tile features. Together, they set everything for the next brew:
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-preview-dark.png">
-  <img alt="Recipe tile for the Brew profile select with the profile preview: Blooming - fill at full power until 1.5 g or 12 s, bloom with the pump off for 30 s, then a flow phase at 2.2 g/s until the target weight, Brew Ratio 1 : 2.7" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-preview-light.png" width="480">
-</picture>
-
-<sub>The built-in profile Blooming with a target ratio of 1 : 2.7 (43.2 g for a 16 g dose).</sub>
-
-More tile features:
-
+- **Recipe select:** The *Recipe* as a button in the first row, with a ⋮ menu. The button opens the [recipe picker](#recipes).
 - **Bean select:** Only the bean changes. It has a bean icon.
-- **Recipe select:** The *Recipe* as a button in the first row, with a ⋮ menu. The button opens the recipe picker.
-- **Grind select:** The *Grind setting* and the *Dose* as rows with − and +. With a steam switch in the options, it also has the checkbox [Heat for steam after brew](#heat-for-steam-after-brew).
 - **Profile select:** The dropdown of the profile, with a profile icon.
+- **Profile preview:** The pump power of the profile, the condition that ends each phase and the phase names. Flow phases and pressure phases are hatched, also during the ramp into them. Below the preview, rows with − and + set the target and the values that the profile makes *adjustable in recipe*.
+- **Grind select:** The *Grind setting* and the *Dose* as rows with − and +. With a steam switch in the options, it also has the checkbox [Heat for steam after brew](#heat-for-steam-after-brew).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-dark.png">
-  <img alt="Recipe tile with the recipe button, the bean and profile selects with icons, the profile preview, and the rows Target, Grind setting, Dose and Heat for steam after brew" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-tile-light.png" width="480">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/recipe-card-dark.png">
+  <img alt="Recipe card with the recipe Lever 9→6 bar for the bean Pacandé El Pital, the bean and profile selects, the preview of the own profile Lever 9→6 bar (copy) with preinfusion at 3 bar, a pause, a peak at 9 bar and a hatched decline to 6 bar, and the rows Target 1 : 2.8, Grind setting 7, Dose 17.0 g and Heat for steam after brew" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/recipe-card-light.png" width="480">
 </picture>
 
-<sub>Simulated: the recipe Pacandé El Pital Lever with its bean and its own pump profile. The target is 1 : 2.7, the grind setting is 8, the dose is 17.0 g and the steam checkbox is on.</sub>
+<sub>The real recipe Pacandé El Pital Lever 9→6 bar with an own copy of the built-in Lever 9→6 bar. The target is 1 : 2.8, the grind setting is 7 and the dose is 17.0 g.</sub>
 
-Add the features to a tile card of the select:
+Add the recipe card as a tile card with these features:
 
 ```yaml
 type: tile
@@ -244,7 +249,7 @@ grid_options:
   rows: auto   # sections view: lets the card grow with the preview
 ```
 
-In a sections view, the card must have `rows: auto`. The three `none` actions prevent the more-info dialog of the tile. All details: [Brew card](docs/card.md#profile-preview-tile-feature).
+In a sections view, the card must have `rows: auto`. The three `none` actions prevent the more-info dialog of the tile. All details: [Profile preview](docs/card.md#profile-preview-tile-feature) and [Recipe select](docs/card.md#recipe-select-tile-feature).
 
 ### Profile editor
 

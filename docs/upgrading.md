@@ -15,6 +15,7 @@ This page lists what you must do when you update [Coffee Assistant](../README.md
 - [From 1.2.2 to 1.3.0](#from-122-to-130)
 - [From 1.3.0 to 1.3.1](#from-130-to-131)
 - [From 1.3.1 to 1.4.0](#from-131-to-140)
+- [From 1.4.0 to 1.4.1](#from-140-to-141)
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
@@ -349,3 +350,14 @@ You do not need to do anything in Home Assistant. The entities, the services and
 ### Going back to 1.3.1
 
 Install 1.3.1 over 1.4.0. Flash the 1.3.1 component to the ESP32 again if you updated it. Version 1.3.1 does not read the new data. It ignores the recipe values `legacy_pairs` and the brew field `flow_pair`. After the return, a recipe can start its flow phases from another pair of power and flow. Peak pressures that 1.4.0 calculated again stay as they are.
+
+## From 1.4.0 to 1.4.1
+
+You do not need to do anything in Home Assistant. Only the card changes.
+
+- **Profile preview.** The ramp into a flow phase or a pressure phase is hatched, as the phase itself is.
+- **YAML dashboards.** Change `?v=` in the resource URL to 1.4.1.
+
+### Going back to 1.4.0
+
+Install 1.4.0 over 1.4.1.
