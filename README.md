@@ -164,10 +164,10 @@ The integration includes a dashboard card. It adds the card as a dashboard resou
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-dark.png">
-  <img alt="Brew card of a real espresso: 16.9 g dose, 50.4 g yield (target 50.7 g from the profile), ratio 1:2.98, 34.2 s shot time, 5.3 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Lever approximation with preinfusion, shot metrics, the smoothed flow line, the pump power band that shows the measured pump power, and the pressure line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
+  <img alt="Brew card of a real espresso: 17.1 g dose, 47.4 g yield (target 47.9 g from the profile), ratio 1:2.77, 32.4 s shot time, 8.1 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Lever 9→6 bar, shot metrics, the smoothed flow line, the pump power band that shows the measured pump power, and the pressure line that ends at the timer stop" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
 </picture>
 
-<sub>A real brew recorded by the integration with a pump profile, a pressure sensor and a pump device that reports its power. The dose is 16.9 g, the yield is 50.4 g (target 50.7 g from the profile), the ratio is 1:2.98, the shot time is 34.2 s and the peak pressure is 5.3 bar. The pump band shows the measured pump power.</sub>
+<sub>A real brew recorded by the integration with a pump profile, a pressure sensor and a pump device that reports its power. The dose is 17.1 g, the yield is 47.4 g (target 47.9 g from the profile), the ratio is 1:2.77, the shot time is 32.4 s and the peak pressure is 8.1 bar. The pump band shows the measured pump power.</sub>
 
 ```yaml
 type: custom:coffee-assistant-brew-card
@@ -189,7 +189,7 @@ For a dashboard in YAML mode, add the resource manually. Add the version of the 
 ```yaml
 lovelace:
   resources:
-    - url: /coffee_assistant/coffee-assistant-card.js?v=1.2.2
+    - url: /coffee_assistant/coffee-assistant-card.js?v=1.4.0
       type: module
 ```
 
@@ -494,7 +494,7 @@ Safety rules, the profile format, all entities and flow phases: [Pump control](d
 - **Pressure cap and exit:** A phase can have a maximum pressure. A phase can end at a pressure value.
 - **Built-in profiles:** *Classic 9 bar* and *Lever 9→6 bar*. They are in the list only if the pressure sensor works.
 
-**Device mode (optional):** If your pump runs the ESPHome component `psm_pump` from [`esphome/`](esphome/README.md), the pressure loop runs on the ESP32. See [Device mode](docs/pressure.md#device-mode-pressure-control-on-the-esp32).
+**Device mode (optional):** If your pump runs the ESPHome component `psm_pump` from [`esphome/`](esphome/README.md), the pressure loop runs on the ESP32. The component needs ESPHome 2026.2.0 or newer. See [Device mode](docs/pressure.md#device-mode-pressure-control-on-the-esp32).
 
 Details: [Pressure sensor](docs/pressure.md).
 

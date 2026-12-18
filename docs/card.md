@@ -4,7 +4,7 @@ This page describes the dashboard cards and tile features of [Coffee Assistant](
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="brew-card-dark.png">
-  <img alt="Brew card of a real espresso: 16.9 g dose, 50.4 g yield (target 50.7 g from the profile), ratio 1:2.98, 34.2 s shot time, 5.3 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Lever approximation with preinfusion, shot metrics, the smoothed flow line, the pump power band that shows the measured pump power, and the pressure line" src="brew-card-light.png" width="720">
+  <img alt="Brew card of a real espresso: 17.1 g dose, 47.4 g yield (target 47.9 g from the profile), ratio 1:2.77, 32.4 s shot time, 8.1 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Lever 9→6 bar, shot metrics, the smoothed flow line, the pump power band that shows the measured pump power, and the pressure line that ends at the timer stop" src="brew-card-light.png" width="720">
 </picture>
 
 ## Contents
@@ -72,7 +72,7 @@ When a brew starts, the card changes to this brew, also while you look at an old
 - The card shows the elapsed time, the flow rate and the weight. It draws the flow curve and the dashed weight curve while the data arrives.
 - If the auto-stop is on, the card shows the **target** below the weight, for example `target 40.0 g`.
 - If the scale disconnects, the card tells you and continues when the scale connects again.
-- **Line end.** The end of the live line follows the brew clock a short time behind the newest point. The card measures that time from how late the points arrive, so the end keeps moving and does not stop between two arrivals. The end never goes past the newest point, never goes back and never stays more than 1.5 s behind it. A late message or a time that the station rounds does not set the clock back. After the auto-stop cuts the flow, the brew clock keeps running while the weight settles, so the end keeps following the new points. If you open the card during a brew, the end starts at the place of the clock and not at the newest point. The pour-over chart uses the same rule. With reduced motion the line ends at the newest point.
+- **Line end.** The end of the live line moves smoothly with the brew clock. It never goes back. The pour-over chart does the same. With the system setting *Reduce motion*, the line ends at the newest point.
 
 When the brew ends, the card shows the saved brew. For a run that the station does not save, the card shows a short message and then the latest brew.
 
@@ -116,40 +116,36 @@ With `expand_when_active: true`, the card covers the dashboard view while it is 
 
 ## Chart
 
-The espresso chart and the pour-over chart follow the same rules. Both have one shared grid. The flow lines are the grid lines. The weight scale (and, for espresso, the pressure scale) has no lines of its own. Its labels sit on the flow lines.
+The espresso chart and the pour-over chart use the same grid. The flow lines are the grid lines. The weight scale and, for espresso, the pressure scale have no lines of their own. Their labels sit on the flow lines.
 
-- **Scales.** The card divides the flow axis into 3, 4 or 5 equal intervals. The card takes the number that leaves the least free space above the flow, the weight and (with a pressure sensor) the pressure. The flow counts a little less than the weight and the pressure, because the labels of those two are what you read. If two numbers leave the same space, the card takes 4, then 5, then 3. For example, a pour-over plan of 225 g gets a weight axis of 0 to 250 g, and a pace of up to 4 g/s gets a flow axis of 0 to 5 g/s. During a live brew the card keeps the scales it has as long as they cover the flow, the weight and the pressure of the brew. When they do not, it takes the next scales with room to grow. No range gets smaller during a brew, and the card does not go back to a number of intervals it has left. A change glides. When the brew ends, the stored view chooses its own best scales. The card chooses the smallest whole-gram weight step that covers the brew. With a pressure sensor it also chooses the smallest pressure step (1, 2, 3, 4 or 5 bar). Each weight label and each pressure label is on a flow line.
-- **Time axis.** The time axis shows whole seconds. Below a minute a label reads *45s*, from 60 s on it reads *1:00*, *2:00*, *3:30*. It uses only exact steps (1, 2, 5, 10, 15, 30 and 60 s, then whole minutes) and has at most 9 intervals. The width of the widest label decides how many labels fit. A short tick marks each time label. The tick points up from the 0 line. With a pump band, a second tick points up from the bottom line of the band.
-- **Units.** The axes show no unit except *s* on the time labels below a minute. The legend names the units. The pour-over chart keeps the unit at its target and *now* figures (for example *47 g*, *91 g*, *4.2 g/s*) and at the seconds left of the countdown.
-- **Flow labels.** All labels of the flow axis have the same number of decimals (*0.0 0.5 1.0*, *0 5 10*).
-- **Curve symbols.** The espresso chart draws the flow as a line and the weight as a dashed line. The pour-over chart draws the pace as a thinner line and the weight as a thick solid line. The legend names them *Flow* and *Pace*.
-- **Dose tile.** In the live, ready and replay views, the Dose tile looks like the Time tile. The figure tiles of the pour-over views look like those of the espresso views.
+- **Scales.** The card divides the flow axis into 3, 4 or 5 equal intervals. It chooses the number that fits the flow, the weight and (with a pressure sensor) the pressure best. For example, a pour-over plan of 225 g gets a weight axis of 0 to 250 g. A pace of up to 4 g/s gets a flow axis of 0 to 5 g/s.
+- **Live scales.** During a live brew, a scale only grows. A change glides. When the brew ends, the stored view chooses the best scales for the whole brew.
+- **Time axis.** The time axis shows whole seconds. A label below a minute reads *45s*. From 60 s on, a label reads *1:00*, *2:00*, *3:30*. A short tick marks each time label.
+- **Units.** The axes show no unit except *s* on the time labels below a minute. The legend names the units. The pour-over chart keeps the unit at its target and *now* figures (for example *47 g*, *4.2 g/s*) and at the seconds left of the countdown.
+- **Curve symbols.** The espresso chart draws the flow as a line and the weight as a dashed line. The pour-over chart draws the pace as a thin line and the weight as a thick solid line. The legend names them *Flow* and *Pace*.
+- **Dose tile.** In the live, ready and replay views, the Dose tile looks like the Time tile.
 - **Pour-over.** The pour-over chart also shows the pours (the numbers above the plot), the target time, the target pace band, the target ramp, the target weight of each pour and, while a brew runs, a mark for *now*.
 
-The espresso chart works with each hardware stage:
+The espresso chart adapts to the hardware:
 
 - **Scale only.** The chart has no pump band and no pressure axis.
 - **Pump power.** The chart has the pump band. It has no pressure axis.
-- **Pressure sensor.** The chart has the pressure axis.
-- **Device mode.** The chart is the same as with a pressure sensor.
+- **Pressure sensor or device mode.** The chart also has the pressure axis.
 
 ## Transitions
 
-The card changes between its states in calm transitions. Nothing jumps.
+The card changes between its states with calm transitions. Nothing jumps.
 
-- **Prepare brew.** The axes move to the range of the live view. The tiles change to the live tiles.
+- **Prepare brew.** The axes move to the range of the live view. The tiles change to the live tiles. If you cancel *Prepare brew*, the card glides back.
 - **Brew start.** The *Live* badge, the detail line and the legend appear. The first lines draw in.
-- **Brew end.** With `expand_when_active` on, the card shows the result large for one second. Then it collapses into its place. With `expand_when_active` off, the card stays in its place and the live view changes to the result with the same transitions, without the pause.
+- **Brew end.** With `expand_when_active` on, the card shows the result large for one second. Then it collapses into its place. With `expand_when_active` off, the live view changes to the result in place.
 - **Replay start.** The stored curves stay as a faint trace under the replay. The axes keep the stored scale.
 - **Replay end.** The stored curves return to full strength. The tiles and the navigation come back.
+- **Pour-over.** The pour-over views use the same transitions. The pace band of a pour fades out when the next pour starts.
+- **Switch between brews.** An espresso brew and a pour-over brew can be in one list. When you move from one to the other with the buttons or with a swipe, the content crossfades and the chart frame glides to the new grid.
+- **Reduce motion.** With the system setting *Reduce motion*, the card only crossfades.
 
-The pour-over views use the same transitions. This includes the chart: the axes move to the range of the new view, the ticks and labels fade in and out, and the stored curves stay as a faint trace under a replay of a pour-over brew.
-
-An espresso brew and a pour-over brew can be in one list. When you move from one to the other (with the buttons or with a swipe), the title, the recipe chip, the tiles and the keys of the legend crossfade, and the old chart fades out as a whole picture while the new chart fades in. The frame glides from the old chart to the new one: the grid, the axis labels and the space around the plot (the strip above it for the pour numbers). The curves, bands, target marks and figures of the new chart do not glide. They fade in at the place where they stay. A swipe also slides the old content out and the new content in.
-
-If a new state starts during a transition, the card continues from what is on screen. This includes the cancel of *Prepare brew* at any moment: the card glides back from what is on screen, and the stored curve is never seen at a scale it does not keep. A pace band of the pour-over chart belongs to its pour: when the next pour starts, the old band fades out and the new band fades in. With the system setting *Reduce motion*, the card only crossfades, and the axes change at once. A move of the chart or of the legend then also happens under a crossfade. With `expand_when_active` off, the same transitions run in the space of the card.
-
-This is the same at every card width, on a phone and in a narrow dashboard column. When the layout of the card changes in a transition (for example, the legend has two rows in the history and one row in the live view), the chart and its labels glide to their new place. When the full-screen view is wider than the card, the card grows to the full screen and shrinks back, and its content fades to the new look. The result of a brew shrinks into the card without a blank card between.
+The transitions work at every card width.
 
 ## Pressure
 
@@ -158,6 +154,7 @@ With a [pressure sensor](pressure.md), the card shows the pressure of a brew in 
 - **Line:** A raspberry line in the main chart. It uses the [shared grid](#chart). The scale covers at least the *Maximum machine pressure* of the options.
 - **Tile Pressure:** In the history, it shows the peak pressure and the mean pressure of the main phase. Live, it shows the current pressure and the maximum so far.
 - **Detail line:** *peak pressure x bar* after the metrics.
+- **End of the line.** The pressure line, the peak pressure and the maximum on the tile end at the timer stop. The pressure after the stop (the drip phase) is not part of them.
 - **Silent sensor:** If the sensor shows a value but sends no new one, the line continues with the last value.
 - **Sensor loss:** If the sensor shows no value (`unavailable`, `unknown`) for 2 s, the line ends at the last good value. The card shows *pressure sensor lost at x s*.
 
@@ -197,6 +194,7 @@ From top to bottom:
 - **Graph.** The graph shows what the integration sets.
   - The height is **profile %**. 0 % is the *Pump minimum*, and 100 % is full power.
   - A **pause** (pump off) is a dotted line on the axis.
+  - If the first phase is a pressure phase, the graph starts at the height of its target and not at 100 %.
   - A flow phase is hatched in the primary colour of the theme, and a pressure phase in raspberry.
 - **Names.** The name of each phase, below its section.
 - **Rows.** The rows below the graph depend on the profile:

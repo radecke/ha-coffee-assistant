@@ -14,6 +14,7 @@ This page lists what you must do when you update [Coffee Assistant](../README.md
 - [From 1.2.1 to 1.2.2](#from-121-to-122)
 - [From 1.2.2 to 1.3.0](#from-122-to-130)
 - [From 1.3.0 to 1.3.1](#from-130-to-131)
+- [From 1.3.1 to 1.4.0](#from-131-to-140)
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
@@ -333,3 +334,18 @@ You do not need to do anything in Home Assistant. The entities, the services, th
 ### Going back to 1.3.0
 
 Install 1.3.0 over 1.3.1. Flash the 1.3.0 component to the ESP32 again if you updated it. Brews that you recorded in 1.3.1 keep the additive field `power_measured`. Version 1.3.0 does not read it.
+
+## From 1.3.1 to 1.4.0
+
+You do not need to do anything in Home Assistant. The entities, the services and the options do not change. The changes of the stores are additive.
+
+- **Stored brews.** The station calculates the peak pressure and the mean pressure of old brews again, up to the timer stop. The new values are saved. A brew that has a pressure sensor can show a lower peak than before.
+- **Recipes.** The recipe store gets the minor version 2. A recipe now keeps the pair of power and flow of its newest stored brew. The pair that 1.3.1 saved stays as a fallback value. A pair at 100 % power is not used. The pair is also in each stored brew as the additive field `flow_pair`.
+- **Device mode: flash the ESP32.** If your pump runs the ESPHome component `psm_pump` (see [Device mode](pressure.md#device-mode-pressure-control-on-the-esp32)), copy the new `esphome/components/psm_pump/` folder to your ESPHome configuration. Compile the firmware again and flash the ESP32. Your YAML does not change. The component now needs **ESPHome 2026.2.0 or newer**. It creates two optional entities: the button *Pressure step* and the number *Max pressure*. Coffee Assistant uses them when they exist. Without the flash, the pump works as in 1.3.1.
+- **Max pressure.** After the flash, set the option *Maximum machine pressure* (**Configure → Pressure sensor**) to the real maximum of your machine. The integration writes it to the number *Max pressure* of the pump device. The option no longer only sets the pressure axis.
+- **Brew card.** The espresso chart and the pour-over chart have a new grid and new transitions. See [Chart](card.md#chart) and [Transitions](card.md#transitions).
+- **YAML dashboards.** Change `?v=` in the resource URL to 1.4.0.
+
+### Going back to 1.3.1
+
+Install 1.3.1 over 1.4.0. Flash the 1.3.1 component to the ESP32 again if you updated it. Version 1.3.1 does not read the new data. It ignores the recipe values `legacy_pairs` and the brew field `flow_pair`. After the return, a recipe can start its flow phases from another pair of power and flow. Peak pressures that 1.4.0 calculated again stay as they are.
