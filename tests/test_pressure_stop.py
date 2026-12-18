@@ -59,3 +59,16 @@ def test_old_stored_metrics_are_recomputed_on_load() -> None:
     assert brew["metrics"]["first_drop"] == 6.0, "other metrics stay"
     assert "peak_pressure" not in history.brews[1]["metrics"], "no pressure, none added"
     assert "metrics" not in history.brews[2] or "peak_pressure" not in history.brews[2]["metrics"]
+
+
+def test_a_damaged_point_does_not_fail_the_load() -> None:
+    bad = _brew(pressure=[{"t": 1}, [2.0, 3.0]], metrics={"first_drop": 6.0, "peak_pressure": 9.0})
+    history = object.__new__(BrewHistory)
+
+    class _Store:
+        async def async_load(self) -> dict[str, Any]:
+            return {"brews": [bad], "brew_count": 1, "coffee_total": 0}
+
+    history._store = _Store()  # type: ignore[attr-defined]
+    asyncio.run(history.async_load())
+    assert history.brews[0]["metrics"]["peak_pressure"] == 9.0, "kept"

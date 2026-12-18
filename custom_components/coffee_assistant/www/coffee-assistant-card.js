@@ -4448,7 +4448,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const prev = this._liveAxes;
     // ONE grid decision per moment (n, flow, weight and pressure range together), grow-only in every
     // range; the geometry draws exactly this grid, never a recomputed one (_geometryRaw).
-    let pNeedLive = l.pressureOn ? this._pressureNeedOf({ pressure: l.pressurePts, max_pressure: l.maxPressure }) : null;
+    let pNeedLive = l.pressureOn ? this._pressureNeedOf({ pressure: l.pressurePts, duration: l.phase === "tail" ? l.stop : null, max_pressure: l.maxPressure }) : null;
     if (pNeedLive != null) pNeedLive = l.axP = Math.max(pNeedLive, l.axP || 0);
     const wGrid = Math.max(wNeed, prev ? prev.w.target : 0);
     if (!l.gridLeft) l.gridLeft = new Set();
@@ -7155,7 +7155,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       let nowP = l && l.pressureNow != null ? l.pressureNow : null;
       // After the timer stop the tile holds the last value up to the stop and
       // its maximum counts the points up to the stop only (as the line and the stored peak).
-      if (l && l.pressureOn && l.phase === "tail" && l.stop != null && l.pressureLost == null) {
+      if (l && l.pressureOn && l.phase === "tail" && l.stop != null && (l.pressureLost == null || l.pressureLost > Number(l.stop))) {
         const upTo = brewPressure({ pressure: l.pressurePts, duration: l.stop });
         nowP = upTo.length ? upTo[upTo.length - 1][1] : null;
         peak = upTo.length ? Math.max(...upTo.map((q) => q[1])) : null;

@@ -302,7 +302,7 @@ class BrewHistory:
             ):
                 try:
                     apply_pressure(brew, None)
-                except (TypeError, ValueError, IndexError, ZeroDivisionError):
+                except (TypeError, ValueError, IndexError, KeyError, ZeroDivisionError):
                     _LOGGER.debug("Pressure metrics kept for brew %s", brew["id"])
         if bad:
             _LOGGER.warning(

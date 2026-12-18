@@ -498,4 +498,26 @@ const stored = (summary, full, max = 9) => (c) => {
   scenarios++;
 }
 
+// 14. The tile after the stop also when the sensor is lost later; the live axis ignores the valve after the stop.
+{
+  const STOP = 20;
+  const pts = PRESSURE.filter((p) => p[0] <= STOP).concat([[21, 14], [30, 12], [40, 13]]);
+  const lastUp = PRESSURE.filter((p) => p[0] <= STOP).pop()[1];
+  const peakUp = Math.max(...PRESSURE.filter((p) => p[0] <= STOP).map((p) => p[1]));
+  const mk = (extra, points = pts) => renderCard((c) => c._onLive({
+    type: "live_start", start_ts: 0, dose: 16, points: PROFILE.slice(0, 120), weight: 10, flow: 3.2,
+    elapsed: 24, phase: "tail", stop: STOP, target: 48, pressure_points: points, max_pressure: 9, pressure: 13, pressure_lost: null, ...extra,
+  }));
+  const lostLater = mk({ pressure_lost: 50 });
+  assert.match(plain(lostLater.card._els.stats.innerHTML), new RegExp(`Pressure\\s*${lastUp.toFixed(1)}bar\\s*max ${peakUp.toFixed(1)} bar so far`));
+  // Lost before the stop: the dash, as before.
+  assert.match(plain(mk({ pressure_lost: 12, pressure: null }).card._els.stats.innerHTML), /Pressure\s*–/);
+  // The live pressure axis in the tail is that of the points up to the stop.
+  const a = mk({}).card;
+  const b = mk({}, pts.filter((p) => p[0] <= STOP)).card;
+  assert.ok(a._live.axP <= 12, `axis need ${a._live.axP}: not the 14 bar of the valve`);
+  assert.equal(a._live.axP, b._live.axP);
+  scenarios++;
+}
+
 console.log(`card_pressure_test: ${scenarios} scenarios OK`);
