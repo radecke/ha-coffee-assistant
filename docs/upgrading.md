@@ -16,6 +16,7 @@ This page lists what you must do when you update [Coffee Assistant](../README.md
 - [From 1.3.0 to 1.3.1](#from-130-to-131)
 - [From 1.3.1 to 1.4.0](#from-131-to-140)
 - [From 1.4.0 to 1.4.1](#from-140-to-141)
+- [From 1.4.1 to 1.4.2](#from-141-to-142)
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
@@ -361,3 +362,15 @@ You do not need to do anything in Home Assistant. Only the card changes.
 ### Going back to 1.4.0
 
 Install 1.4.0 over 1.4.1.
+
+## From 1.4.1 to 1.4.2
+
+You do not need to do anything in Home Assistant, unless a pump profile has a pause without a time.
+
+- **Pause.** A pause ends only by time. It has no other exit. The profile editor gives a new pause a time of 5 s.
+- **Stored profiles.** At the load, the integration removes other exits from a pause. It skips a profile with a pause without a time, and the log names that profile. Before you update, give each such pause a time in the profile editor.
+- **YAML dashboards.** Change `?v=` in the resource URL to 1.4.2.
+
+### Going back to 1.4.1
+
+Install 1.4.1 over 1.4.2. Exits that 1.4.2 removed from a pause do not come back.

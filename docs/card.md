@@ -35,7 +35,7 @@ For dashboards in YAML mode, add the resource manually. Change the `?v=` value t
 ```yaml
 lovelace:
   resources:
-    - url: /coffee_assistant/coffee-assistant-card.js?v=1.4.1
+    - url: /coffee_assistant/coffee-assistant-card.js?v=1.4.2
       type: module
 ```
 
