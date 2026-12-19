@@ -314,7 +314,7 @@ grid_options:
 - **Phases** (1–20), each as a card. One card is open with the full form:
   - **Name** of the phase.
   - **Pump:** *Power* (0–100 %, profile %), *Flow* (g/s, a target on the scale flow) or *Pause* (pump off).
-  - **Transition:** *instant*, *linear*, *ease-in*, *ease-out* or *ease-in-out*, with its duration in seconds. Each choice is a button that shows the curve. Hold the pointer over a button (or use a screen reader) to get its name.
+  - **Transition:** *instant*, *linear*, *ease-in*, *ease-out* or *ease-in-out*, with its duration in seconds. Each choice is a button that shows the curve. The name of the choice is the button's tooltip and its label for screen readers.
   - **Exit conditions.** *Weight* (g), *Ratio* (× the dose) and *Time* (s) once each, and *Flow* (g/s) up to two times (one *≥* and one *≤*). The first condition that is true ends the phase. A phase needs at least one exit. A phase without a *Time* exit ends after 600 s at the latest.
   - In the **last** phase, a *Weight ≥* or *Ratio ≥* exit ends the shot (see [Targets](auto-stop.md#targets)). If an own profile has no such exit, the card shows "Stopped by hand: the last phase has no target (Weight ≥ or Ratio ≥)."
 - **Reorder** a phase: drag its handle or use the up and down buttons. **Add phase** adds a phase at the end. The bin removes the open phase.

@@ -1960,7 +1960,9 @@ function opButtons(h) {
         assert.match(r[k].attrs, new RegExp(`aria-label="${names[language][k]}"`));
         assert.match(r[k].attrs, new RegExp(`title="${names[language][k]}"`));
         assert.match(r[k].attrs, /data-uid="/);
-        assert.match(r[k].attrs, /data-focus="tr-[^"]+"/);
+        // One key per button: the phase and the kind.
+        assert.match(r[k].attrs, new RegExp(` data-uid="${el._open}"`));
+        assert.match(r[k].attrs, new RegExp(` data-focus="tr-${el._open}-${k}"`));
       }
       // aria-pressed follows the choice (phase 2 is "linear").
       const on = KINDS.filter((k) => /aria-pressed="true"/.test(r[k].attrs));
@@ -1994,6 +1996,40 @@ function opButtons(h) {
     const eio = norm(r["ease-in-out"].svg);
     assert.ok(eio.filter(([x]) => x < 0.5 && x > 0).every(([x, y]) => y < x) && eio.filter(([x]) => x > 0.5 && x < 1).every(([x, y]) => y > x), "ease-in-out is an S");
     assert.ok(Object.values(r).every((b) => pts(b.svg).length >= 12 && pts(b.svg).length <= 17));
+    // The drawn y values are previewEase(kind, x), not a second formula
+    // (the polyline's points at x = i / steps; instant has a lead-in point).
+    for (const k of KINDS) {
+      const n = norm(r[k].svg);
+      const body = k === "instant" ? n.slice(1) : n;
+      assert.equal(body.length, 15, `${k}: 15 points`);
+      body.forEach(([x, y], i) => {
+        assert.ok(Math.abs(x - i / 14) < 0.005, `${k}: x at point ${i}`);
+        assert.ok(Math.abs(y - M.previewEase(k, i / 14)) < 0.005, `${k}: y at x=${i / 14} is previewEase`);
+      });
+    }
+    // Every button of the whole editor has its own focus key.
+    const keys = html().match(/data-focus="[^"]+"/g);
+    assert.equal(new Set(keys).size, keys.length, "focus keys are unique");
+    assert.equal(r.linear.attrs.includes("tr-undefined"), false);
+  }
+  // Focus: the chosen button keeps the focus across the redraw.
+  {
+    const { el, html } = await makeEditor();
+    el._act("tap-phase", { index: "2" });
+    const root = el.shadowRoot;
+    const uid = el._open;
+    const made = {};
+    root.querySelector = (sel) => {
+      const m = /^\[data-focus="([^"]+)"\]$/.exec(sel);
+      if (!m || !html().includes(`data-focus="${m[1]}"`)) return null;
+      return (made[m[1]] ??= { dataset: { focus: m[1] }, focus() { root.activeElement = this; } });
+    };
+    const btn = { localName: "button", dataset: { action: "transition", value: "ease-in", uid, focus: `tr-${uid}-ease-in` } };
+    root.activeElement = btn; // the pressed button has the focus
+    el._act("transition", { uid, value: "ease-in" });
+    el._render();
+    assert.ok(root.activeElement && root.activeElement.dataset.focus === `tr-${uid}-ease-in`, "the chosen button is focused after the redraw");
+    assert.notEqual(root.activeElement, btn, "the new button, not the old one");
   }
   // Read-only (built-in): all five disabled, the graphs still drawn.
   {

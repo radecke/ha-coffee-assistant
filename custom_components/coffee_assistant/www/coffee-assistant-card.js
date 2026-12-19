@@ -15726,7 +15726,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   }
 
   // ``disabled``: all buttons off (read-only); ``off``: values that are off.
-  _seg(action, options, current, extra, disabled, off = []) {
+  _seg(action, options, current, extra, disabled, off = [], key = "") {
     return `<div class="seg" role="group">${options.map(([value, label]) => {
       const on = value === current;
       // The colour of what the button stands for (power yellow, flow green, pressure raspberry) when on.
@@ -15734,8 +15734,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       const dis = disabled || off.includes(value) ? " disabled" : "";
       if (action === "transition") {
         // The curve instead of the name; the name stays as label and tooltip.
-        const uidKey = (/data-uid="([^"]*)"/.exec(extra || "") || [])[1];
-        return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} data-focus="tr-${uidKey}-${escapeHtml(value)}" aria-pressed="${on}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}" class="gr${on ? " on" : ""}"${dis}>${transitionGraph(value)}</button>`;
+        return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} data-focus="tr-${escapeHtml(key)}-${escapeHtml(value)}" aria-pressed="${on}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}" class="gr${on ? " on" : ""}"${dis}>${transitionGraph(value)}</button>`;
       }
       return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} aria-pressed="${on}" class="${kind}${on ? " on" : ""}"${dis}>${escapeHtml(label)}</button>`;
     }).join("")}</div>`;
@@ -15821,7 +15820,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const tr = raw.transition && typeof raw.transition === "object" ? raw.transition : { type: "instant", duration: 0 };
     const trType = tr.type || "instant";
     const trErr = this._errorAt(`${b}.transition`, true);
-    const trChoice = this._seg("transition", EDITOR_TRANSITIONS.map((t) => [t, this._t(t)]), trType, uid, ro);
+    const trChoice = this._seg("transition", EDITOR_TRANSITIONS.map((t) => [t, this._t(t)]), trType, uid, ro, [], ph.uid);
     const trDur = trType === "instant" ? "" : this._stepper(ph, "tduration", tr.duration, "s", { digits: 1, invalid: !!this._errorAt(`${b}.transition.duration`), label: this._t("transition") });
     const durErr = this._errorAt(`${b}.duration`);
     const total = this._exitCount(ph);
@@ -16602,7 +16601,7 @@ CoffeeAssistantProfileEditor.styles = `
   .pv .prow.narrow .fld { flex: 1 1 130px; }
 `;
 
-CoffeeAssistantProfileEditor.math = { editorPower, editorCap, editorWithCap, pourNum, pourTime, pourFmtTime, pourValidate, pourErrorKey, pourPayload, pourDraftOf, pourModel, pourLimitsOf, draftFromDefinition, definitionFromDraft, editorMove, editorDropIndex, editorPhaseHits, editorPumpMode, ownParamLabel };
+CoffeeAssistantProfileEditor.math = { previewEase, transitionGraph, editorPower, editorCap, editorWithCap, pourNum, pourTime, pourFmtTime, pourValidate, pourErrorKey, pourPayload, pourDraftOf, pourModel, pourLimitsOf, draftFromDefinition, definitionFromDraft, editorMove, editorDropIndex, editorPhaseHits, editorPumpMode, ownParamLabel };
 
 // ===================================================================
 // The separate pour-over recipe editor card of 1.1.0b1
