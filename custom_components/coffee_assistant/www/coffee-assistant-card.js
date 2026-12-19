@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
-const CARD_VERSION = "1.4.2";
+const CARD_VERSION = "1.4.3b1";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -13040,6 +13040,22 @@ const EDITOR_AXIS_W = 34; // px, the 100 % / 0 % labels left of the plot
 const EDITOR_HIT_MIN = 44; // px, the narrowest tap area of a phase in the preview
 const EDITOR_NARROW = 600; // px: below, the phone layout
 const EDITOR_TRANSITIONS = ["instant", "linear", "ease-in", "ease-out", "ease-in-out"];
+
+// The curve of a transition kind as a small inline SVG (the stroke is the
+// button's text colour). The points come from previewEase, the same curve the
+// preview draws; a step (instant) starts with a vertical segment.
+const TRANSITION_GRAPH = { w: 28, h: 16, pad: 2.5, steps: 14 };
+function transitionGraph(kind) {
+  const { w, h, pad, steps } = TRANSITION_GRAPH;
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const x = i / steps;
+    pts.push([x, previewEase(kind, x)]);
+  }
+  if (pts[0][1] > 0) pts.unshift([0, 0]);
+  const at = ([x, y]) => `${(pad + x * (w - 2 * pad)).toFixed(2)},${(h - pad - y * (h - 2 * pad)).toFixed(2)}`;
+  return `<svg class="tg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true" focusable="false"><polyline points="${pts.map(at).join(" ")}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
 const EDITOR_TARGETS = ["volumetric", "flow", "ratio"];
 const EDITOR_DEFAULT_VALUE = { volumetric: 36, flow: 1, ratio: 2 };
 const EDITOR_LIMITS = {
@@ -15057,7 +15073,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     if (!el) return;
     const action = el.dataset.action;
     const text = ["label", "phase-name", "p-set"].includes(action);
-    const field = action === "set" || action === "choose" || (action === "transition" && el.localName === "select");
+    const field = action === "set" || action === "choose";
     if (kind === "input") {
       // Typing: the draft follows without a redraw (the field keeps its
       // focus and caret); validation and preview after a pause.
@@ -15715,7 +15731,13 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
       const on = value === current;
       // The colour of what the button stands for (power yellow, flow green, pressure raspberry) when on.
       const kind = action === "pump-mode" || action === "target-type" || action === "time-type" ? ({ power: "pwr", flow: "flw", pressure: "prs" })[value] || "" : "";
-      return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} aria-pressed="${on}" class="${kind}${on ? " on" : ""}"${disabled || off.includes(value) ? " disabled" : ""}>${escapeHtml(label)}</button>`;
+      const dis = disabled || off.includes(value) ? " disabled" : "";
+      if (action === "transition") {
+        // The curve instead of the name; the name stays as label and tooltip.
+        const uidKey = (/data-uid="([^"]*)"/.exec(extra || "") || [])[1];
+        return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} data-focus="tr-${uidKey}-${escapeHtml(value)}" aria-pressed="${on}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}" class="gr${on ? " on" : ""}"${dis}>${transitionGraph(value)}</button>`;
+      }
+      return `<button data-action="${action}" data-value="${escapeHtml(value)}"${extra} aria-pressed="${on}" class="${kind}${on ? " on" : ""}"${dis}>${escapeHtml(label)}</button>`;
     }).join("")}</div>`;
   }
 
@@ -15799,9 +15821,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const tr = raw.transition && typeof raw.transition === "object" ? raw.transition : { type: "instant", duration: 0 };
     const trType = tr.type || "instant";
     const trErr = this._errorAt(`${b}.transition`, true);
-    const trChoice = this._narrow
-      ? `<select data-action="transition"${uid} data-focus="tr-${ph.uid}" aria-label="${escapeHtml(this._t("transition"))}"${dis}>${EDITOR_TRANSITIONS.map((t) => `<option value="${t}"${t === trType ? " selected" : ""}>${escapeHtml(this._t(t))}</option>`).join("")}</select>`
-      : this._seg("transition", EDITOR_TRANSITIONS.map((t) => [t, this._t(t)]), trType, uid, ro);
+    const trChoice = this._seg("transition", EDITOR_TRANSITIONS.map((t) => [t, this._t(t)]), trType, uid, ro);
     const trDur = trType === "instant" ? "" : this._stepper(ph, "tduration", tr.duration, "s", { digits: 1, invalid: !!this._errorAt(`${b}.transition.duration`), label: this._t("transition") });
     const durErr = this._errorAt(`${b}.duration`);
     const total = this._exitCount(ph);
@@ -16516,6 +16536,8 @@ CoffeeAssistantProfileEditor.styles = `
   .seg button { flex: 1 1 auto; height: 44px; min-width: 44px; padding: 0 12px; border: none; background: transparent; color: var(--secondary-text-color); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
   .seg button.on { color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-color) 24%, transparent); box-shadow: inset 0 0 0 1px var(--primary-color); border-radius: 12px; }
   /* One colour system (1.2.0a1): power yellow (the pump token), flow green, pressure raspberry. */
+  .seg button.gr { padding: 0 8px; }
+  .seg button.gr svg { display: block; width: 28px; height: 16px; margin: 0 auto; pointer-events: none; }
   .seg button.pwr.on { background: color-mix(in srgb, ${PUMP_COLOR} 22%, transparent); box-shadow: inset 0 0 0 1px ${PUMP_COLOR}; }
   .seg button.flw.on { background: color-mix(in srgb, ${FLOW_COLOR} 24%, transparent); box-shadow: inset 0 0 0 1px ${FLOW_COLOR}; }
   .seg button.prs.on { background: color-mix(in srgb, ${PRESSURE_COLOR} 20%, transparent); box-shadow: inset 0 0 0 1px ${PRESSURE_COLOR}; }

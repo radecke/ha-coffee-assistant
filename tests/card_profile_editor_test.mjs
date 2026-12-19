@@ -551,21 +551,21 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   scenarios++;
 }
 
-// 12. 390 px: transition as a dropdown, short switch labels, one-column
-// form, duplicate as an icon, the actions on their own row.
+// 12. 390 px: transition as the same graph buttons, short switch labels,
+// one-column form, duplicate as an icon, the actions on their own row.
 {
   const { el, html } = await makeEditor({ width: 390 });
   el._act("tap-phase", { index: "2" });
   const h = html();
-  assert.match(h, /<select data-action="transition"/);
-  assert.doesNotMatch(h, /data-action="transition" data-value=/);
+  assert.doesNotMatch(h, /<select data-action="transition"/);
+  assert.equal((h.match(/<button data-action="transition" data-value="/g) || []).length, 5);
   assert.match(h, /class="form narrow"/);
   assert.match(h, /class="head narrow"/);
   assert.match(h, /data-action="duplicate" aria-label="Duplicate">(<svg[^]*?<\/svg>)<\/button>/);
   assert.match(h, /<span>Recipe<\/span>/);
   assert.doesNotMatch(h, /<span>adjustable in recipe<\/span>/);
   assert.match(h, /Exit conditions<\/span>/);
-  // Wide: segmented transition, long labels.
+  // Wide: the same transition buttons, long labels.
   el._width = 900;
   el._render();
   assert.match(html(), /data-action="transition" data-value="ease-in-out"/);
@@ -1921,6 +1921,98 @@ function opButtons(h) {
   // Backend error codes have texts.
   assert.equal(el._errorText({ code: "pause_no_time", path: "phases[0].duration" }), "A pause needs a time");
   assert.equal(el._errorText({ code: "pause_time_only", path: "phases[0].targets" }), "A pause allows only a time exit");
+  scenarios++;
+}
+
+// 21. Transition choice: a curve graph per button instead of text (1.4.3b1).
+{
+  const KINDS = ["instant", "linear", "ease-in", "ease-out", "ease-in-out"];
+  const names = {
+    en: { instant: "instant", linear: "linear", "ease-in": "ease-in", "ease-out": "ease-out", "ease-in-out": "ease-in-out" },
+    de: { instant: "sofort", linear: "linear", "ease-in": "ease-in", "ease-out": "ease-out", "ease-in-out": "ease-in-out" },
+  };
+  const row = (h) => {
+    const out = {};
+    for (const m of h.matchAll(/<button data-action="transition" data-value="([^"]+)"([^>]*)>(<svg[^]*?<\/svg>)?([^<]*)<\/button>/g)) out[m[1]] = { attrs: m[2], svg: m[3], text: m[4] };
+    return out;
+  };
+  const pts = (svg) => /points="([^"]+)"/.exec(svg)[1].split(" ").map((q) => q.split(",").map(Number));
+  // Normalise a drawn point to the 0..1 box of the graph.
+  const norm = (svg) => {
+    const [, w, h] = /viewBox="0 0 (\d+) (\d+)"/.exec(svg).map(Number);
+    const pad = 2.5;
+    return pts(svg).map(([x, y]) => [(x - pad) / (w - 2 * pad), (h - pad - y) / (h - 2 * pad)]);
+  };
+  for (const language of ["en", "de"]) {
+    for (const width of [900, 390]) {
+      const { el, html } = await makeEditor({ language, width });
+      el._act("tap-phase", { index: "2" });
+      const h = html();
+      assert.doesNotMatch(h, /<select data-action="transition"/);
+      const r = row(h);
+      assert.deepEqual(Object.keys(r), KINDS);
+      for (const k of KINDS) {
+        assert.ok(r[k].svg, `${k}: has an svg`);
+        assert.equal(r[k].text, "", `${k}: no text label`);
+        assert.match(r[k].svg, /aria-hidden="true"/);
+        assert.match(r[k].svg, /stroke="currentColor"/);
+        assert.doesNotMatch(r[k].svg, /#[0-9a-fA-F]{3,6}|rgb\(|hsl\(/);
+        assert.match(r[k].attrs, new RegExp(`aria-label="${names[language][k]}"`));
+        assert.match(r[k].attrs, new RegExp(`title="${names[language][k]}"`));
+        assert.match(r[k].attrs, /data-uid="/);
+        assert.match(r[k].attrs, /data-focus="tr-[^"]+"/);
+      }
+      // aria-pressed follows the choice (phase 2 is "linear").
+      const on = KINDS.filter((k) => /aria-pressed="true"/.test(r[k].attrs));
+      assert.deepEqual(on, ["linear"]);
+      assert.match(r.linear.attrs, /class="gr on"/);
+      // Click sets transition.type as before; the duration of a curve stays.
+      const p = el._draft.phases.find((x) => x.uid === el._open);
+      el._act("transition", { uid: p.uid, value: "ease-out" });
+      assert.equal(p.raw.transition.type, "ease-out");
+      el._render();
+      assert.deepEqual(KINDS.filter((k) => /aria-pressed="true"/.test(row(html())[k].attrs)), ["ease-out"]);
+      // instant: no duration stepper.
+      el._act("transition", { uid: p.uid, value: "instant" });
+      el._render();
+      assert.doesNotMatch(html(), /data-field="tduration"/);
+    }
+  }
+  // The curves: from previewEase, so one truth with the preview.
+  {
+    const { el, html } = await makeEditor();
+    el._act("tap-phase", { index: "2" });
+    const r = row(html());
+    const lin = norm(r.linear.svg);
+    for (const [x, y] of lin) assert.ok(Math.abs(x - y) < 0.01, "linear is the diagonal");
+    const inst = norm(r.instant.svg);
+    assert.deepEqual(inst[0].map((v) => Math.round(v * 100) / 100), [0, 0]);
+    assert.ok(Math.abs(inst[1][0]) < 0.01 && Math.abs(inst[1][1] - 1) < 0.01, "instant starts with a vertical segment");
+    assert.ok(inst.slice(1).every(([, y]) => Math.abs(y - 1) < 0.01), "instant then runs level");
+    assert.ok(norm(r["ease-in"].svg).slice(1, -1).every(([x, y]) => y < x), "ease-in below the diagonal");
+    assert.ok(norm(r["ease-out"].svg).slice(1, -1).every(([x, y]) => y > x), "ease-out above the diagonal");
+    const eio = norm(r["ease-in-out"].svg);
+    assert.ok(eio.filter(([x]) => x < 0.5 && x > 0).every(([x, y]) => y < x) && eio.filter(([x]) => x > 0.5 && x < 1).every(([x, y]) => y > x), "ease-in-out is an S");
+    assert.ok(Object.values(r).every((b) => pts(b.svg).length >= 12 && pts(b.svg).length <= 17));
+  }
+  // Read-only (built-in): all five disabled, the graphs still drawn.
+  {
+    const { el, html } = await makeEditor({ profile: "blooming" });
+    const bt = html().match(/<button data-action="transition"[^>]*>/g) || [];
+    assert.equal(bt.length, 5);
+    assert.ok(bt.every((b) => / disabled/.test(b)));
+  }
+  // The same buttons with and without a pressure sensor.
+  {
+    const { el, html } = await makeEditor();
+    el._act("tap-phase", { index: "2" });
+    el._pressureSensor = true;
+    el._render();
+    const withS = row(html());
+    el._pressureSensor = false;
+    el._render();
+    assert.deepEqual(row(html()), withS);
+  }
   scenarios++;
 }
 
