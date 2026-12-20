@@ -786,6 +786,17 @@ class FlowFeedForward {
     return std::min(100.0f, std::max(f_pump, u));
   }
 
+  /// The level the pump gets for ``power()``: the output is whole percent, so with a pump minimum
+  /// above 0 it never goes below that minimum rounded up (HA: PowerGrid.floor_value). Without
+  /// this, 12.3 % would be 12 %, and 0.3 % would be 0 % (pump off).
+  float level(float target, float pressure) const {
+    const float u = this->power(target, pressure);
+    const float f_pump = this->p_[(size_t) FlowParam::F_PUMP];
+    if (f_pump > 0.0f)
+      return std::max(u, std::min(100.0f, std::ceil(f_pump - 1e-4f)));
+    return u;
+  }
+
  protected:
   float p_[FLOW_PARAM_COUNT];
 };
@@ -878,7 +889,7 @@ class PumpController {
         return this->level_;
       }
       const float p = std::isnan(filtered_bar) ? pressure_bar : filtered_bar;
-      const float ff = this->flow_.power(this->target_flow_, p);
+      const float ff = this->flow_.level(this->target_flow_, p);
       if (this->cap_ > 0.0f)
         this->level_ = this->cap_loop_.update(this->time_, dt, this->cap_, pressure_bar, ff);
       else

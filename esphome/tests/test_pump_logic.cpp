@@ -1953,13 +1953,17 @@ static void test_flow_mode() {
     capped.ctl.set_cap(3.0f);  // 3 bar: flow 1 g/s at most; the target 2 g/s wants 6 bar
     CHECK(capped.ctl.request_mode(PumpMode::FLOW), "refused");
     capped.ctl.set_target_flow(2.0f);
-    double max_p = 0.0;
+    // The whole run counts, from the first tick: the same bound as the cap tests of mode cap (0.5 bar).
+    double max_p = 0.0, max_late = 0.0;
     for (int i = 0; i < 1500; i++) {
       capped.tick();
+      max_p = std::max(max_p, capped.plant.p);
       if (capped.now > 4.0)
-        max_p = std::max(max_p, capped.plant.p);
+        max_late = std::max(max_late, capped.plant.p);
     }
-    CHECK(max_p < 3.6, "cap violated in mode flow: %.2f bar", max_p);
+    std::printf("flow cap 3 bar: peak %.3f bar over the whole run, %.3f bar after 4 s\n", max_p, max_late);
+    CHECK(max_p <= 3.0 + 0.2, "cap violated in mode flow: %.2f bar", max_p);
+    CHECK(max_late <= 3.0 + 0.1, "cap violated in mode flow after 4 s: %.2f bar", max_late);
     CHECK((float) capped.level < ff_level - 5.0f, "the cap did not lower the power: %u vs %.0f", capped.level, ff_level);
     // The level is never above the feed-forward alone.
     FlowFeedForward ff = capped.ctl.flow_model();
@@ -2006,12 +2010,13 @@ static void test_flow_mode() {
     before.set_target_flow(2.5f);
     CHECK(before.request_mode(PumpMode::FLOW), "refused");
     // "Reboot": a fresh controller; the numbers restore the saved parameters, the target stays 0.
+    // The order of PSMPump::setup(): the numbers restore their values first, then configure().
     PumpController after;
-    after.configure(ControlParams(), true);
     for (size_t i = 0; i < FLOW_PARAM_COUNT; i++) {
       const FlowParam w = static_cast<FlowParam>(i);
       after.set_flow_param(w, choose_flow_param(w, true, before.flow_model().get(w)));
     }
+    after.configure(ControlParams(), true);
     CHECK(after.mode() == PumpMode::POWER && after.target_flow() == 0.0f, "mode or target survived the restart");
     CHECK(after.flow_model().get(FlowParam::A) == 9.5f && after.flow_model().get(FlowParam::GAMMA) == 1.3f, "parameters lost");
     after.step(0.01f, 3.0f);
@@ -2027,6 +2032,33 @@ static void test_flow_mode() {
     c.set_target_flow(3.0f);
     CHECK(c.step(0.01f, 4.0f) == 33.0f, "the flow target changed the power mode");
     CHECK(PumpMode::FLOW != PumpMode::CAP && (uint8_t) PumpMode::FLOW == 3, "mode index");
+  }
+  // (j) A pump minimum with a decimal: the whole-percent output never goes below it (rounded up, as
+  //     HA's PowerGrid.floor_value). 0 < F < 0.5 must not switch the pump off.
+  {
+    struct C {
+      float fp, want;
+    };
+    const C cases[] = {{12.3f, 13.0f}, {12.0f, 12.0f}, {12.5f, 13.0f}, {0.3f, 1.0f}, {0.1f, 1.0f}, {99.9f, 100.0f}, {0.0f, 0.0f}};
+    for (const C &c : cases) {
+      PumpController ctl;
+      ctl.set_flow_param(FlowParam::A, 8.0f);
+      ctl.set_flow_param(FlowParam::F_PUMP, c.fp);
+      ctl.configure(ControlParams(), true);
+      ctl.step(0.01f, 3.0f);
+      CHECK(ctl.request_mode(PumpMode::FLOW), "refused");
+      for (float target : {0.0f, 0.01f}) {  // 0: the pump minimum; tiny: the model power is below it
+        ctl.set_target_flow(target);
+        const float lv = ctl.step(0.01f, 3.0f);
+        CHECK(psm_quantise(lv) == (uint32_t) c.want, "F %.1f target %g: level %.2f -> %u, want %.0f", c.fp, target, lv,
+              (unsigned) psm_quantise(lv), c.want);
+      }
+    }
+    // The model power itself (the reference of the Python mirror) stays unrounded.
+    FlowFeedForward ff;
+    ff.set(FlowParam::A, 8.0f);
+    ff.set(FlowParam::F_PUMP, 12.3f);
+    CHECK(std::fabs(ff.power(0.0f, 3.0f) - 12.3f) < 1e-4f && ff.level(0.0f, 3.0f) == 13.0f, "power / level");
   }
   std::printf("flow mode: inverse, failsafes, closed loop, cap, restart checked\n");
 }
@@ -2070,7 +2102,7 @@ static void test_flow_matches_python() {
       mid_rows++;
     rows++;
   }
-  CHECK(rows == 10692, "rows %zu", rows);
+  CHECK(rows == 12636, "rows %zu", rows);
   CHECK(stalled > 500 && floor_rows > 500 && mid_rows > 2000, "grid does not cover the cases: 100 %% %zu, floor %zu, middle %zu", stalled, floor_rows, mid_rows);
   std::printf("flow: %zu reference rows (%zu at 100 %%, %zu at the pump minimum, %zu between), %zu whole-percent rows compared, worst deviation %.2e %%\n",
               rows, stalled, floor_rows, mid_rows, qrows, worst);

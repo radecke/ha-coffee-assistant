@@ -122,12 +122,16 @@ lift the maximum of mode `cap`.
   The controller takes over from the moment the pressure, with its rise, has reached
   30 % of the target. The integral part works only there, so a dry puck that fills
   does not wind it up.
-- `flow`: the device turns `Target flow` (g/s) into a pump power, with the pressure it
-  measures in each control step. It uses the model that Coffee Assistant writes: flow at full
-  power `a + b x pressure`, times the level (linear between 5 and 7.25 bar), times the power curve. At or below 10 % of `a` (stall range) it gives 100 %. There
-  is no feed-back from a scale on the device. With a `Pressure cap` the pump runs at the lower
-  of the model power and the power of the cap loop. The mode is refused without a plausible
-  pressure or without a model (`Flow model a` = 0).
+- `flow`: the device turns `Target flow` (g/s) into a pump power. It does this in every
+  control step, with the pressure it measures. It needs the pump model that Coffee Assistant
+  writes to the `Flow model ...` numbers (see above). The model gives the flow at full power
+  as `a + b x pressure`, scaled by the pump factor (it changes linearly between 5 and 7.25 bar)
+  and by the power curve. At or below 10 % of `a` the pump is taken as stalled and runs at 100 %.
+  A target of 0 gives the pump minimum (`Flow pump minimum`, rounded up to a whole percent).
+  The device does not read a scale. With a `Pressure cap` the pump runs at the lower of the
+  model power and the power that holds the cap, as in mode `cap`. The mode is refused without
+  a plausible pressure or without a model (`Flow model a` = 0). While the model or the pressure
+  fails, the pump runs at 100 %.
 - `cap`: the pump runs at your power, limited so that the pressure stays under
   `Pressure cap` (0 = no limit). It starts at your power; the limit starts to act
   from the moment the pressure, with its rise, has reached 30 % of the cap.
