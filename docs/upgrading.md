@@ -17,6 +17,7 @@ This page lists what you must do when you update [Coffee Assistant](../README.md
 - [From 1.3.1 to 1.4.0](#from-131-to-140)
 - [From 1.4.0 to 1.4.1](#from-140-to-141)
 - [From 1.4.1 to 1.4.2](#from-141-to-142)
+- [From 1.4.2 to 1.4.3](#from-142-to-143)
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
@@ -374,3 +375,15 @@ You do not need to do anything in Home Assistant, unless a pump profile has a pa
 ### Going back to 1.4.1
 
 Install 1.4.1 over 1.4.2. Exits that 1.4.2 removed from a pause do not come back.
+
+## From 1.4.2 to 1.4.3
+
+You do not need to do anything in Home Assistant. Only the card changes.
+
+- **Transition.** The profile editor shows the curve of each transition as a picture on its button. The name of the transition is the tooltip and the label for screen readers.
+- **Narrow screens.** A narrow screen shows the same buttons. It no longer shows a list.
+- **YAML dashboards.** Change `?v=` in the resource URL to 1.4.3.
+
+### Going back to 1.4.2
+
+Install 1.4.2 over 1.4.3.
