@@ -27,6 +27,8 @@
 
 #include "pump_logic.h"
 
+#include <vector>
+
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 
@@ -67,6 +69,22 @@ class PumpMaxPressureNumber : public number::Number, public Parented<PSMPump> {
 
  protected:
   void control(float value) override;
+  ESPPreferenceObject pref_;
+};
+
+/// The numbers of mode flow (1.5.0): "Target flow" (g/s) and the model parameters Home Assistant writes
+/// (flow_model.py). The parameters are restored after a restart; the target is not (the pump starts in
+/// mode power, so a saved target never runs).
+class PumpFlowNumber : public number::Number, public Parented<PSMPump> {
+ public:
+  /// ``param`` < 0: the target flow.
+  void set_param(int param) { this->param_ = param; }
+  /// Restore the saved value (or take the initial one), publish it and hand it to the controller.
+  void restore();
+
+ protected:
+  void control(float value) override;
+  int param_{-1};
   ESPPreferenceObject pref_;
 };
 
@@ -131,6 +149,9 @@ class PSMPump : public PollingComponent {
   void set_cap_number(PumpNumber *n) { this->cap_number_ = n; }
   void set_step_button(PumpStepButton *b) { this->step_button_ = b; }
   void set_max_pressure_number(PumpMaxPressureNumber *n) { this->max_pressure_number_ = n; }
+  /// The numbers of mode flow: the target (param -1) and one per FlowParam, in FlowParam order.
+  void set_flow_target_number(PumpFlowNumber *n) { this->flow_target_number_ = n; }
+  void add_flow_param_number(PumpFlowNumber *n) { this->flow_param_numbers_.push_back(n); }
   void set_pressure_sensor(sensor::Sensor *s) { this->pressure_sensor_ = s; }
   void set_controller_power_sensor(sensor::Sensor *s) { this->controller_power_sensor_ = s; }
 
@@ -142,6 +163,9 @@ class PSMPump : public PollingComponent {
   void set_max_pressure(float bar);
   /// Button "Pressure step": the target (or cap) just written steps up; see PumpController::arm_step.
   void mark_pressure_step() { this->ctrl_.arm_step(); }
+  /// Numbers "Target flow" and the flow model parameters (mode flow).
+  void set_target_flow(float gps) { this->ctrl_.set_target_flow(gps); }
+  void set_flow_param(FlowParam which, float value) { this->ctrl_.set_flow_param(which, value); }
 
   /// Wanted power in percent (0..100), rounded to whole percent. In mode
   /// power it is the pump level; in mode cap the start and top value.
@@ -189,6 +213,8 @@ class PSMPump : public PollingComponent {
   PumpNumber *cap_number_{nullptr};
   PumpStepButton *step_button_{nullptr};
   PumpMaxPressureNumber *max_pressure_number_{nullptr};
+  PumpFlowNumber *flow_target_number_{nullptr};
+  std::vector<PumpFlowNumber *> flow_param_numbers_;
   sensor::Sensor *pressure_sensor_{nullptr};
   sensor::Sensor *controller_power_sensor_{nullptr};
   HighFrequencyLoopRequester high_freq_;

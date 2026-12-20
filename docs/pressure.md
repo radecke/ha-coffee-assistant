@@ -92,7 +92,7 @@ With device mode, the pressure loop runs on the pump device. The device is an ES
 
 | Name | Type |
 |---|---|
-| `Pump mode` | select (`power`, `pressure`, `cap`) |
+| `Pump mode` | select (`power`, `pressure`, `cap`, and with new firmware `flow`) |
 | `Target pressure` | number, bar |
 | `Pressure cap` | number, bar |
 | `Pressure` | sensor, bar |
@@ -105,6 +105,16 @@ The component creates the entities with these names. You can rename them in Home
 | `Pressure step` | button | The integration presses it when a pressure phase starts after another phase of the same brew, or when a target steps up. With 1 bar or more present, the pump then runs at full power until the pressure is within 30 % of the target. |
 | `Max pressure` | number, bar (1–16, step 0.5) | The integration writes the option *Maximum machine pressure* to it before the first target of a brew and when you change the option. The value replaces `max_pressure` of the `controller:` block, also for the start power of the pressure control on the device. The device keeps the value after a restart. |
 
+A third group is the pump mode `flow`: the number `Target flow` (g/s) and eight numbers for the pump model (`Flow model a`, `Flow model b`, `Flow model gamma`, `Flow model minimum`, `Flow pump minimum`, `Flow scale low`, `Flow scale high`, `Flow trim`). The integration finds them all or not at all. It writes the model before the first flow target of a brew, the trim at most once a second and only when it changed, and the target flow with each control step. With them, the device turns the target flow into a pump power in every control step with the pressure it measures (feed-forward on the device). With a pressure cap in the flow phase, the pump runs at the lower of the model power and the cap loop.
+
+| Setup | What runs a flow phase |
+|---|---|
+| Scale only, no pressure sensor | The scale controller, as before. |
+| Pump control, no pressure sensor | The scale controller, as before. |
+| Pressure sensor, Home Assistant control | Home Assistant computes the feed-forward with the sensor pressure. |
+| Device mode, firmware without `flow` | Home Assistant computes the feed-forward and sets the pump power. The device stays in `power` (or `cap`). |
+| Device mode, firmware with `flow` | The device computes the feed-forward. Home Assistant sends the model and the target flow. |
+
 If the firmware has no such entity, the pump works as before and the integration shows no error. The component needs ESPHome 2026.2.0 or newer. Device mode also needs a pressure sensor in the options that works and the pump mode `throttle`. If a requirement is missing, Home Assistant controls the pressure itself. The select *Brew profile* has the attribute `pressure_device` with the five entity IDs while the integration finds the device. The integration decides once at the start of each shot.
 
 The `Controller power` sensor is also recorded for the brew graph when the other four entities are missing or when device mode is off. Its entity must be on the device of the pump power entity. The graph then shows the power that the device runs at, not the power that Home Assistant sets. In cap mode the device runs below the maximum that Home Assistant sets. Without this sensor, the graph shows the power that Home Assistant sets.
@@ -113,15 +123,15 @@ The `Controller power` sensor is also recorded for the brew graph when the other
 
 **Failsafe on the device.**
 
-- No plausible pressure reading: in mode `pressure` or `cap`, the pump runs at 100 %.
-- No connection to Home Assistant: in mode `power`, the pump goes to 100 % at once. In mode `pressure` or `cap`, the device holds the last target or cap.
+- No plausible pressure reading: in mode `pressure`, `cap` or `flow`, the pump runs at 100 %.
+- No connection to Home Assistant: in mode `power`, the pump goes to 100 % at once. In mode `pressure` or `cap`, the device holds the last target or cap. In mode `flow`, it holds the last target flow and the model.
 - No zero crossing of the mains for 30 ms: the output is on (100 %) in every mode.
 
 **In Home Assistant, during a brew:**
 
 - If the device is not reachable, the integration writes one warning. It sends the next value with the next step of the phase.
 - The integration does not switch to its own pressure loop during a shot.
-- If the device refuses the mode `pressure` or `cap`, the integration writes one warning for the shot.
+- If the device refuses the mode `pressure`, `cap` or `flow`, the integration writes one warning for the shot.
 - At the end of the shot, the integration sets the device back to `power` with no cap. If the call fails, it tries again.
 
 The device starts in the same way as Home Assistant. It runs at full power (for a cap, at the power of the phase) until the pressure nears the target or the cap. A step up of the target with 1 bar or more present works in the same way as in Home Assistant (never the first phase of a brew).

@@ -18,6 +18,13 @@ Optional (1.4.0b5): the number ``Max pressure``. ``DeviceLink`` writes the optio
 pressure" to it before the first target or cap of a brew and when the option changes, only when the
 value differs. Firmware without the number: no write, no error.
 
+Optional (1.5.0): the numbers of the pump mode ``flow`` (the feed-forward on the device): ``Target
+flow`` and the model parameters (``const.PRESSURE_DEVICE_FLOW_*``). ``detect`` finds them all or not
+at all (``DeviceEntities.flow``); firmware without them keeps Home Assistant's own feed-forward, with
+no error and one debug log. For a flow setpoint ``DeviceLink`` writes, in this order: the maximum
+pressure, the model parameters, the trim, the cap, the target flow, the mode. A parameter is written
+only when it differs from what the device has; the trim at most once a second.
+
 ``DeviceLink`` is the writer of one shot: ``apply`` sends mode, target pressure
 and cap when they change (newest wins, one worker), ``finish`` sets the device
 back to the power mode with no cap (a safety path: timeout, retry, kept in the
@@ -27,6 +34,7 @@ store until it worked, see ``ThrottleControl.device_restore``).
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 import logging
 import math
@@ -45,6 +53,9 @@ from homeassistant.helpers.event import (
 from .const import (
     MAX_PRESSURE_MAX,
     MAX_PRESSURE_MIN,
+    PRESSURE_DEVICE_FLOW_PARAMS,
+    PRESSURE_DEVICE_FLOW_PLATFORM,
+    PRESSURE_DEVICE_FLOW_TARGET,
     PRESSURE_DEVICE_MAX_OBJECT_ID,
     PRESSURE_DEVICE_MAX_PLATFORM,
     PRESSURE_DEVICE_OBJECT_IDS,
@@ -58,6 +69,7 @@ _LOGGER = logging.getLogger(__name__)
 MODE_POWER = "power"
 MODE_PRESSURE = "pressure"
 MODE_CAP = "cap"
+MODE_FLOW = "flow"
 # Seconds a call to the device may take; a retry follows on a timer.
 DEVICE_CALL_TIMEOUT = 3.0
 DEVICE_RETRY_AFTER = 5.0
@@ -69,6 +81,11 @@ DEVICE_RETRY_LONG = 30.0
 MODE_CONFIRM_AFTER = 2.0
 # A target pressure is sent again only when it moved this much (bar) ...
 TARGET_STEP = 0.05
+# ... a target flow when it moved this much (g/s) ...
+FLOW_TARGET_STEP = 0.01
+# ... the trim of the flow model at most this often (s), and only when it changed.
+TRIM_INTERVAL = 1.0
+FLOW_TRIM_ID = "flow_trim"
 # ... and at most this often (s), except the last value of a ramp.
 TARGET_INTERVAL = 0.2
 
@@ -76,6 +93,7 @@ TARGET_INTERVAL = 0.2
 #   up to HA 2026.5 (version 1):  <mac>-<type>-<object_id>[@<sub device id>]
 #   HA 2026.12 (version 3):       <mac>/<device id>/<type>/<display name>
 # with the MAC upper case and colon separated (``B8:BB:11:13:4D:98``).
+_FLOW_NOTED_KEY = "coffee_assistant_flow_firmware_noted"
 _UID_V1 = re.compile(r"^[0-9A-Fa-f:]+-(?P<type>[a-z_]+)-(?P<oid>.+?)(?:@\d+)?$")
 _UID_V3 = re.compile(r"^[0-9A-Fa-f:]+/\d+/(?P<type>[a-z_]+)/(?P<name>.+)$")
 
@@ -99,6 +117,15 @@ def object_id_of_unique_id(unique_id: str | None) -> tuple[str, str] | None:
 
 
 @dataclass(frozen=True)
+class FlowEntities:
+    """The entity ids of the numbers of the pump mode ``flow``: the target flow and the model
+    parameters by object id (``const.PRESSURE_DEVICE_FLOW_PARAMS``, trim included)."""
+
+    target: str
+    params: dict[str, str]
+
+
+@dataclass(frozen=True)
 class DeviceEntities:
     """The entity ids of the five entities of a pump device."""
 
@@ -112,6 +139,9 @@ class DeviceEntities:
     step: str | None = None
     # 1.4.0b5: the optional number ``Max pressure`` (None: older firmware). Also not stored.
     max_pressure: str | None = None
+    # 1.5.0: the optional numbers of mode ``flow`` (None: older firmware, Home Assistant computes
+    # the feed-forward). Not stored with the device restore either.
+    flow: FlowEntities | None = None
 
     def as_dict(self) -> dict[str, str]:
         return {
@@ -142,6 +172,10 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
     found: dict[str, str] = {}
     step: str | None = None
     max_pressure: str | None = None
+    flow_found: dict[str, str] = {}
+    flow_ids = {
+        oid: name for oid, name, *_ in (PRESSURE_DEVICE_FLOW_TARGET, *PRESSURE_DEVICE_FLOW_PARAMS)
+    }
     for entry in er.async_entries_for_device(registry, pump.device_id):
         if entry.platform != "esphome" or entry.disabled_by is not None:
             continue
@@ -159,6 +193,11 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
             and typ == entry.domain == PRESSURE_DEVICE_STEP_PLATFORM
         ):
             step = entry.entity_id
+        if (
+            oid in flow_ids
+            and typ == entry.domain == PRESSURE_DEVICE_FLOW_PLATFORM
+        ):
+            flow_found[oid] = entry.entity_id
         if oid in PRESSURE_DEVICE_OBJECT_IDS:
             index = PRESSURE_DEVICE_OBJECT_IDS.index(oid)
             if (
@@ -169,7 +208,28 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
     if len(found) != len(PRESSURE_DEVICE_OBJECT_IDS):
         return None
     ids = [found[o] for o in PRESSURE_DEVICE_OBJECT_IDS]
-    return DeviceEntities(*ids, step=step, max_pressure=max_pressure)
+    flow: FlowEntities | None = None
+    if len(flow_found) == len(flow_ids):
+        flow = FlowEntities(
+            flow_found[PRESSURE_DEVICE_FLOW_TARGET[0]],
+            {oid: flow_found[oid] for oid, *_ in PRESSURE_DEVICE_FLOW_PARAMS},
+        )
+    else:
+        _note_without_flow(hass, pump.device_id)
+    return DeviceEntities(*ids, step=step, max_pressure=max_pressure, flow=flow)
+
+
+def _note_without_flow(hass: HomeAssistant, device_id: str) -> None:
+    """One debug line per device and start: the firmware has no mode ``flow``, Home Assistant
+    computes the feed-forward (stage 4a). Not a warning: older firmware is a supported state."""
+    seen: set[str] = hass.data.setdefault(_FLOW_NOTED_KEY, set())
+    if device_id in seen:
+        return
+    seen.add(device_id)
+    _LOGGER.debug(
+        "pump device %s: firmware without the pump mode flow, Home Assistant computes the "
+        "feed-forward", device_id,
+    )
 
 
 def detect_measured_power(hass: HomeAssistant, pump_entity: str | None) -> str | None:
@@ -258,6 +318,10 @@ class Setpoint:
     target: float | None = None
     cap: float | None = None
     step: bool = False  # the target steps up: send it at once and mark it (button ``Pressure step``)
+    # Mode flow: the target flow (g/s) and the model parameters by object id
+    # (``const.PRESSURE_DEVICE_FLOW_PARAMS``; ``flow_trim`` is the in-shot factor).
+    flow: float | None = None
+    flow_params: Mapping[str, float] | None = None
 
 
 class DeviceLink:
@@ -290,6 +354,7 @@ class DeviceLink:
         self._flying: tuple[str, Any] | None = None  # the command being sent (entity, value)
         self._worker: asyncio.Task | None = None
         self._target_t: float | None = None
+        self._trim_t: float | None = None
         self._failing = False
         self.sent_any = False
 
@@ -312,6 +377,8 @@ class DeviceLink:
             return commands
         if setpoint.mode != MODE_POWER:
             commands.extend(self._max_pressure_commands())
+        if setpoint.mode == MODE_FLOW:
+            return commands + self._flow_commands(setpoint, now, cap)
         if setpoint.mode == MODE_PRESSURE:
             if setpoint.target is not None:
                 target = round(float(setpoint.target), 2)
@@ -341,6 +408,80 @@ class DeviceLink:
         if step:
             commands.append(("button", ents.step, None))
         return commands
+
+    def _flow_commands(
+        self, setpoint: Setpoint, now: float, cap: float
+    ) -> list[tuple[str, str, Any]]:
+        """The commands of a flow setpoint after the maximum pressure: model parameters, trim, cap,
+        target flow, mode - the device takes the model before the first target and the mode last.
+        Nothing without the device's flow numbers (the caller runs the feed-forward in Home Assistant)."""
+        flow = self.entities.flow
+        if flow is None:
+            return []
+        commands: list[tuple[str, str, Any]] = []
+        params = setpoint.flow_params or {}
+        for oid, _name, lo, hi, step in PRESSURE_DEVICE_FLOW_PARAMS:
+            if oid not in params:
+                continue
+            entity = flow.params[oid]
+            value = self._clean(params[oid], lo, hi, step)
+            if value is None:
+                continue
+            if oid == FLOW_TRIM_ID:
+                due = self._trim_t is None or now - self._trim_t >= TRIM_INTERVAL
+                if due and not self._device_has(entity, value, step):
+                    commands.append(("number", entity, value))
+                    self._trim_t = now
+            elif not self._device_has(entity, value, step):
+                commands.append(("number", entity, value))
+        previous = self._known_value(self.entities.cap)
+        due = self._target_t is None or now - self._target_t >= TARGET_INTERVAL
+        if (previous is None or abs(cap - previous) >= TARGET_STEP) and (due or self.mode != MODE_FLOW):
+            commands.append(("number", self.entities.cap, cap))
+        if setpoint.flow is not None:
+            _oid, _name, lo, hi, step = PRESSURE_DEVICE_FLOW_TARGET
+            target = self._clean(setpoint.flow, lo, hi, step)
+            if target is not None:
+                previous = self._last_value(flow.target)
+                moved = previous is None or abs(target - previous) >= FLOW_TARGET_STEP - 1e-9
+                due = self._target_t is None or now - self._target_t >= TARGET_INTERVAL
+                if moved and (due or self.mode != MODE_FLOW):
+                    commands.append(("number", flow.target, target))
+                    self._target_t = now
+        if self.mode != MODE_FLOW and self._refused != MODE_FLOW:
+            commands.append(("select", self.entities.mode, MODE_FLOW))
+        return commands
+
+    @staticmethod
+    def _clean(value: Any, lo: float, hi: float, step: float) -> float | None:
+        """A number for the device: finite, inside the range of its number, rounded to its step
+        (None: not a usable number, nothing is sent)."""
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(number):
+            return None
+        digits = max(0, round(-math.log10(step)))
+        return round(min(hi, max(lo, number)), digits)
+
+    def _device_has(self, entity: str, value: float, step: float) -> bool:
+        """The device has (or will get from this link) ``value`` already: the value last sent or
+        queued, else the state of its number (unavailable or unknown: not known, so write)."""
+        have = self._known_value(entity)
+        return have is not None and abs(have - value) < 0.5 * step
+
+    def _known_value(self, entity: str) -> float | None:
+        """What the device has or will get from this link for a number: the newest value of this
+        link, else its state (None: unavailable, unknown or missing - not known)."""
+        have = self._last_value(entity)
+        if have is None:
+            state = self.hass.states.get(entity)
+            try:
+                have = float(state.state) if state is not None else None
+            except (TypeError, ValueError):
+                have = None
+        return have
 
     def _max_pressure_commands(self) -> list[tuple[str, str, Any]]:
         """The write of the option "Maximum machine pressure" to the device number ``Max pressure``,
@@ -464,7 +605,9 @@ class DeviceLink:
         if state is None or state.state in ("unavailable", "unknown", mode):
             return  # shown, or the device is not there (a failing device is logged by its calls)
         self._refused = mode
-        self.mode = state.state if state.state in (MODE_POWER, MODE_PRESSURE, MODE_CAP) else None
+        self.mode = (
+            state.state if state.state in (MODE_POWER, MODE_PRESSURE, MODE_CAP, MODE_FLOW) else None
+        )
         # Every phase asks again (the device may have recovered); only the first
         # refusal of the shot is a warning, later ones are debug.
         level = logging.DEBUG if self._refusal_logged else logging.WARNING
@@ -548,7 +691,7 @@ async def async_reset_device(
 
 
 __all__ = [
-    "DeviceEntities", "DeviceLink", "MODE_CAP", "MODE_POWER", "MODE_PRESSURE",
+    "DeviceEntities", "DeviceLink", "FlowEntities", "MODE_CAP", "MODE_FLOW", "MODE_POWER", "MODE_PRESSURE",
     "MeasuredPower", "Setpoint", "async_reset_device", "detect", "detect_measured_power",
     "object_id_of_name", "object_id_of_unique_id",
 ]

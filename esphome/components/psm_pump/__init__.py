@@ -96,7 +96,23 @@ PRESSURE_STEP_ENTITY = ("pressure_step", "Pressure step")
 # (object id max_pressure).
 MAX_PRESSURE_ENTITY = ("max_pressure", "Max pressure")
 MAX_PRESSURE_STEP = 0.5  # bar, like the option of the integration
-PUMP_MODE_OPTIONS = ["power", "pressure", "cap"]  # index = PumpMode in pump_logic.h
+# 1.5.0: the numbers of mode flow, optional for the integration (firmware without them: Home Assistant
+# computes the feed-forward itself). Fixed names like the entities above (the name is the contract).
+# The model parameters are PROVISIONAL until flow_model.py of the integration is fixed.
+# (object_id, name, unit, min, max, step); the first is "Target flow", the others are the FlowParam of
+# pump_logic.h in that order; ranges equal FLOW_PARAM_SPEC there.
+FLOW_TARGET_ENTITY = ("target_flow", "Target flow", "g/s", 0.0, 20.0, 0.01)
+FLOW_PARAM_ENTITIES = (
+    ("flow_model_a", "Flow model a", "g/s", 0.0, 30.0, 0.01),
+    ("flow_model_b", "Flow model b", "g/s/bar", -3.0, 3.0, 0.001),
+    ("flow_model_gamma", "Flow model gamma", None, 0.3, 3.0, 0.001),
+    ("flow_model_minimum", "Flow model minimum", "%", 0.0, 100.0, 0.1),
+    ("flow_pump_minimum", "Flow pump minimum", "%", 0.0, 100.0, 0.1),
+    ("flow_scale_low", "Flow scale low", None, 0.3, 2.0, 0.001),
+    ("flow_scale_high", "Flow scale high", None, 0.3, 2.0, 0.001),
+    ("flow_trim", "Flow trim", None, 0.3, 2.0, 0.001),
+)
+PUMP_MODE_OPTIONS = ["power", "pressure", "cap", "flow"]  # index = PumpMode in pump_logic.h
 PRESSURE_MAX_TARGET = 16.0  # bar, also the most the cap number takes
 
 psm_pump_ns = cg.esphome_ns.namespace("psm_pump")
@@ -109,6 +125,9 @@ PumpStepButton = psm_pump_ns.class_(
 )
 PumpNumber = psm_pump_ns.class_(
     "PumpNumber", number.Number, cg.Parented.template(PSMPump)
+)
+PumpFlowNumber = psm_pump_ns.class_(
+    "PumpFlowNumber", number.Number, cg.Parented.template(PSMPump)
 )
 PumpMaxPressureNumber = psm_pump_ns.class_(
     "PumpMaxPressureNumber", number.Number, cg.Parented.template(PSMPump)
@@ -142,6 +161,13 @@ _ENTITY_SCHEMAS = {
         entity_category=ENTITY_CATEGORY_CONFIG,
     ),
 }
+for _oid, _name, _unit, *_ in (FLOW_TARGET_ENTITY, *FLOW_PARAM_ENTITIES):
+    _ENTITY_SCHEMAS[_oid] = number.number_schema(
+        PumpFlowNumber,
+        icon="mdi:water-pump",
+        unit_of_measurement=_unit if _unit is not None else cv.UNDEFINED,
+        entity_category=ENTITY_CATEGORY_CONFIG if _oid != FLOW_TARGET_ENTITY[0] else cv.UNDEFINED,
+    )
 
 
 def _fixed_entities(config):
@@ -149,6 +175,8 @@ def _fixed_entities(config):
     names = dict(PRESSURE_DEVICE_ENTITIES)
     names[PRESSURE_STEP_ENTITY[0]] = PRESSURE_STEP_ENTITY[1]
     names[MAX_PRESSURE_ENTITY[0]] = MAX_PRESSURE_ENTITY[1]
+    for oid, name, *_ in (FLOW_TARGET_ENTITY, *FLOW_PARAM_ENTITIES):
+        names[oid] = name
     config = dict(config)
     config[CONF_ENTITIES] = {
         key: schema({CONF_NAME: names[key]}) for key, schema in _ENTITY_SCHEMAS.items()
@@ -378,3 +406,13 @@ async def _pressure_to_code(var, conf):
     )
     await cg.register_parented(mp, var)
     cg.add(var.set_max_pressure_number(mp))
+    oid, _name, _unit, lo, hi, step = FLOW_TARGET_ENTITY
+    ft = await number.new_number(ents[oid], min_value=lo, max_value=hi, step=step)
+    await cg.register_parented(ft, var)
+    cg.add(ft.set_param(-1))
+    cg.add(var.set_flow_target_number(ft))
+    for index, (oid, _name, _unit, lo, hi, step) in enumerate(FLOW_PARAM_ENTITIES):
+        fp = await number.new_number(ents[oid], min_value=lo, max_value=hi, step=step)
+        await cg.register_parented(fp, var)
+        cg.add(fp.set_param(index))
+        cg.add(var.add_flow_param_number(fp))

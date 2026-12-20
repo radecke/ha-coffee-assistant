@@ -74,13 +74,13 @@ A 0.5-4.5 V sensor needs a divider to stay below the ESP32 ADC's input range
 
 ### Entities (fixed names)
 
-The component creates seven entities. The button and the last number are optional for Coffee Assistant. Their **names are fixed and cannot be
+The component creates seven entities, and nine more for the mode `flow` (below). The button, the `Max pressure` number and the flow numbers are optional for Coffee Assistant. Their **names are fixed and cannot be
 configured**, because ESPHome derives the entity ID from the name and
 Coffee Assistant recognises the device by these IDs:
 
 | Name | Object ID | Type | |
 |---|---|---|---|
-| Pump mode | `pump_mode` | select | `power`, `pressure`, `cap` |
+| Pump mode | `pump_mode` | select | `power`, `pressure`, `cap`, `flow` |
 | Target pressure | `target_pressure` | number | bar, 0-16, step 0.1 |
 | Pressure cap | `pressure_cap` | number | bar, 0-16, 0 = off |
 | Pressure | `pressure` | sensor | bar, filtered, `unknown` while the sensor is not valid |
@@ -89,7 +89,24 @@ Coffee Assistant recognises the device by these IDs:
 | Max pressure | `max_pressure` | number | bar, 1-16, step 0.5. Coffee Assistant writes its option "Maximum machine pressure" here. Start value: `max_pressure` of `controller:`. Kept after a restart |
 
 Your own power number (the one that calls `set_level`) stays as it is: in mode
-`power` it is the pump power, in mode `cap` it is the start and top value.
+`power` it is the pump power, in mode `cap` it is the start and top value. In mode
+`flow` it is not used.
+
+The nine numbers of mode `flow` also have fixed names. They need no YAML. Coffee Assistant
+writes them; you do not set them by hand. The model parameters are kept after a restart, the
+target flow is not.
+
+| Name | Object ID | Unit and range |
+|---|---|---|
+| Target flow | `target_flow` | g/s, 0-20, step 0.01 |
+| Flow model a | `flow_model_a` | g/s, 0-30 (flow at full power and 0 bar; 0 = no model) |
+| Flow model b | `flow_model_b` | g/s per bar, -3 to 3 |
+| Flow model gamma | `flow_model_gamma` | 0.3-3 |
+| Flow model minimum | `flow_model_minimum` | %, 0-100 |
+| Flow pump minimum | `flow_pump_minimum` | %, 0-100 |
+| Flow scale low | `flow_scale_low` | 0.3-2 (pump factor, 4-6 bar) |
+| Flow scale high | `flow_scale_high` | 0.3-2 (pump factor, 6-8.5 bar) |
+| Flow trim | `flow_trim` | 0.3-2 (in-shot factor) |
 
 **Migration.** Older example configurations had an `on_client_disconnected`
 hook under `api:` that set this number to 100. Remove it. The component handles
@@ -106,6 +123,12 @@ lift the maximum of mode `cap`.
   The controller takes over from the moment the pressure, with its rise, has reached
   30 % of the target. The integral part works only there, so a dry puck that fills
   does not wind it up.
+- `flow`: the device turns `Target flow` (g/s) into a pump power, with the pressure it
+  measures in each control step. It uses the model that Coffee Assistant writes: flow at full
+  power `a + b x pressure`, times the pump factors and the trim, times the power curve. There
+  is no feed-back from a scale on the device. With a `Pressure cap` the pump runs at the lower
+  of the model power and the power of the cap loop. The mode is refused without a plausible
+  pressure or without a model (`Flow model a` = 0).
 - `cap`: the pump runs at your power, limited so that the pressure stays under
   `Pressure cap` (0 = no limit). It starts at your power; the limit starts to act
   from the moment the pressure, with its rise, has reached 30 % of the cap.
@@ -137,13 +160,14 @@ the target at the start; far below the target the pump runs at 100 %.
 ### Failsafe
 
 - No pressure sensor configured, or the reading is not plausible (open pin,
-  short circuit, cable break; a voltage outside the curve): `pressure` and `cap`
+  short circuit, cable break; a voltage outside the curve): `pressure`, `cap` and `flow`
   cannot be selected, the `Pressure` entity is `unknown`, and if one of them is
   active the pump runs at 100 %. The controller starts again from its seed power
   when the reading has been plausible for `valid_after_samples` samples.
 - API connection to Home Assistant lost:
   - mode `power`: 100 % at once;
-  - mode `pressure` or `cap`: the device holds the last target pressure or cap.
+  - mode `pressure`, `cap` or `flow`: the device holds the last target pressure, cap or
+    target flow, and the model.
 - No zero crossing for `zero_cross_timeout`: output permanently on (100 %), in
   every mode. This watchdog runs on a hardware timer and does not depend on
   anything else.

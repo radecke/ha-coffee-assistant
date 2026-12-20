@@ -273,6 +273,24 @@ PRESSURE_DEVICE_STEP_PLATFORM: Final = "button"
 PRESSURE_DEVICE_MAX_OBJECT_ID: Final = "max_pressure"
 PRESSURE_DEVICE_MAX_NAME: Final = "Max pressure"
 PRESSURE_DEVICE_MAX_PLATFORM: Final = "number"
+# 1.5.0: the numbers of the pump mode ``flow`` (feed-forward on the device): "Target flow" (g/s)
+# and the model parameters Home Assistant writes before the first flow target of a brew. All
+# optional, all or none (firmware without them: Home Assistant computes the feed-forward itself).
+# (object id, name, min, max, step). The order of the parameters is the order of
+# ``FlowParam`` in esphome/components/psm_pump/pump_logic.h; tests/test_esphome_pump_ids.py
+# compares this table with the component. PROVISIONAL until flow_model.py fixes the parameter set.
+PRESSURE_DEVICE_FLOW_TARGET: Final = ("target_flow", "Target flow", 0.0, 20.0, 0.01)
+PRESSURE_DEVICE_FLOW_PARAMS: Final = (
+    ("flow_model_a", "Flow model a", 0.0, 30.0, 0.01),
+    ("flow_model_b", "Flow model b", -3.0, 3.0, 0.001),
+    ("flow_model_gamma", "Flow model gamma", 0.3, 3.0, 0.001),
+    ("flow_model_minimum", "Flow model minimum", 0.0, 100.0, 0.1),
+    ("flow_pump_minimum", "Flow pump minimum", 0.0, 100.0, 0.1),
+    ("flow_scale_low", "Flow scale low", 0.3, 2.0, 0.001),
+    ("flow_scale_high", "Flow scale high", 0.3, 2.0, 0.001),
+    ("flow_trim", "Flow trim", 0.3, 2.0, 0.001),
+)
+PRESSURE_DEVICE_FLOW_PLATFORM: Final = "number"
 # The option that turns the device mode off (the pump device then regulates
 # nothing; Home Assistant's own pressure control runs).
 CONF_DEVICE_MODE: Final = "pressure_device_mode"

@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 
@@ -134,3 +135,38 @@ def test_the_optional_max_pressure_number_follows_from_its_fixed_name() -> None:
     const = importlib.import_module("custom_components.coffee_assistant.const")
     assert sanitize(snake_case(entity[1])) == entity[0]
     assert (const.PRESSURE_DEVICE_MAX_OBJECT_ID, const.PRESSURE_DEVICE_MAX_NAME) == tuple(entity)
+
+
+def _component_assignment(name: str) -> Any:
+    tree = ast.parse(COMPONENT_INIT.read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"{name} not found in the component schema")
+
+
+def test_the_flow_numbers_equal_the_integration_constants() -> None:
+    """1.5.0: ``Target flow`` and the eight model parameters (object id, name, min, max, step; the
+    unit is only in the component) and the mode options."""
+    const = importlib.import_module("custom_components.coffee_assistant.const")
+    target = _component_assignment("FLOW_TARGET_ENTITY")
+    params = _component_assignment("FLOW_PARAM_ENTITIES")
+    without_unit = lambda row: (row[0], row[1], *row[3:])  # noqa: E731
+    assert without_unit(target) == tuple(const.PRESSURE_DEVICE_FLOW_TARGET)
+    assert tuple(without_unit(row) for row in params) == tuple(const.PRESSURE_DEVICE_FLOW_PARAMS)
+    assert len(params) == 8
+    for row in (target, *params):
+        assert sanitize(snake_case(row[1])) == row[0], row
+    assert const.PRESSURE_DEVICE_FLOW_PLATFORM == "number"
+    assert _component_assignment("PUMP_MODE_OPTIONS") == ["power", "pressure", "cap", "flow"]
+
+
+def test_the_flow_ranges_equal_the_native_parameter_spec() -> None:
+    """The min/max rows of ``FLOW_PARAM_SPEC`` (order of ``FlowParam``) are those of the numbers."""
+    logic = (ROOT / "esphome" / "components" / "psm_pump" / "pump_logic.h").read_text()
+    block = logic[logic.index("FLOW_PARAM_SPEC[FLOW_PARAM_COUNT]"):]
+    block = block[:block.index("};")]
+    rows = re.findall(r"\{\s*(-?[\d.]+)f,\s*(-?[\d.]+)f,\s*-?[\d.]+f\s*\},\s*//\s*(\w+)", block)
+    assert [name for _, _, name in rows] == ["A", "B", "GAMMA", "F_MODEL", "F_PUMP", "S_LO", "S_HI", "TRIM"]
+    params = _component_assignment("FLOW_PARAM_ENTITIES")
+    assert [(float(lo), float(hi)) for lo, hi, _ in rows] == [(row[3], row[4]) for row in params]

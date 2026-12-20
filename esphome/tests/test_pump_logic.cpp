@@ -358,7 +358,7 @@ struct Rig {
     now += step_t;
     const float adc = use_override ? adc_override : volts(plant.sensor());
     sensor.feed(adc, (float) step_t);
-    const float lv = ctl.step((float) step_t, sensor.raw_bar());
+    const float lv = ctl.step((float) step_t, sensor.raw_bar(), sensor.bar());
     if (ctl.mode() != PumpMode::POWER)
       level = psm_quantise(lv);
     else
@@ -1780,6 +1780,260 @@ static void test_max_pressure_number_logic() {
   }
 }
 
+// ============================================================================
+// 6. Mode flow (1.5.0): target flow + pressure -> power (feed-forward)
+// ============================================================================
+
+// The plant of the tests above is affine: q_in = q0 (1 - P / p0) drive, drive linear in the power
+// above its minimum 10 %. The model that describes it exactly: a = q0, b = -q0 / p0, gamma 1,
+// F_model = F_pump = 10.
+static void model_of_plant(PumpController &c, const Plant &pl, float trim = 1.0f) {
+  c.set_flow_param(FlowParam::A, (float) pl.q0);
+  c.set_flow_param(FlowParam::B, (float) (-pl.q0 / pl.p0));
+  c.set_flow_param(FlowParam::GAMMA, 1.0f);
+  c.set_flow_param(FlowParam::F_MODEL, 10.0f);
+  c.set_flow_param(FlowParam::F_PUMP, 10.0f);
+  c.set_flow_param(FlowParam::S_LO, 1.0f);
+  c.set_flow_param(FlowParam::S_HI, 1.0f);
+  c.set_flow_param(FlowParam::TRIM, trim);
+}
+
+static void test_flow_mode() {
+  // (a) The inverse: forward model of the power gives the target back (several machines), clamps.
+  {
+    struct M {
+      float a, b, gamma, fm, fp, slo, shi, trim;
+    };
+    const M machines[] = {{8.0f, -0.53f, 1.0f, 10.0f, 10.0f, 1.0f, 1.0f, 1.0f},
+                          {10.0f, -0.6f, 1.4f, 4.0f, 12.0f, 0.9f, 1.1f, 1.05f},
+                          {6.0f, -0.3f, 0.7f, 0.0f, 0.0f, 1.2f, 0.8f, 0.9f}};
+    for (const M &m : machines) {
+      FlowFeedForward ff;
+      ff.set(FlowParam::A, m.a);
+      ff.set(FlowParam::B, m.b);
+      ff.set(FlowParam::GAMMA, m.gamma);
+      ff.set(FlowParam::F_MODEL, m.fm);
+      ff.set(FlowParam::F_PUMP, m.fp);
+      ff.set(FlowParam::S_LO, m.slo);
+      ff.set(FlowParam::S_HI, m.shi);
+      ff.set(FlowParam::TRIM, m.trim);
+      for (float p : {0.0f, 2.0f, 4.0f, 5.0f, 6.0f, 7.25f, 8.0f}) {
+        const float qfull = ff.full_flow(p);
+        for (float frac : {0.2f, 0.5f, 0.8f}) {
+          const float target = frac * qfull;
+          const float u = ff.power(target, p);
+          // forward: g(u) = (profile_percent(u, F_model) / 100) ** gamma
+          const float prof = std::max(0.0f, (u - m.fm) / (100.0f - m.fm) * 100.0f);
+          const float q = qfull * std::pow(prof / 100.0f, m.gamma);
+          if (u > m.fp + 1e-3f)
+            CHECK(std::fabs(q - target) < 1e-3f * std::max(1.0f, target), "round trip: P %.1f frac %.1f: %.4f vs %.4f", p, frac, q, target);
+          CHECK(u >= m.fp - 1e-4f && u <= 100.0f, "power %.2f outside [%.1f, 100]", u, m.fp);
+        }
+      }
+      // A target above the flow at full power: 100 %. Target 0: the pump minimum.
+      CHECK(ff.power(100.0f, 3.0f) == 100.0f, "target above the reserve");
+      CHECK(ff.power(0.0f, 3.0f) == std::max(m.fp, m.fm), "target 0: %.2f", ff.power(0.0f, 3.0f));
+      CHECK(ff.power(NAN, 3.0f) == ff.power(0.0f, 3.0f), "a NaN target counts as 0");
+    }
+    // Stall / OPV range: no flow reserve -> 100 %.
+    FlowFeedForward ff;
+    ff.set(FlowParam::A, 8.0f);
+    ff.set(FlowParam::B, -0.53f);
+    CHECK(ff.power(1.0f, 15.0f) == 100.0f && ff.power(1.0f, 20.0f) == 100.0f, "no reserve near stall");
+    CHECK(ff.power(1.0f, 2.0f) < 100.0f, "reserve at 2 bar");
+    // The band factors: linear between the centres, constant outside; the trim multiplies.
+    ff.set(FlowParam::S_LO, 0.8f);
+    ff.set(FlowParam::S_HI, 1.2f);
+    CHECK(ff.scale(1.0f) == 0.8f && ff.scale(FLOW_BAND_LO_BAR) == 0.8f, "below the low centre");
+    CHECK(ff.scale(9.0f) == 1.2f && ff.scale(FLOW_BAND_HI_BAR) == 1.2f, "above the high centre");
+    CHECK(std::fabs(ff.scale(0.5f * (FLOW_BAND_LO_BAR + FLOW_BAND_HI_BAR)) - 1.0f) < 1e-5f, "middle");
+    ff.set(FlowParam::TRIM, 1.1f);
+    CHECK(std::fabs(ff.scale(9.0f) - 1.32f) < 1e-5f, "trim");
+    // A value that is not a number is ignored; ranges are clamped.
+    ff.set(FlowParam::TRIM, NAN);
+    CHECK(ff.get(FlowParam::TRIM) == 1.1f, "NaN written");
+    ff.set(FlowParam::TRIM, 50.0f);
+    CHECK(ff.get(FlowParam::TRIM) == FLOW_PARAM_SPEC[(size_t) FlowParam::TRIM].max, "clamp");
+    FlowFeedForward none;
+    CHECK(!none.usable() && none.power(2.0f, 3.0f) == 100.0f, "without a model: 100 %%");
+  }
+  // (b) Mode flow is refused without a valid sensor and without a model; other modes unchanged.
+  {
+    PumpController c;
+    c.configure(ControlParams(), false);
+    CHECK(!c.request_mode(PumpMode::FLOW), "flow accepted without a sensor");
+    PumpController d;
+    d.configure(ControlParams(), true);
+    d.step(0.01f, 3.0f);
+    CHECK(!d.request_mode(PumpMode::FLOW) && d.mode() == PumpMode::POWER, "flow accepted without a model");
+    d.set_flow_param(FlowParam::A, 8.0f);
+    CHECK(d.request_mode(PumpMode::FLOW) && d.mode() == PumpMode::FLOW, "flow refused with sensor and model");
+    CHECK(d.request_mode(PumpMode::POWER), "back to power");
+  }
+  // (c) Failsafes. Invalid pressure: 100 %; model gone: 100 %; API lost: target and model held.
+  {
+    PumpController c;
+    c.configure(ControlParams(), true);
+    c.set_api_connected(true);
+    c.step(0.01f, 3.0f);
+    c.set_flow_param(FlowParam::A, 8.0f);
+    c.set_flow_param(FlowParam::B, -0.5f);
+    c.set_flow_param(FlowParam::F_MODEL, 10.0f);
+    c.set_flow_param(FlowParam::F_PUMP, 10.0f);
+    c.set_target_flow(2.0f);
+    CHECK(c.request_mode(PumpMode::FLOW), "refused");
+    const float lv = c.step(0.01f, 3.0f);
+    CHECK(lv > 10.0f && lv < 90.0f, "feed-forward level %.2f", lv);
+    CHECK(c.step(0.01f, NAN) == 100.0f, "invalid pressure: not 100 %%");
+    CHECK(c.mode() == PumpMode::FLOW, "an invalid pressure changed the mode");
+    CHECK(c.step(0.01f, 3.0f) == lv, "after the sensor is back: %.2f vs %.2f", c.step(0.01f, 3.0f), lv);
+    c.set_api_connected(false);
+    CHECK(c.mode() == PumpMode::FLOW && c.target_flow() == 2.0f, "API loss changed mode or target");
+    CHECK(c.step(0.01f, 3.0f) == lv, "API lost: level not held: %.2f vs %.2f", c.step(0.01f, 3.0f), lv);
+    CHECK(c.flow_model().get(FlowParam::A) == 8.0f && c.flow_model().get(FlowParam::B) == -0.5f, "model changed on API loss");
+    c.set_api_connected(true);
+    CHECK(c.step(0.01f, 3.0f) == lv, "reconnect changed the level");
+    c.set_flow_param(FlowParam::A, 0.0f);  // the model written as "none": 100 %
+    CHECK(c.step(0.01f, 3.0f) == 100.0f, "unusable model: not 100 %%");
+  }
+  // (d) No zero crossing in mode flow: the watchdog puts the output on (the PSM core knows no modes).
+  {
+    std::vector<int> log;
+    PsmCore core;
+    core.divider = 1;
+    core.timeout_us = 30000;
+    ISRInternalGPIOPin out;
+    out.log = &log;
+    core.value = 40;  // a flow level
+    int64_t t = 0;
+    for (int i = 0; i < 20; i++) {
+      t += 10000;
+      const PsmCore::Result r = core.on_zero_cross(t);
+      if (r == PsmCore::PASS)
+        out.digital_write(true);
+      else if (r == PsmCore::SKIP)
+        out.digital_write(false);
+    }
+    CHECK(!core.failsafe, "failsafe with zero crossings");
+    CHECK(!core.on_watchdog(t + 20000), "watchdog fired early");
+    log.clear();
+    CHECK(core.on_watchdog(t + 31000) && core.failsafe, "watchdog did not fire after 30 ms");
+    out.digital_write(true);
+    CHECK(!log.empty() && log.back() == 1, "output not on");
+  }
+  // (e) Closed loop: the plant of the pressure tests, described exactly by the model. The flow
+  //     settles on the target at several pressures (three target flows, two resistances).
+  for (double r : {1.5, 3.0}) {
+    for (float target : {1.0f, 2.0f, 3.0f}) {
+      Rig rig(r, 0.0, 3, false, 0.0);
+      rig.plant.noise = 0.0;
+      rig.plant.ripple = 0.0;
+      rig.plant.sensor_avg = 0.0;
+      model_of_plant(rig.ctl, rig.plant);
+      rig.run(0.3);
+      CHECK(rig.ctl.request_mode(PumpMode::FLOW), "refused");
+      rig.ctl.set_target_flow(target);
+      rig.run(10.0);
+      const double flow = rig.plant.q;
+      CHECK(std::fabs(flow - target) < 0.04 * target + 0.05, "R %.1f target %.1f g/s: settled at %.3f", r, target, flow);
+    }
+  }
+  // (f) A cap in mode flow: min(feed-forward, cap loop). Far below the cap: the feed-forward;
+  //     the target above what the cap allows: the pressure stays at the cap.
+  {
+    Rig rig(3.0, 0.0, 5, false, 0.0);
+    model_of_plant(rig.ctl, rig.plant);
+    rig.run(0.3);
+    rig.ctl.set_cap(9.0f);  // 2 g/s is 6 bar: the cap is not reached
+    CHECK(rig.ctl.request_mode(PumpMode::FLOW), "refused");
+    rig.ctl.set_target_flow(2.0f);
+    rig.run(10.0);
+    CHECK(std::fabs(rig.plant.q - 2.0) < 0.15, "cap far above: flow %.3f", rig.plant.q);
+    const float ff_level = (float) rig.level;
+    Rig capped(3.0, 0.0, 5, false, 0.0);
+    model_of_plant(capped.ctl, capped.plant);
+    capped.run(0.3);
+    capped.ctl.set_cap(3.0f);  // 3 bar: flow 1 g/s at most; the target 2 g/s wants 6 bar
+    CHECK(capped.ctl.request_mode(PumpMode::FLOW), "refused");
+    capped.ctl.set_target_flow(2.0f);
+    double max_p = 0.0;
+    for (int i = 0; i < 1500; i++) {
+      capped.tick();
+      if (capped.now > 4.0)
+        max_p = std::max(max_p, capped.plant.p);
+    }
+    CHECK(max_p < 3.6, "cap violated in mode flow: %.2f bar", max_p);
+    CHECK((float) capped.level < ff_level - 5.0f, "the cap did not lower the power: %u vs %.0f", capped.level, ff_level);
+    // The level is never above the feed-forward alone.
+    FlowFeedForward ff = capped.ctl.flow_model();
+    CHECK((float) capped.level <= std::ceil(ff.power(2.0f, (float) capped.plant.p)) + 1.0f, "level above the feed-forward");
+    // The cap off (0): the feed-forward alone again.
+    capped.ctl.set_cap(0.0f);
+    capped.run(8.0);
+    CHECK(std::fabs(capped.plant.q - 2.0) < 0.15, "cap off: flow %.3f", capped.plant.q);
+  }
+  // (g) The target moves: the power follows at the next control step, no wait.
+  {
+    Rig rig(2.0, 0.0, 7, false, 0.0);
+    rig.plant.noise = 0.0;
+    rig.plant.ripple = 0.0;
+    rig.plant.sensor_avg = 0.0;
+    model_of_plant(rig.ctl, rig.plant);
+    rig.run(0.3);
+    CHECK(rig.ctl.request_mode(PumpMode::FLOW), "refused");
+    rig.ctl.set_target_flow(2.0f);
+    rig.run(6.0);
+    const uint32_t before = rig.level;
+    rig.ctl.set_target_flow(4.0f);
+    rig.tick();
+    CHECK(rig.level > before + 5, "the level did not move at once: %u -> %u", before, rig.level);
+  }
+  // (h) Restart: the parameters come back from the saved values, the target does not, the mode is power.
+  {
+    for (size_t i = 0; i < FLOW_PARAM_COUNT; i++) {
+      const FlowParam w = static_cast<FlowParam>(i);
+      const FlowParamSpec &sp = FLOW_PARAM_SPEC[i];
+      const float mid = 0.5f * (sp.min + sp.max);
+      CHECK(choose_flow_param(w, true, mid) == mid, "saved value %zu not used", i);
+      CHECK(choose_flow_param(w, true, sp.min) == sp.min && choose_flow_param(w, true, sp.max) == sp.max, "range ends %zu", i);
+      CHECK(choose_flow_param(w, false, mid) == sp.initial, "nothing saved %zu", i);
+      CHECK(choose_flow_param(w, true, NAN) == sp.initial && choose_flow_param(w, true, INFINITY) == sp.initial, "NaN saved %zu", i);
+      CHECK(choose_flow_param(w, true, sp.max + 1.0f) == sp.initial && choose_flow_param(w, true, sp.min - 1.0f) == sp.initial, "out of range saved %zu", i);
+      CHECK(std::isnan(clamp_flow_param(w, NAN)) && clamp_flow_param(w, sp.max + 5.0f) == sp.max, "clamp %zu", i);
+    }
+    PumpController before;
+    before.configure(ControlParams(), true);
+    before.step(0.01f, 3.0f);
+    before.set_flow_param(FlowParam::A, 9.5f);
+    before.set_flow_param(FlowParam::GAMMA, 1.3f);
+    before.set_target_flow(2.5f);
+    CHECK(before.request_mode(PumpMode::FLOW), "refused");
+    // "Reboot": a fresh controller; the numbers restore the saved parameters, the target stays 0.
+    PumpController after;
+    after.configure(ControlParams(), true);
+    for (size_t i = 0; i < FLOW_PARAM_COUNT; i++) {
+      const FlowParam w = static_cast<FlowParam>(i);
+      after.set_flow_param(w, choose_flow_param(w, true, before.flow_model().get(w)));
+    }
+    CHECK(after.mode() == PumpMode::POWER && after.target_flow() == 0.0f, "mode or target survived the restart");
+    CHECK(after.flow_model().get(FlowParam::A) == 9.5f && after.flow_model().get(FlowParam::GAMMA) == 1.3f, "parameters lost");
+    after.step(0.01f, 3.0f);
+    CHECK(after.request_mode(PumpMode::FLOW), "flow refused after the restart with the restored model");
+  }
+  // (i) Modes power, pressure and cap are untouched by the new mode (same level for the same input).
+  {
+    PumpController c;
+    c.configure(ControlParams(), true);
+    c.set_flow_param(FlowParam::A, 8.0f);
+    c.set_wanted_power(33.0f);
+    CHECK(c.step(0.01f, 4.0f) == 33.0f, "power mode");
+    c.set_target_flow(3.0f);
+    CHECK(c.step(0.01f, 4.0f) == 33.0f, "the flow target changed the power mode");
+    CHECK(PumpMode::FLOW != PumpMode::CAP && (uint8_t) PumpMode::FLOW == 3, "mode index");
+  }
+  std::printf("flow mode: inverse, failsafes, closed loop, cap, restart checked\n");
+}
+
 int main() {
   if (std::getenv("PSM_DUMP_BASELINE")) {  // only to regenerate BASE_*; the checks are void then
     g_dump = true;
@@ -1802,6 +2056,7 @@ int main() {
   test_max_pressure_number_logic();
   test_sensor_ranges();
   test_open_pin();
+  test_flow_mode();
   std::printf("\n%d checks, %d failed\n", g_checks, g_fail);
   std::printf(g_fail == 0 ? "ALL PASSED\n" : "FAILED\n");
   return g_fail == 0 ? 0 : 1;

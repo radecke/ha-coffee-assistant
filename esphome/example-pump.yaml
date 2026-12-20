@@ -55,8 +55,9 @@ psm_pump:
 
   # Optional. Leave this block out if there is no pressure sensor: the pump
   # then stays in mode power and none of these entities exist: Pump mode, Target pressure,
-  # Pressure cap, Pressure, Controller power, the button Pressure step and the number
-  # Max pressure. No YAML is needed for them. The component creates them with fixed names.
+  # Pressure cap, Pressure, Controller power, the button Pressure step, the number
+  # Max pressure and the numbers of the mode flow (Target flow, Flow model a, b, gamma,
+  # minimum, Flow pump minimum, Flow scale low, high, Flow trim). No YAML is needed for them. The component creates them with fixed names.
   pressure_sensor:
     adc: pressure_adc
     full_scale: 12        # bar at the sensor's upper voltage (a 0-12 bar sensor)

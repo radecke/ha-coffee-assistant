@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 
@@ -670,7 +671,117 @@ class CapLoop {
 // Modes and failsafe
 // ---------------------------------------------------------------------------
 
-enum class PumpMode : uint8_t { POWER = 0, PRESSURE = 1, CAP = 2 };
+// ---------------------------------------------------------------------------
+// Flow feed-forward (mode flow): target flow + line pressure -> pump power
+// ---------------------------------------------------------------------------
+
+/// The model parameters Home Assistant writes to the device (PROVISIONAL set, see
+/// .orchestration/fluss-vorsteuerung/decisions.md; T1's flow_model.py fixes the final one).
+enum class FlowParam : uint8_t { A = 0, B, GAMMA, F_MODEL, F_PUMP, S_LO, S_HI, TRIM, COUNT };
+constexpr size_t FLOW_PARAM_COUNT = (size_t) FlowParam::COUNT;
+
+struct FlowParamSpec {
+  float min;
+  float max;
+  float initial;  // before Home Assistant wrote anything (and when a saved value is not usable)
+};
+/// Range and initial value per parameter; the order is FlowParam. a: g/s at 0 bar, b: g/s per bar,
+/// gamma: exponent of the power curve, f_model/f_pump: model minimum and pump minimum (physical %),
+/// s_lo/s_hi: band factors, trim: the in-shot factor on s. a = 0 means "no model": mode flow is refused.
+constexpr FlowParamSpec FLOW_PARAM_SPEC[FLOW_PARAM_COUNT] = {
+    {0.0f, 30.0f, 0.0f},   // A
+    {-3.0f, 3.0f, 0.0f},   // B
+    {0.3f, 3.0f, 1.0f},    // GAMMA
+    {0.0f, 100.0f, 0.0f},  // F_MODEL
+    {0.0f, 100.0f, 0.0f},  // F_PUMP
+    {0.3f, 2.0f, 1.0f},    // S_LO
+    {0.3f, 2.0f, 1.0f},    // S_HI
+    {0.3f, 2.0f, 1.0f},    // TRIM
+};
+constexpr float FLOW_TARGET_MAX = 20.0f;  // g/s, the most the number "Target flow" takes
+
+/// A parameter value inside its range, NaN for a value that is not a number (the caller ignores it).
+inline float clamp_flow_param(FlowParam which, float value) {
+  if (!std::isfinite(value))
+    return std::numeric_limits<float>::quiet_NaN();
+  const FlowParamSpec &sp = FLOW_PARAM_SPEC[(size_t) which];
+  return std::min(sp.max, std::max(sp.min, value));
+}
+
+/// The value of a parameter number after a restart: the saved value when it is a number inside the
+/// range, else the initial value.
+inline float choose_flow_param(FlowParam which, bool has_saved, float saved) {
+  const FlowParamSpec &sp = FLOW_PARAM_SPEC[(size_t) which];
+  if (has_saved && std::isfinite(saved) && saved >= sp.min && saved <= sp.max)
+    return saved;
+  return sp.initial;
+}
+
+/// Band centres (bar) of the two learned pump factors s_lo (4-6 bar) and s_hi (6-8.5 bar).
+constexpr float FLOW_BAND_LO_BAR = 5.0f;
+constexpr float FLOW_BAND_HI_BAR = 7.25f;
+/// At or below this flow at full power (g/s; pressure near or above the stall range) the answer is 100 %.
+constexpr float FLOW_FULL_MIN = 0.3f;
+
+/// Q(u, P) = s(P) * (a + b P) * g(u) inverted: the physical power (%) that gives ``target`` g/s at
+/// line pressure ``pressure``. g is the relative power axis of the integration (throttle_model.py):
+/// ``g(u) = (profile_percent(u, F_model) / 100) ** gamma``. PROVISIONAL, a mirror of the model in
+/// Python (flow_model.py); the reference test compares both.
+class FlowFeedForward {
+ public:
+  FlowFeedForward() { this->reset(); }
+  void reset() {
+    for (size_t i = 0; i < FLOW_PARAM_COUNT; i++)
+      this->p_[i] = FLOW_PARAM_SPEC[i].initial;
+  }
+  void set(FlowParam which, float value) {
+    const float v = clamp_flow_param(which, value);
+    if (!std::isnan(v))
+      this->p_[(size_t) which] = v;
+  }
+  float get(FlowParam which) const { return this->p_[(size_t) which]; }
+  /// The model is complete enough to compute a power (a > 0).
+  bool usable() const { return this->p_[(size_t) FlowParam::A] > 0.0f; }
+
+  /// s(P) * trim: linear between the band centres, constant outside.
+  float scale(float pressure) const {
+    const float lo = this->p_[(size_t) FlowParam::S_LO];
+    const float hi = this->p_[(size_t) FlowParam::S_HI];
+    float s;
+    if (pressure <= FLOW_BAND_LO_BAR)
+      s = lo;
+    else if (pressure >= FLOW_BAND_HI_BAR)
+      s = hi;
+    else
+      s = lo + (hi - lo) * (pressure - FLOW_BAND_LO_BAR) / (FLOW_BAND_HI_BAR - FLOW_BAND_LO_BAR);
+    return s * this->p_[(size_t) FlowParam::TRIM];
+  }
+
+  /// Flow at full power and line pressure (g/s): s * (a + b P).
+  float full_flow(float pressure) const {
+    return this->scale(pressure) * (this->p_[(size_t) FlowParam::A] + this->p_[(size_t) FlowParam::B] * pressure);
+  }
+
+  /// The physical power (%, unquantised) for ``target`` g/s at ``pressure`` bar, in [F_pump, 100].
+  float power(float target, float pressure) const {
+    const float qfull = this->full_flow(pressure);
+    if (!(qfull > FLOW_FULL_MIN))
+      return 100.0f;  // no flow reserve: stall / OPV range, or a model that does not say
+    const float ratio = std::max(0.0f, target) / qfull;
+    const float f_pump = this->p_[(size_t) FlowParam::F_PUMP];
+    if (ratio >= 1.0f)
+      return 100.0f;
+    const float f_model = this->p_[(size_t) FlowParam::F_MODEL];
+    const float base = 100.0f * std::pow(ratio, 1.0f / this->p_[(size_t) FlowParam::GAMMA]);
+    const float u = f_model + base / 100.0f * (100.0f - f_model);
+    return std::min(100.0f, std::max(f_pump, u));
+  }
+
+ protected:
+  float p_[FLOW_PARAM_COUNT];
+};
+
+enum class PumpMode : uint8_t { POWER = 0, PRESSURE = 1, CAP = 2, FLOW = 3 };
 
 class PumpController {
  public:
@@ -688,6 +799,8 @@ class PumpController {
   bool request_mode(PumpMode mode) {
     if (mode != PumpMode::POWER && !(this->has_sensor_ && this->sensor_valid_))
       return false;
+    if (mode == PumpMode::FLOW && !this->flow_.usable())
+      return false;  // no model written yet: mode flow would run on nothing
     if (mode != this->mode_) {
       const bool from_power = this->mode_ == PumpMode::POWER && mode == PumpMode::PRESSURE;
       this->mode_ = mode;
@@ -707,6 +820,12 @@ class PumpController {
     this->wanted_ = std::min(100.0f, std::max(0.0f, percent));
   }
   void set_target(float bar) { this->target_ = std::isnan(bar) ? 0.0f : std::max(0.0f, bar); }
+  /// Mode flow: the target flow (g/s) and the model parameters Home Assistant writes. A parameter
+  /// that is not a number is ignored; a target that is not a number counts as 0.
+  void set_target_flow(float gps) {
+    this->target_flow_ = std::isnan(gps) ? 0.0f : std::min(FLOW_TARGET_MAX, std::max(0.0f, gps));
+  }
+  void set_flow_param(FlowParam which, float value) { this->flow_.set(which, value); }
   void set_cap(float bar) {
     this->cap_ = std::isnan(bar) ? 0.0f : std::max(0.0f, bar);
     if (this->cap_ <= 0.0f)
@@ -725,7 +844,8 @@ class PumpController {
 
   /// One step of ``dt`` s with the unfiltered pressure of this sample (NaN:
   /// not valid). Returns the pump level in % (0..100, unrounded).
-  float step(float dt, float pressure_bar) {
+  /// ``filtered_bar`` (NaN: take the raw value) is the filtered pressure the feed-forward of mode flow reads.
+  float step(float dt, float pressure_bar, float filtered_bar = std::numeric_limits<float>::quiet_NaN()) {
     this->time_ += dt;
     const bool valid = !std::isnan(pressure_bar) && this->has_sensor_;
     if (valid != this->sensor_valid_) {
@@ -739,6 +859,21 @@ class PumpController {
     if (!valid) {
       // Without a valid sensor: always 100 %.
       this->level_ = 100.0f;
+      return this->level_;
+    }
+    if (this->mode_ == PumpMode::FLOW) {
+      // Feed-forward from the target flow and the line pressure (a model gone unusable: 100 %, like a
+      // lost sensor). With a cap: the lower of the feed-forward and the cap's loop, as in mode cap.
+      if (!this->flow_.usable()) {
+        this->level_ = 100.0f;
+        return this->level_;
+      }
+      const float p = std::isnan(filtered_bar) ? pressure_bar : filtered_bar;
+      const float ff = this->flow_.power(this->target_flow_, p);
+      if (this->cap_ > 0.0f)
+        this->level_ = this->cap_loop_.update(this->time_, dt, this->cap_, pressure_bar, ff);
+      else
+        this->level_ = ff;
       return this->level_;
     }
     if (this->mode_ == PumpMode::PRESSURE) {
@@ -803,6 +938,8 @@ class PumpController {
   float level() const { return this->level_; }
   float wanted() const { return this->wanted_; }
   float target() const { return this->target_; }
+  float target_flow() const { return this->target_flow_; }
+  const FlowFeedForward &flow_model() const { return this->flow_; }
   float cap() const { return this->cap_; }
   bool sensor_valid() const { return this->sensor_valid_; }
   bool has_sensor() const { return this->has_sensor_; }
@@ -824,6 +961,8 @@ class PumpController {
   float wanted_{100.0f};
   float target_{0.0f};
   float cap_{0.0f};
+  float target_flow_{0.0f};
+  FlowFeedForward flow_;
   float level_{100.0f};
   bool sensor_valid_{false};
   bool started_{false};

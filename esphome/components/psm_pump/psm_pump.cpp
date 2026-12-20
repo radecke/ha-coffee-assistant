@@ -64,8 +64,8 @@ bool PSMPump::request_mode(PumpMode mode) {
 }
 
 void PumpModeSelect::control(size_t index) {
-  // Options: 0 power, 1 pressure, 2 cap (see __init__.py).
-  if (index > 2)
+  // Options: 0 power, 1 pressure, 2 cap, 3 flow (see __init__.py).
+  if (index > 3)
     return;
   if (this->parent_->request_mode(static_cast<PumpMode>(index)))
     this->publish_state(index);
@@ -107,6 +107,35 @@ void PSMPump::set_max_pressure(float bar) {
   this->ctrl_.set_max_pressure(this->params_.max_pressure);
 }
 
+void PumpFlowNumber::control(float value) {
+  if (!std::isfinite(value))
+    return;
+  if (this->param_ < 0) {
+    this->parent_->set_target_flow(value);
+    this->publish_state(std::min(FLOW_TARGET_MAX, std::max(0.0f, value)));
+    return;
+  }
+  const FlowParam which = static_cast<FlowParam>(this->param_);
+  const float v = clamp_flow_param(which, value);
+  this->parent_->set_flow_param(which, v);
+  this->publish_state(v);
+  this->pref_.save(&v);
+}
+
+void PumpFlowNumber::restore() {
+  if (this->param_ < 0) {
+    this->publish_state(0.0f);
+    return;
+  }
+  const FlowParam which = static_cast<FlowParam>(this->param_);
+  this->pref_ = this->make_entity_preference<float>();
+  float saved = 0.0f;
+  const bool has_saved = this->pref_.load(&saved);
+  const float value = choose_flow_param(which, has_saved, saved);
+  this->parent_->set_flow_param(which, value);
+  this->publish_state(value);
+}
+
 void PumpStepButton::press_action() { this->parent_->mark_pressure_step(); }
 
 void PSMPump::publish_pressure_() {
@@ -142,6 +171,10 @@ void PSMPump::setup() {
   // The restored "Max pressure" is part of the parameters the controller takes here.
   if (this->max_pressure_number_ != nullptr)
     this->max_pressure_number_->restore(this->params_.max_pressure);
+  for (PumpFlowNumber *n : this->flow_param_numbers_)
+    n->restore();
+  if (this->flow_target_number_ != nullptr)
+    this->flow_target_number_->restore();
   this->ctrl_.configure(this->params_, this->adc_ != nullptr);
   this->ctrl_.set_wanted_power(this->store_.core.value);
   if (this->adc_ != nullptr) {
@@ -164,7 +197,7 @@ void PSMPump::control_tick_(uint32_t now_us) {
   const float dt = elapsed * 1e-6f;
   // A failed read is NaN: implausible, never a pressure.
   this->sensor_.feed(this->adc_->sample(), dt);
-  const float level = this->ctrl_.step(dt, this->sensor_.raw_bar());
+  const float level = this->ctrl_.step(dt, this->sensor_.raw_bar(), this->sensor_.bar());
   if (this->ctrl_.mode() != PumpMode::POWER)
     this->apply_level_(level);
   const bool valid = this->sensor_.valid();
