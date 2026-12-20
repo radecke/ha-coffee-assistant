@@ -31,6 +31,7 @@ from custom_components.coffee_assistant import throttle as throttle_mod  # noqa:
 from custom_components.coffee_assistant.live import LIVE_POINTS, LIVE_START  # noqa: E402
 
 KEY = "profile_phases"
+COUNT = "profile_phase_count"
 
 
 @pytest.fixture
@@ -88,6 +89,11 @@ async def test_pump_control_list_in_start_and_only_changes_in_ticks(
     assert len(stored) - len(previous) <= 1  # only the closing "end" entry may come after the last tick
     # The record carries the same entries the live list ended with.
     assert [p[2] for p in previous][:2] == [p[2] for p in stored][:2]
+    # The count is in the first message that has the list, and never again.
+    counted = [m for m in live if COUNT in m]
+    assert counted and counted[0].get(KEY) is not None
+    assert {m[COUNT] for m in counted} == {len(stored) - 1}  # "end" is no phase
+    assert all(m["type"] == LIVE_START or m is counted[0] for m in counted)
     # Existing fields stay.
     assert any("phase" in (m.get("throttle") or {}) for m in live if "throttle" in m)
 
@@ -111,6 +117,7 @@ async def test_snapshot_mid_brew_holds_every_change_so_far(
     assert names == ["Pre", "Ramp"], snap[KEY]
     assert [p[1] for p in snap[KEY]] == [0, 1]
     assert snap[KEY][0][0] < snap[KEY][1][0]
+    assert snap[COUNT] == 2  # the profile's phases, also those not begun
     _check_format(snap[KEY])
     sent = [lst for _, lst in _lists(live)]
     assert sent[-1] == snap[KEY]
@@ -138,6 +145,7 @@ async def test_pressure_sensor_stage_has_the_same_list(
     await _shot(hass, scale, tclock, pump=pump, seconds=6.0)
     last = _lists(live)[-1][1]
     assert [p[2] for p in last] == ["Pre", "Ramp"]
+    assert station.live_snapshot()[COUNT] == 2
     _check_format(last)
     assert station.live_snapshot()[KEY] == last
 
@@ -152,6 +160,8 @@ async def test_observe_sends_the_list_too(hass: HomeAssistant, entry, tclock) ->
     await _shot(hass, scale, tclock, pump=None, seconds=50.0)
     seen = _lists(live)
     assert seen and len(seen[-1][1]) >= 2
+    assert station.brews.last["throttle"]["profile"] == "blooming"
+    assert {m[COUNT] for m in live if COUNT in m} == {3}
     stored = station.brews.last["throttle"]["phases"]
     assert stored[: len(seen[-1][1])] == seen[-1][1]
 
@@ -167,6 +177,7 @@ async def test_no_profile_run_gives_an_empty_list_and_no_deltas(
     seen = _lists(live)
     assert seen and all(lst == [] for _, lst in seen)
     assert len(seen) == 1  # the empty list goes out once, never again
+    assert not any(COUNT in m for m in live)  # no profile run: no count
 
 
 async def test_scale_only_has_no_field_and_no_error(
@@ -183,5 +194,5 @@ async def test_scale_only_has_no_field_and_no_error(
     await hass.async_block_till_done()
     stream = [m for m in live if m["type"] in (LIVE_START, LIVE_POINTS)]
     assert stream
-    assert all(KEY not in m for m in stream)
-    assert KEY not in station.live_snapshot()
+    assert all(KEY not in m and COUNT not in m for m in stream)
+    assert KEY not in station.live_snapshot() and COUNT not in station.live_snapshot()

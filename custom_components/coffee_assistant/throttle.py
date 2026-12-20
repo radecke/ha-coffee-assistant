@@ -292,6 +292,8 @@ class LiveTraces(NamedTuple):
     # The profile run's phase changes in the format and time base of the
     # stored ``throttle.phases``: ``[t - relay_offset, index, name, reason]``.
     phases: list[list[Any]] = []  # noqa: RUF012 (never mutated)
+    # Number of phases of the running profile (None without a profile run).
+    phase_count: int | None = None
 
 
 class _Brew:
@@ -1742,6 +1744,7 @@ class ThrottleControl:
         flow_phases: list[dict[str, Any]] = []
         pressure_phases: list[dict[str, Any]] = []
         phases: list[list[Any]] = []
+        phase_count: int | None = None
         if brew.shot is not None:
             power = brew.shot.power_trace
         if brew.mode != MODE_OFF:
@@ -1751,11 +1754,12 @@ class ThrottleControl:
                 offset = brew.relay_offset or 0.0
                 flow_phases = run.run.flow_phases
                 pressure_phases = run.run.pressure_phases
+                phase_count = len(run.profile.phases)
                 phases = [
                     [round(p[0] - offset, 2), p[1], p[2], p[3]] for p in run.run.phases
                 ]
         measured = None if brew.measured is None else brew.measured.trace
-        return LiveTraces(power, offset, flow_phases, pressure_phases, measured, phases)
+        return LiveTraces(power, offset, flow_phases, pressure_phases, measured, phases, phase_count)
 
     def live_info(self, start: float, traces: bool = True) -> dict[str, Any] | None:
         """Live values for the card (power trace, target time, offset).

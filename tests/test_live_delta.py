@@ -188,7 +188,7 @@ async def test_profile_run_trace_delta_survives_thinning(
 
 _DELTA_KEYS = (
     "live_format", "power_points", "power_reset", "flow_phases", "pressure_phases",
-    "profile_phases", "open_point",
+    "profile_phases", "profile_phase_count", "open_point",
 )
 
 
