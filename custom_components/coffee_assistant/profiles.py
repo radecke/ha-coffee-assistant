@@ -3072,7 +3072,9 @@ class ProfileRun:
         # With a pressure cap acting on this phase (1.2.0a1) the controller
         # works from its own last output and its own change time, not from the
         # (capped) command: the cap must not make it wait or wind it up.
-        own = self._wish is not None
+        # With the feed-forward (1.5.0b1) the sensor lost while a cap acts ends it:
+        # the scale controller goes on from the power really sent (no jump).
+        own = self._wish is not None and (self._ff is None or self._cap_acts(phase))
         current = (
             self._wish if own
             else self.command if self.command is not None else self.from_power
@@ -3335,6 +3337,8 @@ class ProfileRun:
             if self._wish is None or abs(value - self._wish) > 1e-6:
                 self._wish_t = t
             self._wish = value
+        elif self._wish is not None and self._ff is not None:
+            self._wish = None  # with the feed-forward: from the power sent (``_flow_control``)
         elif self._wish is not None:
             # The cap stopped acting (sensor lost): the controller goes on
             # from its own output, its change time stays.
@@ -3735,7 +3739,8 @@ class ProfileRun:
             or t - self.last_change_t >= PROBE_QUIET - 1e-9
         ) and self._flow_flat(t)
         self.last_change_t = t
-        self._trace(t, new)
+        if not self._dev_flow_traced():
+            self._trace(t, new)
         self._probe_command(t, before, new, quiet)
         return new
 
@@ -3799,15 +3804,24 @@ class ProfileRun:
         self._trace(t, held)
         return held
 
+    def _dev_flow_traced(self) -> bool:
+        """The device runs a flow phase in mode flow and shows its power: the trace
+        follows the device's real power, not Home Assistant's own (unused) wish."""
+        if self._dev_power is None:
+            return False
+        setpoint = self.device_setpoint()
+        return setpoint is not None and setpoint[0] == "flow"
+
     def _trace_device(self, t: float) -> None:
-        """A pressure phase the device regulates sends no command; the power
-        trace follows the device's real power (a point per change of a point)."""
+        """A phase the device regulates (pressure, or flow with the device's own
+        feed-forward) sends no command that counts; the power trace follows the
+        device's real power (a point per change of a point)."""
         power = self._dev_power
         if power is None:
             self._dev_traced = None
             return
         setpoint = self.device_setpoint()
-        if setpoint is None or setpoint[0] != "pressure":
+        if setpoint is None or setpoint[0] not in ("pressure", "flow"):
             self._dev_traced = None
             return
         if self._dev_traced is None or abs(power - self._dev_traced) >= 1.0 - 1e-9:

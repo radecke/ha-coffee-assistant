@@ -725,13 +725,14 @@ class ProfileControl:
         return run is not None and not run.ended and run.device is not None
 
     def _device_power(self, run: _Run) -> float | None:
-        """Device mode, the device regulates (mode pressure or cap): the pump
-        power really in effect, the device's ``Controller power`` (physical %).
+        """Device mode, the device regulates (mode pressure, cap or flow): the
+        pump power really in effect, the device's ``Controller power`` (physical %).
         The pump power number is then only the wish (cap mode) or not used
-        (pressure mode). None when the device does not regulate or its sensor
+        (pressure and flow mode: in flow mode HA's own feed-forward power is not what
+        the pump gets, the device's cap loop may limit it). None when the device does not regulate or its sensor
         shows no number: the command counts (``_power_in_effect``)."""
         link = run.device
-        if link is None or link.mode not in (MODE_PRESSURE, MODE_CAP):
+        if link is None or link.mode not in (MODE_PRESSURE, MODE_CAP, MODE_FLOW):
             return None
         state = self.hass.states.get(link.entities.power)
         value = _number(state.state) if state is not None else None

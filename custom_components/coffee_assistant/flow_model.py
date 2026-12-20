@@ -290,7 +290,7 @@ class BandSums:
 
     @staticmethod
     def band_of(pressure: float, upper: float) -> str | None:
-        if BAND_LO[0] <= pressure < BAND_LO[1]:
+        if BAND_LO[0] <= pressure < BAND_LO[1] and pressure <= upper:
             return "lo"
         if BAND_HI[0] <= pressure <= min(BAND_HI[1], upper):
             return "hi"

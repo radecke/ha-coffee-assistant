@@ -465,3 +465,21 @@ async def test_the_stored_brew_record_names_the_path(
     if dev is not None:
         assert dev.mode == "power"  # set back at the end of the brew
 
+
+
+async def test_r1_in_mode_flow_the_power_in_effect_is_the_controller_power(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """Fix round 1: the device's own cap loop may limit the pump below the run's feed-forward; the
+    run reads ``Controller power`` in mode flow too (``ProfileControl._device_power``), and the model
+    history and the trace go by that number."""
+    station, throttle, pump, dev, scale = await _rig(hass, entry, tclock, FLOW_CAP)
+    hass.states.async_set("sensor.controller_power", "35", {"unit_of_measurement": "%"})
+    run = await _brew(hass, throttle, scale, tclock, pump, seconds=1.0)
+    assert dev.mode == "flow"
+    hass.states.async_set("sensor.controller_power", "35", {"unit_of_measurement": "%"})
+    await _drive(hass, scale, tclock, pump, seconds=3.0, pressure=lambda s, p: 5.0)
+    assert throttle.profiles._device_power(throttle.profiles.current) == 35.0  # noqa: SLF001
+    history = {round(h[1], 3) for h in run.run._ff._history if h[0] >= 2.0}  # noqa: SLF001
+    assert history == {35.0}
+    assert run.run.trace[-1][1] == 35.0  # the trace follows the device, not the run's own wish

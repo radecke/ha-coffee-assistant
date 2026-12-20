@@ -42,14 +42,98 @@ if NEW:
     import importlib
 
     fm = importlib.import_module("coffee_pure.flow_model")
+    pmod = importlib.import_module("coffee_pure.pressure_model")
 
 PUMP_MIN = ps.PUMP_MIN
 SECONDS = 45.0
 BAND = 0.2
 HOLD_S = 1.5
-ULKA_P = (0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 15.0)
-ULKA_Q = (10.8, 8.7, 7.0, 5.8, 5.0, 3.5, 2.3, 0.0)
+# Ulka E5 pump curve (230 V / 50 Hz data sheet, raw/community/2026-12-20-pumpenmodell-vorsteuerung-recherche.md
+# section A "Kennlinie"): 0 bar 10.8, 2 bar 8.7, 4 bar 7.0, 6 bar 5.8, 8 bar 5.0, 10 bar 3.5, 12 bar 2.3, 15 bar 0 ml/s.
+# The data sheet points are not concave (the slope per 2 bar is -1.05, -0.85, -0.60, -0.40, then -0.75, -0.60,
+# -0.77 per bar between 12 and 15 bar). The contract wants ONE concave Ulka-like curve: ``_concave`` is a concave
+# regression (pool adjacent violators on the interval slopes, weighted by the interval width: the slope must not
+# rise with the pressure); it keeps the end points 10.8 at 0 bar and 0 at 15 bar. Result: -0.708 per bar from 0 to
+# 12 bar (pooled over the first six intervals), -0.767 per bar from 12 to 15 bar; the largest distance to a data
+# sheet point is 0.97 ml/s (at 4 bar). ``pump_q`` scales it to ``q0`` (the free flow at 0 bar): ``q0 * y / ys[0]``
+# with ``ys[0]`` = 10.8, so ``pump_q(0)`` = ``q0`` as for the affine curve.
+_ULKA_DATA = ((0.0, 10.8), (2.0, 8.7), (4.0, 7.0), (6.0, 5.8), (8.0, 5.0), (10.0, 3.5), (12.0, 2.3), (15.0, 0.0))
+
+
+def _concave(points):
+    """Least-squares concave fit of a decreasing curve (pool adjacent violators on the slopes)."""
+    blocks = []  # [width, drop]
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        blocks.append([x1 - x0, y0 - y1])
+        # concave: the drop per bar must not fall with the pressure; pool a block with its predecessor otherwise
+        while len(blocks) > 1 and blocks[-2][1] / blocks[-2][0] > blocks[-1][1] / blocks[-1][0]:
+            w, d = blocks.pop()
+            blocks[-1][0] += w
+            blocks[-1][1] += d
+    xs, ys = [points[0][0]], [points[0][1]]
+    for w, d in blocks:
+        xs.append(xs[-1] + w)
+        ys.append(ys[-1] - d)
+    return tuple(xs), tuple(ys)
+
+
+ULKA_P, ULKA_Q = _concave(_ULKA_DATA)
+assert all(
+    (ULKA_Q[i] - ULKA_Q[i + 1]) / (ULKA_P[i + 1] - ULKA_P[i]) <= (ULKA_Q[i + 1] - ULKA_Q[i + 2]) / (ULKA_P[i + 2] - ULKA_P[i + 1])
+    for i in range(len(ULKA_P) - 2)
+), "the Ulka curve must be concave"
 PUCK_R = {"low": 1.0, "medium": 2.0, "high": 3.0, "channel": 2.0}
+
+
+# ---------------------------------------------------------------- device model
+# The pump device (esphome/components/psm_pump) computes mode ``flow`` itself. Constants and where they come from
+# (line numbers of esphome/components/psm_pump/pump_logic.h unless named):
+#  * control and sampling rate 100 Hz: ``sample_period_us_{10000}`` (psm_pump.h:205), YAML ``sample_rate`` default
+#    "100Hz", allowed 50-100 Hz (__init__.py:206-208); ``control_tick_`` reads the ADC and calls ``ctrl_.step`` once per
+#    sample (psm_pump.cpp:192-203). 10 Hz is the PUBLISH rate to Home Assistant (``publish_period_ms_{100}``,
+#    psm_pump.h:206; __init__.py:209), not what the controller reads.
+#  * pressure low pass: tau 0.15 s, ``SensorCal.filter_tau{0.15f}`` (pump_logic.h:127), ``ControlParams.filter_tau``
+#    (209), YAML default "150ms" (__init__.py:213); ``filtered += (raw - filtered) * (1 - exp(-dt / tau))`` (161-162).
+#    ``control_tick_`` gives the FILTERED value to the feed-forward and the RAW value to ``CapLoop`` (psm_pump.cpp:200;
+#    pump_logic.h:880-886). (The old idealised model, 0.4 per 20 ms, was tau 0.04 s: wrong by a factor of 4.)
+#  * ``FlowFeedForward::power`` (pump_logic.h:771-787): stall ``Qf <= 0.1 a`` -> 100 %; ``target <= 0`` -> F_pump;
+#    share >= 1 -> 100 %; else ``F_m + (100 - F_m) share^(1/gamma)`` clamped to [F_pump, 100]; no ramp or slew here.
+#  * min(FF, cap loop): with a cap ``level = cap_loop_.update(t, dt, cap, raw, ff)`` = min(ff, ceiling)
+#    (pump_logic.h:881-884, 653); ``CapLoop`` (584-651) is mirrored by ``pressure_model.CapLoop(**DEVICE_CAP)``: lead 1.5 s
+#    = ``cap_lead`` (242), ki_over 3.0 = ``cap_ki_over`` (240), band 0.7 = ``cap_handover_band`` (226), no rise noise
+#    = ``cap_rise_noise`` (228); kp 1.5, ki 1.5 = ``cap_kp`` / ``cap_ki`` (238-239), step max 8 per s = 0.8 per 0.1 s
+#    (241), headroom 0.12 = ``cap_headroom`` (237).
+#  * level -> pump: ``psm_quantise`` = whole percent, half up (pump_logic.h:102-110; psm_pump.cpp:40-46), written at once
+#    to ``store_.core.value``; the PSM decides at the next zero crossing (a half wave, 10 ms). The 10 ms control step is
+#    the 100 Hz loop below; DEVICE_LATENCY = 0.025 s is the "command path of 25 ms" of the device (pressure_model.py,
+#    docstring of ``CapLoop`` and comment above ``DEVICE_CAP``). It is NOT Home Assistant's command path
+#    (``p['dead']``, 0.3-0.6 s): the device writes locally, so device commands go into the plant's pending list with
+#    this latency, outside HA's dead time.
+#  * the target and the model numbers (incl. the trim folded into the two levels) are written by Home Assistant
+#    through the API like any command: they arrive ``p['dead']`` s after ``prun.device_flow()`` changed.
+DEVICE_RATE_S = 0.01
+DEVICE_TAU = 0.15
+DEVICE_LATENCY = 0.025
+DEVICE_CAP_MAX_PRESSURE = 9.0  # ControlParams.max_pressure{9.0f} (pump_logic.h:213)
+
+
+def device_power(v: dict, target: float, pressure: float) -> float:
+    """``FlowFeedForward::power`` (pump_logic.h:771-787) with the numbers of ``FlowParams.device_values()``."""
+    a, b = v["a"], v["b"]
+    qf = a + b * max(0.0, pressure)
+    if qf <= fm.STALL_SHARE * a:
+        return 100.0
+    if target <= 0.0:
+        return v["f"]
+    w = min(1.0, max(0.0, (pressure - fm.BAND_LO_CENTRE) / (fm.BAND_HI_CENTRE - fm.BAND_LO_CENTRE)))
+    sc = (v["level_lo"] + (v["level_hi"] - v["level_lo"]) * w) * qf
+    if sc <= 0.0:
+        return v["f"]
+    share = target / sc
+    if share >= 1.0:
+        return 100.0
+    u = v["f_m"] + (100.0 - v["f_m"]) * share ** (1.0 / v["gamma"])
+    return min(100.0, max(v["f"], u))
 
 
 class Plant(ps.Machine):
@@ -126,8 +210,17 @@ def case_spec(name: str) -> dict:
             phases=[PRE3, {"name": "Press", "duration": 36.0, "pump": {"target": "pressure", "pressure": 9.0, "flow": 2.5}}],
             start=8.0, end=44.0, target=2.5, limit=True, cap=None, pmax=9.0)
     if name == "e":
-        return dict(phases=[flow(3.0, 40.0, pressure=2.0)], start=0.0, end=40.0, target=3.0, cap=2.0,
-                    pair=(100.0, 3.0))
+        # Case e is the open point "the start pair is at 100 % and the cap limits". A 2-bar cap and a puck of
+        # R bar per g/s deliver at most 2 / R g/s (q = p / R), so 3 g/s (the old target) needed R <= 0.67 and
+        # no plant of the space could deliver it. The target is 1.5 g/s: the low puck (R = 1.0) delivers up to
+        # 2 g/s under the cap, so the target is reachable at p <= cap there (``feasible`` checks it with the
+        # cap and 0.25 g/s margin); medium and high pucks cannot and are not counted. The start pair stays at
+        # 100 % (the base starts at full power at the recipe's flow), now for the target flow.
+        # ``seal=False``: the puck holds from the first mL. The gradual seal of the other cases (R grows from
+        # 0.013 to the puck's R over about 70 g) keeps the pressure at about 0.2 bar for the whole 40 s of this
+        # dry shot at 1.5 g/s, so the cap would never act; case e is about the cap, so the puck has its full R.
+        return dict(phases=[flow(1.5, 40.0, pressure=2.0)], start=0.0, end=40.0, target=1.5, cap=2.0,
+                    pair=(100.0, 1.5), seal=False)
     if name == "f":
         return dict(phases=[PRE3, PAUSE3, flow(4.5)], start=11.0, end=41.0, target=4.5)
     raise KeyError(name)
@@ -140,17 +233,68 @@ def build_profile(spec: dict):
     return pf.parse_profile({"label": "Sim", "type": "pro", "phases": spec["phases"]}, pressure=True)
 
 
-def feasible(p: dict, target: float) -> bool:
-    """The plant can deliver ``target`` g/s at 100 % (the pump meets the puck below the relief)."""
-    r = PUCK_R[p["puck"]] * (0.6 if p["puck"] == "channel" else 1.0)
-    m = Plant(r, 0.0, 1, q0=p["q0"], p0=p["p0"], curve=p["curve"])
-    best = 0.0
-    for i in range(1, 400):
-        pr = i * 0.05
-        q = pr / r
-        if m.pump_q(pr) >= q:
-            best = q
-    return best >= target + 0.25
+def feasible(p: dict, target: float, cap: float | None = None) -> bool:
+    """The plant can deliver ``target`` g/s (+ 0.25 g/s margin) at 100 % (the pump meets the puck below the
+    relief) and, with a pressure ``cap``, at a pressure p <= cap (q = p / R, so cap / R >= target + 0.25).
+    A channelling puck must deliver it both before (R) and after channelling (0.6 R, lower pressure for the
+    same flow): both resistances are checked and both must pass."""
+    resistances = [PUCK_R[p["puck"]]]
+    if p["puck"] == "channel":
+        resistances.append(PUCK_R["channel"] * 0.6)
+    for r in resistances:
+        m = Plant(r, 0.0, 1, q0=p["q0"], p0=p["p0"], curve=p["curve"])
+        best = 0.0
+        for i in range(1, 400):
+            pr = i * 0.05
+            if cap is not None and pr > cap + 1e-9:
+                break
+            q = pr / r
+            if m.pump_q(pr) >= q:
+                best = q
+        if best < target + 0.25:
+            return False
+    return True
+
+
+def _device_step(t: float, m, prun, p: dict, dev: dict, rng) -> None:
+    """One 10 ms control step of the pump device in mode ``flow`` (see the constants above)."""
+    # Home Assistant hands over the target and the model numbers (``prun.device_flow``) when they change; they
+    # reach the device after HA's dead time.
+    df = prun.device_flow()
+    key = None if df is None else (df[0], tuple(sorted(df[1].items())))
+    if key != dev["sent"]:
+        dev["sent"] = key
+        if df is not None:
+            dev["queue"].append((t + p["dead"], df[0], dict(df[1])))
+    while dev["queue"] and dev["queue"][0][0] <= t:
+        _, dev["tgt"], dev["vals"] = dev["queue"].pop(0)
+    # The raw ADC reading: the plant's pressure with the sensor noise and the pump ripple of ``Machine.sensor``,
+    # without its 3-value mean (the device low-passes itself, tau 0.15 s), and its own low pass.
+    raw = max(0.0, m.p + rng.gauss(0.0, m.noise) + m.ripple * math.sin(rng.uniform(0.0, 2 * math.pi)))
+    f = dev["filt"]
+    dev["filt"] = raw if f is None else f + (raw - f) * (1.0 - math.exp(-DEVICE_RATE_S / DEVICE_TAU))
+    phase = prun.phase
+    now = (
+        df is not None and dev["vals"] is not None and prun._device_flow_now(phase)  # noqa: SLF001
+    )
+    if now and not dev["active"]:
+        # mode flow requested: the device resets its loops; commands of Home Assistant still in flight are
+        # superseded (HA writes no more power from here on)
+        m.pending = []
+        dev["cap_loop"], dev["cap"], dev["last_u"] = None, None, None
+    dev["active"] = now
+    if not now:
+        return
+    cap = phase.pressure_cap or 0.0
+    if cap > 0.0 and (dev["cap_loop"] is None or dev["cap"] != cap):
+        dev["cap_loop"] = pmod.CapLoop(**pmod.DEVICE_CAP, max_pressure=DEVICE_CAP_MAX_PRESSURE)
+    dev["cap"] = cap
+    ff = device_power(dev["vals"], dev["tgt"], dev["filt"])
+    level = dev["cap_loop"].update(t, cap, raw, ff) if cap > 0.0 else ff
+    u = float(min(100, max(0, math.floor(level + 0.5))))  # psm_quantise
+    if u != dev["last_u"]:
+        dev["last_u"] = u
+        m.pending.append((t + DEVICE_LATENCY, u))
 
 
 def simulate(case: str, p: dict, seed: int, *, factors=(1.0, 1.0), compliance=0.0, device=False,
@@ -163,7 +307,7 @@ def simulate(case: str, p: dict, seed: int, *, factors=(1.0, 1.0), compliance=0.
     r = PUCK_R[p["puck"]]
     m = Plant(
         r, p["dead"], seed, curve=p["curve"], q0=p["q0"], p0=p["p0"],
-        seal=ps.SEAL if p.get("seal", True) else None,
+        seal=ps.SEAL if p.get("seal", True) and spec.get("seal", True) else None,
         scale_delay=p["lag"], channel_at=15.0 if p["puck"] == "channel" else None,
     )
     profile = build_profile(spec)
@@ -174,6 +318,8 @@ def simulate(case: str, p: dict, seed: int, *, factors=(1.0, 1.0), compliance=0.
         kw["full_flow"] = p["q0"]
     if "pair" in spec:
         kw["recipe_pair"] = spec["pair"]
+    if NEW and device:
+        kw["flow_device"] = True  # decisions.md D10: the device computes the feed-forward of the flow phases
     if NEW:
         params = fm.FlowParams(
             a=p["q0"], slope=fm.FLOW_SLOPE_REL * (1.0 + p["slope_err"]), s_lo=factors[0], s_hi=factors[1],
@@ -198,10 +344,14 @@ def simulate(case: str, p: dict, seed: int, *, factors=(1.0, 1.0), compliance=0.
     next_sensor, next_tick, next_frame = 0.0, 0.0, rng.uniform(0.0, 0.3)
     rows = []
     cmds = []
-    pf_dev = {"p": None}
+
+    dev = {"active": False, "vals": None, "tgt": None, "sent": None, "queue": [], "cap_loop": None, "cap": None,
+           "filt": None, "last_u": None}
 
     def push(t, new):
         nonlocal last_cmd
+        if dev["active"]:
+            return  # mode flow on the device: Home Assistant writes no power (T2, D10)
         if new is not None:
             last_cmd = new
             m.command(t, new)
@@ -214,6 +364,7 @@ def simulate(case: str, p: dict, seed: int, *, factors=(1.0, 1.0), compliance=0.
 
     t = 0.0
     next_dev = 0.0
+    rng_dev = random.Random(seed + 2000)
     while t < SECONDS:
         t = round(t + 0.005, 6)
         m.advance(t)
@@ -222,17 +373,9 @@ def simulate(case: str, p: dict, seed: int, *, factors=(1.0, 1.0), compliance=0.
             last_p = m.sensor()
             last_p_t = t
             feed(t, False)
-        if device and NEW and t >= next_dev:
-            # the device path (idealised): the same formula on the device with the fresh pressure
-            next_dev = t + 0.02
-            ph = prun.phase
-            if ph is not None and ph.flow is not None and prun.flow_params is not None and last_p is not None:
-                pf_dev["p"] = last_p if pf_dev["p"] is None else pf_dev["p"] + 0.4 * (last_p - pf_dev["p"])
-                u = prun.flow_params.power_for(ph.flow, pf_dev["p"])
-                u = prun.quantize(max(PUMP_MIN, u))
-                if abs(u - last_cmd) >= 1.0:
-                    last_cmd = u
-                    m.pending.append((t + 0.05, u))
+        if device and NEW and t >= next_dev - 1e-9:
+            next_dev += DEVICE_RATE_S
+            _device_step(t, m, prun, p, dev, rng_dev)
         if t >= next_tick:
             next_tick += ps.TICK
             feed(t, False)
@@ -291,7 +434,7 @@ def metrics(case: str, p: dict, res: dict) -> dict:
     out = {
         "band": band, "never": band is None, "over": over, "mae": mae, "ripple": ripple,
         "mae_all": statistics.fmean(abs(q - target) for _, _, q, _ in seg),
-        "pk_over": (max((pr for _, pr, _, _ in seg), default=0.0) - cap) if cap is not None else None,
+        "pk_over": (max((pr for _, pr, _, _ in seg), default=0.0) - pcap) if pcap is not None else None,
         "viol": viol, "err10": statistics.fmean(last10) if last10 else None,
         "changes": changes / max(1e-6, t1 - t0),
         "max_p": max((pr for _, pr, _, _ in seg), default=0.0),
@@ -308,11 +451,17 @@ def one(args):
     case, idx, p, opts = args
     res = simulate(case, p, 1 + idx, **opts)
     m = metrics(case, p, res)
-    m.update({"case": case, "idx": idx, "plant": p, "feasible": feasible(p, case_spec(case)["target"])})
+    m.update({"case": case, "idx": idx, "plant": p, "feasible": feasible(p, case_spec(case)["target"], case_spec(case).get("cap"))})
     return m
 
 
-def draw(case: str, n: int = 27) -> list[dict]:
+# Case e: only the low puck (a quarter of the space) can deliver 1.5 g/s under the 2-bar cap, so it draws three
+# times as many plants (81) to keep about 20 feasible runs; the other cases draw 27.
+DRAWS = {"e": 81}
+
+
+def draw(case: str, n: int | None = None) -> list[dict]:
+    n = n or DRAWS.get(case, 27)
     space = plant_space()
     rng = random.Random(7000 + CASES.index(case))
     return [dict(NOMINAL)] + rng.sample(space, n - 1)
@@ -397,9 +546,24 @@ def learn_one(args):
     return {"key": [slope_err, puck, q0, p0, curve], "shots": out}
 
 
+# Learning plants: a3 (3 g/s) must be deliverable, ``feasible(p, 3.0)``. The old "high" puck (R = 3.0) cannot (it
+# needs about 9 bar, above the 8.5-bar band limit, and learned rarely or never). Low and medium puck with the
+# affine pumps q0 8 / p0 15 and q0 10 / p0 12, and the concave Ulka curve; rows that are not feasible are dropped.
+LEARN_PUMPS = ((8.0, 15.0, "affine"), (10.0, 12.0, "affine"), (8.0, 15.0, "ulka"), (10.0, 15.0, "ulka"))
+
+
+def learn_jobs():
+    jobs = []
+    for se in (-0.4, 0.4):
+        for puck in ("low", "medium"):
+            for q0, p0, curve in LEARN_PUMPS:
+                if feasible(dict(NOMINAL, puck=puck, q0=q0, p0=p0, curve=curve), 3.0):
+                    jobs.append((se, puck, q0, p0, curve))
+    return jobs
+
+
 def run_learn(out: str) -> None:
-    jobs = [(se, puck, q0, p0, curve) for se in (-0.4, 0.4) for puck in ("medium", "high")
-            for (q0, p0, curve) in ((8.0, 15.0, "affine"), (10.0, 12.0, "affine"), (8.0, 15.0, "ulka"))]
+    jobs = learn_jobs()
     with Pool() as pool:
         rows = pool.map(learn_one, jobs)
     Path(out).write_text(json.dumps(rows))
@@ -418,12 +582,18 @@ def _f(v, nd=2):
     return "-" if v is None else f"{v:.{nd}f}"
 
 
+def _pk(rows):
+    """Peak pressure over the phase's cap (or the pressure limit of case d), bar: mean (max) over the runs."""
+    vals = [r["pk_over"] for r in rows if r.get("pk_over") is not None]
+    return f"{statistics.fmean(vals):.2f} ({max(vals):.2f})" if vals else "-"
+
+
 def compare(base_path: str, new_path: str) -> None:
     base = json.loads(Path(base_path).read_text())
     new = json.loads(Path(new_path).read_text())
     print("| case | n | feasible | time to band s (base / new) | never in band | overshoot g/s | "
-          "MAE after band g/s | MAE last 10 s g/s | ripple (std %) | cap violation s |")
-    print("|---|---|---|---|---|---|---|---|---|---|")
+          "MAE after band g/s | MAE last 10 s g/s | ripple (std %) | cap violation s | peak over cap bar, mean (max) |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|")
     for case in CASES:
         b = [r for r in base if r["case"] == case and r["feasible"]]
         n = [r for r in new if r["case"] == case and r["feasible"]]
@@ -434,7 +604,7 @@ def compare(base_path: str, new_path: str) -> None:
             f"{_f(_m(b, 'band'), 1)} / {_f(_m(n, 'band'), 1)} | {nb} / {nn} | "
             f"{_f(_m(b, 'over'))} / {_f(_m(n, 'over'))} | {_f(_m(b, 'mae'))} / {_f(_m(n, 'mae'))} | "
             f"{_f(_m(b, 'err10'))} / {_f(_m(n, 'err10'))} | {_f(_m(b, 'ripple'), 1)} / {_f(_m(n, 'ripple'), 1)} | "
-            f"{_f(_m(b, 'viol'), 1)} / {_f(_m(n, 'viol'), 1)} |"
+            f"{_f(_m(b, 'viol'), 1)} / {_f(_m(n, 'viol'), 1)} | {_pk(b)} / {_pk(n)} |"
         )
     print()
     for title, key in (("start slope error", "slope_err"), ("HA dead time s", "dead"),
@@ -465,15 +635,20 @@ def compare(base_path: str, new_path: str) -> None:
 
 def learn_table(path: str) -> None:
     rows = json.loads(Path(path).read_text())
-    print("| slope err | puck | pump | shot 1 | shot 3 | shot 5 | shot 10 |")
-    print("|---|---|---|---|---|---|---|")
+    print("| slope err | puck | pump | shots that learned (of 10) | shot 1 | shot 3 | shot 5 | shot 10 | "
+          "MAE g/s, mean of shots in band (1-10) |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for r in rows:
         se, puck, q0, p0, curve = r["key"]
         cells = []
         for k in (0, 2, 4, 9):
             s = r["shots"][k]
-            cells.append(f"s {s['s_lo']:.2f}/{s['s_hi']:.2f}, MAE {_f(s['mae'])}")
-        print(f"| {se:+.0%} | {puck} | {curve} q0 {q0:g} p0 {p0:g} | " + " | ".join(cells) + " |")
+            # "L": this shot learned (its journal sample was accepted)
+            cells.append(f"s {s['s_lo']:.2f}/{s['s_hi']:.2f}, MAE {_f(s['mae'])}{' L' if s['learned'] else ''}")
+        n_learned = sum(1 for s in r["shots"] if s["learned"])
+        maes = [s["mae"] for s in r["shots"] if s["mae"] is not None]
+        print(f"| {se:+.0%} | {puck} | {curve} q0 {q0:g} p0 {p0:g} | {n_learned} | " + " | ".join(cells)
+              + f" | {_f(statistics.fmean(maes) if maes else None)} |")
 
 
 if __name__ == "__main__":

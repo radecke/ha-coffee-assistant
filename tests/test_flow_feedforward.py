@@ -91,6 +91,7 @@ class Rig:
         flow=None,
         weight=None,
         apply: bool = True,
+        device_power=None,
         **kwargs,
     ) -> None:
         _id, params, pump_min, grid = machine
@@ -108,6 +109,7 @@ class Rig:
             **kwargs,
         )
         self.pressure_fn = pressure
+        self.device_power_fn = device_power  # device mode: the device's real power (None: not read)
         self.flow_fn = flow  # None: no scale frames
         self.weight_fn = weight  # None: the integral of ``flow_fn``
         self.apply = apply
@@ -150,6 +152,8 @@ class Rig:
                 self.w += flow * DT
                 weight = round(self.w + self.offset, 3)
             kw = {"flow_fast": flow, "flow_span": 1.0}
+        if self.device_power_fn is not None:
+            kw["device_power"] = self.device_power_fn(self.t)
         new = self.run.update(
             self.t, weight, flow, self.power if self.apply else 100.0,
             fresh=self.flow_fn is not None,
@@ -695,3 +699,91 @@ def test_flow_limit_is_a_ceiling_at_the_feed_forward_power(machine) -> None:
     assert rig.power <= rig.run.quantize(ff) + 1e-9
     rig.until(12.0)
     assert rig.run._flim > ceiling  # noqa: SLF001 - more pressure, more power for the same flow
+
+
+# ------------------------------- fix round 1 (R1, R7, R8): the power in effect is the device's
+
+
+def _capped_device_rig(real: float, pressure: float, *, with_power: bool = True, machine=MACHINES[0]):
+    """Device mode flow, a phase with a cap: the device's cap loop holds the real power at ``real``
+    % (the pressure at the cap); the plant follows the model exactly at that real power."""
+    params = machine[1]
+    q = params.flow(real, pressure)
+    rig = Rig(
+        _profile(_power(100, 2.0), _flow(3.0, 40.0, pressure=pressure)), machine,
+        pressure=lambda t: pressure, flow=lambda t: 0.0 if t < 3 else q,
+        device_mode=True, flow_device=True,
+        device_power=(lambda t: real) if with_power else None,
+    )
+    return rig, q
+
+
+def test_r1_device_flow_with_an_acting_cap_the_history_holds_the_device_power() -> None:
+    """The device caps the pump (40 % real) below the feed-forward the run computes: the model history,
+    the trim and the levels go by the real power, not by the run's own uncapped power."""
+    rig, _q = _capped_device_rig(40.0, 2.0)
+    rig.until(40.0)
+    run = rig.run
+    history = {round(h[1], 6) for h in run._ff._history}  # noqa: SLF001
+    assert history == {40.0}, "the power in effect is the device's real power"
+    assert run.flow_params.trim == pytest.approx(1.0, abs=0.02)
+    levels = {k: v for k, v in run.device_flow()[1].items() if k.startswith("level")}
+    assert levels and all(v > 0.9 for v in levels.values()), levels  # not driven to the clamp 0.5
+
+
+def test_r1_without_the_real_power_the_run_would_wind_the_trim_down() -> None:
+    """The control: the same plant without the device's number (the old behaviour of mode flow) drives
+    the trim to its clamp - the reason the real power is read in mode flow."""
+    rig, _q = _capped_device_rig(40.0, 2.0, with_power=False)
+    rig.until(40.0)
+    assert rig.run.flow_params.trim < 0.8
+
+
+def test_r1_the_power_trace_follows_the_device_in_mode_flow() -> None:
+    rig, _q = _capped_device_rig(40.0, 2.0)
+    rig.until(20.0)
+    flow_part = [p for t, p in rig.run.trace if t >= 2.0]
+    assert flow_part and set(flow_part) == {40.0}, "the trace shows the device's power, not the run's wish"
+
+
+def test_r1_the_band_sums_use_the_device_power() -> None:
+    """Cap between 4 and 6 bar: the lower band is learned from the real power (scale flow / unit flow
+    at the real power gives the band factor), not from the run's uncapped feed-forward."""
+    machine = MACHINES[0]
+    params = machine[1]
+    rig, q = _capped_device_rig(40.0, 5.0)
+    rig.until(40.0)
+    sums = rig.run._ff.sums  # noqa: SLF001
+    assert sums.seconds["lo"] > 3.0
+    unit = sums.unit["lo"] / sums.seconds["lo"]
+    scale = sums.scale["lo"] / sums.seconds["lo"]
+    assert scale == pytest.approx(q, abs=1e-6)
+    assert unit == pytest.approx(params.unit_flow(40.0, 5.0), abs=1e-6)
+
+
+def test_r8_the_upper_limit_cuts_the_low_band_too() -> None:
+    """A maximum pressure below 6.5 bar: nothing above max - 0.5 is learned, in neither band."""
+    assert fm.BandSums.band_of(5.8, 5.5) is None
+    assert fm.BandSums.band_of(5.4, 5.5) == "lo"
+    assert fm.BandSums.band_of(4.5, 3.9) is None
+    assert fm.BandSums.band_of(7.0, 8.0) == "hi" and fm.BandSums.band_of(8.2, 8.0) is None
+
+
+def test_r7_a_sensor_lost_while_the_ha_cap_acts_continues_from_the_power_sent() -> None:
+    """HA's own cap (no device) limits the feed-forward wish; when the sensor is lost the scale
+    controller goes on from the capped power that was sent - no jump up to the wish."""
+    machine = MACHINES[0]
+    rig = Rig(
+        _profile(_power(100, 2.0), _flow(3.0, 60.0, pressure=3.0)), machine,
+        pressure=lambda t: 5.0, flow=lambda t: 0.0 if t < 3 else 1.5,
+    )
+    rig.until(12.0)
+    run = rig.run
+    assert run._wish is not None and run._wish > rig.power + 3.0, "the cap holds the power below the wish"  # noqa: SLF001
+    sent = rig.power
+    lost_at = rig.t + DT
+    _after_loss(rig, lost_at)
+    rig.until(lost_at + 12.0)
+    after = [c for c in rig.commands if c[0] >= lost_at]
+    assert after, "the scale controller acts (1.5 g/s for 3 g/s)"
+    assert after[0][1] <= sent + pf.FLOW_STEP_MAX + max(2.0, run.grid.step), after[:3]
