@@ -188,7 +188,7 @@ async def test_profile_run_trace_delta_survives_thinning(
 
 _DELTA_KEYS = (
     "live_format", "power_points", "power_reset", "flow_phases", "pressure_phases",
-    "open_point",
+    "profile_phases", "profile_phase_count", "open_point",
 )
 
 
@@ -205,7 +205,9 @@ async def _payload_of_a_tick(
         _tare(scale)
         await _shot(hass, scale, tclock, pump=Pump(hass), seconds=45.0, qa=0.3)
     ticks = [m for m in live if m["type"] == LIVE_POINTS]
-    chosen = [m for m in ticks if m["elapsed"] >= 30.0][:10]
+    # A tick that carries ``profile_phases`` (1.4.4) is a phase change: rare
+    # (a few per brew), so it is not the typical tick this budget is about.
+    chosen = [m for m in ticks if m["elapsed"] >= 30.0 and "profile_phases" not in m][:10]
     assert len(chosen) == 10, len(ticks)
     if legacy:
         chosen = [{k: v for k, v in m.items() if k not in _DELTA_KEYS} for m in chosen]

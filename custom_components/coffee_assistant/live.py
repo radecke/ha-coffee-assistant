@@ -52,9 +52,18 @@ list and takes ``power_points`` as the whole - always in ``live_start``, later
 only when the trace was thinned or its offset changed), ``measured_points`` / ``measured_reset`` (1.3.1, additive: the
 pump power the device reports, same rules, only for a pump device with a
 ``Controller power`` sensor; the card draws it instead of ``power_points``),
-``flow_phases`` and
-``pressure_phases`` (whole lists, only when they changed and in
-``live_start``), ``open_point`` (``[t, weight, flow]`` of the still open
+``flow_phases``,
+``pressure_phases`` and ``profile_phases`` (1.4.4, additive; whole lists, only
+when they changed and in ``live_start``; ``profile_phases`` is the list of
+phase changes of the profile run, every entry ``[t, index, name, reason]``,
+in the format and time base of the stored ``throttle.phases``: ``t`` in s
+since the timer start, rounded to 0.01, negative before it; the last entry of
+a finished profile has ``name`` null and ``reason`` ``end``; ``[]`` without a
+profile run; with one it is filled in every mode, also ``observe`` and with a
+pump device), and
+``profile_phase_count`` (int, same rules: the number of phases of the running
+profile, so a client knows how many phases will come; absent without a
+profile run), ``open_point`` (``[t, weight, flow]`` of the still open
 0.25 s bucket, provisional, replaced by every message, or null). ``throttle``
 carries the other fields only; in a compact stream (no legacy fields) the
 values that did not change since the last message are left out (``throttle``,
@@ -208,8 +217,8 @@ class LiveBrew:
         return {"power_points": new} if new else {}
 
     def _phase_delta(self, advance: bool, full: bool) -> dict[str, Any]:
-        """``flow_phases`` / ``pressure_phases``: whole lists when changed
-        (``full``: always, ``live_start``)."""
+        """``flow_phases`` / ``pressure_phases`` / ``profile_phases`` (and the
+        ``profile_phase_count`` number): whole values when changed (``full``: always, ``live_start``)."""
         traces = self._traces_fn(self.start) if self._traces_fn else None
         if traces is None:
             return {}
@@ -217,14 +226,22 @@ class LiveBrew:
         for key, value in (
             ("flow_phases", traces.flow_phases),
             ("pressure_phases", traces.pressure_phases),
+            ("profile_phases", traces.phases),
+            ("profile_phase_count", traces.phase_count),
         ):
+            if value is None:
+                continue
             if not advance:
                 if key in self._phases_sent:
                     out[key] = self._phases_sent[key]
                 continue
             if full or self._phases_sent.get(key) != value:
-                self._phases_sent[key] = [dict(e) for e in value]
-                out[key] = [dict(e) for e in value]
+                if not isinstance(value, list):
+                    self._phases_sent[key] = out[key] = value
+                    continue
+                copy = [dict(e) if isinstance(e, dict) else list(e) for e in value]
+                self._phases_sent[key] = copy
+                out[key] = [dict(e) if isinstance(e, dict) else list(e) for e in value]
         return out
 
     def _open_point(self, tracker: BrewTracker) -> list[float] | None:

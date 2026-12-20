@@ -139,6 +139,25 @@ def test_card_replay_pump() -> None:
 
 
 @pytest.mark.usefixtures("_need_node")
+def test_card_phase_marks() -> None:
+    """1.4.4: a dashed line at every phase boundary and the phase's name at the
+    top of the plot (stored brew, replay, every hardware stage, observe, narrow
+    cards); one phase or no profile: nothing; the pour-over chart marks its
+    pours the same way (numbers in the plot, no strip); no mark of the other
+    method stays after a switch; colours are theme tokens."""
+    assert "30 scenarios OK" in _browser_test("card_phase_marks_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_phase_live() -> None:
+    """1.4.4: the live stream's profile_phases / profile_phase_count: the first
+    phase of a profile of two or more phases stands from the start, a change
+    shows with its line (never ahead of the curve), nothing runs after the stop;
+    one phase, scale only: nothing; observe, snapshot, aborts, method switch."""
+    assert "18 scenarios OK" in _browser_test("card_phase_live_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
 def test_card_live_grid() -> None:
     """1.4.0b2: the live chart's grid over a sweep (stage, yield 20-60 g, peak flow
     1.5-6 g/s, 6-12 bar) at every moment: no range shrinks, n never returns to one it
