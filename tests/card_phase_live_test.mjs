@@ -342,9 +342,18 @@ for (const [label, at, reason] of [["abort in phase 1", 1.0, "unloaded"], ["abor
   assert.deepEqual(r.names, [["1", true], ["2", false], ["3", false]], "the pour-over chart: its pours, the running one highlighted");
   assert.equal(r.layers, 0);
   // The pour-over run ends: once the view has settled, no number is still highlighted (only a fading copy of the old picture may show one).
-  await page.evaluate(() => window.__card._onLive({ type: "live_pour", entry_id: "e", recipe: "One and Done", phase: "done", ratio: 15, time_window: { min: 120, max: 150 }, ref_dose: 15, dose: 15, total: 225, steps: [], elapsed: 130, water: 225, pours: 3, brew_id: null }));
+  await page.evaluate(() => {
+    const steps = [
+      { n: 1, start: 0, target: 45, flow_min: 5, flow_max: 10, last: false, state: "done", actual_start: 0, end_weight: 46, flow_mean: 7.1 },
+      { n: 2, start: 30, target: 90, flow_min: 5, flow_max: 10, last: false, state: "done", actual_start: 33, end_weight: 92, flow_mean: 6.4 },
+      { n: 3, start: 60, target: 225, flow_min: 9, flow_max: 10, last: true, state: "done", actual_start: 61, end_weight: 231, flow_mean: 9.2 },
+    ];
+    window.__card._onLive({ type: "live_pour", entry_id: "e", recipe: "One and Done", temperature: 93, ratio: 15, time_window: { min: 120, max: 150 }, ref_dose: 15, weight: 231, signal: true, discarded: null, bean: "Test bean", grind: 14, grind_step: 1, phase: "done", dose: 15, dose_known: true, total: 225, steps, elapsed: 135.4, water: 231, end_reason: "finish", window_state: "within", flow: null, pours: 3, brew_id: "b1" });
+  });
   await page.clock.runFor(3000);
-  assert.equal(await page.evaluate(() => [...window.__card.shadowRoot.querySelectorAll('.chart svg:not(.m-chart-copy) [data-run]')].length), 0, "no running pour after the run");
+  // (Visible = rendered: no hidden ancestor; the fading copy of the old picture is no chart of its own.)
+  const shownRuns = await page.evaluate(() => [...window.__card.shadowRoot.querySelectorAll('.chart svg:not(.m-chart-copy) [data-run]')].filter((n) => n.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !n.closest(".m-chart-copy")).length);
+  assert.equal(shownRuns, 0, "no visible running pour after the run");
   await page.evaluate(() => {
     window.__card._onLive({ type: "live_idle" });
   });
