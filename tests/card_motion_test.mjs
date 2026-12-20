@@ -468,7 +468,8 @@ async function runOne(bname, browser, key, stage, expand, reduced, layout = "ful
     const out = await M.stopProbe();
     const samples = out.samples;
     check(run, "probe ran without error", !out.err && samples.length > 10, out.err || `${samples.length} samples`);
-    const a = analyse(samples, Math.max(0, res.from), samples[0] ? samples[0].t : 0);
+    // (A stream's new phase shows at once with its line: see analyse.)
+    const a = analyse(samples, Math.max(0, res.from), samples[0] ? samples[0].t : 0, { phaseComes: key === "slow" || key === "live" || key === "grow" || key === "b" || key === "c" });
     const tk = tickChecks(samples, Math.max(0, res.from));
     const show = (list, n = 3) => JSON.stringify(list.slice(0, n)) + (list.length > n ? ` (+${list.length - n} more)` : "");
     check(run, `0 pops (opacity step > ${POP})`, a.pops.length === 0, () => `${a.pops.length}: ${show(a.pops)}`);

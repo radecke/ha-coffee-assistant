@@ -9,15 +9,14 @@
 //                    each with a profile (marks) and without (none)
 //   narrow           a name too long for its phase is cut with an ellipsis, a name
 //                    that cannot fit one character is left out (its line stays)
-//   replay           the phases come in by the clock, the running one is bold with
+//   replay           the first phase stands from the start, the others come in by the clock, the running one is bold with
 //                    a dot; nothing after the run's end (auto stop, drip window)
 //   pour-over        numbers in the plot like names, lines like the phases', no strip,
 //                    the running pour highlighted (replay), none highlighted stored
 //   method switch    espresso <-> pour-over with the card open: nothing of the other stays
 //   colours          theme tokens only; they follow the theme (light, dark, a theme
 //                    without "modes": the card page sets the bare tokens)
-// The live stream's own list (the live message) is the next step; the live
-// cases here set the card's list by hand (``_live.phases``).
+// The live stream's own cases (profile_phases / profile_phase_count): tests/card_phase_live_test.mjs.
 // Run: node tests/card_phase_marks_test.mjs   (also run by test_card.py; skips without Playwright / Chromium)
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -248,7 +247,10 @@ for (const [name, brew] of Object.entries(NONE)) {
     return read(page);
   };
   let r = await to(5);
-  assert.equal(r.names.length + r.lines.length, 0, "replay at 5 s: one phase so far: nothing");
+  // (The stored list has 3 named phases: the first one stands from the start, with its dot, and has no line.)
+  assert.deepEqual(r.names.map((n) => [n.text, n.run]), [["Sättigen", true]], "replay at 5 s: the first phase runs");
+  assert.equal(r.lines.length, 0);
+  assert.equal(r.dots.length, 1);
   r = await to(10);
   assert.deepEqual(r.names.map((n) => [n.text, n.run]), [["Sättigen", false], ["Pause", true]], "replay at 10 s: Pause runs");
   assert.equal(r.lines.length, 1);
@@ -298,40 +300,6 @@ for (const [name, brew] of Object.entries(NONE)) {
   assert.ok(r.names.every((n) => !n.run) && r.dots.length === 0, "stopped: back to the stored view, nothing highlighted");
   assert.equal(r.names.length, 3);
   await done(ctx, errors, "replay stopped");
-}
-
-// ---- 7. a live run with the card's list (set by hand until the live message carries it): only begun phases, the running one highlighted; the end
-{
-  const { ctx, page, errors } = await mount(espresso("commanded"), 900);
-  const live = (phases, extra = {}) =>
-    page.evaluate(({ phases, extra }) => {
-      const c = window.__card;
-      if (!c._live) {
-        c._onLive({ type: "live_start", live_format: 2, start_ts: 0, dose: 18, points: [[0.1, 0, 0], [3, 0, 0], [10, 8, 2]], weight: 8, flow: 2, timer: 10, elapsed: 10, phase: "brewing", stop: null, cut: null, target: 36, power_points: [[-0.55, 100]], power_reset: true, throttle: { mode: "throttle", pump: true, controlled: true, relay_offset: 0.55, profile: "Slow soup" } });
-      }
-      c._live.phases = phases;
-      Object.assign(c._live, extra);
-      c._renderChart();
-    }, { phases, extra });
-  const names = async () => (await read(page));
-  await live([[-0.55, 0, "Sättigen", null]]);
-  let r = await names();
-  assert.equal(r.names.length + r.lines.length, 0, "live, first phase only: nothing (one phase)");
-  await live([[-0.55, 0, "Sättigen", null], [8.96, 1, "Pause", "volumetric"]]);
-  r = await names();
-  assert.deepEqual(r.names.map((n) => [n.text, n.run]), [["Sättigen", false], ["Pause", true]]);
-  assert.equal(r.lines.length, 1);
-  assert.equal(r.dots.length, 1);
-  await live([[-0.55, 0, "Sättigen", null], [8.96, 1, "Pause", "volumetric"], [12.01, 2, "Bezug", "duration"]]);
-  r = await names();
-  assert.deepEqual(r.names.map((n) => [n.text, n.run]), [["Sättigen", false], ["Pause", false], ["Bezug", true]]);
-  // The run ended (the unnamed entry): nothing running, no new phase, while the drip window goes on (phase "tail").
-  await live([[-0.55, 0, "Sättigen", null], [8.96, 1, "Pause", "volumetric"], [12.01, 2, "Bezug", "duration"], [28.48, 2, null, "end"]], { phase: "tail", stop: 28.4 });
-  r = await names();
-  assert.deepEqual(r.names.map((n) => [n.text, n.run]), [["Sättigen", false], ["Pause", false], ["Bezug", false]]);
-  assert.equal(r.lines.length, 2);
-  assert.equal(r.dots.length, 0);
-  await done(ctx, errors, "live (list by hand)");
 }
 
 // ---- 8. pour-over: numbers in the plot, the same lines, no strip; the running pour highlighted (replay), none stored

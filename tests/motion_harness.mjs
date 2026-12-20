@@ -338,6 +338,19 @@ function pageLib(opts) {
         m.power_points = [];
         m.power_reset = true;
       }
+      // The profile run's phase list (the backend's live_start / live_points keys): whole, when it changed; the phase count once.
+      const phases = NEW.throttle && NEW.throttle.phases;
+      if (Array.isArray(phases) && phases.length && t >= 0.5) {
+        const known = phases.filter((e) => e[0] <= t);
+        if (known.length !== st.phSent) {
+          st.phSent = known.length;
+          m.profile_phases = known;
+        }
+        if (!st.phCount) {
+          st.phCount = true;
+          m.profile_phase_count = phases.filter((e) => e[2] != null).length;
+        }
+      }
       if (first) {
         Object.assign(m, { type: "live_start", live_format: 2, start: NEW.start, start_ts: Date.parse(NEW.start) / 1000, dose: NEW.dose, points: pts, ...(mh.maxPressure != null ? { max_pressure: mh.maxPressure } : {}), flow_phases: [], pressure_phases: [] });
       } else {
@@ -506,7 +519,8 @@ function pageLib(opts) {
       if (el.tagName === "text" && /^(now-weight|now-flow|countdown-left)$/.test(a("data-role"))) return "text:value:" + a("data-role");
       // (No anchor in the key: a label that changes its anchor - it dodges the plot's edge - is the same piece, moving.)
       // (A phase name or a pour number is one piece by its text: running or done changes its look, not the piece.)
-      if (el.tagName === "text" && a("data-role") === "phase-name") return "text:phase-name:" + norm(el.textContent);
+      // (By its phase: a name cut shorter or longer as the plot's scale moves is the same piece.)
+      if (el.tagName === "text" && a("data-role") === "phase-name") return "text:phase-name:" + a("data-phase");
       if (el.tagName === "text") return "text:" + a("fill").slice(0, 20) + ":" + norm(el.textContent);
       if (el.tagName === "line" && !a("data-role") && !a("stroke-dasharray")) return null; // grid lines (their labels carry them)
       if (a("data-role") === "time-mark" || a("data-role") === "time-mark-low") return a("data-role") + ":" + a("data-v");
@@ -959,6 +973,10 @@ export function analyse(samples, from = 0, t0 = 0, opts = {}) {
     for (const k of keys) {
       const oa = a.items[k] ? a.items[k].o : 0;
       const ob = b.items[k] ? b.items[k].o : 0;
+      // A live brew's new phase comes with its line and name at once (the stream's change draws it: no animation of its own).
+      if (opts.phaseComes && oa === 0 && /^svg:(text:phase-name:|line\|var\(--primary-text-color\)\|\|1\|3 3\|phase-line)/.test(k)) continue;
+      // (The running dot goes with the stop: no phase runs any more.)
+      if (opts.phaseComes && ob === 0 && /^svg:circle\|\|var\(--primary-color\)\|\|\|phase-dot/.test(k)) continue;
       if (Math.abs(ob - oa) > POP) pops.push({ frame: fr, ms: Math.round(b.t - t0), key: k.slice(0, 90), from: +oa.toFixed(2), to: +ob.toFixed(2) });
     }
     // By identity: an element that steps up by more than POP while a second

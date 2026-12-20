@@ -145,7 +145,16 @@ def test_card_phase_marks() -> None:
     cards); one phase or no profile: nothing; the pour-over chart marks its
     pours the same way (numbers in the plot, no strip); no mark of the other
     method stays after a switch; colours are theme tokens."""
-    assert "30 scenarios OK" in _browser_test("card_phase_marks_test.mjs")
+    assert "29 scenarios OK" in _browser_test("card_phase_marks_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_phase_live() -> None:
+    """1.4.4: the live stream's profile_phases / profile_phase_count: the first
+    phase of a profile of two or more phases stands from the start, a change
+    shows with its line (never ahead of the curve), nothing runs after the stop;
+    one phase, scale only: nothing; observe, snapshot, aborts, method switch."""
+    assert "17 scenarios OK" in _browser_test("card_phase_live_test.mjs")
 
 
 @pytest.mark.usefixtures("_need_node")

@@ -1731,12 +1731,16 @@ function phaseFit(label, room, size = PHASE_FONT) {
 // stored brew's throttle.phases, a live or replayed run's begun ones): the
 // named entries (one without a name is the end of the run); [] unless there
 // are two or more phases. ``running``: live or replay, the last named entry
-// is the running phase unless the run has ended. [{t, label, run}].
-function phaseMarksOf(entries, running) {
+// is the running phase unless the run has ended. ``count``: the number of
+// phases of the profile where it is known (the live stream's
+// ``profile_phase_count``, a replay's stored list): a profile of two or more
+// phases shows its first phase from the start; without it the named entries
+// themselves are the count. [{t, label, run}].
+function phaseMarksOf(entries, running, count) {
   if (!Array.isArray(entries)) return [];
   const rows = entries.filter((e) => Array.isArray(e) && finiteNum(e[0])).sort((a, b) => a[0] - b[0]);
   const named = rows.filter((e) => typeof e[2] === "string" && e[2].trim() !== "");
-  if (named.length < 2) return [];
+  if (!named.length || Math.max(named.length, finiteNum(count) ? count : 0) < 2) return [];
   const last = rows[rows.length - 1];
   const open = !!running && last === named[named.length - 1];
   return named.map((e, i) => ({ t: e[0], label: e[2].trim(), run: open && i === named.length - 1 }));
@@ -3211,7 +3215,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         throttle: null,
         flowPhases: [],
         pressurePhases: [],
-        phases: [], // the profile run's phase changes so far [t, index, name, reason] (profile time, like the power)
+        phases: [], // the profile run's phase changes so far [t, index, name, reason] (``profile_phases``, profile time like the power)
+        phaseCount: null, // the number of phases of the profile (``profile_phase_count``)
         display: new LiveDisplay(this._smoothing),
       });
       this._livePressurePeak(this._live.pressurePts);
@@ -4411,6 +4416,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
     if (Array.isArray(msg.flow_phases)) l.flowPhases = msg.flow_phases;
     if (Array.isArray(msg.pressure_phases)) l.pressurePhases = msg.pressure_phases;
+    // The profile run's phase changes (whole list, live_start / live_points / snapshot) and the profile's phase count.
+    if (Array.isArray(msg.profile_phases)) {
+      l.phases = msg.profile_phases;
+      l.rev++;
+      l.chartDirty = true;
+    }
+    if (finiteNum(msg.profile_phase_count) && l.phaseCount !== msg.profile_phase_count) {
+      l.phaseCount = msg.profile_phase_count;
+      l.chartDirty = true;
+    }
     // The open bucket, replaced by every message.
     if ("open_point" in msg) {
       const open = Array.isArray(msg.open_point) && msg.open_point.length >= 3 ? msg.open_point : null;
@@ -4735,6 +4750,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       phases: [],
       phaseSource: this._replayPhases(brew),
       phaseCursor: 0,
+      // (A stored brew does not know its profile's phase count: the named entries of its list are the count.)
+      phaseCount: this._replayPhases(brew).filter((e) => typeof e[2] === "string" && e[2].trim() !== "").length,
       ...this._replayPower(brew),
     });
     this._applyLiveValues({
@@ -8294,7 +8311,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   _phaseMarks() {
     if (this._readyView()) return [];
     const l = this._live;
-    if (l) return phaseMarksOf(l.phases, true);
+    // (From the stop on - the drip window - nothing runs any more, whether or not the end entry has come.)
+    if (l) {
+      // A change shows with the curve that draws it: never ahead of the shown end of the line.
+      const lim = l.drawT;
+      const shown = lim == null || !Array.isArray(l.phases) ? l.phases : l.phases.filter((e) => !Array.isArray(e) || !(e[0] > lim + 1e-9));
+      return phaseMarksOf(shown, l.phase !== "tail", l.phaseCount);
+    }
     const summary = this._brews && this._brews[this._index];
     return phaseMarksOf(summary && summary.throttle ? summary.throttle.phases : null, false);
   }
