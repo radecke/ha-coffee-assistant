@@ -505,6 +505,8 @@ function pageLib(opts) {
       // (A value that follows the clock - the pour-over "now" figures, the countdown - is one piece whatever number it shows, as a tile is by its label.)
       if (el.tagName === "text" && /^(now-weight|now-flow|countdown-left)$/.test(a("data-role"))) return "text:value:" + a("data-role");
       // (No anchor in the key: a label that changes its anchor - it dodges the plot's edge - is the same piece, moving.)
+      // (A phase name or a pour number is one piece by its text: running or done changes its look, not the piece.)
+      if (el.tagName === "text" && a("data-role") === "phase-name") return "text:phase-name:" + norm(el.textContent);
       if (el.tagName === "text") return "text:" + a("fill").slice(0, 20) + ":" + norm(el.textContent);
       if (el.tagName === "line" && !a("data-role") && !a("stroke-dasharray")) return null; // grid lines (their labels carry them)
       if (a("data-role") === "time-mark" || a("data-role") === "time-mark-low") return a("data-role") + ":" + a("data-v");

@@ -130,6 +130,9 @@ function fingerprint(live) {
   fp.paths = live ? null : { flow: d("flow"), weight: d("weight"), trend: d("trend"), press: d("press"), pumpLine: d("pumpLine"), area: d("area"), ramp: d("ramp") };
   fp.frame = es && es.svg ? [...es.svg.querySelectorAll('[data-layer="frame"] text')].map((t) => `${t.getAttribute("data-role") || ""}:${t.getAttribute("x")},${t.getAttribute("y")}:${t.textContent}:${t.getAttribute("opacity") || ""}`).sort() : null;
   fp.plotText = c._pc && c._pc.svg ? [...c._pc.svg.querySelectorAll('[data-layer="plot"] text')].map((t) => `${t.getAttribute("data-role") || ""}:${t.getAttribute("x")},${t.getAttribute("y")}:${t.textContent}`).sort() : null;
+  // (The phase marks / pour numbers: after a transition settles they are those of a fresh card.)
+  const svgOf = es && es.svg;
+  fp.phaseMarks = svgOf ? [...svgOf.querySelectorAll('[data-role^="phase-"]')].map((n) => `${n.getAttribute("data-role")}:${n.getAttribute("x") || n.getAttribute("x1") || n.getAttribute("cx")},${n.getAttribute("y") || n.getAttribute("y1") || n.getAttribute("cy")}:${n.textContent}`) : null;
   fp.bands = c._pc && c._pc.svg ? [...c._pc.svg.querySelectorAll('[data-role="band"]')].map((t) => `${t.getAttribute("data-pour")}:${t.getAttribute("x")},${t.getAttribute("y")},${t.getAttribute("width")},${t.getAttribute("height")}`) : null;
   fp.layers = es && es.svg ? ["ghost", "exit", "out", "copy"].map((k) => es.svg.querySelectorAll(`[data-layer="${k}"]`).length) : null;
   fp.copies = { mLayer: r.querySelectorAll(".m-layer > *").length, haCards: r.querySelectorAll("ha-card").length };

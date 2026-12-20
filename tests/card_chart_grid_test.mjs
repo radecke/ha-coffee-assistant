@@ -200,7 +200,8 @@ function readChart(page) {
     };
     const texts = [];
     const walker = document.createTreeWalker(svg, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) if (walker.currentNode.nodeValue.trim()) texts.push(walker.currentNode.nodeValue.trim());
+    // (The phase names are profile text, not axis text: tests/card_phase_marks_test.mjs.)
+    while (walker.nextNode()) if (walker.currentNode.nodeValue.trim() && !walker.currentNode.parentNode.closest('[data-role="phase-name"]')) texts.push(walker.currentNode.nodeValue.trim());
     const g = c._geometry(c._espBrew());
     return {
       hlines, leftTexts,

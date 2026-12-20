@@ -124,7 +124,9 @@ The espresso chart and the pour-over chart use the same grid. The flow lines are
 - **Units.** The axes show no unit except *s* on the time labels below a minute. The legend names the units. The pour-over chart keeps the unit at its target and *now* figures (for example *47 g*, *4.2 g/s*) and at the seconds left of the countdown.
 - **Curve symbols.** The espresso chart draws the flow as a line and the weight as a dashed line. The pour-over chart draws the pace as a thin line and the weight as a thick solid line. The legend names them *Flow* and *Pace*.
 - **Dose tile.** In the live, ready and replay views, the Dose tile looks like the Time tile.
-- **Pour-over.** The pour-over chart also shows the pours (the numbers above the plot), the target time, the target pace band, the target ramp, the target weight of each pour and, while a brew runs, a mark for *now*.
+- **Pour-over.** The pour-over chart also shows the pours (their numbers at the top of the plot, see *Phase marks*), the target time, the target pace band, the target ramp, the target weight of each pour and, while a brew runs, a mark for *now*.
+
+- **Phase marks.** When a pump profile has run, a dashed line shows each place where a phase starts, from the top of the plot to the pump band. The name of the phase is at the top of the plot, just after its line. The first phase has no line, because the axis is its start. A stored brew shows all phases that ran. A live brew and a replay show only the phases that have started. The running phase has a bold name with a dot in the flow colour. A name that does not fit its phase is shortened with *…*. If not one character fits, the name is left out and the line stays. A profile with one phase, and a brew without a pump profile (scale only), have no marks. A profile in mode `observe` has marks, too. The pour-over chart marks each pour in the same way: its number takes the place of the name, and the running pour is bold. All colours come from the theme.
 
 The espresso chart adapts to the hardware:
 
