@@ -1,6 +1,6 @@
-"""Mode ``flow`` of the pump device (1.5.0): the optional numbers ``Target flow`` and the eight model
-parameters of the ``psm_pump`` component. ``detect`` finds all nine or none (``DeviceEntities.flow``);
-``DeviceLink`` writes, for a flow setpoint, the maximum pressure, the model parameters, the trim, the
+"""Mode ``flow`` of the pump device (1.5.0): the optional numbers ``Target flow`` and the seven model
+parameters of the ``psm_pump`` component. ``detect`` finds all eight or none (``DeviceEntities.flow``);
+``DeviceLink`` writes, for a flow setpoint, the maximum pressure, the model parameters, the two levels, the
 cap, the target flow and the mode last. Firmware without the numbers keeps Home Assistant's own
 feed-forward: no commands, no error, one debug line per device.
 """
@@ -45,7 +45,7 @@ WITH_FLOW = DeviceEntities(*BASE, step="button.s", max_pressure="number.mp", flo
 WITHOUT_FLOW = DeviceEntities(*BASE, step="button.s", max_pressure="number.mp")
 PARAMS = {
     "flow_model_a": 12.5, "flow_model_b": 0.4, "flow_model_gamma": 1.2, "flow_model_minimum": 18.0,
-    "flow_pump_minimum": 22.0, "flow_scale_low": 0.95, "flow_scale_high": 1.05, "flow_trim": 1.0,
+    "flow_pump_minimum": 22.0, "flow_level_low": 0.95, "flow_level_high": 1.05,
 }
 FLOW_SETPOINT = Setpoint(mode="flow", flow=2.0, flow_params=PARAMS, cap=None)
 DEBUG_LOGGER = "custom_components.coffee_assistant.pressure_device"
@@ -56,7 +56,7 @@ def _register_flow(
     disabled: str | None = None, wrong_platform: str | None = None,
     other_device: str | None = None, other_integration: str | None = None,
 ) -> None:
-    """The nine flow numbers of the pump device (after ``_register``), with one deliberate flaw."""
+    """The eight flow numbers of the pump device (after ``_register``), with one deliberate flaw."""
     registry = er.async_get(hass)
     device_id = registry.async_get(PUMP).device_id
     elsewhere = dr.async_get(hass).async_get_or_create(
@@ -82,7 +82,7 @@ def _register_flow(
     "fmt", [V1, V3, V1_SUB, V3_SUB],
     ids=["unique id v1 (HA 2026.5)", "unique id v3 (HA 2026.12)", "v1 sub device", "v3 sub device"],
 )
-async def test_the_nine_flow_numbers_are_found_in_both_unique_id_formats(
+async def test_the_eight_flow_numbers_are_found_in_both_unique_id_formats(
     hass: HomeAssistant, entry, fmt: str
 ) -> None:
     await _setup_p(hass, entry)
@@ -92,7 +92,7 @@ async def test_the_nine_flow_numbers_are_found_in_both_unique_id_formats(
     assert found is not None and found.flow is not None
     assert found.flow.target == "number.target_flow"
     assert found.flow.params == {oid: f"number.{oid}" for oid in PARAM_IDS}
-    assert len(found.flow.params) == 8
+    assert len(found.flow.params) == 7
     assert "flow" not in found.as_dict()  # the store keeps the five
 
 
@@ -113,7 +113,7 @@ async def test_one_missing_flow_number_means_no_flow(hass: HomeAssistant, entry,
     assert found is not None and found.flow is None and found.target == "number.target_pressure"
 
 
-@pytest.mark.parametrize("oid", [TARGET_ID, "flow_model_b", "flow_trim"])
+@pytest.mark.parametrize("oid", [TARGET_ID, "flow_model_b", "flow_level_high"])
 @pytest.mark.parametrize("flaw", ["disabled", "wrong_platform", "other_device", "other_integration"])
 async def test_a_flawed_flow_number_means_no_flow_and_the_base_stays(
     hass: HomeAssistant, entry, oid: str, flaw: str
@@ -167,7 +167,7 @@ async def test_a_flow_setpoint_goes_out_in_the_order_the_device_needs(hass: Home
     hass.states.async_set("number.mp", "unknown")
     await _apply(link, tasks, FLOW_SETPOINT, 0.0)
     expected = [
-        "number.mp", *[f"number.{oid}" for oid in PARAM_IDS[:-1]], "number.flow_trim",
+        "number.mp", *[f"number.{oid}" for oid in PARAM_IDS],
         "number.c", "number.tf", "select.m",
     ]
     assert [c[1] for c in rec.calls] == expected
@@ -226,9 +226,9 @@ async def test_a_changed_parameter_is_written_alone(hass: HomeAssistant) -> None
     link, tasks = _link(hass, WITH_FLOW, None)
     await _apply(link, tasks, FLOW_SETPOINT, 0.0)
     rec.calls.clear()
-    changed = Setpoint("flow", flow=2.0, flow_params={**PARAMS, "flow_scale_high": 1.1})
+    changed = Setpoint("flow", flow=2.0, flow_params={**PARAMS, "flow_level_high": 1.1})
     await _apply(link, tasks, changed, 1.0)
-    assert rec.calls == [("number", "number.flow_scale_high", 1.1)]
+    assert rec.calls == [("number", "number.flow_level_high", 1.1)]
 
 
 async def test_a_target_flow_below_the_step_is_not_written(hass: HomeAssistant) -> None:
@@ -257,8 +257,8 @@ async def test_values_are_clamped_to_the_range_and_rounded_to_the_step(hass: Hom
     link, tasks = _link(hass, WITH_FLOW, None)
     wild = {
         **PARAMS, "flow_model_a": 40.0, "flow_model_b": 0.53333, "flow_model_gamma": 0.1,
-        "flow_model_minimum": 150.0, "flow_pump_minimum": -4.0, "flow_scale_low": 0.9876543,
-        "flow_scale_high": 7.0, "flow_trim": 0.2,
+        "flow_model_minimum": 150.0, "flow_pump_minimum": -4.0, "flow_level_low": 0.9876543,
+        "flow_level_high": 7.0,
     }
     await _apply(link, tasks, Setpoint("flow", flow=25.0, flow_params=wild), 0.0)
     assert _numbers(rec, "number.flow_model_a") == [30.0]
@@ -266,9 +266,8 @@ async def test_values_are_clamped_to_the_range_and_rounded_to_the_step(hass: Hom
     assert _numbers(rec, "number.flow_model_gamma") == [0.3]
     assert _numbers(rec, "number.flow_model_minimum") == [100.0]
     assert _numbers(rec, "number.flow_pump_minimum") == [0.0]
-    assert _numbers(rec, "number.flow_scale_low") == [0.988]
-    assert _numbers(rec, "number.flow_scale_high") == [2.0]
-    assert _numbers(rec, "number.flow_trim") == [0.3]
+    assert _numbers(rec, "number.flow_level_low") == [0.988]
+    assert _numbers(rec, "number.flow_level_high") == [2.5]
     assert _numbers(rec, "number.tf") == [20.0]
 
 
@@ -276,10 +275,10 @@ async def test_values_are_clamped_to_the_range_and_rounded_to_the_step(hass: Hom
 async def test_a_value_that_is_no_number_sends_nothing_for_that_entity(hass: HomeAssistant, bad: Any) -> None:
     rec = Recorder(hass)
     link, tasks = _link(hass, WITH_FLOW, None)
-    params = {**PARAMS, "flow_model_a": bad, "flow_trim": bad}
+    params = {**PARAMS, "flow_model_a": bad, "flow_level_low": bad}
     await _apply(link, tasks, Setpoint("flow", flow=bad, flow_params=params), 0.0)
     sent = [c[1] for c in rec.calls]
-    assert "number.flow_model_a" not in sent and "number.flow_trim" not in sent
+    assert "number.flow_model_a" not in sent and "number.flow_level_low" not in sent
     assert "number.tf" not in sent
     assert "number.flow_model_b" in sent and rec.calls[-1] == ("select", "select.m", "flow")
 
@@ -301,35 +300,38 @@ async def test_parameters_not_in_the_setpoint_are_not_written(hass: HomeAssistan
     assert rec.calls == []
 
 
-# ------------------------------------------------------------- trim rate
+# ------------------------------------------------------------- level rate
 
 
-async def test_the_trim_goes_at_most_once_a_second_and_only_when_it_changed(hass: HomeAssistant) -> None:
+async def test_the_levels_go_at_most_once_a_second_and_only_when_one_changed(hass: HomeAssistant) -> None:
     rec = Recorder(hass)
     link, tasks = _link(hass, WITH_FLOW, None)
 
-    async def trim(value: float, now: float, **others: float) -> list[Any]:
+    async def levels(lo: float, hi: float, now: float) -> list[Any]:
         rec.calls.clear()
-        params = {"flow_trim": value, **others}
+        params = {"flow_level_low": lo, "flow_level_high": hi}
         await _apply(link, tasks, Setpoint("flow", flow=2.0, flow_params=params), now)
-        return [c[2] for c in rec.calls if c[1] == "number.flow_trim"]
+        return [(c[1], c[2]) for c in rec.calls if c[1] in ("number.flow_level_low", "number.flow_level_high")]
 
-    assert await trim(0.9, 0.0) == [0.9]
-    assert await trim(1.0, 0.4) == []  # too soon
-    assert await trim(1.0, 1.0) == [1.0]  # due
-    assert await trim(1.0, 2.5) == []  # unchanged
+    assert await levels(0.9, 1.0, 0.0) == [("number.flow_level_low", 0.9), ("number.flow_level_high", 1.0)]
+    assert await levels(0.95, 1.05, 0.4) == []  # too soon, both wait
+    assert await levels(0.95, 1.05, 1.0) == [  # due: both move together
+        ("number.flow_level_low", 0.95), ("number.flow_level_high", 1.05)]
+    assert await levels(0.95, 1.05, 2.5) == []  # unchanged
+    assert await levels(0.95, 1.1, 4.0) == [("number.flow_level_high", 1.1)]  # a single level alone
     assert pressure_device.TRIM_INTERVAL == 1.0
 
 
-async def test_the_other_parameters_are_not_held_back_by_the_trim_rate(hass: HomeAssistant) -> None:
+async def test_the_other_parameters_are_not_held_back_by_the_level_rate(hass: HomeAssistant) -> None:
     rec = Recorder(hass)
     link, tasks = _link(hass, WITH_FLOW, None)
-    await _apply(link, tasks, Setpoint("flow", flow=2.0, flow_params={"flow_trim": 0.9}), 0.0)
+    await _apply(link, tasks, Setpoint("flow", flow=2.0, flow_params={"flow_level_low": 0.9}), 0.0)
     rec.calls.clear()
     await _apply(
-        link, tasks, Setpoint("flow", flow=2.0, flow_params={"flow_trim": 1.0, "flow_model_a": 11.0}), 0.1
+        link, tasks,
+        Setpoint("flow", flow=2.0, flow_params={"flow_level_low": 1.0, "flow_model_a": 11.0}), 0.1,
     )
-    assert rec.calls == [("number", "number.flow_model_a", 11.0)]  # trim waits, a does not
+    assert rec.calls == [("number", "number.flow_model_a", 11.0)]  # levels wait, a does not
 
 
 async def test_the_target_flow_follows_the_target_interval(hass: HomeAssistant) -> None:

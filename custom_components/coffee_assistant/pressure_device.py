@@ -22,8 +22,9 @@ Optional (1.5.0): the numbers of the pump mode ``flow`` (the feed-forward on the
 flow`` and the model parameters (``const.PRESSURE_DEVICE_FLOW_*``). ``detect`` finds them all or not
 at all (``DeviceEntities.flow``); firmware without them keeps Home Assistant's own feed-forward, with
 no error and one debug log. For a flow setpoint ``DeviceLink`` writes, in this order: the maximum
-pressure, the model parameters, the trim, the cap, the target flow, the mode. A parameter is written
-only when it differs from what the device has; the trim at most once a second.
+pressure, the model parameters, the two levels, the cap, the target flow, the mode. A parameter is
+written only when it differs from what the device has; the levels (``FlowParams.device_values``:
+the band factors times the trim) at most once a second.
 
 ``DeviceLink`` is the writer of one shot: ``apply`` sends mode, target pressure
 and cap when they change (newest wins, one worker), ``finish`` sets the device
@@ -53,6 +54,7 @@ from homeassistant.helpers.event import (
 from .const import (
     MAX_PRESSURE_MAX,
     MAX_PRESSURE_MIN,
+    PRESSURE_DEVICE_FLOW_LEVELS,
     PRESSURE_DEVICE_FLOW_PARAMS,
     PRESSURE_DEVICE_FLOW_PLATFORM,
     PRESSURE_DEVICE_FLOW_TARGET,
@@ -83,9 +85,9 @@ MODE_CONFIRM_AFTER = 2.0
 TARGET_STEP = 0.05
 # ... a target flow when it moved this much (g/s) ...
 FLOW_TARGET_STEP = 0.01
-# ... the trim of the flow model at most this often (s), and only when it changed.
+# ... the two levels of the flow model (the trim is folded into them) at most this often (s), and
+# only when one changed.
 TRIM_INTERVAL = 1.0
-FLOW_TRIM_ID = "flow_trim"
 # ... and at most this often (s), except the last value of a ramp.
 TARGET_INTERVAL = 0.2
 
@@ -319,7 +321,7 @@ class Setpoint:
     cap: float | None = None
     step: bool = False  # the target steps up: send it at once and mark it (button ``Pressure step``)
     # Mode flow: the target flow (g/s) and the model parameters by object id
-    # (``const.PRESSURE_DEVICE_FLOW_PARAMS``; ``flow_trim`` is the in-shot factor).
+    # (``const.PRESSURE_DEVICE_FLOW_PARAMS``; the two levels carry the in-shot trim).
     flow: float | None = None
     flow_params: Mapping[str, float] | None = None
 
@@ -412,7 +414,7 @@ class DeviceLink:
     def _flow_commands(
         self, setpoint: Setpoint, now: float, cap: float
     ) -> list[tuple[str, str, Any]]:
-        """The commands of a flow setpoint after the maximum pressure: model parameters, trim, cap,
+        """The commands of a flow setpoint after the maximum pressure: model parameters, levels, cap,
         target flow, mode - the device takes the model before the first target and the mode last.
         Nothing without the device's flow numbers (the caller runs the feed-forward in Home Assistant)."""
         flow = self.entities.flow
@@ -420,6 +422,7 @@ class DeviceLink:
             return []
         commands: list[tuple[str, str, Any]] = []
         params = setpoint.flow_params or {}
+        levels: list[tuple[str, float, float]] = []
         for oid, _name, lo, hi, step in PRESSURE_DEVICE_FLOW_PARAMS:
             if oid not in params:
                 continue
@@ -427,13 +430,14 @@ class DeviceLink:
             value = self._clean(params[oid], lo, hi, step)
             if value is None:
                 continue
-            if oid == FLOW_TRIM_ID:
-                due = self._trim_t is None or now - self._trim_t >= TRIM_INTERVAL
-                if due and not self._device_has(entity, value, step):
-                    commands.append(("number", entity, value))
-                    self._trim_t = now
+            if oid in PRESSURE_DEVICE_FLOW_LEVELS:
+                levels.append((entity, value, step))
             elif not self._device_has(entity, value, step):
                 commands.append(("number", entity, value))
+        changed = [item for item in levels if not self._device_has(*item)]
+        if changed and (self._trim_t is None or now - self._trim_t >= TRIM_INTERVAL):
+            commands.extend(("number", entity, value) for entity, value, _step in changed)
+            self._trim_t = now
         previous = self._known_value(self.entities.cap)
         due = self._target_t is None or now - self._target_t >= TARGET_INTERVAL
         if (previous is None or abs(cap - previous) >= TARGET_STEP) and (due or self.mode != MODE_FLOW):

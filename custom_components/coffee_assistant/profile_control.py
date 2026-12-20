@@ -57,11 +57,17 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_interval
 
-from .const import BREW_TICK_INTERVAL, CONF_DEVICE_MODE, DEFAULT_DEVICE_MODE
+from .const import (
+    BREW_TICK_INTERVAL,
+    CONF_DEVICE_MODE,
+    DEFAULT_DEVICE_MODE,
+    PRESSURE_DEVICE_FLOW_KEYS,
+)
 from .issues import async_update_profile_issues
 from .pressure import PRESSURE_LOST_AFTER
 from .pressure_device import (
     MODE_CAP,
+    MODE_FLOW,
     MODE_POWER,
     MODE_PRESSURE,
     DeviceLink,
@@ -363,6 +369,9 @@ class ProfileControl:
             dose=self._dose(),
             fast_flow=True,
             device_mode=run.device is not None,
+            # 1.5.0b1 stage 4b: firmware with the flow numbers - the device computes the
+            # feed-forward; without them (4a) this run's Home Assistant path steers the pump.
+            flow_device=run.device is not None and run.device.entities.flow is not None,
             # 1.5.0b1 (decision 0089): the flow feed-forward needs a working
             # pressure sensor and the setting *Flow at 100 %*; else None and
             # the flow controller is the one of 1.4.3.
@@ -636,7 +645,18 @@ class ProfileControl:
         if mode != MODE_POWER and not run.device_dirty:
             run.device_dirty = True
             self.throttle.device_dirty(link.entities)  # stored until it is set back
-        link.apply(Setpoint(mode, target, cap, step), t, after)
+        flow = None
+        flow_params = None
+        if mode == MODE_FLOW:
+            device_flow = run.run.device_flow() if run.run is not None else None
+            if device_flow is None:
+                return
+            flow, values = device_flow
+            flow_params = {
+                PRESSURE_DEVICE_FLOW_KEYS[key]: value for key, value in values.items()
+                if key in PRESSURE_DEVICE_FLOW_KEYS
+            }
+        link.apply(Setpoint(mode, target, cap, step, flow, flow_params), t, after)
 
     def _pressure_age(self) -> float | None:
         """How old the newest pressure value is (s, on the station's clock);

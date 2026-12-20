@@ -274,11 +274,11 @@ PRESSURE_DEVICE_MAX_OBJECT_ID: Final = "max_pressure"
 PRESSURE_DEVICE_MAX_NAME: Final = "Max pressure"
 PRESSURE_DEVICE_MAX_PLATFORM: Final = "number"
 # 1.5.0: the numbers of the pump mode ``flow`` (feed-forward on the device): "Target flow" (g/s)
-# and the model parameters Home Assistant writes before the first flow target of a brew. All
+# and the model parameters (``flow_model.FlowParams.device_values``) Home Assistant writes before the first flow target of a brew. All
 # optional, all or none (firmware without them: Home Assistant computes the feed-forward itself).
 # (object id, name, min, max, step). The order of the parameters is the order of
 # ``FlowParam`` in esphome/components/psm_pump/pump_logic.h; tests/test_esphome_pump_ids.py
-# compares this table with the component. PROVISIONAL until flow_model.py fixes the parameter set.
+# compares this table with the component. The parameters are ``FlowParams.device_values()``.
 PRESSURE_DEVICE_FLOW_TARGET: Final = ("target_flow", "Target flow", 0.0, 20.0, 0.01)
 PRESSURE_DEVICE_FLOW_PARAMS: Final = (
     ("flow_model_a", "Flow model a", 0.0, 30.0, 0.01),
@@ -286,10 +286,17 @@ PRESSURE_DEVICE_FLOW_PARAMS: Final = (
     ("flow_model_gamma", "Flow model gamma", 0.3, 3.0, 0.001),
     ("flow_model_minimum", "Flow model minimum", 0.0, 100.0, 0.1),
     ("flow_pump_minimum", "Flow pump minimum", 0.0, 100.0, 0.1),
-    ("flow_scale_low", "Flow scale low", 0.3, 2.0, 0.001),
-    ("flow_scale_high", "Flow scale high", 0.3, 2.0, 0.001),
-    ("flow_trim", "Flow trim", 0.3, 2.0, 0.001),
+    ("flow_level_low", "Flow level low", 0.2, 2.5, 0.001),
+    ("flow_level_high", "Flow level high", 0.2, 2.5, 0.001),
 )
+# ``FlowParams.device_values()`` key -> object id of the device number.
+PRESSURE_DEVICE_FLOW_KEYS: Final = {
+    "a": "flow_model_a", "b": "flow_model_b", "gamma": "flow_model_gamma",
+    "f_m": "flow_model_minimum", "f": "flow_pump_minimum",
+    "level_lo": "flow_level_low", "level_hi": "flow_level_high",
+}
+# The two numbers that move during a shot (the trim is folded into them), at most once a second.
+PRESSURE_DEVICE_FLOW_LEVELS: Final = ("flow_level_low", "flow_level_high")
 PRESSURE_DEVICE_FLOW_PLATFORM: Final = "number"
 # The option that turns the device mode off (the pump device then regulates
 # nothing; Home Assistant's own pressure control runs).

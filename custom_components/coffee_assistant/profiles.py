@@ -2673,10 +2673,31 @@ class ProfileRun:
                 setpoint = ("pressure", round(target, 2), None)
             else:
                 setpoint = ("cap", None, round(target, 2))
+        elif self._device_flow_now(phase):
+            # 1.5.0b1 stage 4b: the pump device computes the feed-forward (mode flow, the
+            # pressure cap of the phase as its cap, 0: none); see ``device_flow``.
+            setpoint = ("flow", None, phase.pressure_cap if phase is not None else None)
         elif phase is not None and phase.pressure_cap is not None and not self.pressure_lost:
             setpoint = ("cap", None, phase.pressure_cap)
         self._dev_last = setpoint
         return setpoint
+
+    def _device_flow_now(self, phase: Phase | None) -> bool:
+        """The device runs this flow phase in mode ``flow``: the run is a ``flow_device`` run, the
+        phase has a flow target and its transition is complete (during it the power ramp of this
+        run goes to the pump in mode power/cap), and the device did not refuse the mode."""
+        return (
+            self.flow_device and phase is not None and phase.flow is not None
+            and phase.pressure is None and self._flow_reached and not self.pressure_lost
+        )
+
+    def device_flow(self) -> tuple[float, dict[str, float]] | None:
+        """For a ``flow`` setpoint: (the target flow in g/s, the model's device values
+        ``FlowParams.device_values``, trim folded in). None when the run has no device flow."""
+        phase = self.phase
+        if self._ff is None or phase is None or phase.flow is None or not self.flow_device:
+            return None
+        return phase.flow, self._ff.params.device_values()
 
     @property
     def pressure_usable(self) -> bool:
@@ -3760,8 +3781,16 @@ class ProfileRun:
         not act. None: nothing to set."""
         if self.device_held:
             return None
-        self.device_held = True
         phase = self.phase
+        if self.flow_device and phase is not None and phase.flow is not None and phase.pressure is None:
+            # The device refused mode flow: this run's own feed-forward goes on in Home Assistant
+            # (it has been computing the same power and writing it to the pump all along).
+            self.flow_device = False
+            if self.flow_model_phases and self.flow_model_phases[-1]["path"] == FLOW_PATH_FF_DEVICE:
+                self.flow_model_phases[-1]["path"] = FLOW_PATH_FF_HA
+                self.flow_model_phases[-1]["device_refused_t"] = round(t, 2)
+            return None
+        self.device_held = True
         if phase is None or phase.pressure is None:
             return None
         held = self._held_power(phase)

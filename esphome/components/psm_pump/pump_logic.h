@@ -675,9 +675,10 @@ class CapLoop {
 // Flow feed-forward (mode flow): target flow + line pressure -> pump power
 // ---------------------------------------------------------------------------
 
-/// The model parameters Home Assistant writes to the device (PROVISIONAL set, see
-/// .orchestration/fluss-vorsteuerung/decisions.md; T1's flow_model.py fixes the final one).
-enum class FlowParam : uint8_t { A = 0, B, GAMMA, F_MODEL, F_PUMP, S_LO, S_HI, TRIM, COUNT };
+/// The model parameters Home Assistant writes to the device: ``FlowParams.device_values()`` of
+/// flow_model.py (decisions.md D8). The trim is folded into the two levels by Home Assistant
+/// (level_lo = s_lo * trim, level_hi = s_hi * trim); only they change during a shot.
+enum class FlowParam : uint8_t { A = 0, B, GAMMA, F_MODEL, F_PUMP, LEVEL_LO, LEVEL_HI, COUNT };
 constexpr size_t FLOW_PARAM_COUNT = (size_t) FlowParam::COUNT;
 
 struct FlowParamSpec {
@@ -687,16 +688,16 @@ struct FlowParamSpec {
 };
 /// Range and initial value per parameter; the order is FlowParam. a: g/s at 0 bar, b: g/s per bar,
 /// gamma: exponent of the power curve, f_model/f_pump: model minimum and pump minimum (physical %),
-/// s_lo/s_hi: band factors, trim: the in-shot factor on s. a = 0 means "no model": mode flow is refused.
+/// level_lo/level_hi: the pump factor below 5 bar and above 7.25 bar times the trim.
+/// a = 0 means "no model": mode flow is refused.
 constexpr FlowParamSpec FLOW_PARAM_SPEC[FLOW_PARAM_COUNT] = {
     {0.0f, 30.0f, 0.0f},   // A
     {-3.0f, 3.0f, 0.0f},   // B
     {0.3f, 3.0f, 1.0f},    // GAMMA
     {0.0f, 100.0f, 0.0f},  // F_MODEL
     {0.0f, 100.0f, 0.0f},  // F_PUMP
-    {0.3f, 2.0f, 1.0f},    // S_LO
-    {0.3f, 2.0f, 1.0f},    // S_HI
-    {0.3f, 2.0f, 1.0f},    // TRIM
+    {0.2f, 2.5f, 1.0f},    // LEVEL_LO
+    {0.2f, 2.5f, 1.0f},    // LEVEL_HI
 };
 constexpr float FLOW_TARGET_MAX = 20.0f;  // g/s, the most the number "Target flow" takes
 
@@ -717,16 +718,18 @@ inline float choose_flow_param(FlowParam which, bool has_saved, float saved) {
   return sp.initial;
 }
 
-/// Band centres (bar) of the two learned pump factors s_lo (4-6 bar) and s_hi (6-8.5 bar).
+/// Centres (bar) of the two learned pump factors: constant below the low centre, linear up to the
+/// high centre, constant above (flow_model.BAND_LO_CENTRE / BAND_HI_CENTRE).
 constexpr float FLOW_BAND_LO_BAR = 5.0f;
 constexpr float FLOW_BAND_HI_BAR = 7.25f;
-/// At or below this flow at full power (g/s; pressure near or above the stall range) the answer is 100 %.
-constexpr float FLOW_FULL_MIN = 0.3f;
+/// At or below this share of ``a`` the flow at full power is taken as stalled: 100 %
+/// (flow_model.STALL_SHARE).
+constexpr float FLOW_STALL_SHARE = 0.1f;
 
 /// Q(u, P) = s(P) * (a + b P) * g(u) inverted: the physical power (%) that gives ``target`` g/s at
-/// line pressure ``pressure``. g is the relative power axis of the integration (throttle_model.py):
-/// ``g(u) = (profile_percent(u, F_model) / 100) ** gamma``. PROVISIONAL, a mirror of the model in
-/// Python (flow_model.py); the reference test compares both.
+/// line pressure ``pressure``. A mirror of ``FlowParams.power_for`` (flow_model.py, without the
+/// compliance term, decisions.md D2) with ``s(P) = level_lo + (level_hi - level_lo) * w(P)``; the
+/// reference test (flow_reference.txt) compares both.
 class FlowFeedForward {
  public:
   FlowFeedForward() { this->reset(); }
@@ -743,37 +746,43 @@ class FlowFeedForward {
   /// The model is complete enough to compute a power (a > 0).
   bool usable() const { return this->p_[(size_t) FlowParam::A] > 0.0f; }
 
-  /// s(P) * trim: linear between the band centres, constant outside.
-  float scale(float pressure) const {
-    const float lo = this->p_[(size_t) FlowParam::S_LO];
-    const float hi = this->p_[(size_t) FlowParam::S_HI];
-    float s;
+  /// Weight of the high level at ``pressure`` (band_weight).
+  static float band_weight(float pressure) {
     if (pressure <= FLOW_BAND_LO_BAR)
-      s = lo;
-    else if (pressure >= FLOW_BAND_HI_BAR)
-      s = hi;
-    else
-      s = lo + (hi - lo) * (pressure - FLOW_BAND_LO_BAR) / (FLOW_BAND_HI_BAR - FLOW_BAND_LO_BAR);
-    return s * this->p_[(size_t) FlowParam::TRIM];
+      return 0.0f;
+    if (pressure >= FLOW_BAND_HI_BAR)
+      return 1.0f;
+    return (pressure - FLOW_BAND_LO_BAR) / (FLOW_BAND_HI_BAR - FLOW_BAND_LO_BAR);
   }
 
-  /// Flow at full power and line pressure (g/s): s * (a + b P).
-  float full_flow(float pressure) const {
-    return this->scale(pressure) * (this->p_[(size_t) FlowParam::A] + this->p_[(size_t) FlowParam::B] * pressure);
+  /// s(P) including the trim: linear between the band centres, constant outside (FlowParams.factor * trim).
+  float scale(float pressure) const {
+    const float lo = this->p_[(size_t) FlowParam::LEVEL_LO];
+    const float hi = this->p_[(size_t) FlowParam::LEVEL_HI];
+    return lo + (hi - lo) * band_weight(pressure);
+  }
+
+  /// Flow at full power without the level (g/s): a + b P (FlowParams.q_full).
+  float q_full(float pressure) const {
+    return this->p_[(size_t) FlowParam::A] + this->p_[(size_t) FlowParam::B] * std::max(0.0f, pressure);
   }
 
   /// The physical power (%, unquantised) for ``target`` g/s at ``pressure`` bar, in [F_pump, 100].
   float power(float target, float pressure) const {
-    const float qfull = this->full_flow(pressure);
-    if (!(qfull > FLOW_FULL_MIN))
-      return 100.0f;  // no flow reserve: stall / OPV range, or a model that does not say
-    const float ratio = std::max(0.0f, target) / qfull;
+    const float a = this->p_[(size_t) FlowParam::A];
+    const float qf = this->q_full(pressure);
+    if (qf <= FLOW_STALL_SHARE * a)
+      return 100.0f;  // no flow reserve: stall / OPV range, or no model
     const float f_pump = this->p_[(size_t) FlowParam::F_PUMP];
-    if (ratio >= 1.0f)
+    const float q = std::isnan(target) ? 0.0f : target;
+    const float sc = this->scale(pressure) * qf;
+    if (q <= 0.0f || sc <= 0.0f)
+      return f_pump;
+    const float share = q / sc;
+    if (share >= 1.0f)
       return 100.0f;
     const float f_model = this->p_[(size_t) FlowParam::F_MODEL];
-    const float base = 100.0f * std::pow(ratio, 1.0f / this->p_[(size_t) FlowParam::GAMMA]);
-    const float u = f_model + base / 100.0f * (100.0f - f_model);
+    const float u = f_model + (100.0f - f_model) * std::pow(share, 1.0f / this->p_[(size_t) FlowParam::GAMMA]);
     return std::min(100.0f, std::max(f_pump, u));
   }
 

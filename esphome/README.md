@@ -74,7 +74,7 @@ A 0.5-4.5 V sensor needs a divider to stay below the ESP32 ADC's input range
 
 ### Entities (fixed names)
 
-The component creates seven entities, and nine more for the mode `flow` (below). The button, the `Max pressure` number and the flow numbers are optional for Coffee Assistant. Their **names are fixed and cannot be
+The component creates seven entities, and eight more for the mode `flow` (below). The button, the `Max pressure` number and the flow numbers are optional for Coffee Assistant. Their **names are fixed and cannot be
 configured**, because ESPHome derives the entity ID from the name and
 Coffee Assistant recognises the device by these IDs:
 
@@ -92,7 +92,7 @@ Your own power number (the one that calls `set_level`) stays as it is: in mode
 `power` it is the pump power, in mode `cap` it is the start and top value. In mode
 `flow` it is not used.
 
-The nine numbers of mode `flow` also have fixed names. They need no YAML. Coffee Assistant
+The eight numbers of mode `flow` also have fixed names. They need no YAML. Coffee Assistant
 writes them; you do not set them by hand. The model parameters are kept after a restart, the
 target flow is not.
 
@@ -104,9 +104,8 @@ target flow is not.
 | Flow model gamma | `flow_model_gamma` | 0.3-3 |
 | Flow model minimum | `flow_model_minimum` | %, 0-100 |
 | Flow pump minimum | `flow_pump_minimum` | %, 0-100 |
-| Flow scale low | `flow_scale_low` | 0.3-2 (pump factor, 4-6 bar) |
-| Flow scale high | `flow_scale_high` | 0.3-2 (pump factor, 6-8.5 bar) |
-| Flow trim | `flow_trim` | 0.3-2 (in-shot factor) |
+| Flow level low | `flow_level_low` | 0.2-2.5 (pump factor below 5 bar, times the in-shot trim) |
+| Flow level high | `flow_level_high` | 0.2-2.5 (pump factor above 7.25 bar, times the in-shot trim) |
 
 **Migration.** Older example configurations had an `on_client_disconnected`
 hook under `api:` that set this number to 100. Remove it. The component handles
@@ -125,7 +124,7 @@ lift the maximum of mode `cap`.
   does not wind it up.
 - `flow`: the device turns `Target flow` (g/s) into a pump power, with the pressure it
   measures in each control step. It uses the model that Coffee Assistant writes: flow at full
-  power `a + b x pressure`, times the pump factors and the trim, times the power curve. There
+  power `a + b x pressure`, times the level (linear between 5 and 7.25 bar), times the power curve. At or below 10 % of `a` (stall range) it gives 100 %. There
   is no feed-back from a scale on the device. With a `Pressure cap` the pump runs at the lower
   of the model power and the power of the cap loop. The mode is refused without a plausible
   pressure or without a model (`Flow model a` = 0).

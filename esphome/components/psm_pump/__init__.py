@@ -98,7 +98,7 @@ MAX_PRESSURE_ENTITY = ("max_pressure", "Max pressure")
 MAX_PRESSURE_STEP = 0.5  # bar, like the option of the integration
 # 1.5.0: the numbers of mode flow, optional for the integration (firmware without them: Home Assistant
 # computes the feed-forward itself). Fixed names like the entities above (the name is the contract).
-# The model parameters are PROVISIONAL until flow_model.py of the integration is fixed.
+# The parameters are FlowParams.device_values() of flow_model.py (decisions.md D8).
 # (object_id, name, unit, min, max, step); the first is "Target flow", the others are the FlowParam of
 # pump_logic.h in that order; ranges equal FLOW_PARAM_SPEC there.
 FLOW_TARGET_ENTITY = ("target_flow", "Target flow", "g/s", 0.0, 20.0, 0.01)
@@ -108,9 +108,8 @@ FLOW_PARAM_ENTITIES = (
     ("flow_model_gamma", "Flow model gamma", None, 0.3, 3.0, 0.001),
     ("flow_model_minimum", "Flow model minimum", "%", 0.0, 100.0, 0.1),
     ("flow_pump_minimum", "Flow pump minimum", "%", 0.0, 100.0, 0.1),
-    ("flow_scale_low", "Flow scale low", None, 0.3, 2.0, 0.001),
-    ("flow_scale_high", "Flow scale high", None, 0.3, 2.0, 0.001),
-    ("flow_trim", "Flow trim", None, 0.3, 2.0, 0.001),
+    ("flow_level_low", "Flow level low", None, 0.2, 2.5, 0.001),
+    ("flow_level_high", "Flow level high", None, 0.2, 2.5, 0.001),
 )
 PUMP_MODE_OPTIONS = ["power", "pressure", "cap", "flow"]  # index = PumpMode in pump_logic.h
 PRESSURE_MAX_TARGET = 16.0  # bar, also the most the cap number takes
