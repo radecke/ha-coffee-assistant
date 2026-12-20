@@ -57,7 +57,7 @@ const allErrors = [];
   // (One chart at a time: ids repeat in two charts, and the second would use the first one's pattern.)
   const draw = (mode, name, W) =>
     page.evaluate(({ specs, mode, name, W }) => {
-      const { Chart, svg } = customElements.get("coffee-assistant-brew-card").pourChart;
+      const { Chart, svg, fitNames } = customElements.get("coffee-assistant-brew-card").pourChart;
       const labels = { zone: "Target time", end: "End", aria: "chart" };
       const fmt = (v, d) => Number(v).toFixed(d);
       const host = document.getElementById("box");
@@ -67,7 +67,11 @@ const allErrors = [];
       el.style.cssText = `width:${W}px;height:300px;background:#fff`;
       host.append(el);
       if (mode === "persistent") new Chart(el).update(specs[name], W, 300, labels, fmt);
-      else el.innerHTML = svg(specs[name], W, 300, labels, fmt);
+      else {
+        // (The markup function's names are cut by the estimate; the page's chart cuts them by the drawn text: the same step here.)
+        el.innerHTML = svg(specs[name], W, 300, labels, fmt);
+        fitNames(el);
+      }
     }, { specs, mode, name, W }).then(() => page.locator("#chart").screenshot());
   let identical = 0;
   let total = 0;

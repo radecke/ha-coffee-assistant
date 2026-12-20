@@ -55,7 +55,7 @@ async function open(width = 900) {
       const TH = { mode: o.observe ? "observe" : "throttle", applied: !o.observe, controlled: !o.observe, pump: o.pump !== false, relay_offset: 0.6, profile: "Slow soup" };
       const list = (t) => {
         const l = prof.filter((p, i) => i === 0 || p[1] <= t).map((p, i) => [r2(p[1]), i, p[0], i ? "duration" : null]);
-        if (t >= stop) l.push([r2(stop), prof.length - 1, null, "end"]);
+        if (t >= stop + (o.endLag || 0)) l.push([r2(stop), prof.length - 1, null, "end"]);
         return l;
       };
       let sentLen = -1;
@@ -185,6 +185,30 @@ for (const width of [390, 900]) {
   assert.equal(bad, 0, `${label}: a frame with a line without its names or two running names`);
   assert.equal(ahead, 0, `${label}: a line ahead of the curve in ${ahead} frames`);
   await done(ctx, errors, label);
+}
+
+// ---- 1b. the stop (the drip window, phase "tail") arrives before the end entry: nothing runs from the stop on
+{
+  const { ctx, page, errors } = await open();
+  await page.evaluate(() => window.__stream({ count: 3, endLag: 1.0 }));
+  await runTo(page, 0, 17.5);
+  let r = await read(page);
+  assert.deepEqual(texts(r), [["Pre", false], ["Ramp", false], ["Hold", true]], "before the stop: Hold runs");
+  // 18.0 s: stop, no end entry yet (it follows with the message of 19 s).
+  await runTo(page, 17.5, 18.6);
+  assert.equal(await page.evaluate(() => window.__card._live.phase), "tail");
+  assert.equal(await page.evaluate(() => window.__card._live.phases.length), 3, "the end entry has not come");
+  r = await read(page);
+  assert.equal(r.dots.length, 0, "stopped, no end entry yet: no dot");
+  assert.ok(r.names.every((n) => !n.run && n.weight === "500" && n.fill === "var(--secondary-text-color)"), "no name is highlighted");
+  assert.equal(r.names.length, 3, "no new phase");
+  await runTo(page, 18.6, 21);
+  r = await read(page);
+  assert.equal(await page.evaluate(() => window.__card._live.phases.length), 4, "the end entry came");
+  assert.equal(r.dots.length, 0);
+  assert.ok(r.names.every((n) => !n.run));
+  assert.equal(r.names.length, 3);
+  await done(ctx, errors, "stop before the end entry");
 }
 
 // ---- 2. the first list comes in a live_points (live_start before the relay), an empty list first
@@ -317,6 +341,10 @@ for (const [label, at, reason] of [["abort in phase 1", 1.0, "unloaded"], ["abor
   assert.equal(r.kind, "pour");
   assert.deepEqual(r.names, [["1", true], ["2", false], ["3", false]], "the pour-over chart: its pours, the running one highlighted");
   assert.equal(r.layers, 0);
+  // The pour-over run ends: once the view has settled, no number is still highlighted (only a fading copy of the old picture may show one).
+  await page.evaluate(() => window.__card._onLive({ type: "live_pour", entry_id: "e", recipe: "One and Done", phase: "done", ratio: 15, time_window: { min: 120, max: 150 }, ref_dose: 15, dose: 15, total: 225, steps: [], elapsed: 130, water: 225, pours: 3, brew_id: null }));
+  await page.clock.runFor(3000);
+  assert.equal(await page.evaluate(() => [...window.__card.shadowRoot.querySelectorAll('.chart svg:not(.m-chart-copy) [data-run]')].length), 0, "no running pour after the run");
   await page.evaluate(() => {
     window.__card._onLive({ type: "live_idle" });
   });

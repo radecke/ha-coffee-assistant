@@ -235,6 +235,39 @@ for (const [name, brew] of Object.entries(NONE)) {
   await done(ctx, errors, "narrow");
 }
 
+// ---- 5b. cut by the drawn text, not the estimate: a name that measures to fit its phase stands whole; a too long one is cut
+{
+  const width = 390;
+  // The chart's scale and the name's drawn width (11.5 px, 500) in this page.
+  const probe = await mount(espresso("commanded"), width);
+  const m = await probe.page.evaluate(() => {
+    const c = window.__card;
+    const g = c._geometry(c._espBrew());
+    const t = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    t.setAttribute("font-size", "11.5");
+    t.setAttribute("font-weight", "500");
+    c._es.svg.appendChild(t);
+    const w = (txt) => ((t.textContent = txt), t.getComputedTextLength());
+    const out = { pxPerS: g.x(1) - g.x(0), padLeft: g.pad.left, whole: w("Sättigen"), long: w("Sättigen und noch mehr Text") };
+    t.remove();
+    return out;
+  });
+  await probe.ctx.close();
+  const est = 8 * 11.5 * 0.6;
+  assert.ok(m.whole < est - 2, `the estimate (${est.toFixed(1)} px) is longer than the drawn name (${m.whole.toFixed(1)} px)`);
+  // Phase 1 gets room for the drawn name (+2 px), less than the estimate needs: the old estimate cut it.
+  const room = m.whole + 2;
+  const d = (room + 6 + 4) / m.pxPerS;
+  const phases = [[-0.55, 0, "Sättigen", null], [d, 1, "Sättigen und noch mehr Text", "volumetric"], [d + 8, 2, "Bezug", "duration"], [28.48, 2, null, "end"]];
+  const { ctx, page, errors } = await mount(espresso("commanded", phases), width);
+  const r = await read(page);
+  const byPhase = Object.fromEntries(r.names.map((n) => [n.phase, n]));
+  assert.equal(byPhase[0].text, "Sättigen", "a name that fits by measure stands whole");
+  assert.ok(byPhase[1].text.endsWith("…") && byPhase[1].text.length > 3 && byPhase[1].w > 0, `a name that does not fit is cut: ${byPhase[1].text}`);
+  assert.ok(byPhase[1].w <= 8 * m.pxPerS - 10 + 0.5, `the cut name fits its room (${byPhase[1].w})`);
+  await done(ctx, errors, "cut by measure");
+}
+
 // ---- 6. replay: the phases come in by the clock, the running one is bold with a dot
 {
   const { ctx, page, errors } = await mount(espresso("commanded"), 900);

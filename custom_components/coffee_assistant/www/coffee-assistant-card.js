@@ -111,7 +111,7 @@
  * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
-const CARD_VERSION = "1.4.3";
+const CARD_VERSION = "1.4.4b1";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -1715,6 +1715,7 @@ const PHASE_GAP = 4; // px that stay free before the next boundary
 const PHASE_DOT_R = 3;
 const PHASE_DOT_ROOM = 10; // px after a running name: the gap and the dot
 const PHASE_NAME_Y = 15; // px under the plot's top
+const PHASE_MEASURE_MIN = 8; // px of room under which no name is tried
 
 // A name cut to ``room`` px with an ellipsis; "" when not even one character
 // and the ellipsis fit.
@@ -1752,7 +1753,7 @@ function phaseMarksOf(entries, running, count) {
 // phase starts there); a name that does not fit its phase (up to the next
 // boundary, the last up to the plot's end) is cut with an ellipsis, or left
 // out - its line stays.
-function phaseMarkParts(g, marks, n1 = (v) => Number(v).toFixed(1)) {
+function phaseMarkParts(g, marks, n1 = (v) => Number(v).toFixed(1), measure = false) {
   const P = g.pad;
   const left = P.left;
   const right = P.left + g.plotW;
@@ -1768,16 +1769,62 @@ function phaseMarkParts(g, marks, n1 = (v) => Number(v).toFixed(1)) {
     }
     const tx = Math.max(x, left) + PHASE_PAD_X;
     const end = i + 1 < marks.length ? Math.min(xs[i + 1], right) : right;
-    const label = phaseFit(m.label, end - tx - PHASE_GAP - (m.run ? PHASE_DOT_ROOM : 0));
-    if (!label) return;
+    const room = end - tx - PHASE_GAP - (m.run ? PHASE_DOT_ROOM : 0);
+    const label = phaseFit(m.label, room);
+    // (``measure``: a chart in the page cuts the name by the drawn text afterwards, fitPhaseNames: the estimate is the start.)
+    if (!label && !(measure && room >= PHASE_MEASURE_MIN)) return;
     const ty = P.top + PHASE_NAME_Y;
-    names += `<text data-role="phase-name" data-phase="${i}"${m.run ? ' data-run="1"' : ""} x="${n1(tx)}" y="${n1(ty)}" text-anchor="start" font-size="${PHASE_FONT}" font-weight="${m.run ? 600 : 500}" fill="${m.run ? "var(--primary-text-color)" : "var(--secondary-text-color)"}" style="${POUR_HALO}">${escapeHtml(label)}</text>`;
+    names += `<text data-role="phase-name" data-phase="${i}"${m.run ? ' data-run="1"' : ""} data-full="${escapeHtml(m.label)}" data-room="${n1(room)}" x="${n1(tx)}" y="${n1(ty)}" text-anchor="start" font-size="${PHASE_FONT}" font-weight="${m.run ? 600 : 500}" fill="${m.run ? "var(--primary-text-color)" : "var(--secondary-text-color)"}" style="${POUR_HALO}">${escapeHtml(label)}</text>`;
     if (m.run) {
       // The dot follows the name (its place is refitted to the drawn text, fitPhaseDots).
       names += `<circle data-role="phase-dot" cx="${n1(tx + Array.from(label).length * PHASE_FONT * PHASE_CHAR_W * 0.9 + 7)}" cy="${n1(ty - 4)}" r="${PHASE_DOT_R}" fill="${FLOW_COLOR}"/>`;
     }
   });
   return { lines, names };
+}
+
+// The names as drawn (1.4.4): each is cut by its measured width, not the
+// estimate - the longest text that fits its room, else the "…" form, else
+// none (its line stays). Without a layout engine, or while the chart is not
+// shown, the estimate stays (an empty one goes). Then the running name's dot.
+function fitPhaseNames(node) {
+  if (!node || typeof node.querySelectorAll !== "function") return;
+  for (const t of Array.from(node.querySelectorAll('[data-role="phase-name"][data-full]'))) {
+    const full = t.getAttribute("data-full");
+    const room = Number(t.getAttribute("data-room"));
+    const est = t.textContent;
+    let pick = est;
+    if (typeof t.getComputedTextLength === "function") {
+      const len = (txt) => {
+        t.textContent = txt;
+        return t.getComputedTextLength();
+      };
+      if (len(full) > 0) {
+        if (len(full) <= room) pick = full;
+        else {
+          const chars = Array.from(full);
+          let lo = 1;
+          let hi = chars.length - 1;
+          pick = "";
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            const cut = chars.slice(0, mid).join("").trimEnd();
+            if (cut && len(`${cut}…`) <= room) {
+              pick = `${cut}…`;
+              lo = mid + 1;
+            } else hi = mid - 1;
+          }
+        }
+      }
+    }
+    if (pick) t.textContent = pick;
+    else {
+      const dot = t.hasAttribute("data-run") ? node.querySelector('[data-role="phase-dot"]') : null;
+      if (dot) dot.remove();
+      t.remove();
+    }
+  }
+  fitPhaseDots(node);
 }
 
 // The running name's dot goes to the end of the text as drawn (the markup
@@ -1894,7 +1941,7 @@ function pourChartParts(spec, W, H, labels, fmt, geo) {
   });
   // Pour marks: the shared phase marks (phaseMarkParts) - a dashed line at every pour's start, its number at the top
   // of the plot like a phase name. Live (after the countdown) the running pour is the highlighted one.
-  const pourMarks = phaseMarkParts(g, spec.steps.map((st, i) => ({ t: st.start, label: String(i + 1), run: mode === "live" && !(spec.pre > 0) && i === spec.cur })), n1);
+  const pourMarks = phaseMarkParts(g, spec.steps.map((st, i) => ({ t: st.start, label: String(i + 1), run: mode === "live" && !(spec.pre > 0) && i === spec.cur })), n1, !!spec.measure);
   s += pourMarks.lines;
   const plot = s;
   s = "";
@@ -2027,7 +2074,7 @@ class PourChart {
     if (key !== this.key || !this.svg) {
       this.key = key;
       // (The pieces stand on the final scales while the frame of another chart's switch glides: geo.piece.)
-      this.parts = pourChartParts({ ...spec, pts: full }, W, H, labels, fmt, geo ? geo.piece || g : null);
+      this.parts = pourChartParts({ ...spec, pts: full, measure: true }, W, H, labels, fmt, geo ? geo.piece || g : null);
       // (Another chart came in: its pieces stand at their final place and fade in with the chart - none moves there from where
       // the pieces of an earlier look of this chart stood.)
       this.arriving = !!(geo && geo.piece);
@@ -2361,6 +2408,11 @@ class PourChart {
       if (a) a.onfinish = a.oncancel = () => copy.remove();
       else copy.remove();
     }
+    // The names are cut by the drawn text once the groups stand in the chart (only when their markup changed).
+    if (E.targetsFitted !== E.targetsHtml) {
+      E.targetsFitted = E.targetsHtml;
+      fitPhaseNames(E.targets);
+    }
     this._ghost(spec, c, motion, wasMode, wasRevealing, frame && frame.glideLeft ? frame.glideLeft() : 0);
     this.fresh = false;
   }
@@ -2637,7 +2689,7 @@ function scaleOf(config) {
 class CoffeeAssistantBrewCard extends HTMLElement {
   // The pour-over chart's pure functions (for the tests).
   static get pourChart() {
-    return { ramps: pourRamps, targetAt: pourTargetAt, axes: pourAxes, svg: pourChartSvg, parts: pourChartParts, Chart: PourChart, stepAt: pourStepAt };
+    return { ramps: pourRamps, targetAt: pourTargetAt, axes: pourAxes, svg: pourChartSvg, parts: pourChartParts, Chart: PourChart, stepAt: pourStepAt, fitNames: fitPhaseNames };
   }
 
   constructor() {
@@ -8211,7 +8263,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
     // ---- the phase marks: written when their markup changed (it follows the gliding scales)
     if (phaseMarks.length) {
-      const parts = phaseMarkParts(gp, phaseMarks);
+      const parts = phaseMarkParts(gp, phaseMarks, undefined, true);
       if (es.phLinesHtml !== parts.lines) {
         es.phLinesHtml = parts.lines;
         E.phLines.innerHTML = parts.lines;
@@ -8219,7 +8271,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       if (es.phNamesHtml !== parts.names) {
         es.phNamesHtml = parts.names;
         E.phNames.innerHTML = parts.names;
-        fitPhaseDots(E.phNames);
+        fitPhaseNames(E.phNames);
       }
     }
 
