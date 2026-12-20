@@ -787,3 +787,45 @@ def test_r7_a_sensor_lost_while_the_ha_cap_acts_continues_from_the_power_sent() 
     after = [c for c in rig.commands if c[0] >= lost_at]
     assert after, "the scale controller acts (1.5 g/s for 3 g/s)"
     assert after[0][1] <= sent + pf.FLOW_STEP_MAX + max(2.0, run.grid.step), after[:3]
+
+
+# ------------------- the lowest band learns only where the flow is steered
+
+
+def _band_seconds(profile, pressure: float, until: float = 40.0) -> tuple[dict, float, Rig]:
+    rig = Rig(profile, pressure=lambda t: pressure, flow=_scale(3.0))
+    rig.until(until)
+    ff = rig.run._ff  # noqa: SLF001
+    assert ff is not None and rig.run.drop_t is not None
+    return dict(ff.sums.seconds), ff.vlo_other_seconds, rig
+
+
+@pytest.mark.parametrize("name", ["power", "bloom"])
+def test_the_lowest_band_learns_nothing_from_a_power_phase(name) -> None:
+    """Preinfusion, bloom and pause run on after the first drops (a steady scale
+    flow at 1 to 3 bar): their ticks are not the pump delivering a steered flow."""
+    seconds, other, rig = _band_seconds(_profile(_power(60, 60.0, name)), 2.0)
+    assert seconds["vlo"] == 0.0 and other > 0.0
+    record = rig.run.flow_model_record()
+    assert record["entry"] is None and record["reason"] == "vlo_other_phase"
+
+
+def test_the_lowest_band_learns_from_a_flow_phase_at_the_same_pressure() -> None:
+    seconds, other, rig = _band_seconds(_profile(_flow(3.0, 60.0)), 2.0)
+    assert seconds["vlo"] > 0.0 and other == 0.0
+    assert rig.run.flow_model_record()["entry"] is not None
+
+
+def test_the_lowest_band_learns_from_a_pressure_phase_only_with_a_flow_limit() -> None:
+    # The sensor shows 2 bar under a target of 8 bar: the pump runs at its limit.
+    free, other_free, _ = _band_seconds(_profile(_pressure_phase(8.0, 60.0)), 2.0)
+    limited, other_limited, _ = _band_seconds(_profile(_pressure_phase(8.0, 60.0, flow=3.0)), 2.0)
+    assert free["vlo"] == 0.0 and other_free > 0.0
+    assert limited["vlo"] > 0.0 and other_limited == 0.0
+
+
+@pytest.mark.parametrize("pressure,band", [(5.0, "lo"), (7.0, "hi")])
+def test_the_upper_bands_learn_from_every_phase(pressure, band) -> None:
+    for profile in (_profile(_power(60, 60.0)), _profile(_flow(3.0, 60.0))):
+        seconds, other, _ = _band_seconds(profile, pressure)
+        assert seconds[band] > 0.0 and other == 0.0

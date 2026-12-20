@@ -375,6 +375,20 @@ def test_sums_from_a_shot_fill_the_band_of_the_pressure() -> None:
     assert quiet.sums.seconds["lo"] == quiet.sums.seconds["hi"] == 0.0
 
 
+def test_vlo_learn_false_counts_the_lowest_band_aside_and_not_the_others() -> None:
+    for pressure, band in ((1.4, "vlo"), (5.0, "lo"), (7.0, "hi")):
+        ff = _ff()
+        _drive(ff, 0.0, 12.0, pressure, 60.0)
+        for i in range(10):
+            _sample(ff, 12.0 + 0.5 * i, 3.0, trim_ok=False, vlo_learn=False)
+        if band == "vlo":
+            assert ff.sums.seconds["vlo"] == 0.0 and ff.phase_sums == {}
+            assert ff.vlo_other_seconds > 0 and ff.outside_seconds == 0.0
+            assert ff.entry() is None
+        else:
+            assert ff.sums.seconds[band] > 0 and ff.vlo_other_seconds == 0.0
+
+
 def test_learn_false_adds_no_sums() -> None:
     ff = _ff()
     _drive(ff, 0.0, 12.0, 5.0, 60.0)

@@ -442,6 +442,9 @@ class FlowFeedForward:
         # Seconds of steady ticks that passed every gate but lay in no band
         # (below 0.5 bar or above the upper limit): the record names them.
         self.outside_seconds = 0.0
+        # Seconds of steady ticks in the lowest band that were not counted
+        # because the phase has no flow target and no flow limit (``vlo_learn``).
+        self.vlo_other_seconds = 0.0
 
     # ------------------------------------------------------------ pressure
 
@@ -486,7 +489,7 @@ class FlowFeedForward:
     def sample(
         self, t: float, scale_flow: float, delay: float, span: float,
         *, phase: int | None, learn: bool, target: float | None = None,
-        flow_steady: bool = True, trim_ok: bool = True,
+        flow_steady: bool = True, trim_ok: bool = True, vlo_learn: bool = True,
     ) -> str | None:
         """One fresh scale flow (the estimate over the last ``span`` s) at
         ``t``. ``delay``: half-response delay of the machine plus half the
@@ -494,7 +497,11 @@ class FlowFeedForward:
         shows now. ``target``: the flow the power is steered to (a flow phase or
         a flow limit), None where the power does not follow the model (then a
         trim update has no response to wait for). Updates the trim and (``learn``) the band sums when the
-        window is steady (module doc); returns why not, else None."""
+        window is steady (module doc); returns why not, else None. ``vlo_learn``:
+        the phase may teach the lowest band (a flow phase or a pressure phase with
+        a flow limit); a steady tick of another phase there is not counted
+        (``vlo_other_seconds``): bloom and pause flow is not what the pump
+        delivers."""
         dt = SAMPLE_DT_MAX if self._sample_t is None else min(SAMPLE_DT_MAX, t - self._sample_t)
         self._sample_t = t
         if scale_flow < GATE_SCALE_FLOW:
@@ -523,6 +530,8 @@ class FlowFeedForward:
             band = BandSums.band_of(p_mean, self.upper)
             if band is None:
                 self.outside_seconds += dt
+            elif band == "vlo" and not vlo_learn:
+                self.vlo_other_seconds += dt
             else:
                 unit = sum(params.unit_flow(u, p) for _t, u, p, _tr in window) / len(window)
                 w_vlo, w_hi = band_weights(p_mean)

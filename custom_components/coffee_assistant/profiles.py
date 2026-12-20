@@ -3277,6 +3277,11 @@ class ProfileRun:
                 t, scale, self._ff_delay(span), span,
                 phase=self.index if phase is not None and phase.flow is not None else None,
                 learn=True,
+                # The lowest band (below 4 bar) learns only where the flow is steered:
+                # a flow phase or a pressure phase with a flow limit.
+                vlo_learn=phase is not None and (
+                    phase.flow is not None or phase.flow_limit is not None
+                ),
                 flow_steady=self._flow_flat(t),
                 trim_ok=phase is not None,
                 target=None if phase is None else (
@@ -3306,7 +3311,7 @@ class ProfileRun:
         if entry is None:
             # The gate that held back most ticks (or: no tick reached the gates
             # in a band, ``band_seconds``; steady ticks only outside all bands,
-            # ``outside_bands``).
+            # ``outside_bands``; steady ticks only in the lowest band of phases that do not teach it, ``vlo_other_phase``).
             reason = (
                 max(self._ff_skips, key=lambda k: self._ff_skips[k])
                 if self._ff_skips else "no_samples"
@@ -3315,6 +3320,8 @@ class ProfileRun:
                 reason = "band_seconds"
             elif ff.outside_seconds > 0:
                 reason = "outside_bands"
+            elif ff.vlo_other_seconds > 0:
+                reason = "vlo_other_phase"
         params = ff.params
         return {
             "phases": phases,

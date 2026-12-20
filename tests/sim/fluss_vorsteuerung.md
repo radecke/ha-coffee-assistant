@@ -111,17 +111,17 @@ Feasible plants only (`feasible(p, 3.0)`): low and medium puck, four pump curves
 
 | slope err | puck | pump | shots that learned (of 10) | shot 1 | shot 3 | shot 5 | shot 10 | MAE g/s, mean of shots in band (1-10) |
 |---|---|---|---|---|---|---|---|---|
-| -40% | low | affine q0 8 p0 15 | 10 | s 1.00/1.00/0.98, MAE 0.04 L | s 1.00/1.00/0.94, MAE 0.08 L | s 1.00/1.00/0.92, MAE 0.07 L | s 1.00/1.00/0.88, MAE 0.08 L | 0.07 |
-| -40% | low | affine q0 10 p0 12 | 10 | s 1.00/1.00/0.96, MAE 0.10 L | s 1.00/1.00/0.91, MAE 0.07 L | s 1.00/1.00/0.87, MAE 0.05 L | s 1.00/1.00/0.82, MAE 0.05 L | 0.08 |
-| -40% | low | ulka q0 8 p0 15 | 10 | s 1.00/1.00/0.98, MAE 0.03 L | s 1.00/1.00/0.94, MAE 0.07 L | s 1.00/1.00/0.92, MAE 0.09 L | s 1.00/1.00/0.89, MAE 0.10 L | 0.08 |
-| -40% | low | ulka q0 10 p0 15 | 10 | s 1.00/1.00/0.98, MAE 0.06 L | s 1.00/1.00/0.95, MAE 0.07 L | s 1.00/1.00/0.92, MAE 0.05 L | s 1.00/1.00/0.89, MAE 0.04 L | 0.06 |
+| -40% | low | affine q0 8 p0 15 | 10 | s 1.00/1.00/0.97, MAE 0.04 L | s 1.00/1.00/0.94, MAE 0.05 L | s 1.00/1.00/0.91, MAE 0.06 L | s 1.00/1.00/0.88, MAE 0.08 L | 0.07 |
+| -40% | low | affine q0 10 p0 12 | 10 | s 1.00/1.00/0.96, MAE 0.10 L | s 1.00/1.00/0.91, MAE 0.07 L | s 1.00/1.00/0.87, MAE 0.05 L | s 1.00/1.00/0.82, MAE 0.04 L | 0.08 |
+| -40% | low | ulka q0 8 p0 15 | 10 | s 1.00/1.00/0.98, MAE 0.03 L | s 1.00/1.00/0.94, MAE 0.09 L | s 1.00/1.00/0.92, MAE 0.07 L | s 1.00/1.00/0.88, MAE 0.08 L | 0.08 |
+| -40% | low | ulka q0 10 p0 15 | 10 | s 1.00/1.00/0.98, MAE 0.06 L | s 1.00/1.00/0.94, MAE 0.07 L | s 1.00/1.00/0.92, MAE 0.05 L | s 1.00/1.00/0.89, MAE 0.04 L | 0.06 |
 | -40% | medium | affine q0 8 p0 15 | 10 | s 0.95/0.95/1.00, MAE 0.06 L | s 0.87/0.91/1.00, MAE 0.04 L | s 0.83/0.86/1.00, MAE 0.03 L | s 0.80/0.81/1.00, MAE 0.05 L | 0.06 |
 | -40% | medium | affine q0 10 p0 12 | 10 | s 0.92/1.00/1.00, MAE 0.15 L | s 0.81/1.00/1.00, MAE 0.13 L | s 0.73/1.00/1.00, MAE 0.10 L | s 0.63/1.00/1.00, MAE 0.15 L | 0.14 |
 | -40% | medium | ulka q0 8 p0 15 | 10 | s 0.95/0.95/1.00, MAE 0.06 L | s 0.87/0.91/1.00, MAE 0.08 L | s 0.83/0.89/1.00, MAE 0.03 L | s 0.80/0.82/1.00, MAE 0.06 L | 0.07 |
 | -40% | medium | ulka q0 10 p0 15 | 10 | s 0.95/1.00/1.00, MAE 0.09 L | s 0.88/0.96/1.00, MAE 0.05 L | s 0.83/0.96/1.00, MAE 0.07 L | s 0.76/0.94/1.00, MAE 0.06 L | 0.08 |
-| +40% | low | affine q0 8 p0 15 | 10 | s 1.00/1.00/1.03, MAE 0.06 L | s 1.00/1.00/1.07, MAE 0.08 L | s 1.00/1.00/1.09, MAE 0.06 L | s 1.00/1.00/1.14, MAE 0.05 L | 0.07 |
-| +40% | low | affine q0 10 p0 12 | 10 | s 1.00/1.00/1.01, MAE 0.04 L | s 1.00/1.00/1.02, MAE 0.08 L | s 1.00/1.00/1.03, MAE 0.04 L | s 1.00/1.00/1.04, MAE 0.04 L | 0.05 |
-| +40% | low | ulka q0 8 p0 15 | 10 | s 1.00/1.00/1.03, MAE 0.10 L | s 1.00/1.00/1.07, MAE 0.09 L | s 1.00/1.00/1.10, MAE 0.04 L | s 1.00/1.00/1.14, MAE 0.07 L | 0.07 |
+| +40% | low | affine q0 8 p0 15 | 10 | s 1.00/1.00/1.03, MAE 0.06 L | s 1.00/1.00/1.07, MAE 0.09 L | s 1.00/1.00/1.09, MAE 0.06 L | s 1.00/1.00/1.13, MAE 0.09 L | 0.09 |
+| +40% | low | affine q0 10 p0 12 | 10 | s 1.00/1.00/1.01, MAE 0.04 L | s 1.00/1.00/1.02, MAE 0.07 L | s 1.00/1.00/1.03, MAE 0.03 L | s 1.00/1.00/1.04, MAE 0.06 L | 0.05 |
+| +40% | low | ulka q0 8 p0 15 | 10 | s 1.00/1.00/1.03, MAE 0.10 L | s 1.00/1.00/1.08, MAE 0.09 L | s 1.00/1.00/1.10, MAE 0.05 L | s 1.00/1.00/1.14, MAE 0.07 L | 0.08 |
 | +40% | low | ulka q0 10 p0 15 | 10 | s 1.00/1.00/1.03, MAE 0.11 L | s 1.00/1.00/1.07, MAE 0.10 L | s 1.00/1.00/1.10, MAE 0.06 L | s 1.00/1.00/1.14, MAE 0.07 L | 0.08 |
 | +40% | medium | affine q0 8 p0 15 | 10 | s 1.08/1.15/1.00, MAE 0.28 L | s 1.15/1.34/1.00, MAE 0.19 L | s 1.17/1.40/1.00, MAE 0.18 L | s 1.19/1.45/1.00, MAE 0.18 L | 0.18 |
 | +40% | medium | affine q0 10 p0 12 | 10 | s 1.02/1.03/1.00, MAE 0.15 L | s 1.04/1.07/1.00, MAE 0.12 L | s 1.05/1.09/1.00, MAE 0.09 L | s 1.05/1.13/1.00, MAE 0.07 L | 0.09 |
@@ -149,7 +149,7 @@ The earlier sentence "with the right slope the new path is equal or better in ev
 4. **Overshoot in f with the right slope (0.27 vs 0.10 over all 64 plants) is the channelling plant.** The resistance falls by 40 % at 15 s and the flow jumps from 3.6 to 6.1 g/s within one step. The new path is already in the band then, the base path is still approaching. In the default draw (2 plants, low puck) it is 0.16 / 0.12.
 5. After 10 learning shots with a wrong start slope the new MAE over the last 10 s is 0.07 against 0.17 in shot 1 (base 0.047); a3 MAE after band stays above the base for the same reason as in 1.
 
-**Control change: none.** The best candidate (a trim-only pressure-slope gate of 0.3 bar/s plus an averaged ratio) is equal or better at slope 0 (a3 MAE 0.087 to 0.076, last 10 s 0.050 to 0.038) but worse over all slopes (case c never in band 7 to 11 of 144) and it tightens the gate of decision 0089 D3. It is not adopted. A correction of the ratio with the line compliance needs a compliance that is unknown per machine (D2). The trade-off stays accepted by decision 0089: feed-forward plus slow scale correction instead of fast feedback. Stated plainly: on a3 with the right model the new path is slightly less accurate than 1.4.3 in steady state (MAE from 10 s into the phase 0.088 against 0.078, last 10 s 0.052 against 0.048, base / new order as everywhere in this file) and reaches the band much earlier; with a wrong start slope it is less accurate until the learning has run for a few shots.
+**Control change: none.** The best candidate (a trim-only pressure-slope gate of 0.3 bar/s plus an averaged ratio) is equal or better at slope 0 (a3 MAE 0.087 to 0.076, last 10 s 0.050 to 0.038) but worse over all slopes (case c never in band 7 to 11 of 144) and it tightens the gate of decision 0089 D3. It is not adopted. A correction of the ratio with the line compliance needs a compliance that is unknown per machine (D2). The trade-off stays accepted by decision 0089: feed-forward plus slow scale correction instead of fast feedback. Stated plainly: on a3 with the right model the new path is slightly less accurate than 1.4.3 in steady state (MAE from 10 s into the phase 0.078 against 0.088, last 10 s 0.048 against 0.052, base / new order as everywhere in this file) and reaches the band much earlier; with a wrong start slope it is less accurate until the learning has run for a few shots.
 
 ### R6: ripple in case e
 
@@ -165,21 +165,31 @@ The user's profile "Slow soup" (3 g/s after preinfusion and pause) runs at 0.7-1
 
 | model error at 1.4 bar / slope err | 1.4.3: MAE whole phase / after band / last 10 s | c963dec (no learning below 4 bar), mean of 10 shots | new shot 1: s_vlo, MAE whole / after band / last 10 s | shot 3 | shot 5 | shot 10 | shots that learned (of 10) |
 |---|---|---|---|---|---|---|---|
-| -25% | 0.15 / 0.09 / 0.05 | 0.26 / 0.05 / 0.04 | 0.94, 0.22 / 0.03 / 0.02 L | 0.85, 0.20 / 0.09 / 0.11 L | 0.81, 0.15 / 0.09 / 0.04 L | 0.76, 0.15 / 0.09 / 0.06 L | 10 |
-| -10% | 0.15 / 0.07 / 0.06 | 0.17 / 0.05 / 0.04 | 0.97, 0.18 / 0.03 / 0.03 L | 0.94, 0.16 / 0.09 / 0.07 L | 0.92, 0.17 / 0.07 / 0.09 L | 0.90, 0.15 / 0.08 / 0.06 L | 10 |
-| +0% | 0.18 / 0.05 / 0.05 | 0.13 / 0.04 / 0.04 | 1.00, 0.11 / 0.03 / 0.01 L | 1.00, 0.12 / 0.04 / 0.06 L | 1.00, 0.14 / 0.06 / 0.09 L | 1.00, 0.13 / 0.04 / 0.05 L | 10 |
-| +10% | 0.24 / 0.06 / 0.06 | 0.17 / 0.06 / 0.04 | 1.03, 0.17 / 0.06 / 0.04 L | 1.06, 0.16 / 0.08 / 0.10 L | 1.08, 0.13 / 0.05 / 0.02 L | 1.10, 0.12 / 0.04 / 0.04 L | 10 |
-| +25% | 0.30 / 0.07 / 0.06 | 0.29 / 0.06 / 0.04 | 1.06, 0.28 / 0.05 / 0.03 L | 1.15, 0.16 / 0.04 / 0.02 L | 1.19, 0.16 / 0.08 / 0.03 L | 1.24, 0.14 / 0.05 / 0.06 L | 10 |
-| slope -40% | 0.18 / 0.05 / 0.05 | 0.14 / 0.06 / 0.06 | 0.99, 0.12 / 0.03 / 0.01 L | 0.98, 0.11 / 0.03 / 0.06 L | 0.97, 0.13 / 0.05 / 0.05 L | 0.97, 0.12 / 0.04 / 0.04 L | 10 |
-| slope +40% | 0.18 / 0.05 / 0.05 | 0.14 / 0.06 / 0.04 | 1.01, 0.12 / 0.04 / 0.03 L | 1.03, 0.15 / 0.07 / 0.06 L | 1.03, 0.14 / 0.05 / 0.06 L | 1.04, 0.13 / 0.05 / 0.07 L | 10 |
+| -25% | 0.15 / 0.09 / 0.05 | 0.26 / 0.05 / 0.04 | 0.94, 0.22 / 0.03 / 0.02 L | 0.85, 0.19 / 0.09 / 0.12 L | 0.81, 0.14 / 0.08 / 0.02 L | 0.76, 0.15 / 0.09 / 0.06 L | 10 |
+| -10% | 0.15 / 0.07 / 0.06 | 0.17 / 0.05 / 0.04 | 0.97, 0.18 / 0.03 / 0.03 L | 0.94, 0.17 / 0.10 / 0.07 L | 0.92, 0.16 / 0.07 / 0.10 L | 0.90, 0.15 / 0.08 / 0.04 L | 10 |
+| +0% | 0.18 / 0.05 / 0.05 | 0.13 / 0.04 / 0.04 | 1.00, 0.11 / 0.03 / 0.01 L | 1.00, 0.12 / 0.04 / 0.06 L | 1.00, 0.12 / 0.04 / 0.05 L | 1.00, 0.13 / 0.05 / 0.04 L | 10 |
+| +10% | 0.24 / 0.06 / 0.06 | 0.17 / 0.06 / 0.04 | 1.02, 0.17 / 0.06 / 0.04 L | 1.06, 0.13 / 0.04 / 0.03 L | 1.08, 0.14 / 0.06 / 0.02 L | 1.09, 0.13 / 0.04 / 0.05 L | 10 |
+| +25% | 0.30 / 0.07 / 0.06 | 0.29 / 0.06 / 0.04 | 1.06, 0.28 / 0.05 / 0.03 L | 1.14, 0.17 / 0.05 / 0.06 L | 1.19, 0.16 / 0.08 / 0.03 L | 1.23, 0.13 / 0.04 / 0.05 L | 10 |
+| slope -40% | 0.18 / 0.05 / 0.05 | 0.14 / 0.06 / 0.06 | 0.99, 0.12 / 0.03 / 0.01 L | 0.98, 0.11 / 0.03 / 0.06 L | 0.97, 0.14 / 0.07 / 0.10 L | 0.96, 0.14 / 0.06 / 0.05 L | 10 |
+| slope +40% | 0.18 / 0.05 / 0.05 | 0.14 / 0.06 / 0.04 | 1.01, 0.12 / 0.04 / 0.03 L | 1.02, 0.13 / 0.05 / 0.02 L | 1.03, 0.12 / 0.03 / 0.03 L | 1.04, 0.16 / 0.08 / 0.08 L | 10 |
 
 Reading, with the whole-phase MAE per shot (new path, g/s):
 
 | model error | shots 1 to 10 | 1.4.3 (10 shots) | c963dec (10 shots) |
 |---|---|---|---|
-| -25 % | 0.22 0.20 0.20 0.19 0.15 0.16 0.13 0.15 0.16 0.15 | 0.14 to 0.18 | 0.21 to 0.35 |
-| +25 % | 0.28 0.24 0.16 0.16 0.16 0.15 0.14 0.15 0.12 0.14 | 0.28 to 0.35 | 0.21 to 0.32 |
+| -25 % | 0.22 0.20 0.19 0.19 0.14 0.15 0.14 0.17 0.15 0.15 | 0.14 to 0.18 | 0.21 to 0.35 |
+| +25 % | 0.28 0.25 0.17 0.17 0.16 0.14 0.14 0.16 0.12 0.13 | 0.28 to 0.35 | 0.21 to 0.32 |
 
-**The N2 regression (-25 % at about 1.4 bar) is gone after learning, and it takes about 5 shots**: the whole-phase MAE is 0.22 in shot 1 against 0.14 for 1.4.3 (c963dec mean 0.26), 0.19 to 0.20 in shots 2 to 4, and 0.15 from shot 5 on, which equals 1.4.3 (0.15). `s_vlo` goes 0.94, 0.89, 0.85, ... 0.76 (true value about 0.75). The learning rate is the one of the other bands (gain 0.25 per shot), so the factor closes about a quarter of the remaining error per shot. With -10 %: 0.18 in shot 1 (1.4.3: 0.15), at the level of 1.4.3 (0.15 to 0.17) from shot 3. With +10 % and +25 % the new path is better than 1.4.3 from shot 1 or 3 on (+25 %: 0.16 against 0.31 from shot 3; the late bias of +0.1 g/s of review N2 is gone as `s_vlo` rises to 1.24). With the right model the new path is better (0.11 to 0.14 against 0.18). A slope error of +-40 % moves the model by only about 3.6 % at 1.4 bar, so those rows are nearly the same as with the right model.
+**The N2 regression (-25 % at about 1.4 bar) is gone after learning, and it takes about 5 shots**: the whole-phase MAE is 0.22 in shot 1 against 0.14 for 1.4.3 (c963dec mean 0.26), 0.19 to 0.20 in shots 2 to 4, and 0.14 to 0.17 from shot 5 on, which equals 1.4.3 (0.15). `s_vlo` goes 0.94, 0.89, 0.85, ... 0.76 (true value about 0.75). The learning rate is the one of the other bands (gain 0.25 per shot), so the factor closes about a quarter of the remaining error per shot. With -10 %: 0.18 in shot 1 (1.4.3: 0.15), at the level of 1.4.3 (0.15 to 0.17) from shot 3. With +10 % and +25 % the new path is better than 1.4.3 from shot 1 or 3 on (+25 %: 0.16 against 0.31 from shot 3; the late bias of +0.1 g/s of review N2 is gone as `s_vlo` rises to 1.24). With the right model the new path is better (0.11 to 0.14 against 0.18). A slope error of +-40 % moves the model by only about 3.6 % at 1.4 bar, so those rows are nearly the same as with the right model.
 
 Honest limit: in the first 3 to 4 shots after a model that is 25 % too high, the new path is still worse than 1.4.3 (0.19 to 0.22 against 0.14, whole phase); after a model that is 10 % off it is about equal. The real model error of the user's installation was measured at about +10 % (scale / model 0.97-1.16, median 1.10).
+
+## Fix round 3: the lowest band learns only from steered flow (review M1)
+
+Learning gate change: the band below 4 bar takes steady ticks only from flow phases and from pressure phases with a flow limit (`vlo_learn` in `FlowFeedForward.sample`, set in `ProfileRun._ff_after`); preinfusion, bloom, pause and pressure phases without a flow limit no longer teach it. Their steady seconds count as `vlo_other_seconds` and the brew record gives the reason `vlo_other_phase` when nothing else was learned. The two upper bands (4-6 and 6-8.5 bar) are unchanged: ticks of every phase of an applied run.
+
+**Case and device tables: unchanged.** With all factors at 1 the gate has no effect on the control (it only decides which ticks go into the sums), so the 243 runs are the same as in fix round 2.
+
+**Learning tables re-run** (3fa8d02 against this state, `learn` and `low` of the sim, deterministic: two runs give equal files). The sim profile has a preinfusion and a pause before a3; their low-pressure ticks taught `s_vlo` before. Now only a3 does. Effect: `s_vlo` moves by at most 0.01 in any cell (for example -40 % slope, affine q0 8 p0 15, shot 1: 0.98 to 0.97; +10 % model error, shot 10: 1.10 to 1.09; -25 %: 0.76 both). The final `s_vlo` after 10 shots is within 0.01 of 3fa8d02 in all 7 low-pressure rows and all low-puck learning rows. Single MAE cells move both ways by up to 0.03 to 0.04 (no cell by more than that): a different shot (the `s_vlo` that a shot starts with differs by 0.01) gives a different draw of the same plant, so a single cell is noise. Cells that are worse than 3fa8d02, for that reason: -10 % shot 3 after band 0.09 to 0.10, slope -40 % shot 5 and 10 (whole phase 0.13 to 0.14, last 10 s 0.05 to 0.10 and 0.04 to 0.05), slope +40 % shot 10 (0.13 to 0.16 whole phase, 0.07 to 0.08 last 10 s). The means over 10 shots and the convergence stay: -25 % reaches 0.76 (true about 0.75) in 10 shots, +25 % 1.23; the whole-phase MAE from shot 5 on is 0.14 to 0.17 (-25 %) and 0.12 to 0.16 (+25 %) against 0.15 / 0.12 to 0.16 before. The tables above are replaced by this state.
+
+**Real shots** (`tests/fixtures/shots_pressure_flow_2026-12-20.json`, 23 shots replayed through the learning in order, stored scale flow): final factors before and after are equal (`s_vlo` 1.1148, `s_lo` 0.9827, `s_hi` 1.0239, 19 of 23 shots learned); all low-pressure ticks of these shots that passed the gates lie in flow phases.

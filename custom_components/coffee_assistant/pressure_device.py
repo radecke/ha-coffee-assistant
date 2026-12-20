@@ -22,7 +22,7 @@ Optional (1.5.0): the numbers of the pump mode ``flow`` (the feed-forward on the
 flow`` and the model parameters (``const.PRESSURE_DEVICE_FLOW_*``). ``detect`` finds them all or not
 at all (``DeviceEntities.flow``); firmware without them keeps Home Assistant's own feed-forward, with
 no error and one debug log. For a flow setpoint ``DeviceLink`` writes, in this order: the maximum
-pressure, the model parameters, the two levels, the cap, the target flow, the mode. A parameter is
+pressure, the model parameters, the three levels, the cap, the target flow, the mode. A parameter is
 written only when it differs from what the device has; the levels (``FlowParams.device_values``:
 the band factors times the trim) at most once a second.
 
@@ -85,7 +85,7 @@ MODE_CONFIRM_AFTER = 2.0
 TARGET_STEP = 0.05
 # ... a target flow when it moved this much (g/s) ...
 FLOW_TARGET_STEP = 0.01
-# ... the two levels of the flow model (the trim is folded into them) at most this often (s), and
+# ... the three levels of the flow model (the trim is folded into them) at most this often (s), and
 # only when one changed.
 TRIM_INTERVAL = 1.0
 # ... and at most this often (s), except the last value of a ramp.
@@ -321,7 +321,7 @@ class Setpoint:
     cap: float | None = None
     step: bool = False  # the target steps up: send it at once and mark it (button ``Pressure step``)
     # Mode flow: the target flow (g/s) and the model parameters by object id
-    # (``const.PRESSURE_DEVICE_FLOW_PARAMS``; the two levels carry the in-shot trim).
+    # (``const.PRESSURE_DEVICE_FLOW_PARAMS``; the three levels carry the in-shot trim).
     flow: float | None = None
     flow_params: Mapping[str, float] | None = None
 
