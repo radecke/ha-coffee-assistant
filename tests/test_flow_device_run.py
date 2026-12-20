@@ -211,13 +211,13 @@ async def test_4b_the_device_gets_the_model_then_the_target_then_the_mode(
         {const.PRESSURE_DEVICE_FLOW_KEYS[k]: v for k, v in FlowParams(
             a=5.4, s_lo=1.0, s_hi=1.0, gamma=throttle.model.gamma, f_m=throttle.model_min,
             f=throttle.pump_min).device_values().items()})
-    # The maximum pressure, the seven parameters (the levels last), the cap of the phase (none: 0),
+    # The maximum pressure, the eight parameters (the levels last), the cap of the phase (none: 0),
     # the target flow, and the mode flow LAST.
     assert dev.order() == [
         "number.max_pressure", *(f"number.{oid}" for oid in PARAM_IDS),
         "number.pressure_cap", "number.target_flow", "select.pump_mode",
     ]
-    assert len(PARAM_IDS) == 7 and PARAM_IDS[-2:] == ["flow_level_low", "flow_level_high"]
+    assert len(PARAM_IDS) == 8 and PARAM_IDS[-3:] == ["flow_level_low", "flow_level_high", "flow_level_very_low"]
     written = {e.removeprefix("number."): v for d, e, v in dev.calls if d == "number"}
     assert written["max_pressure"] == pytest.approx(run.run.max_pressure)
     for oid in PARAM_IDS:
@@ -307,18 +307,19 @@ async def test_4b_the_levels_go_at_most_once_a_second_and_the_others_not_at_all(
     run = await _brew(hass, throttle, scale, tclock, pump, seconds=2.0)
     ff = run.run._ff  # noqa: SLF001
     low, high = "number.flow_level_low", "number.flow_level_high"
-    assert dev.of(low) == [1.0] and dev.of(high) == [1.0]
+    vlo = "number.flow_level_very_low"
+    assert dev.of(low) == [1.0] and dev.of(high) == [1.0] and dev.of(vlo) == [1.0]
     n = len(dev.calls)
-    ff.params = ff.params.with_trim(1.1)  # the in-shot trim moves: both levels move together
+    ff.params = ff.params.with_trim(1.1)  # the in-shot trim moves: all three levels move together
     await _drive(hass, scale, tclock, pump, seconds=0.5, pressure=lambda s, p: 4.0)
-    assert dev.of(low) == [1.0, 1.1] and dev.of(high) == [1.0, 1.1]
-    assert len(dev.calls) == n + 2
+    assert dev.of(low) == [1.0, 1.1] and dev.of(high) == [1.0, 1.1] and dev.of(vlo) == [1.0, 1.1]
+    assert len(dev.calls) == n + 3
     ff.params = ff.params.with_trim(1.2)  # 0.5 s after the last write: held back
     await _drive(hass, scale, tclock, pump, seconds=0.4, pressure=lambda s, p: 4.0)
     assert dev.of(low) == [1.0, 1.1] and dev.of(high) == [1.0, 1.1]
     await _drive(hass, scale, tclock, pump, seconds=0.7, pressure=lambda s, p: 4.0)  # a second has passed
     assert dev.of(low) == [1.0, 1.1, 1.2] and dev.of(high) == [1.0, 1.1, 1.2]
-    assert [e for e in dev.order()[n:] if e not in (low, high)] == []  # the other parameters stay
+    assert [e for e in dev.order()[n:] if e not in (low, high, vlo)] == []  # the other parameters stay
     n = len(dev.calls)
     await _drive(hass, scale, tclock, pump, seconds=3.0, pressure=lambda s, p: 4.0)  # unchanged: nothing
     assert len(dev.calls) == n
@@ -483,3 +484,30 @@ async def test_r1_in_mode_flow_the_power_in_effect_is_the_controller_power(
     history = {round(h[1], 3) for h in run.run._ff._history if h[0] >= 2.0}  # noqa: SLF001
     assert history == {35.0}
     assert run.run.trace[-1][1] == 35.0  # the trace follows the device, not the run's own wish
+
+
+@pytest.mark.parametrize("state", ["unknown", "unavailable"])
+async def test_r2_in_mode_flow_without_a_controller_power_nothing_is_recorded_or_learned(
+    hass: HomeAssistant, entry, tclock, state: str
+) -> None:
+    """Fix round 2 (N3): ``Controller power`` unknown or unavailable in mode flow. Home Assistant's own
+    feed-forward power is then not what the pump gets, so the model takes no history point, no trim
+    sample and no band tick (the skip is counted as ``no_device_power``); with the number back it
+    records again."""
+    station, throttle, pump, dev, scale = await _rig(hass, entry, tclock, FLOW_CAP)
+    hass.states.async_set("sensor.controller_power", "35", {"unit_of_measurement": "%"})
+    run = await _brew(hass, throttle, scale, tclock, pump, seconds=1.0)
+    assert dev.mode == "flow"
+    ff = run.run._ff  # noqa: SLF001
+    hass.states.async_set("sensor.controller_power", state)
+    recorded = len(ff._history)  # noqa: SLF001
+    seconds_before = dict(ff.sums.seconds)
+    trims = ff.trim_updates
+    await _drive(hass, scale, tclock, pump, seconds=3.0, pressure=lambda s, p: 5.0)
+    assert len(ff._history) == recorded  # noqa: SLF001
+    assert ff.sums.seconds == seconds_before and ff.trim_updates == trims
+    assert run.run._ff_skips.get("no_device_power", 0) > 0  # noqa: SLF001
+    assert 35.0 in {h[1] for h in ff._history}  # noqa: SLF001
+    hass.states.async_set("sensor.controller_power", "40", {"unit_of_measurement": "%"})
+    await _drive(hass, scale, tclock, pump, seconds=1.0, pressure=lambda s, p: 5.0)
+    assert len(ff._history) > recorded and ff._history[-1][1] == 40.0  # noqa: SLF001

@@ -14,9 +14,11 @@ that part is small and has no state:
   integration: ``u`` is physical % of the pump, ``f_m`` the model minimum
   (``model_minimum``: where the model flow is 0) and ``gamma`` the learned
   exponent, ``g(u) = ((u - f_m) / (100 - f_m)) ** gamma`` (0 below ``f_m``).
-* ``s(P)`` is the learned level of the pump curve in two pressure bands
-  (centres ``BAND_LO_CENTRE`` and ``BAND_HI_CENTRE`` bar): constant below the
-  low centre, linear between the centres, constant above the high one.
+* ``s(P)`` is the learned level of the pump curve in three pressure bands
+  (centres ``BAND_VLO_CENTRE``, ``BAND_LO_CENTRE`` and ``BAND_HI_CENTRE``
+  bar): constant below the first centre, linear between neighbouring centres,
+  constant above the last one (one model, one power axis; decisions.md,
+  "Fix round 2").
 * ``trim`` is the slow in-shot correction (starts at 1 each shot).
 
 The inverse ``power_for`` gives the physical power for a target flow, clamped
@@ -53,12 +55,20 @@ POWER_MAX = 100.0
 FLOW_SLOPE_REL = 0.065
 # At or below this share of ``a`` the pump is taken as stalled: 100 %.
 STALL_SHARE = 0.1
-# The two learning bands (bar) and their centres. ``s(P)`` is constant below
-# ``BAND_LO_CENTRE``, linear up to ``BAND_HI_CENTRE``, constant above.
+# The three learning bands (bar) and their centres. ``s(P)`` is constant below
+# ``BAND_VLO_CENTRE``, linear between the centres, constant above
+# ``BAND_HI_CENTRE``. The band below 4 bar (``BAND_VLO``, Matthias 2026-12-20)
+# is for slow flow profiles that never reach 4 bar (a puck that lets 3 g/s
+# through at 1 bar); its lower bound keeps the first seconds (pre-wetting,
+# the pressure near 0) out, its centre sits at the upper end of where such
+# shots run, so the whole band below it reads the one factor.
+BAND_VLO = (0.5, 4.0)
 BAND_LO = (4.0, 6.0)
 BAND_HI = (6.0, 8.5)
+BAND_VLO_CENTRE = 2.0
 BAND_LO_CENTRE = 5.0
 BAND_HI_CENTRE = 7.25
+BANDS = ("vlo", "lo", "hi")
 S_MIN, S_MAX = 0.5, 1.5
 TRIM_MIN, TRIM_MAX = 0.5, 1.6
 
@@ -68,7 +78,8 @@ class FlowParams:
     """What the model needs (the device gets exactly these numbers).
 
     ``a``: flow at 100 % and 0 bar (g/s). ``slope``: ``k``, ``b = -k * a``.
-    ``s_lo``, ``s_hi``: band factors. ``trim``: the in-shot factor.
+    ``s_lo``, ``s_hi``, ``s_vlo``: band factors (4-6 bar, 6-8.5 bar, below
+    4 bar). ``trim``: the in-shot factor.
     ``gamma``: exponent of ``g``. ``f_m``: model minimum (physical %).
     ``f``: pump minimum (physical %), the lowest power ``power_for`` gives.
     ``compliance``: line compliance (mL/bar), 0 = not used (decisions.md D2).
@@ -78,6 +89,7 @@ class FlowParams:
     slope: float = FLOW_SLOPE_REL
     s_lo: float = 1.0
     s_hi: float = 1.0
+    s_vlo: float = 1.0
     trim: float = 1.0
     gamma: float = 1.0
     f_m: float = 0.0
@@ -95,13 +107,15 @@ class FlowParams:
     def device_values(self) -> dict[str, float]:
         """The numbers the pump device needs to compute ``power_for`` itself
         (decisions.md D8): ``a``, ``b``, the band levels with the trim folded
-        in (``level_lo = s_lo * trim``, ``level_hi = s_hi * trim``), ``gamma``,
-        ``f_m`` and ``f``. The device mirrors ``power_for`` with these and the
-        constants ``BAND_LO_CENTRE``, ``BAND_HI_CENTRE`` and ``STALL_SHARE``.
-        Only the two levels change during a shot (the trim moves them, at most
-        once per second)."""
+        in (``level_vlo = s_vlo * trim``, ``level_lo = s_lo * trim``,
+        ``level_hi = s_hi * trim``), ``gamma``, ``f_m`` and ``f``. The device
+        mirrors ``power_for`` with these and the constants ``BAND_VLO_CENTRE``,
+        ``BAND_LO_CENTRE``, ``BAND_HI_CENTRE`` and ``STALL_SHARE``. Only the
+        three levels change during a shot (the trim moves them, at most once
+        per second)."""
         return {
             "a": self.a, "b": self.b,
+            "level_vlo": self.s_vlo * self.trim,
             "level_lo": self.s_lo * self.trim, "level_hi": self.s_hi * self.trim,
             "gamma": self.gamma, "f_m": self.f_m, "f": self.f,
         }
@@ -112,8 +126,8 @@ class FlowParams:
 
     def factor(self, pressure: float) -> float:
         """Level ``s(P)`` of the pump curve (band factors, interpolated)."""
-        w = band_weight(pressure)
-        return self.s_lo + (self.s_hi - self.s_lo) * w
+        w_vlo, w_hi = band_weights(pressure)
+        return self.s_lo * (1.0 - w_vlo - w_hi) + self.s_vlo * w_vlo + self.s_hi * w_hi
 
     def relative(self, power: float) -> float:
         """``g(u)`` for the physical power ``power`` (%)."""
@@ -151,13 +165,29 @@ class FlowParams:
 
 
 def band_weight(pressure: float) -> float:
-    """Weight of the high band's factor at ``pressure`` (0 below the low
+    """Weight of the high band's factor at ``pressure`` (0 up to the middle
     centre, 1 above the high one, linear between)."""
     if pressure <= BAND_LO_CENTRE:
         return 0.0
     if pressure >= BAND_HI_CENTRE:
         return 1.0
     return (pressure - BAND_LO_CENTRE) / (BAND_HI_CENTRE - BAND_LO_CENTRE)
+
+
+def band_weight_vlo(pressure: float) -> float:
+    """Weight of the lowest band's factor at ``pressure`` (1 up to the first
+    centre, 0 from the middle one on, linear between)."""
+    if pressure <= BAND_VLO_CENTRE:
+        return 1.0
+    if pressure >= BAND_LO_CENTRE:
+        return 0.0
+    return (BAND_LO_CENTRE - pressure) / (BAND_LO_CENTRE - BAND_VLO_CENTRE)
+
+
+def band_weights(pressure: float) -> tuple[float, float]:
+    """``(w_vlo, w_hi)``: the weights of the lowest and the highest factor at
+    ``pressure``; the middle factor has the rest."""
+    return band_weight_vlo(pressure), band_weight(pressure)
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -168,63 +198,80 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 class FlowFactors:
-    """The learned band factors ``s_lo`` and ``s_hi`` (start 1 and 1).
+    """The learned band factors ``s_lo`` (4-6 bar), ``s_hi`` (6-8.5 bar) and
+    ``s_vlo`` (below 4 bar), all starting at 1.
 
     One shot moves them like SmartBrew: ``s <- clamp(s * (1 + 0.25 * (ratio - 1)))``
     with ``ratio`` = the scale flow over the model flow of the shot's steady
     ticks in the band (``LEARN_GAIN``, ``RATIO_MIN``-``RATIO_MAX``)."""
 
-    def __init__(self, s_lo: float = 1.0, s_hi: float = 1.0, count: int = 0) -> None:
+    def __init__(
+        self, s_lo: float = 1.0, s_hi: float = 1.0, count: int = 0, s_vlo: float = 1.0
+    ) -> None:
         self.s_lo = s_lo
         self.s_hi = s_hi
+        self.s_vlo = s_vlo
         self.count = count
 
     def reset(self) -> None:
         self.__init__()
 
     def copy(self) -> FlowFactors:
-        return FlowFactors(self.s_lo, self.s_hi, self.count)
+        return FlowFactors(self.s_lo, self.s_hi, self.count, self.s_vlo)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"s_lo": round(self.s_lo, 5), "s_hi": round(self.s_hi, 5), "count": self.count}
+        return {
+            "s_lo": round(self.s_lo, 5), "s_hi": round(self.s_hi, 5),
+            "s_vlo": round(self.s_vlo, 5), "count": self.count,
+        }
 
     @classmethod
     def parse(cls, data: Any) -> FlowFactors | None:
+        """Restore. ``s_vlo`` is absent in a store of the earlier 1.5.0b1 build
+        (two bands): it starts at 1 then; present but invalid: None."""
         if not isinstance(data, dict):
             return None
         lo, hi, count = data.get("s_lo"), data.get("s_hi"), data.get("count", 0)
+        vlo = data.get("s_vlo", 1.0)
         if not all(
             isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-            for v in (lo, hi)
+            for v in (lo, hi, vlo)
         ):
             return None
         return cls(
             _clamp(float(lo), S_MIN, S_MAX), _clamp(float(hi), S_MIN, S_MAX),
             count if isinstance(count, int) and not isinstance(count, bool) else 0,
+            _clamp(float(vlo), S_MIN, S_MAX),
         )
 
     def update(self, entry: dict[str, Any], a: float) -> bool:
         """Learn one shot's band sums (a journal entry) with the flow at
-        100 % ``a``; False when no band was usable."""
+        100 % ``a``; False when no band was usable. Fields a stored entry of
+        the two-band build lacks count as 0."""
         if not a or a <= 0 or not math.isfinite(a):
             return False
-        old_lo, old_hi = self.s_lo, self.s_hi
+        old_vlo, old_lo, old_hi = self.s_vlo, self.s_lo, self.s_hi
         changed = False
-        for name in ("lo", "hi"):
-            scale = entry.get(f"{name}_scale", 0.0)
-            unit = entry.get(f"{name}_q", 0.0)
-            hi_part = entry.get(f"{name}_wq", 0.0)
+        for name in BANDS:
+            scale = _field(entry, f"{name}_scale")
+            unit = _field(entry, f"{name}_q")
+            hi_part = _field(entry, f"{name}_wq")
+            vlo_part = _field(entry, f"{name}_vq")
             if scale <= 0 or unit <= 0:
                 continue
-            model = a * ((unit - hi_part) * old_lo + hi_part * old_hi)
+            model = a * (
+                (unit - hi_part - vlo_part) * old_lo + hi_part * old_hi + vlo_part * old_vlo
+            )
             if model <= 0:
                 continue
             ratio = scale / model
             if not RATIO_MIN <= ratio <= RATIO_MAX:
                 continue
-            current = self.s_lo if name == "lo" else self.s_hi
+            current = {"vlo": self.s_vlo, "lo": self.s_lo, "hi": self.s_hi}[name]
             moved = _clamp(current * (1.0 + LEARN_GAIN * (ratio - 1.0)), S_MIN, S_MAX)
-            if name == "lo":
+            if name == "vlo":
+                self.s_vlo = moved
+            elif name == "lo":
                 self.s_lo = moved
             else:
                 self.s_hi = moved
@@ -234,9 +281,23 @@ class FlowFactors:
         return changed
 
 
+def _field(entry: dict[str, Any], key: str) -> float:
+    """A sample field of a journal entry: a finite number, else 0 (a stored
+    entry of the two-band build has no ``vlo_*`` fields)."""
+    value = entry.get(key, 0.0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return 0.0
+    return float(value)
+
+
 LEARN_GAIN = 0.25
 RATIO_MIN, RATIO_MAX = 0.5, 2.0
+# The sample fields every journal entry has (the two-band build wrote these; a
+# stored entry without one is dropped on restore) and the ones the third band
+# added (optional: an older entry reads them as 0, ``FlowFactors.update``).
 FLOW_FIELDS = ("lo_scale", "lo_q", "lo_wq", "hi_scale", "hi_q", "hi_wq")
+FLOW_FIELDS_NEW = ("vlo_scale", "vlo_q", "vlo_vq", "lo_vq")
+FLOW_FIELDS_ALL = FLOW_FIELDS + FLOW_FIELDS_NEW
 
 
 def flow_update(model: FlowFactors, entry: dict[str, Any], a: float = 1.0) -> bool:
@@ -279,42 +340,53 @@ STEADY_ABS = 0.1
 
 class BandSums:
     """Sums of one shot over the gated ticks, per band: seconds, scale flow,
-    unit model flow (``unit_flow``, no ``s``) and its share that belongs to
-    the high factor (``band_weight``), all weighted with the tick's time."""
+    unit model flow (``unit_flow``, no ``s``) and its shares that belong to
+    the high and to the lowest factor (``band_weights``), all weighted with
+    the tick's time."""
 
     def __init__(self) -> None:
-        self.seconds = {"lo": 0.0, "hi": 0.0}
-        self.scale = {"lo": 0.0, "hi": 0.0}
-        self.unit = {"lo": 0.0, "hi": 0.0}
-        self.hi_part = {"lo": 0.0, "hi": 0.0}
+        self.seconds = dict.fromkeys(BANDS, 0.0)
+        self.scale = dict.fromkeys(BANDS, 0.0)
+        self.unit = dict.fromkeys(BANDS, 0.0)
+        self.hi_part = dict.fromkeys(BANDS, 0.0)
+        self.vlo_part = dict.fromkeys(BANDS, 0.0)
 
     @staticmethod
     def band_of(pressure: float, upper: float) -> str | None:
-        if BAND_LO[0] <= pressure < BAND_LO[1] and pressure <= upper:
+        if pressure > upper:
+            return None
+        if BAND_VLO[0] <= pressure < BAND_VLO[1]:
+            return "vlo"
+        if BAND_LO[0] <= pressure < BAND_LO[1]:
             return "lo"
-        if BAND_HI[0] <= pressure <= min(BAND_HI[1], upper):
+        if BAND_HI[0] <= pressure <= BAND_HI[1]:
             return "hi"
         return None
 
     def add(
-        self, band: str, dt: float, scale_flow: float, unit_flow: float, weight: float
+        self, band: str, dt: float, scale_flow: float, unit_flow: float,
+        weight: float, weight_vlo: float = 0.0,
     ) -> None:
         self.seconds[band] += dt
         self.scale[band] += scale_flow * dt
         self.unit[band] += unit_flow * dt
         self.hi_part[band] += weight * unit_flow * dt
+        self.vlo_part[band] += weight_vlo * unit_flow * dt
 
     def entry(self) -> dict[str, float] | None:
         """The journal sample of the shot (bands under ``GATE_SECONDS`` empty);
         None when no band reached it."""
         out: dict[str, float] = {}
         used = False
-        for band in ("lo", "hi"):
+        for band in BANDS:
             ok = self.seconds[band] >= GATE_SECONDS
             used = used or ok
             out[f"{band}_scale"] = round(self.scale[band], 4) if ok else 0.0
             out[f"{band}_q"] = round(self.unit[band], 4) if ok else 0.0
-            out[f"{band}_wq"] = round(self.hi_part[band], 4) if ok else 0.0
+            if band != "vlo":  # below 4 bar the high factor has no weight
+                out[f"{band}_wq"] = round(self.hi_part[band], 4) if ok else 0.0
+            if band != "hi":  # from 6 bar on the lowest factor has none
+                out[f"{band}_vq"] = round(self.vlo_part[band], 4) if ok else 0.0
         return out if used else None
 
     def to_dict(self) -> dict[str, Any]:
@@ -322,8 +394,9 @@ class BandSums:
             band: {
                 "s": round(self.seconds[band], 2), "scale": round(self.scale[band], 3),
                 "q": round(self.unit[band], 3), "wq": round(self.hi_part[band], 3),
+                "vq": round(self.vlo_part[band], 3),
             }
-            for band in ("lo", "hi")
+            for band in BANDS
         }
 
 
@@ -350,7 +423,7 @@ class FlowFeedForward:
     def __init__(self, params: FlowParams, max_pressure: float = 9.0) -> None:
         self.params = params
         self.start_trim = params.trim
-        self.start_s = (params.s_lo, params.s_hi)
+        self.start_s = (params.s_lo, params.s_hi, params.s_vlo)
         self.upper = min(BAND_HI[1], max_pressure - 0.5)
         self.pressure: float | None = None  # filtered
         self._p_t: float | None = None
@@ -366,6 +439,9 @@ class FlowFeedForward:
         self.trim_updates = 0
         self.trim_log: list[tuple[float, float]] = []  # (t, trim) per update, for the simulation
         self.reason: str | None = None  # why nothing was learned (record)
+        # Seconds of steady ticks that passed every gate but lay in no band
+        # (below 0.5 bar or above the upper limit): the record names them.
+        self.outside_seconds = 0.0
 
     # ------------------------------------------------------------ pressure
 
@@ -445,13 +521,15 @@ class FlowFeedForward:
         trim = window[-1][3]
         if learn and dt > 0:
             band = BandSums.band_of(p_mean, self.upper)
-            if band is not None:
+            if band is None:
+                self.outside_seconds += dt
+            else:
                 unit = sum(params.unit_flow(u, p) for _t, u, p, _tr in window) / len(window)
-                weight = band_weight(p_mean)
-                self.sums.add(band, dt, scale_flow, unit, weight)
+                w_vlo, w_hi = band_weights(p_mean)
+                self.sums.add(band, dt, scale_flow, unit, w_hi, w_vlo)
                 if phase is not None:
                     self.phase_sums.setdefault(phase, BandSums()).add(
-                        band, dt, scale_flow, unit, weight
+                        band, dt, scale_flow, unit, w_hi, w_vlo
                     )
         if not trim_ok:
             return "no_phase"

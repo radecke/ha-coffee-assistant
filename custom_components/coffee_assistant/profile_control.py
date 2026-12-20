@@ -570,6 +570,10 @@ class ProfileControl:
             t, weight, flow, power, fresh, pressure=pressure, pressure_lost=lost,
             flow_fast=run.fast.flow, flow_span=run.fast.span, flow_noise=run.fast.noise,
             pressure_age=self._pressure_age(), device_power=device_power,
+            power_unknown=(
+                device_power is None and run.device is not None
+                and run.device.mode == MODE_FLOW
+            ),
         )
         if prun.shot_over and run.apply:
             self._profile_end(run)

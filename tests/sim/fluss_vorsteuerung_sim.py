@@ -9,6 +9,8 @@ two result files into ``fluss_vorsteuerung.md``.
 
     python3 tests/sim/fluss_vorsteuerung_sim.py run out.json [variant]
     python3 tests/sim/fluss_vorsteuerung_sim.py learn out.json
+    python3 tests/sim/fluss_vorsteuerung_sim.py low out.json        # low-pressure learning ("Slow soup")
+    python3 tests/sim/fluss_vorsteuerung_sim.py low-table base_low.json new_low.json
     python3 tests/sim/fluss_vorsteuerung_sim.py compare base.json new.json > tables.md
 
 Plant variants (``plant_space``): pump curve affine q0 6/8/10 g/s with p0 12/15
@@ -126,7 +128,10 @@ def device_power(v: dict, target: float, pressure: float) -> float:
     if target <= 0.0:
         return v["f"]
     w = min(1.0, max(0.0, (pressure - fm.BAND_LO_CENTRE) / (fm.BAND_HI_CENTRE - fm.BAND_LO_CENTRE)))
-    sc = (v["level_lo"] + (v["level_hi"] - v["level_lo"]) * w) * qf
+    wv = 0.0
+    if "level_vlo" in v:  # three levels (fix round 2); the earlier tree has two
+        wv = min(1.0, max(0.0, (fm.BAND_LO_CENTRE - pressure) / (fm.BAND_LO_CENTRE - fm.BAND_VLO_CENTRE)))
+    sc = (v["level_lo"] * (1.0 - w - wv) + v["level_hi"] * w + v.get("level_vlo", 0.0) * wv) * qf
     if sc <= 0.0:
         return v["f"]
     share = target / sc
@@ -297,7 +302,7 @@ def _device_step(t: float, m, prun, p: dict, dev: dict, rng) -> None:
         m.pending.append((t + DEVICE_LATENCY, u))
 
 
-def simulate(case: str, p: dict, seed: int, *, factors=(1.0, 1.0), compliance=0.0, device=False,
+def simulate(case: str, p: dict, seed: int, *, factors=(1.0, 1.0, 1.0), compliance=0.0, device=False,
              consts: dict | None = None) -> dict:
     """One shot. ``consts``: overrides of ``flow_model`` / ``profiles`` constants (tuning runs)."""
     for name, value in (consts or {}).items():
@@ -305,8 +310,9 @@ def simulate(case: str, p: dict, seed: int, *, factors=(1.0, 1.0), compliance=0.
         setattr(mod, name, value)
     spec = case_spec(case)
     r = PUCK_R[p["puck"]]
+    # ``plant_q0``: the pump's real flow at 0 bar when it differs from the model's ``a`` (= q0): a model error.
     m = Plant(
-        r, p["dead"], seed, curve=p["curve"], q0=p["q0"], p0=p["p0"],
+        r, p["dead"], seed, curve=p["curve"], q0=p.get("plant_q0", p["q0"]), p0=p["p0"],
         seal=ps.SEAL if p.get("seal", True) and spec.get("seal", True) else None,
         scale_delay=p["lag"], channel_at=15.0 if p["puck"] == "channel" else None,
     )
@@ -324,6 +330,7 @@ def simulate(case: str, p: dict, seed: int, *, factors=(1.0, 1.0), compliance=0.
         params = fm.FlowParams(
             a=p["q0"], slope=fm.FLOW_SLOPE_REL * (1.0 + p["slope_err"]), s_lo=factors[0], s_hi=factors[1],
             gamma=1.0, f_m=PUMP_MIN, f=PUMP_MIN, compliance=compliance,
+            **({"s_vlo": factors[2]} if "s_vlo" in fm.FlowParams.__dataclass_fields__ else {}),
         )
         kw["flow_model"] = params
     prun = pf.ProfileRun(
@@ -537,13 +544,83 @@ def learn_one(args):
     factors = fm.FlowFactors()
     out = []
     for n in range(10):
-        res = simulate("a3", p, 100 + n, factors=(factors.s_lo, factors.s_hi))
+        res = simulate("a3", p, 100 + n, factors=(factors.s_lo, factors.s_hi, factors.s_vlo))
         m = metrics("a3", p, res)
         entry = res["prun"]._ff.entry()  # noqa: SLF001
         learned = entry is not None and factors.update(entry, q0)
-        out.append({"shot": n + 1, "s_lo": factors.s_lo, "s_hi": factors.s_hi, "mae": m["mae"],
+        out.append({"shot": n + 1, "s_lo": factors.s_lo, "s_hi": factors.s_hi,
+                    "s_vlo": getattr(factors, "s_vlo", 1.0), "mae": m["mae"],
                     "err10": m["err10"], "learned": bool(learned), "never": m["never"]})
     return {"key": [slope_err, puck, q0, p0, curve], "shots": out}
+
+
+# ------------------------------------------- learning at low pressure ("Slow soup")
+# A flow profile of 3 g/s after the preinfusion and the pause on a puck that lets 3 g/s through at 1.4 bar
+# (R = 1.4 / 3 bar per g/s): the user's profile runs at 0.7-1.6 bar in all 8 stored shots (fixture
+# shots_pressure_flow_2026-12-20.json). ``x`` is the model error at 1.4 bar: the pump's real flow there is
+# model * (1 + x) (the plant's q0 is set so that it is), ``slope_err`` is the start slope error as in the other
+# learning table. Base 1.4.3 has no model: it is run once for the reference MAE.
+LOW_R = 1.4 / 3.0
+LOW_P = 1.4
+
+
+def low_plant(x: float, slope_err: float = 0.0, seal: bool = True) -> dict:
+    a, p0 = 8.0, 15.0
+    k = 0.065  # the model's slope without its error (fm.FLOW_SLOPE_REL in the new tree)
+    q0_real = (1.0 - k * LOW_P) * a * (1.0 + x) / (1.0 - LOW_P / p0)
+    return dict(NOMINAL, puck="low", q0=a, plant_q0=q0_real, p0=p0, slope_err=slope_err, seal=seal)
+
+
+def low_learn_one(args):
+    x, slope_err, shots = args
+    PUCK_R["low"] = LOW_R
+    p = low_plant(x, slope_err)
+    factors = fm.FlowFactors() if NEW else None
+    out = []
+    for n in range(shots):
+        fac = (factors.s_lo, factors.s_hi, getattr(factors, "s_vlo", 1.0)) if NEW else (1.0, 1.0, 1.0)
+        res = simulate("a3", p, 100 + n, factors=fac)
+        m = metrics("a3", p, res)
+        learned = False
+        if NEW:
+            entry = res["prun"]._ff.entry()  # noqa: SLF001
+            learned = entry is not None and factors.update(entry, p["q0"])
+        out.append({"shot": n + 1, "s_vlo": getattr(factors, "s_vlo", 1.0) if NEW else 1.0, "mae_all": m["mae_all"], "mae": m["mae"],
+                    "err10": m["err10"], "learned": bool(learned), "never": m["never"],
+                    "bias": None})
+    return {"key": [x, slope_err], "shots": out}
+
+
+LOW_CASES = [(x, 0.0) for x in (-0.25, -0.10, 0.0, 0.10, 0.25)] + [(0.0, -0.4), (0.0, 0.4)]
+
+
+def run_low(out: str, shots: int = 10) -> None:
+    with Pool() as pool:
+        rows = pool.map(low_learn_one, [(x, se, shots) for x, se in LOW_CASES])
+    Path(out).write_text(json.dumps(rows))
+    print(len(rows), "low-pressure learning rows ->", out)
+
+
+def low_table(base_path: str, new_path: str, prev_path: str | None = None) -> None:
+    base = {tuple(r["key"]): r for r in json.loads(Path(base_path).read_text())}
+    prev = {tuple(r["key"]): r for r in json.loads(Path(prev_path).read_text())} if prev_path else {}
+    new = json.loads(Path(new_path).read_text())
+    print("| model error at 1.4 bar / slope err | 1.4.3: MAE whole phase / after band / last 10 s | c963dec (no learning below 4 bar), mean of 10 shots | new shot 1: s_vlo, MAE whole / after band / last 10 s "
+          "| shot 3 | shot 5 | shot 10 | shots that learned (of 10) |")
+    print("|---|---|---|---|---|---|---|---|")
+    for r in new:
+        k = tuple(r["key"])
+        b = base[k]["shots"]
+        bm = lambda key: _f(statistics.fmean(s[key] for s in b if s[key] is not None))  # noqa: E731
+        cells = []
+        for i in (0, 2, 4, 9):
+            s = r["shots"][i]
+            cells.append(f"{s['s_vlo']:.2f}, {_f(s['mae_all'])} / {_f(s['mae'])} / {_f(s['err10'])}{' L' if s['learned'] else ''}")
+        label = f"{k[0]:+.0%}" if k[1] == 0 else f"slope {k[1]:+.0%}"
+        pv = prev.get(k, {}).get("shots", [])
+        pm = lambda key: _f(statistics.fmean(s[key] for s in pv if s[key] is not None)) if pv else "-"  # noqa: E731
+        print(f"| {label} | {bm('mae_all')} / {bm('mae')} / {bm('err10')} | {pm('mae_all')} / {pm('mae')} / {pm('err10')} | " + " | ".join(cells)
+              + f" | {sum(1 for s in r['shots'] if s['learned'])} |")
 
 
 # Learning plants: a3 (3 g/s) must be deliverable, ``feasible(p, 3.0)``. The old "high" puck (R = 3.0) cannot (it
@@ -644,7 +721,7 @@ def learn_table(path: str) -> None:
         for k in (0, 2, 4, 9):
             s = r["shots"][k]
             # "L": this shot learned (its journal sample was accepted)
-            cells.append(f"s {s['s_lo']:.2f}/{s['s_hi']:.2f}, MAE {_f(s['mae'])}{' L' if s['learned'] else ''}")
+            cells.append(f"s {s['s_lo']:.2f}/{s['s_hi']:.2f}/{s.get('s_vlo', 1.0):.2f}, MAE {_f(s['mae'])}{' L' if s['learned'] else ''}")
         n_learned = sum(1 for s in r["shots"] if s["learned"])
         maes = [s["mae"] for s in r["shots"] if s["mae"] is not None]
         print(f"| {se:+.0%} | {puck} | {curve} q0 {q0:g} p0 {p0:g} | {n_learned} | " + " | ".join(cells)
@@ -657,6 +734,10 @@ if __name__ == "__main__":
         run_all(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "default")
     elif cmd == "learn":
         run_learn(sys.argv[2])
+    elif cmd == "low":
+        run_low(sys.argv[2])
+    elif cmd == "low-table":
+        low_table(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
     elif cmd == "compare":
         compare(sys.argv[2], sys.argv[3])
     elif cmd == "stress":

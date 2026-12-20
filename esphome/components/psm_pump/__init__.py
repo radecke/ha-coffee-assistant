@@ -110,6 +110,7 @@ FLOW_PARAM_ENTITIES = (
     ("flow_pump_minimum", "Flow pump minimum", "%", 0.0, 100.0, 0.1),
     ("flow_level_low", "Flow level low", None, 0.2, 2.5, 0.001),
     ("flow_level_high", "Flow level high", None, 0.2, 2.5, 0.001),
+    ("flow_level_very_low", "Flow level very low", None, 0.2, 2.5, 0.001),
 )
 PUMP_MODE_OPTIONS = ["power", "pressure", "cap", "flow"]  # index = PumpMode in pump_logic.h
 PRESSURE_MAX_TARGET = 16.0  # bar, also the most the cap number takes

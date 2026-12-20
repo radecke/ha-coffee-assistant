@@ -16,7 +16,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from custom_components.coffee_assistant.flow_model import (  # noqa: E402
+    BAND_VLO,
+    BAND_VLO_CENTRE,
     FLOW_FIELDS,
+    FLOW_FIELDS_ALL,
     FLOW_SLOPE_REL,
     S_MAX,
     S_MIN,
@@ -30,6 +33,8 @@ from custom_components.coffee_assistant.flow_model import (  # noqa: E402
     FlowFeedForward,
     FlowParams,
     band_weight,
+    band_weight_vlo,
+    band_weights,
     flow_journal,
     parse_flow_journal,
 )
@@ -109,15 +114,33 @@ def test_relative_curve() -> None:
 
 
 def test_band_interpolation() -> None:
-    p = FlowParams(a=5.0, s_lo=0.8, s_hi=1.2)
-    assert p.factor(0.0) == p.factor(3.0) == p.factor(5.0) == pytest.approx(0.8)
+    """Three levels: constant below 2 bar, linear 2-5 and 5-7.25, constant above."""
+    p = FlowParams(a=5.0, s_vlo=0.7, s_lo=0.8, s_hi=1.2)
+    assert p.factor(0.0) == p.factor(1.0) == p.factor(2.0) == pytest.approx(0.7)
+    assert p.factor(5.0) == pytest.approx(0.8)
+    assert p.factor(3.5) == pytest.approx(0.75)  # half way between 2 and 5 bar
     assert p.factor(6.125) == pytest.approx(1.0)
     assert p.factor(7.25) == p.factor(9.0) == pytest.approx(1.2)
-    steps = [p.factor(5.0 + 0.1 * i) for i in range(23)]
+    steps = [p.factor(2.0 + 0.1 * i) for i in range(53)]
     assert all(b >= a for a, b in zip(steps, steps[1:], strict=False))
     assert band_weight(4.0) == 0.0 and band_weight(8.0) == 1.0
-    flat = FlowParams(a=5.0, s_lo=0.9, s_hi=0.9)
-    assert {round(flat.factor(x), 12) for x in (0, 5, 6, 7.25, 9)} == {0.9}
+    assert band_weight_vlo(1.0) == 1.0 and band_weight_vlo(5.0) == 0.0
+    assert band_weight_vlo(3.5) == pytest.approx(0.5)
+    assert band_weights(3.5) == (pytest.approx(0.5), 0.0) and band_weights(6.125) == (0.0, pytest.approx(0.5))
+    assert BAND_VLO_CENTRE == 2.0
+    flat = FlowParams(a=5.0, s_lo=0.9, s_hi=0.9, s_vlo=0.9)
+    assert {round(flat.factor(x), 12) for x in (0, 1, 3, 5, 6, 7.25, 9)} == {0.9}
+    # Without a learned lowest level (1.0) the two-level curve of the earlier build is only changed below 5 bar.
+    two = FlowParams(a=5.0, s_lo=0.8, s_hi=1.2)
+    assert two.factor(6.125) == pytest.approx(1.0) and two.factor(5.0) == pytest.approx(0.8)
+    assert two.factor(1.0) == pytest.approx(1.0)
+
+
+def test_device_values_carry_the_three_levels_with_the_trim() -> None:
+    p = FlowParams(a=6.0, s_vlo=0.9, s_lo=1.1, s_hi=1.3, trim=1.1)
+    dev = p.device_values()
+    assert dev["level_vlo"] == pytest.approx(0.99) and dev["level_lo"] == pytest.approx(1.21)
+    assert dev["level_hi"] == pytest.approx(1.43)
 
 
 def test_trim_scales_flow_and_with_trim() -> None:
@@ -305,7 +328,9 @@ def test_no_response_expected_at_the_clamp_of_the_power() -> None:
 
 def test_band_assignment() -> None:
     of = BandSums.band_of
-    assert of(3.99, 8.5) is None
+    assert BAND_VLO == (0.5, 4.0)
+    assert of(0.49, 8.5) is None and of(0.0, 8.5) is None  # pre-wetting, the pressure near 0
+    assert of(0.5, 8.5) == "vlo" and of(1.4, 8.5) == "vlo" and of(3.99, 8.5) == "vlo"
     assert of(4.0, 8.5) == "lo" and of(5.99, 8.5) == "lo"
     assert of(6.0, 8.5) == "hi" and of(8.5, 8.5) == "hi"
     assert of(8.51, 8.5) is None
@@ -323,24 +348,38 @@ def test_upper_limit_follows_the_machine(max_pressure: float, upper: float) -> N
 
 
 def test_sums_from_a_shot_fill_the_band_of_the_pressure() -> None:
-    for pressure, band, other in ((5.0, "lo", "hi"), (7.0, "hi", "lo")):
+    for pressure, band in ((1.4, "vlo"), (5.0, "lo"), (7.0, "hi")):
         ff = _ff()
         _drive(ff, 0.0, 12.0, pressure, 60.0)
         for i in range(10):
             _sample(ff, 12.0 + 0.5 * i, 3.0, trim_ok=False)
-        assert ff.sums.seconds[band] > 0 and ff.sums.seconds[other] == 0
+        assert ff.sums.seconds[band] > 0
+        assert all(ff.sums.seconds[o] == 0 for o in ("vlo", "lo", "hi") if o != band)
         assert ff.phase_sums[0].seconds[band] == ff.sums.seconds[band]
+        assert ff.outside_seconds == 0.0
+    low = _ff()
+    _drive(low, 0.0, 20.0, 1.4, 60.0)  # below 2 bar: all of the model flow belongs to the lowest factor
+    for i in range(14):
+        _sample(low, 12.0 + 0.5 * i, 3.0, trim_ok=False)
+    entry = low.entry()
+    assert entry is not None and entry["vlo_vq"] == pytest.approx(entry["vlo_q"])
+    assert set(entry) == set(FLOW_FIELDS_ALL) - {"vlo_wq", "hi_vq"}
     quiet = _ff()
-    _drive(quiet, 0.0, 12.0, 3.0, 60.0)  # below 4 bar: no band
+    _drive(quiet, 0.0, 12.0, 0.3, 60.0)  # below 0.5 bar: no band, counted as outside
+    for i in range(10):
+        _sample(quiet, 12.0 + 0.5 * i, 3.0, trim_ok=False)
+    assert quiet.entry() is None and quiet.outside_seconds > 0
+    quiet = _ff()
+    _drive(quiet, 0.0, 12.0, 3.0, 60.0)
     _sample(quiet, 12.0, 3.0)
-    assert quiet.sums.seconds == {"lo": 0.0, "hi": 0.0} and quiet.entry() is None
+    assert quiet.sums.seconds["lo"] == quiet.sums.seconds["hi"] == 0.0
 
 
 def test_learn_false_adds_no_sums() -> None:
     ff = _ff()
     _drive(ff, 0.0, 12.0, 5.0, 60.0)
     _sample(ff, 12.0, 3.0, learn=False)
-    assert ff.sums.seconds == {"lo": 0.0, "hi": 0.0} and not ff.phase_sums
+    assert set(ff.sums.seconds.values()) == {0.0} and not ff.phase_sums
 
 
 def test_a_band_under_three_seconds_is_empty() -> None:
@@ -349,8 +388,8 @@ def test_a_band_under_three_seconds_is_empty() -> None:
     assert sums.entry() is None
     sums.add("hi", 3.0, 4.0, 0.4, 1.0)
     entry = sums.entry()
-    assert entry is not None and set(entry) == set(FLOW_FIELDS)
-    assert entry["lo_scale"] == entry["lo_q"] == entry["lo_wq"] == 0.0
+    assert entry is not None and set(entry) >= set(FLOW_FIELDS) and set(entry) <= set(FLOW_FIELDS_ALL)
+    assert entry["lo_scale"] == entry["lo_q"] == entry["lo_wq"] == 0.0 == entry["vlo_scale"]
     assert entry["hi_scale"] == pytest.approx(12.0)
     assert entry["hi_q"] == pytest.approx(1.2) and entry["hi_wq"] == pytest.approx(1.2)
     assert sums.to_dict()["hi"]["s"] == 3.0
@@ -398,6 +437,69 @@ def test_one_band_only_and_bad_inputs() -> None:
     assert not f.update(_entry(6.0, 1.2, 1.2), 0.0)
     assert not f.update(_entry(6.0, 1.2, 1.2), float("nan"))
     assert not f.update({k: 0.0 for k in FLOW_FIELDS}, 6.0)
+
+
+def _entry_vlo(a: float, ratio: float, vq_share: float = 1.0, secs: float = 5.0) -> dict:
+    unit = 0.3 * secs
+    out = dict.fromkeys(FLOW_FIELDS_ALL, 0.0)
+    out.update(vlo_q=unit, vlo_scale=ratio * a * unit, vlo_vq=vq_share * unit)
+    return out
+
+
+@pytest.mark.parametrize("a", [5.4, 10.0])
+def test_the_lowest_band_learns_alone(a: float) -> None:
+    f = FlowFactors()
+    assert f.update(_entry_vlo(a, 1.2), a)
+    assert f.s_vlo == pytest.approx(1.05) and (f.s_lo, f.s_hi) == (1.0, 1.0) and f.count == 1
+    assert not FlowFactors().update(_entry_vlo(a, 2.5), a)  # outside the ratio limits
+    g = FlowFactors(s_vlo=0.6)
+    for _ in range(3):
+        g.update(_entry_vlo(a, 0.3), a)
+    assert g.s_vlo == S_MIN
+
+
+def test_the_lowest_band_model_flow_uses_the_interpolated_factors() -> None:
+    """A tick between the first and the middle centre: half of the model flow is the lowest factor,
+    half the middle one. The scale flow equals the model with these factors, so the ratio is 1."""
+    f = FlowFactors(s_lo=1.2, s_vlo=0.8)
+    entry = _entry_vlo(6.0, 1.0, vq_share=0.5)
+    entry["vlo_scale"] = 6.0 * entry["vlo_q"] * (0.5 * 0.8 + 0.5 * 1.2)
+    f.update(entry, 6.0)
+    assert f.s_vlo == pytest.approx(0.8) and f.s_lo == 1.2
+
+
+def test_a_stored_entry_without_the_new_fields_reads_them_as_zero() -> None:
+    """The earlier 1.5.0b1 build wrote only the six fields: the journal keeps and replays them."""
+    a = 6.0
+    old = _entry(a, 1.2, 0.8)
+    assert set(old) == set(FLOW_FIELDS)
+    f = FlowFactors()
+    assert f.update(old, a) and f.s_vlo == 1.0
+    journal = parse_flow_journal(
+        {"base": {"s_lo": 1.0, "s_hi": 1.0, "count": 0},
+         "entries": [{"brew_id": "b", "start": None, "t": None, **old}]}, a
+    )
+    assert journal is not None and len(journal) == 1
+    assert journal.replay().to_dict() == {**f.to_dict()}
+    assert FlowFactors.parse({"s_lo": 1.1, "s_hi": 0.9, "count": 2}).s_vlo == 1.0
+    assert FlowFactors.parse({"s_lo": 1.1, "s_hi": 0.9, "s_vlo": "x"}) is None
+    assert FlowFactors.parse({"s_lo": 1.1, "s_hi": 0.9, "s_vlo": 9.0}).s_vlo == S_MAX
+    # a non-finite new field of a stored entry counts as 0, never as a number
+    bad = {**old, "vlo_scale": float("nan"), "vlo_q": float("inf")}
+    assert FlowFactors().update(bad, a)
+
+
+def test_the_lowest_band_survives_the_journal() -> None:
+    a = 6.0
+    factors, journal = _incremental(a, [_entry_vlo(a, 1.2), _entry(a, 1.1, 0.9), _entry_vlo(a, 0.9)])
+    assert len(journal) == 3
+    assert journal.replay().to_dict() == factors.to_dict()
+    journal.remove("b0", None)
+    rest, _ = _incremental(a, [_entry(a, 1.1, 0.9), _entry_vlo(a, 0.9)])
+    assert journal.replay().to_dict() == rest.to_dict()
+    data = journal.to_dict()
+    back = parse_flow_journal(data, a)
+    assert back is not None and back.to_dict() == data
 
 
 def test_clamp_of_the_factors() -> None:
@@ -463,6 +565,27 @@ def test_journal_round_trip() -> None:
     assert FlowFactors.parse({"s_lo": float("nan"), "s_hi": 1}) is None
     assert FlowFactors.parse({"s_lo": 9.0, "s_hi": 0.1}).to_dict()["s_lo"] == S_MAX
     assert math.isclose(FlowFactors.parse(factors.to_dict()).s_lo, round(factors.s_lo, 5))
+
+
+def test_the_stored_slow_soup_shots_run_in_the_lowest_band() -> None:
+    """The stored shots of the profile "Slow soup" (fixture, test data only) run at 0.7-1.6 bar: all
+    their pressure points above 0.5 bar from 15 s into the shot (the flow phase; the preinfusion before
+    it reaches higher) fall in the band below 4 bar (at least 90 % of them), none in the highest."""
+    import json  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    data = json.loads((Path(__file__).parent / "fixtures" / "shots_pressure_flow_2026-12-20.json").read_text())
+    shots = [b for b in data["brews"] if "Slow soup" in (b.get("recipe") or "")]
+    assert len(shots) >= 8
+    low: list[bool] = []
+    for brew in shots:
+        flow = [p for t, p in brew["pressure"] if t >= 15.0 and p >= 0.5]
+        assert len(flow) > 20
+        in_vlo = sum(1 for p in flow if BandSums.band_of(p, 8.5) == "vlo")
+        assert in_vlo >= 0.9 * len(flow), brew["id"]  # one shot of the set ends above 4 bar
+        assert not any(BandSums.band_of(p, 8.5) == "hi" for p in flow)
+        low.append(max(flow) < 2.5)
+    assert sum(low) >= 8  # the 8 shots the third band was designed for
 
 
 if __name__ == "__main__":  # pragma: no cover

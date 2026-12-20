@@ -2604,6 +2604,7 @@ class ProfileRun:
         # One record per flow phase (stored with the brew as ``flow_model``).
         self.flow_model_phases: list[dict[str, Any]] = []
         self._ff_skips: dict[str, int] = {}
+        self._power_unknown = False
         # One record per pressure phase (stored with the brew).
         self.pressure_phases: list[dict[str, Any]] = []
         self.pressure_skips = 0
@@ -3213,7 +3214,7 @@ class ProfileRun:
             {
                 "phase": index,
                 "path": path,
-                "s_start": [round(params.s_lo, 4), round(params.s_hi, 4)],
+                "s_start": [round(params.s_lo, 4), round(params.s_hi, 4), round(params.s_vlo, 4)],
                 "trim_start": round(params.trim, 4),
                 "trim_end": round(params.trim, 4),
             }
@@ -3252,6 +3253,13 @@ class ProfileRun:
         trim and the band sums (``FlowFeedForward.sample``)."""
         ff = self._ff
         assert ff is not None
+        if self._power_unknown:
+            # Mode flow on the device without a power reading: HA's own feed-forward
+            # power is not what the pump gets (the device's cap loop may limit it), so
+            # nothing is recorded or learned from this tick.
+            self._ff_note(t)
+            self._ff_skips["no_device_power"] = self._ff_skips.get("no_device_power", 0) + 1
+            return
         in_effect = self._dev_power if self._dev_power is not None else power
         ff.record(t, in_effect)
         self._ff_note(t)
@@ -3297,20 +3305,24 @@ class ProfileRun:
         reason = None
         if entry is None:
             # The gate that held back most ticks (or: no tick reached the gates
-            # in a band, ``band_seconds``).
+            # in a band, ``band_seconds``; steady ticks only outside all bands,
+            # ``outside_bands``).
             reason = (
                 max(self._ff_skips, key=lambda k: self._ff_skips[k])
                 if self._ff_skips else "no_samples"
             )
             if sum(ff.sums.seconds.values()) > 0:
                 reason = "band_seconds"
+            elif ff.outside_seconds > 0:
+                reason = "outside_bands"
         params = ff.params
         return {
             "phases": phases,
             "params": {
                 "a": params.a, "slope": params.slope, "gamma": round(params.gamma, 4),
                 "f_m": round(params.f_m, 2), "s_lo": round(ff.start_s[0], 4),
-                "s_hi": round(ff.start_s[1], 4), "trim": round(params.trim, 4),
+                "s_hi": round(ff.start_s[1], 4), "s_vlo": round(ff.start_s[2], 4),
+                "trim": round(params.trim, 4),
                 "trim_updates": ff.trim_updates,
             },
             "bands": ff.sums.to_dict(),
@@ -3660,11 +3672,17 @@ class ProfileRun:
         flow_noise: float | None = None,
         pressure_age: float | None = None,
         device_power: float | None = None,
+        power_unknown: bool = False,
     ) -> float | None:
         """Advance to shot time ``t``; the new power or None (unchanged).
         ``device_power`` (device mode): the real power of the regulating
         device; it also arrives as ``power``, here it drives the recorded
         trace, the loop power and the start of the next phase.
+        ``power_unknown``: the device runs mode ``flow`` but shows no power
+        (``Controller power`` unknown or unavailable): ``power`` is then only
+        Home Assistant's own uncapped feed-forward, not what the pump gets, so
+        the model takes no history point, no trim sample and no band tick
+        (counted as ``no_device_power`` in the record).
         ``fresh``: ``weight`` is a new scale frame (not the last one repeated
         on a clock tick); only those count for the flow's reliability.
         ``pressure`` (1.2.0a1): the pressure in bar, None while the sensor
@@ -3674,6 +3692,7 @@ class ProfileRun:
         frames) and the window it spans, in s."""
         self._pressure = pressure
         self._dev_power = device_power if self.device_mode else None
+        self._power_unknown = power_unknown and self.device_mode
         self._note_pressure(t, pressure, pressure_age)
         if (
             self._ff is not None and pressure is not None and not pressure_lost

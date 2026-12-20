@@ -21,6 +21,7 @@ from custom_components.coffee_assistant.diagnostics import (  # noqa: E402
 )
 from custom_components.coffee_assistant.flow_model import (  # noqa: E402
     FLOW_FIELDS,
+    FLOW_FIELDS_ALL,
     FlowFactors,
     flow_journal,
 )
@@ -336,7 +337,7 @@ async def test_a_1_4_3_store_loads_unchanged(
     assert throttle.journal.to_dict() == old["journal"]
     new = throttle.to_store()
     assert new["flow_model"] == {
-        "factors": {"s_lo": 1.0, "s_hi": 1.0, "count": 0},
+        "factors": {"s_lo": 1.0, "s_hi": 1.0, "s_vlo": 1.0, "count": 0},
         "journal": flow_journal(a=full_flow).to_dict(),
     }
     assert {k: v for k, v in new.items() if k != "flow_model"} == old
@@ -357,7 +358,7 @@ async def test_the_host_store_of_1_2_gets_the_additive_key(
     stop.async_schedule_save()
     await stop.async_flush()
     saved = hass_storage[key]["data"]["throttle"]
-    assert saved["flow_model"]["factors"] == {"s_lo": 1.0, "s_hi": 1.0, "count": 0}
+    assert saved["flow_model"]["factors"] == {"s_lo": 1.0, "s_hi": 1.0, "s_vlo": 1.0, "count": 0}
     assert saved["flow_model"]["journal"]["entries"] == []
     assert saved["model"]["count"] == 0
     assert hass_storage[key]["data"]["journal"] == host["data"]["journal"]
@@ -435,4 +436,96 @@ async def test_diagnostics_without_full_flow(hass: HomeAssistant, entry, tclock)
     await _station(hass, entry, None)
     flow = (await async_get_config_entry_diagnostics(hass, entry))["throttle"]["flow_model"]
     assert flow["params"] is None and flow["journal"]["samples"] == 0
-    assert flow["factors"] == {"s_lo": 1.0, "s_hi": 1.0, "count": 0}
+    assert flow["factors"] == {"s_lo": 1.0, "s_hi": 1.0, "s_vlo": 1.0, "count": 0}
+
+
+# ------------------------------------------------- the third band (below 4 bar)
+
+
+def _entry_vlo(a: float, ratio: float, secs: float = 6.0, weight: float = 0.0) -> dict:
+    """A shot that ran only below 4 bar: ``weight`` is the share of the model flow that belongs to the
+    middle factor (a tick between the first and the middle centre)."""
+    unit = 0.3 * secs
+    out = dict.fromkeys(FLOW_FIELDS_ALL, 0.0)
+    out.update(vlo_q=unit, vlo_scale=ratio * a * unit, vlo_vq=unit * (1.0 - weight))
+    return out
+
+
+@pytest.mark.parametrize("a", FULL_FLOWS)
+async def test_the_third_band_learns_from_a_stored_brew_and_is_journalled(
+    hass: HomeAssistant, entry, tclock, a: float
+) -> None:
+    stop, throttle = await _station(hass, entry, a)
+    brew = _brew(1, _entry_vlo(a, 1.2))
+    stop.async_brew_stored(brew)
+    # 1 + 0.25 * (1.2 - 1) in the lowest band only
+    assert throttle.flow_factors.s_vlo == pytest.approx(1.05)
+    assert _factors(throttle) == (1.0, 1.0)
+    sample = throttle.flow_journal.entries[0]
+    assert sample["brew_id"] == brew["id"] and sample["vlo_scale"] == pytest.approx(1.2 * a * 1.8)
+    params = throttle.flow_params()
+    assert params is not None and params.s_vlo == throttle.flow_factors.s_vlo
+    # The brew taken out again removes its contribution (replay of the rest).
+    assert stop.async_forget_brew(brew["id"], brew["start"]) is True
+    assert throttle.flow_factors.s_vlo == 1.0 and len(throttle.flow_journal) == 0
+
+
+async def test_the_third_band_follows_the_learning_switch_and_the_reset_button(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    stop, throttle = await _station(hass, entry, 6.0, learning=False)
+    stop.async_brew_stored(_brew(1, _entry_vlo(6.0, 1.2)))
+    assert throttle.flow_factors.s_vlo == 1.0 and len(throttle.flow_journal) == 0
+    throttle.set_learning(True)
+    stop.async_brew_stored(_brew(2, _entry_vlo(6.0, 1.2)))
+    assert throttle.flow_factors.s_vlo == pytest.approx(1.05)
+    await hass.services.async_call("button", "press", {"entity_id": RESET}, blocking=True)
+    await hass.async_block_till_done()
+    assert throttle.flow_factors.s_vlo == 1.0 and len(throttle.flow_journal) == 0
+
+
+async def test_a_store_of_the_two_band_build_loads_without_loss(
+    hass: HomeAssistant, entry, tclock
+) -> None:
+    """The earlier 1.5.0b1 build stored ``s_lo``/``s_hi`` and journal entries with the six sample fields."""
+    throttle = await _filled(hass, entry, 6.0)
+    data = _old_store(throttle)
+    entries = [
+        {"brew_id": "b1", "start": "2026-12-01T08:00:00+00:00", "t": "2026-12-01T08:01:00+00:00",
+         **_entry(6.0, 1.2, 0.8)},
+        {"brew_id": "b2", "start": "2026-12-02T08:00:00+00:00", "t": "2026-12-02T08:01:00+00:00",
+         **_entry(6.0, 1.1, 1.3)},
+    ]
+    expected = _replay(6.0, entries)
+    data["flow_model"] = {
+        "factors": {"s_lo": round(expected.s_lo, 5), "s_hi": round(expected.s_hi, 5), "count": 2},
+        "journal": {"base": {"s_lo": 1.0, "s_hi": 1.0, "count": 0}, "entries": copy.deepcopy(entries)},
+    }
+    throttle.load(copy.deepcopy(data))
+    assert len(throttle.flow_journal) == 2  # no entry dropped for the missing new fields
+    assert _factors(throttle) == pytest.approx((expected.s_lo, expected.s_hi))
+    assert throttle.flow_factors.s_vlo == 1.0
+    # The learned values stay; a shot below 4 bar adds to them, and delete / replay keep both.
+    throttle.set_full_flow(6.0)
+    stop = entry.runtime_data.autostop
+    stop.async_brew_stored(_brew(3, _entry_vlo(6.0, 1.2)))
+    assert throttle.flow_factors.s_vlo == pytest.approx(1.05)
+    assert _factors(throttle) == pytest.approx((expected.s_lo, expected.s_hi))
+    assert stop.async_forget_brew("brew-3", "2026-12-03T08:00:00+00:00") is True
+    assert throttle.flow_factors.s_vlo == 1.0
+    assert _factors(throttle) == pytest.approx((expected.s_lo, expected.s_hi))
+    saved = throttle.to_store()["flow_model"]
+    assert saved["factors"]["s_vlo"] == 1.0 and len(saved["journal"]["entries"]) == 2
+
+
+async def test_the_third_band_survives_a_save_and_reload(hass: HomeAssistant, entry, tclock) -> None:
+    throttle = await _filled(hass, entry, 6.0)
+    entry.runtime_data.autostop.async_brew_stored(_brew(1, _entry_vlo(6.0, 0.8)))
+    stored = copy.deepcopy(throttle.to_store())
+    vlo = throttle.flow_factors.s_vlo
+    assert vlo == pytest.approx(0.95)
+    throttle.flow_factors = FlowFactors()
+    throttle.flow_journal = flow_journal(a=6.0)
+    throttle.load(copy.deepcopy(stored))
+    assert throttle.flow_factors.s_vlo == pytest.approx(vlo)
+    assert throttle.to_store() == stored

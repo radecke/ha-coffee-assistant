@@ -105,7 +105,7 @@ from .profiles import (
 )
 from .stop_model import SWITCH_LATENCY_TIMEOUT, LearningJournal
 from .flow_model import (
-    FLOW_FIELDS,
+    FLOW_FIELDS_ALL,
     FlowFactors,
     FlowParams,
     flow_journal,
@@ -542,6 +542,7 @@ class ThrottleControl:
             a=self.full_flow,
             s_lo=self.flow_factors.s_lo,
             s_hi=self.flow_factors.s_hi,
+            s_vlo=self.flow_factors.s_vlo,
             gamma=self.model.gamma,
             f_m=self.model_min,
             f=self.pump_min,
@@ -1959,7 +1960,7 @@ class ThrottleControl:
         if not self.learning or not isinstance(entry, dict) or not self.full_flow:
             return False
         sample = LearningJournal.make(
-            {k: float(entry.get(k) or 0.0) for k in FLOW_FIELDS},
+            {k: float(entry.get(k) or 0.0) for k in FLOW_FIELDS_ALL},
             brew.get("id"), brew.get("start"), dt_util.utcnow().isoformat(),
         )
         if not self.flow_factors.update(sample, self.full_flow):

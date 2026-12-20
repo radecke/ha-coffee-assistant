@@ -74,7 +74,7 @@ A 0.5-4.5 V sensor needs a divider to stay below the ESP32 ADC's input range
 
 ### Entities (fixed names)
 
-The component creates seven entities, and eight more for the mode `flow` (below). The button, the `Max pressure` number and the flow numbers are optional for Coffee Assistant. Their **names are fixed and cannot be
+The component creates seven entities, and nine more for the mode `flow` (below). The button, the `Max pressure` number and the flow numbers are optional for Coffee Assistant. Their **names are fixed and cannot be
 configured**, because ESPHome derives the entity ID from the name and
 Coffee Assistant recognises the device by these IDs:
 
@@ -92,9 +92,9 @@ Your own power number (the one that calls `set_level`) stays as it is: in mode
 `power` it is the pump power, in mode `cap` it is the start and top value. In mode
 `flow` it is not used.
 
-The eight numbers of mode `flow` also have fixed names. They need no YAML. Coffee Assistant
+The nine numbers of mode `flow` also have fixed names. They need no YAML. Coffee Assistant
 writes them; you do not set them by hand. The model parameters are kept after a restart, the
-target flow is not.
+target flow is not. The flow numbers are all or none: firmware that has `Target flow` but not all other numbers counts as having no mode `flow`. Home Assistant then computes the feed-forward itself.
 
 | Name | Object ID | Unit and range |
 |---|---|---|
@@ -104,8 +104,9 @@ target flow is not.
 | Flow model gamma | `flow_model_gamma` | 0.3-3 |
 | Flow model minimum | `flow_model_minimum` | %, 0-100 |
 | Flow pump minimum | `flow_pump_minimum` | %, 0-100 |
-| Flow level low | `flow_level_low` | 0.2-2.5 (pump factor below 5 bar, times the in-shot trim) |
-| Flow level high | `flow_level_high` | 0.2-2.5 (pump factor above 7.25 bar, times the in-shot trim) |
+| Flow level low | `flow_level_low` | 0.2-2.5 (pump factor at 5 bar, times the in-shot trim) |
+| Flow level high | `flow_level_high` | 0.2-2.5 (pump factor at and above 7.25 bar, times the in-shot trim) |
+| Flow level very low | `flow_level_very_low` | 0.2-2.5, step 0.001 (pump factor at and below 2 bar, times the in-shot trim) |
 
 **Migration.** Older example configurations had an `on_client_disconnected`
 hook under `api:` that set this number to 100. Remove it. The component handles

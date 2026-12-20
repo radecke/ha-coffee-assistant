@@ -288,15 +288,19 @@ PRESSURE_DEVICE_FLOW_PARAMS: Final = (
     ("flow_pump_minimum", "Flow pump minimum", 0.0, 100.0, 0.1),
     ("flow_level_low", "Flow level low", 0.2, 2.5, 0.001),
     ("flow_level_high", "Flow level high", 0.2, 2.5, 0.001),
+    ("flow_level_very_low", "Flow level very low", 0.2, 2.5, 0.001),
 )
 # ``FlowParams.device_values()`` key -> object id of the device number.
 PRESSURE_DEVICE_FLOW_KEYS: Final = {
     "a": "flow_model_a", "b": "flow_model_b", "gamma": "flow_model_gamma",
     "f_m": "flow_model_minimum", "f": "flow_pump_minimum",
     "level_lo": "flow_level_low", "level_hi": "flow_level_high",
+    "level_vlo": "flow_level_very_low",
 }
-# The two numbers that move during a shot (the trim is folded into them), at most once a second.
-PRESSURE_DEVICE_FLOW_LEVELS: Final = ("flow_level_low", "flow_level_high")
+# The three numbers that move during a shot (the trim is folded into them), at most once a second.
+# ``Flow level very low`` is the level below 2 bar (third learning band, below 4 bar); firmware of the
+# earlier 1.5.0b1 build (never released) has only the other eight numbers: it counts as no flow mode.
+PRESSURE_DEVICE_FLOW_LEVELS: Final = ("flow_level_low", "flow_level_high", "flow_level_very_low")
 PRESSURE_DEVICE_FLOW_PLATFORM: Final = "number"
 # The option that turns the device mode off (the pump device then regulates
 # nothing; Home Assistant's own pressure control runs).

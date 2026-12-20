@@ -55,7 +55,9 @@ void PSMPump::set_level(float percent) {
 
 bool PSMPump::request_mode(PumpMode mode) {
   if (!this->ctrl_.request_mode(mode)) {
-    if (mode == PumpMode::FLOW && !this->ctrl_.flow_model().usable())
+    // Name the reason the controller refused for: it checks the sensor first, then the model.
+    const bool sensor_ok = this->ctrl_.has_sensor() && this->ctrl_.sensor_valid();
+    if (mode == PumpMode::FLOW && sensor_ok && !this->ctrl_.flow_model().usable())
       ESP_LOGW(TAG, "Mode %u refused: no flow model (Flow model a = 0)", (unsigned) mode);
     else
       ESP_LOGW(TAG, "Mode %u refused: no valid pressure sensor", (unsigned) mode);

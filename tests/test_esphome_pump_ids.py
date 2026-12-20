@@ -146,7 +146,7 @@ def _component_assignment(name: str) -> Any:
 
 
 def test_the_flow_numbers_equal_the_integration_constants() -> None:
-    """1.5.0: ``Target flow`` and the seven model parameters (object id, name, min, max, step; the
+    """1.5.0: ``Target flow`` and the eight model parameters (object id, name, min, max, step; the
     unit is only in the component) and the mode options."""
     const = importlib.import_module("custom_components.coffee_assistant.const")
     target = _component_assignment("FLOW_TARGET_ENTITY")
@@ -154,7 +154,7 @@ def test_the_flow_numbers_equal_the_integration_constants() -> None:
     without_unit = lambda row: (row[0], row[1], *row[3:])  # noqa: E731
     assert without_unit(target) == tuple(const.PRESSURE_DEVICE_FLOW_TARGET)
     assert tuple(without_unit(row) for row in params) == tuple(const.PRESSURE_DEVICE_FLOW_PARAMS)
-    assert len(params) == 7
+    assert len(params) == 8
     for row in (target, *params):
         assert sanitize(snake_case(row[1])) == row[0], row
     assert const.PRESSURE_DEVICE_FLOW_PLATFORM == "number"
@@ -167,6 +167,6 @@ def test_the_flow_ranges_equal_the_native_parameter_spec() -> None:
     block = logic[logic.index("FLOW_PARAM_SPEC[FLOW_PARAM_COUNT]"):]
     block = block[:block.index("};")]
     rows = re.findall(r"\{\s*(-?[\d.]+)f,\s*(-?[\d.]+)f,\s*-?[\d.]+f\s*\},\s*//\s*(\w+)", block)
-    assert [name for _, _, name in rows] == ["A", "B", "GAMMA", "F_MODEL", "F_PUMP", "LEVEL_LO", "LEVEL_HI"]
+    assert [name for _, _, name in rows] == ["A", "B", "GAMMA", "F_MODEL", "F_PUMP", "LEVEL_LO", "LEVEL_HI", "LEVEL_VLO"]
     params = _component_assignment("FLOW_PARAM_ENTITIES")
     assert [(float(lo), float(hi)) for lo, hi, _ in rows] == [(row[3], row[4]) for row in params]

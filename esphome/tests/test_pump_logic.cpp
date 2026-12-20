@@ -1787,12 +1787,13 @@ static void test_max_pressure_number_logic() {
 // The plant of the tests above is affine: q_in = q0 (1 - P / p0) drive, drive linear in the power
 // above its minimum 10 %. The model that describes it exactly: a = q0, b = -q0 / p0, gamma 1,
 // F_model = F_pump = 10.
-static void model_of_plant(PumpController &c, const Plant &pl, float trim = 1.0f) {  // trim: both levels
+static void model_of_plant(PumpController &c, const Plant &pl, float trim = 1.0f) {  // trim: all three levels
   c.set_flow_param(FlowParam::A, (float) pl.q0);
   c.set_flow_param(FlowParam::B, (float) (-pl.q0 / pl.p0));
   c.set_flow_param(FlowParam::GAMMA, 1.0f);
   c.set_flow_param(FlowParam::F_MODEL, 10.0f);
   c.set_flow_param(FlowParam::F_PUMP, 10.0f);
+  c.set_flow_param(FlowParam::LEVEL_VLO, trim);
   c.set_flow_param(FlowParam::LEVEL_LO, trim);
   c.set_flow_param(FlowParam::LEVEL_HI, trim);
 }
@@ -1801,11 +1802,11 @@ static void test_flow_mode() {
   // (a) The inverse: forward model of the power gives the target back (several machines), clamps.
   {
     struct M {
-      float a, b, gamma, fm, fp, lo, hi;
+      float a, b, gamma, fm, fp, lo, hi, vlo;
     };
-    const M machines[] = {{8.0f, -0.53f, 1.0f, 10.0f, 10.0f, 1.0f, 1.0f},
-                          {10.0f, -0.65f, 1.4f, 4.0f, 12.0f, 0.945f, 1.155f},
-                          {6.0f, -0.39f, 0.7f, 0.0f, 0.0f, 1.08f, 0.72f}};
+    const M machines[] = {{8.0f, -0.53f, 1.0f, 10.0f, 10.0f, 1.0f, 1.0f, 1.0f},
+                          {10.0f, -0.65f, 1.4f, 4.0f, 12.0f, 0.945f, 1.155f, 0.85f},
+                          {6.0f, -0.39f, 0.7f, 0.0f, 0.0f, 1.08f, 0.72f, 1.3f}};
     for (const M &m : machines) {
       FlowFeedForward ff;
       ff.set(FlowParam::A, m.a);
@@ -1815,7 +1816,8 @@ static void test_flow_mode() {
       ff.set(FlowParam::F_PUMP, m.fp);
       ff.set(FlowParam::LEVEL_LO, m.lo);
       ff.set(FlowParam::LEVEL_HI, m.hi);
-      for (float p : {0.0f, 2.0f, 4.0f, 5.0f, 6.0f, 7.25f, 8.0f}) {
+      ff.set(FlowParam::LEVEL_VLO, m.vlo);
+      for (float p : {0.0f, 1.0f, 2.0f, 3.5f, 4.0f, 5.0f, 6.0f, 7.25f, 8.0f}) {
         const float qfull = ff.scale(p) * ff.q_full(p);
         for (float frac : {0.2f, 0.5f, 0.8f}) {
           const float target = frac * qfull;
@@ -1840,12 +1842,34 @@ static void test_flow_mode() {
     CHECK(ff.power(1.0f, 14.0f) == 100.0f && ff.power(1.0f, 20.0f) == 100.0f, "no reserve near stall");
     CHECK(ff.power(1.0f, 13.0f) < 100.0f, "reserve just below the stall share");
     CHECK(ff.power(1.0f, 2.0f) < 100.0f, "reserve at 2 bar");
-    // The levels: linear between the band centres, constant outside.
+    // The levels: linear between the three band centres, constant below the lowest and above the highest.
+    CHECK(FLOW_PARAM_COUNT == 8 && (size_t) FlowParam::LEVEL_VLO == 7, "parameter count %zu", FLOW_PARAM_COUNT);
+    CHECK(FLOW_BAND_VLO_BAR == 2.0f && FLOW_BAND_LO_BAR == 5.0f && FLOW_BAND_HI_BAR == 7.25f, "band centres");
+    ff.set(FlowParam::LEVEL_VLO, 0.6f);
     ff.set(FlowParam::LEVEL_LO, 0.8f);
     ff.set(FlowParam::LEVEL_HI, 1.2f);
-    CHECK(ff.scale(1.0f) == 0.8f && ff.scale(FLOW_BAND_LO_BAR) == 0.8f, "below the low centre");
-    CHECK(ff.scale(9.0f) == 1.2f && ff.scale(FLOW_BAND_HI_BAR) == 1.2f, "above the high centre");
-    CHECK(std::fabs(ff.scale(0.5f * (FLOW_BAND_LO_BAR + FLOW_BAND_HI_BAR)) - 1.0f) < 1e-5f, "middle");
+    CHECK(ff.scale(0.0f) == 0.6f && ff.scale(0.5f) == 0.6f && ff.scale(FLOW_BAND_VLO_BAR) == 0.6f, "constant below the lowest centre");
+    CHECK(ff.scale(FLOW_BAND_LO_BAR) == 0.8f, "at the middle centre: %.6f", ff.scale(FLOW_BAND_LO_BAR));
+    CHECK(ff.scale(9.0f) == 1.2f && ff.scale(FLOW_BAND_HI_BAR) == 1.2f && ff.scale(30.0f) == 1.2f, "above the high centre");
+    CHECK(std::fabs(ff.scale(3.5f) - 0.7f) < 1e-5f, "middle of vlo..lo: %.6f", ff.scale(3.5f));
+    CHECK(std::fabs(ff.scale(0.5f * (FLOW_BAND_LO_BAR + FLOW_BAND_HI_BAR)) - 1.0f) < 1e-5f, "middle of lo..hi");
+    CHECK(std::fabs(ff.scale(2.5f) - (0.6f + (0.8f - 0.6f) / 3.0f * 0.5f)) < 1e-5f, "2.5 bar: %.6f", ff.scale(2.5f));
+    {  // continuous and monotonic between the centres (0.6 < 0.8 < 1.2)
+      float last = ff.scale(0.0f);
+      for (float p = 0.0f; p <= 9.0f; p += 0.05f) {
+        const float s = ff.scale(p);
+        CHECK(s >= last - 1e-6f && s - last < 0.02f, "scale jumps or falls at %.2f bar: %.5f after %.5f", p, s, last);
+        last = s;
+      }
+    }
+    // A value that is not a number is ignored; ranges are clamped (the new level too).
+    ff.set(FlowParam::LEVEL_VLO, NAN);
+    CHECK(ff.get(FlowParam::LEVEL_VLO) == 0.6f, "NaN written to the very low level");
+    ff.set(FlowParam::LEVEL_VLO, 50.0f);
+    CHECK(ff.get(FlowParam::LEVEL_VLO) == FLOW_PARAM_SPEC[(size_t) FlowParam::LEVEL_VLO].max, "clamp max very low");
+    ff.set(FlowParam::LEVEL_VLO, 0.0f);
+    CHECK(ff.get(FlowParam::LEVEL_VLO) == FLOW_PARAM_SPEC[(size_t) FlowParam::LEVEL_VLO].min, "clamp min very low");
+    ff.set(FlowParam::LEVEL_VLO, 0.6f);
     // A value that is not a number is ignored; ranges are clamped.
     ff.set(FlowParam::LEVEL_HI, NAN);
     CHECK(ff.get(FlowParam::LEVEL_HI) == 1.2f, "NaN written");
@@ -2007,6 +2031,7 @@ static void test_flow_mode() {
     before.step(0.01f, 3.0f);
     before.set_flow_param(FlowParam::A, 9.5f);
     before.set_flow_param(FlowParam::GAMMA, 1.3f);
+    before.set_flow_param(FlowParam::LEVEL_VLO, 0.77f);
     before.set_target_flow(2.5f);
     CHECK(before.request_mode(PumpMode::FLOW), "refused");
     // "Reboot": a fresh controller; the numbers restore the saved parameters, the target stays 0.
@@ -2019,6 +2044,8 @@ static void test_flow_mode() {
     after.configure(ControlParams(), true);
     CHECK(after.mode() == PumpMode::POWER && after.target_flow() == 0.0f, "mode or target survived the restart");
     CHECK(after.flow_model().get(FlowParam::A) == 9.5f && after.flow_model().get(FlowParam::GAMMA) == 1.3f, "parameters lost");
+    CHECK(after.flow_model().get(FlowParam::LEVEL_VLO) == 0.77f, "very low level lost");
+    CHECK(choose_flow_param(FlowParam::LEVEL_VLO, false, 0.0f) == 1.0f, "very low level initial");
     after.step(0.01f, 3.0f);
     CHECK(after.request_mode(PumpMode::FLOW), "flow refused after the restart with the restored model");
   }
@@ -2074,14 +2101,15 @@ static void test_flow_matches_python() {
   double worst = 0.0;
   while (std::getline(f, line)) {
     std::istringstream is(line);
-    double target, p, a, b, lo, hi, gamma, fm, fp, power;
+    double target, p, a, b, vlo, lo, hi, gamma, fm, fp, power;
     int q;
-    is >> target >> p >> a >> b >> lo >> hi >> gamma >> fm >> fp >> power >> q;
+    is >> target >> p >> a >> b >> vlo >> lo >> hi >> gamma >> fm >> fp >> power >> q;
     FlowFeedForward ff;
     ff.set(FlowParam::A, (float) a);
     ff.set(FlowParam::B, (float) b);
     ff.set(FlowParam::LEVEL_LO, (float) lo);
     ff.set(FlowParam::LEVEL_HI, (float) hi);
+    ff.set(FlowParam::LEVEL_VLO, (float) vlo);
     ff.set(FlowParam::GAMMA, (float) gamma);
     ff.set(FlowParam::F_MODEL, (float) fm);
     ff.set(FlowParam::F_PUMP, (float) fp);
@@ -2102,7 +2130,7 @@ static void test_flow_matches_python() {
       mid_rows++;
     rows++;
   }
-  CHECK(rows == 12636, "rows %zu", rows);
+  CHECK(rows == 17496, "rows %zu", rows);
   CHECK(stalled > 500 && floor_rows > 500 && mid_rows > 2000, "grid does not cover the cases: 100 %% %zu, floor %zu, middle %zu", stalled, floor_rows, mid_rows);
   std::printf("flow: %zu reference rows (%zu at 100 %%, %zu at the pump minimum, %zu between), %zu whole-percent rows compared, worst deviation %.2e %%\n",
               rows, stalled, floor_rows, mid_rows, qrows, worst);

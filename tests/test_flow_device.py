@@ -46,6 +46,7 @@ WITHOUT_FLOW = DeviceEntities(*BASE, step="button.s", max_pressure="number.mp")
 PARAMS = {
     "flow_model_a": 12.5, "flow_model_b": 0.4, "flow_model_gamma": 1.2, "flow_model_minimum": 18.0,
     "flow_pump_minimum": 22.0, "flow_level_low": 0.95, "flow_level_high": 1.05,
+    "flow_level_very_low": 0.9,
 }
 FLOW_SETPOINT = Setpoint(mode="flow", flow=2.0, flow_params=PARAMS, cap=None)
 DEBUG_LOGGER = "custom_components.coffee_assistant.pressure_device"
@@ -92,8 +93,25 @@ async def test_the_eight_flow_numbers_are_found_in_both_unique_id_formats(
     assert found is not None and found.flow is not None
     assert found.flow.target == "number.target_flow"
     assert found.flow.params == {oid: f"number.{oid}" for oid in PARAM_IDS}
-    assert len(found.flow.params) == 7
+    assert len(found.flow.params) == 8
     assert "flow" not in found.as_dict()  # the store keeps the five
+
+
+async def test_firmware_of_the_earlier_beta_with_eight_flow_numbers_has_no_flow_mode(
+    hass: HomeAssistant, entry, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The earlier 1.5.0b1 build (never released) has ``Target flow`` and seven parameters, no
+    ``Flow level very low``: all or none, so it counts as no flow mode (Home Assistant computes the
+    feed-forward), with no error and no warning."""
+    await _setup_p(hass, entry)
+    _register(hass, entry)
+    _register_flow(hass, entry, skip="flow_level_very_low")
+    with caplog.at_level(logging.DEBUG, logger=DEBUG_LOGGER):
+        found = detect(hass, PUMP)
+    assert found is not None and found.flow is None and found.target == "number.target_pressure"
+    assert not [
+        r for r in caplog.records if r.levelno >= logging.WARNING and r.name.startswith("custom_components")
+    ]
 
 
 async def test_the_five_base_entities_are_found_without_flow_numbers(hass: HomeAssistant, entry) -> None:
@@ -258,7 +276,7 @@ async def test_values_are_clamped_to_the_range_and_rounded_to_the_step(hass: Hom
     wild = {
         **PARAMS, "flow_model_a": 40.0, "flow_model_b": 0.53333, "flow_model_gamma": 0.1,
         "flow_model_minimum": 150.0, "flow_pump_minimum": -4.0, "flow_level_low": 0.9876543,
-        "flow_level_high": 7.0,
+        "flow_level_high": 7.0, "flow_level_very_low": 0.1,
     }
     await _apply(link, tasks, Setpoint("flow", flow=25.0, flow_params=wild), 0.0)
     assert _numbers(rec, "number.flow_model_a") == [30.0]
@@ -268,6 +286,7 @@ async def test_values_are_clamped_to_the_range_and_rounded_to_the_step(hass: Hom
     assert _numbers(rec, "number.flow_pump_minimum") == [0.0]
     assert _numbers(rec, "number.flow_level_low") == [0.988]
     assert _numbers(rec, "number.flow_level_high") == [2.5]
+    assert _numbers(rec, "number.flow_level_very_low") == [0.2]
     assert _numbers(rec, "number.tf") == [20.0]
 
 
@@ -307,18 +326,20 @@ async def test_the_levels_go_at_most_once_a_second_and_only_when_one_changed(has
     rec = Recorder(hass)
     link, tasks = _link(hass, WITH_FLOW, None)
 
-    async def levels(lo: float, hi: float, now: float) -> list[Any]:
+    async def levels(lo: float, hi: float, now: float, vlo: float = 0.8) -> list[Any]:
         rec.calls.clear()
-        params = {"flow_level_low": lo, "flow_level_high": hi}
+        params = {"flow_level_low": lo, "flow_level_high": hi, "flow_level_very_low": vlo}
         await _apply(link, tasks, Setpoint("flow", flow=2.0, flow_params=params), now)
-        return [(c[1], c[2]) for c in rec.calls if c[1] in ("number.flow_level_low", "number.flow_level_high")]
+        return [(c[1], c[2]) for c in rec.calls if c[1].startswith("number.flow_level")]
 
-    assert await levels(0.9, 1.0, 0.0) == [("number.flow_level_low", 0.9), ("number.flow_level_high", 1.0)]
-    assert await levels(0.95, 1.05, 0.4) == []  # too soon, both wait
-    assert await levels(0.95, 1.05, 1.0) == [  # due: both move together
-        ("number.flow_level_low", 0.95), ("number.flow_level_high", 1.05)]
-    assert await levels(0.95, 1.05, 2.5) == []  # unchanged
-    assert await levels(0.95, 1.1, 4.0) == [("number.flow_level_high", 1.1)]  # a single level alone
+    assert await levels(0.9, 1.0, 0.0) == [
+        ("number.flow_level_low", 0.9), ("number.flow_level_high", 1.0), ("number.flow_level_very_low", 0.8)]
+    assert await levels(0.95, 1.05, 0.4, 0.85) == []  # too soon, all wait
+    assert await levels(0.95, 1.05, 1.0, 0.85) == [  # due: all three move together
+        ("number.flow_level_low", 0.95), ("number.flow_level_high", 1.05), ("number.flow_level_very_low", 0.85)]
+    assert await levels(0.95, 1.05, 2.5, 0.85) == []  # unchanged
+    assert await levels(0.95, 1.1, 4.0, 0.85) == [("number.flow_level_high", 1.1)]  # a single level alone
+    assert await levels(0.95, 1.1, 6.0, 0.8) == [("number.flow_level_very_low", 0.8)]  # the new one alone
     assert pressure_device.TRIM_INTERVAL == 1.0
 
 

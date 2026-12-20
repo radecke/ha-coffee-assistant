@@ -219,9 +219,10 @@ async def test_stored_brew_has_the_flow_model_record(hass: HomeAssistant, entry,
     assert {"phase", "path", "s_start", "trim_start", "trim_end"} <= set(model["phases"][0])
     assert model["params"]["a"] == FULL_FLOW
     assert {"slope", "gamma", "f_m", "s_lo", "s_hi", "trim", "trim_updates"} <= set(model["params"])
-    assert set(model["bands"]) == {"lo", "hi"} and set(model["bands"]["lo"]) == {"s", "scale", "q", "wq"}
+    assert set(model["bands"]) == {"vlo", "lo", "hi"} and set(model["bands"]["lo"]) == {"s", "scale", "q", "wq", "vq"}
     assert "entry" in model and "reason" in model and "skips" in model
-    assert (model["entry"] is None) == (model["reason"] is not None)
+    # a reason when nothing was learnable, or when learning was off although a band had its seconds
+    assert (model["entry"] is None) == (model["reason"] is not None) or model["reason"] == "learning_off"
     # Additive: the entries of ``flow_phases`` have the keys of 1.4.3.
     assert [set(e) for e in record["flow_phases"]] == [FLOW_PHASE_KEYS]
     assert record["flow_phases"][0]["source"] == "model"

@@ -167,7 +167,7 @@ With a working [pressure sensor](pressure.md) and the setting *Flow at 100 %*, a
 - If the sensor fails during a phase, the pump keeps its last power. Then the scale controller continues from this power without a jump. The brew record shows the path of each flow phase in `flow_model` (`ff_ha`, `ff_device` or `scale`).
 - Without a sensor, or without *Flow at 100 %*, nothing changes. The scale controller works as before.
 
-**Learning.** The model starts from *Flow at 100 %* and a typical pump curve. After a **stored** brew, it learns the level of your pump curve in two pressure bands (4–6 bar and 6–8.5 bar). It uses only steady seconds of the brew, at least 3 s in a band. A run that you discard teaches nothing. If you delete a brew, its part is removed. The switch *Pump throttle learning* turns learning on and off. The button *Reset pump throttle learning* resets the learned factors. You do not need a new measurement.
+**Learning.** The model starts from *Flow at 100 %* and a typical pump curve. After a **stored** brew, it learns the level of your pump curve in three pressure bands: below 4 bar (0.5–4 bar, for slow flow profiles at 1–2 bar), 4–6 bar and 6–8.5 bar. The level is constant below 2 bar, changes in a straight line between the band centres (2, 5 and 7.25 bar) and is constant above 7.25 bar. It uses only steady seconds of the brew, at least 3 s in a band. If a brew has steady seconds only outside all bands, the brew record gives the reason `outside_bands`. A run that you discard teaches nothing. If you delete a brew, its part is removed. The switch *Pump throttle learning* turns learning on and off. The button *Reset pump throttle learning* resets the learned factors. You do not need a new measurement.
 
 ## Pump throttle (profile Target time)
 
@@ -235,6 +235,6 @@ The values *Pump minimum*, *Flow at 100 %*, *Flow at pump minimum*, *Standard pu
 
 - Very fast shots stay too fast (marked `unreachable`).
 - Flow targets use the scale flow, which comes late. Without a pressure sensor, the controller cannot follow fast changes. With a sensor, the flow feed-forward reacts at once, but the model needs a few brews to learn your pump (the first brews can be off by 10 % or more).
-- The model learns your pump only from brews with steady pressure between 4 and 8.5 bar.
+- The model learns your pump only from brews with steady pressure between 0.5 and 8.5 bar.
 - Profiles control only the pump power and, with a pressure sensor, the pressure. They do not control temperature or valve.
 - A scale value without a usable weight gives no auto-stop, no throttle and no pump profile. A throttle or profile that is active ends with `no_weight`, the pump returns to full power, and the integration logs a warning.
