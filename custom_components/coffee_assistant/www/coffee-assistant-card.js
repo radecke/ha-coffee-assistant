@@ -1509,7 +1509,7 @@ function replayEnd(host, curves, exit, o0, delay = 0) {
 // a stored pour-over brew into a spec and draws the SVG as markup. Colours are
 // theme tokens only.
 
-const POUR_PAD = { left: 44, right: 48, top: 34, bottom: 26 };
+const POUR_PAD = { left: 44, right: 48, top: 22, bottom: 26 };
 const POUR_FLOW_ACTIVE = 0.5; // g/s: water is being poured
 const POUR_FLOW_MIN = 3; // g/s: the smallest pace range the pour-over chart draws
 const POUR_END_QUIET = 1.0; // s without flow in the last pour: the pouring has ended (like the integration)
@@ -1700,6 +1700,93 @@ const POUR_PATHS = {
 };
 const pourPathEl = (name, d) => `<path ${attrStr({ ...POUR_PATHS[name], d })}/>`;
 const POUR_HALO = "paint-order:stroke;stroke:var(--card-background-color, var(--ha-card-background));stroke-width:4px;stroke-linejoin:round";
+
+// ------------------------------------------------ phase marks (1.4.4)
+// One block for both brew methods: a dashed line at every boundary (from the
+// plot's top to the pump band's baseline) and a name at the top of the plot,
+// just behind the boundary. An espresso chart names the profile's phases, a
+// pour-over chart numbers its pours. The running one (live and replay) is
+// bold in the primary text colour with a dot in the flow colour; the others
+// are secondary text, weight 500. Colours are theme tokens only.
+const PHASE_FONT = 11.5;
+const PHASE_CHAR_W = 0.6; // x font size: a mean character width, estimated (the cut errs on the safe side)
+const PHASE_PAD_X = 6; // px between a boundary and its name
+const PHASE_GAP = 4; // px that stay free before the next boundary
+const PHASE_DOT_R = 3;
+const PHASE_DOT_ROOM = 10; // px after a running name: the gap and the dot
+const PHASE_NAME_Y = 15; // px under the plot's top
+
+// A name cut to ``room`` px with an ellipsis; "" when not even one character
+// and the ellipsis fit.
+function phaseFit(label, room, size = PHASE_FONT) {
+  const chars = Array.from(String(label));
+  const fit = Math.floor(room / (size * PHASE_CHAR_W));
+  if (chars.length <= fit) return chars.join("");
+  if (fit < 2) return "";
+  const cut = chars.slice(0, fit - 1).join("").trimEnd();
+  return cut ? `${cut}…` : "";
+}
+
+// The marks of a list of phase changes [[t, index, name, reason], ...] (the
+// stored brew's throttle.phases, a live or replayed run's begun ones): the
+// named entries (one without a name is the end of the run); [] unless there
+// are two or more phases. ``running``: live or replay, the last named entry
+// is the running phase unless the run has ended. [{t, label, run}].
+function phaseMarksOf(entries, running) {
+  if (!Array.isArray(entries)) return [];
+  const rows = entries.filter((e) => Array.isArray(e) && finiteNum(e[0])).sort((a, b) => a[0] - b[0]);
+  const named = rows.filter((e) => typeof e[2] === "string" && e[2].trim() !== "");
+  if (named.length < 2) return [];
+  const last = rows[rows.length - 1];
+  const open = !!running && last === named[named.length - 1];
+  return named.map((e, i) => ({ t: e[0], label: e[2].trim(), run: open && i === named.length - 1 }));
+}
+
+// The markup of marks [{t, label, run}] on geometry ``g`` ({x, pad, plotW,
+// plotH, band, tMin}): {lines, names}. The lines go under the curves, the
+// names (with the card's halo) over them. No line at the axis (the first
+// phase starts there); a name that does not fit its phase (up to the next
+// boundary, the last up to the plot's end) is cut with an ellipsis, or left
+// out - its line stays.
+function phaseMarkParts(g, marks, n1 = (v) => Number(v).toFixed(1)) {
+  const P = g.pad;
+  const left = P.left;
+  const right = P.left + g.plotW;
+  const y2 = P.top + g.plotH + (g.band ? g.band - 2 : 0);
+  const tMin = g.tMin == null ? 0 : g.tMin;
+  const xs = marks.map((m) => g.x(m.t));
+  let lines = "";
+  let names = "";
+  marks.forEach((m, i) => {
+    const x = xs[i];
+    if (m.t > tMin + 1e-9 && x <= right + 0.5) {
+      lines += `<line data-role="phase-line" data-phase="${i}" x1="${n1(x)}" x2="${n1(x)}" y1="${n1(P.top)}" y2="${n1(y2)}" stroke="var(--primary-text-color)" stroke-opacity="0.32" stroke-width="1" stroke-dasharray="3 3"/>`;
+    }
+    const tx = Math.max(x, left) + PHASE_PAD_X;
+    const end = i + 1 < marks.length ? Math.min(xs[i + 1], right) : right;
+    const label = phaseFit(m.label, end - tx - PHASE_GAP - (m.run ? PHASE_DOT_ROOM : 0));
+    if (!label) return;
+    const ty = P.top + PHASE_NAME_Y;
+    names += `<text data-role="phase-name" data-phase="${i}"${m.run ? ' data-run="1"' : ""} x="${n1(tx)}" y="${n1(ty)}" text-anchor="start" font-size="${PHASE_FONT}" font-weight="${m.run ? 600 : 500}" fill="${m.run ? "var(--primary-text-color)" : "var(--secondary-text-color)"}" style="${POUR_HALO}">${escapeHtml(label)}</text>`;
+    if (m.run) {
+      // The dot follows the name (its place is refitted to the drawn text, fitPhaseDots).
+      names += `<circle data-role="phase-dot" cx="${n1(tx + Array.from(label).length * PHASE_FONT * PHASE_CHAR_W * 0.9 + 7)}" cy="${n1(ty - 4)}" r="${PHASE_DOT_R}" fill="${FLOW_COLOR}"/>`;
+    }
+  });
+  return { lines, names };
+}
+
+// The running name's dot goes to the end of the text as drawn (the markup
+// estimates it). A text that cannot be measured keeps the estimate.
+function fitPhaseDots(node) {
+  if (!node || typeof node.querySelector !== "function") return;
+  const text = node.querySelector('[data-role="phase-name"][data-run]');
+  const dot = node.querySelector('[data-role="phase-dot"]');
+  if (!text || !dot || typeof text.getComputedTextLength !== "function") return;
+  const w = text.getComputedTextLength();
+  if (!(w > 0)) return;
+  dot.setAttribute("cx", (parseFloat(text.getAttribute("x")) + w + 7).toFixed(1));
+}
 // The "now" marker's own elements (the line stands at the running clock, the
 // two markers on the curve's end).
 const POUR_NOW = {
@@ -1767,8 +1854,8 @@ function pourChartParts(spec, W, H, labels, fmt, geo) {
   if (mode === "live" && spec.pre > 0) {
     s += `<rect data-role="countdown" x="${n1(x(-spec.pre))}" y="${P.top}" width="${n1(x(0) - x(-spec.pre))}" height="${n1(plotH)}" fill="color-mix(in srgb, var(--primary-text-color) 14%, transparent)"/>`;
     if (finiteNum(spec.preLeft)) {
-      // At the top of the plot, above the first pour's pace band.
-      s += text(x(0) + 10, P.top + 26, "start", `${fmt(Math.max(0, Math.ceil(spec.preLeft - 1e-6)), 0)} s`, 26, "var(--primary-text-color)", 700, `data-role="countdown-left" ${halo}`);
+      // Under the first pour's number, above its pace band.
+      s += text(x(0) + 10, P.top + 44, "start", `${fmt(Math.max(0, Math.ceil(spec.preLeft - 1e-6)), 0)} s`, 26, "var(--primary-text-color)", 700, `data-role="countdown-left" ${halo}`);
     }
   }
   // Target time: a tinted zone, begin and end marked, named.
@@ -1801,11 +1888,10 @@ function pourChartParts(spec, W, H, labels, fmt, geo) {
     s += `<rect data-role="band" data-pour="${i + 1}" x="${n1(x0)}" y="${n1(y0)}" width="${n1(x1 - x0)}" height="${n1(y1 - y0)}" fill="none" stroke="var(--primary-color)" stroke-opacity="0.7" stroke-width="1" stroke-dasharray="4 3"/>`;
     s += hatchPath(i + 1, x0, y0, x1 - x0, y1 - y0, n1);
   });
-  // Pour marks (faint) with their number in a header strip.
-  spec.steps.forEach((st, i) => {
-    s += `<line x1="${n1(x(st.start))}" x2="${n1(x(st.start))}" y1="${P.top - 14}" y2="${n1(base)}" stroke="var(--secondary-text-color)" stroke-opacity="0.22" stroke-width="1"/>`;
-    s += text(x(st.start) + 4, P.top - 6, "start", String(i + 1), 14, "var(--secondary-text-color)", 600);
-  });
+  // Pour marks: the shared phase marks (phaseMarkParts) - a dashed line at every pour's start, its number at the top
+  // of the plot like a phase name. Live (after the countdown) the running pour is the highlighted one.
+  const pourMarks = phaseMarkParts(g, spec.steps.map((st, i) => ({ t: st.start, label: String(i + 1), run: mode === "live" && !(spec.pre > 0) && i === spec.cur })), n1);
+  s += pourMarks.lines;
   const plot = s;
   s = "";
   const pts = mode === "ready" ? [] : spec.pts || [];
@@ -1838,10 +1924,10 @@ function pourChartParts(spec, W, H, labels, fmt, geo) {
     const x0 = flip ? X - 40 : X - 2;
     const hit = (yy) => wPath && wPath.some((p) => p[0] >= x0 && p[0] <= x0 + 42 && p[1] >= yy - 13 && p[1] <= yy + 9);
     let yy = hit(ya) && !hit(yb) ? yb : ya;
-    if (yy < P.top + 12) yy = yb;
+    if (yy < P.top + 24) yy = yb;
     s += text(X, yy, flip ? "end" : "start", label, 12, "var(--primary-text-color)", 600, halo);
   });
-  const targets = s;
+  const targets = pourMarks.names + s;
   s = "";
   if (mode === "history" && finiteNum(spec.end)) {
     const xe = x(spec.end);
@@ -3125,6 +3211,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         throttle: null,
         flowPhases: [],
         pressurePhases: [],
+        phases: [], // the profile run's phase changes so far [t, index, name, reason] (profile time, like the power)
         display: new LiveDisplay(this._smoothing),
       });
       this._livePressurePeak(this._live.pressurePts);
@@ -4645,6 +4732,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       pressureLostAt: brew.pressure_lost != null ? Number(brew.pressure_lost) : null,
       maxPressure: this._pressureMax,
       startedAt: performance.now(),
+      phases: [],
+      phaseSource: this._replayPhases(brew),
+      phaseCursor: 0,
       ...this._replayPower(brew),
     });
     this._applyLiveValues({
@@ -4669,6 +4759,13 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._hover = null;
     this._render();
     this._replayTimer = setInterval(() => this._replayTick(), REPLAY_BATCH_MS);
+  }
+
+  // The stored brew's phase changes for the replay, in time order; they come
+  // out by the clock like the power points.
+  _replayPhases(brew) {
+    const list = brew && brew.throttle && brew.throttle.phases;
+    return Array.isArray(list) ? list.filter((e) => Array.isArray(e) && finiteNum(e[0])).sort((a, b) => a[0] - b[0]) : [];
   }
 
   // The stored brew's pump power for the replay (1.3.1): the line the
@@ -4846,6 +4943,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       while (l.powerCursor < l.powerSource.length && l.powerSource[l.powerCursor][0] <= t) {
         powerNew.push(l.powerSource[l.powerCursor++]);
       }
+    }
+    // The phase changes up to now.
+    while (l.phaseSource && l.phaseCursor < l.phaseSource.length && l.phaseSource[l.phaseCursor][0] <= t) {
+      l.phases.push(l.phaseSource[l.phaseCursor++]);
+      added++;
     }
     if (added) l.rev++;
     const last = l.points[l.points.length - 1];
@@ -7792,7 +7894,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const band = g.bandShown;
     const pump = band && !!view && view.pump && view.power.length > 0;
     const target = !!view && view.targetT != null && view.targetT > 0 && view.targetT <= g.tMax;
-    const layout = [hasPts, !!g.pAxis, hasPress, pressDot, hasTrend, band, pump, target, !!brew.live, !!(brew.live && hasPts), !!(pressDot && hasPts), !!(pump && brew.live), !!brew.replay].map(Number).join("");
+    // The phase marks (1.4.4): their groups exist while there are marks, so that they come and go with a fade like the curves.
+    const phaseMarks = this._phaseMarks();
+    const layout = [hasPts, !!g.pAxis, hasPress, pressDot, hasTrend, band, pump, target, !!brew.live, !!(brew.live && hasPts), !!(pressDot && hasPts), !!(pump && brew.live), !!brew.replay, phaseMarks.length > 0].map(Number).join("");
     const mode = brew.live ? (brew.replay ? "replay" : "live") : "stored";
     const aria = `${this._t("flow")} / ${this._t("weight")}${g.pAxis ? ` / ${this._t("pressure")}` : ""}`;
     const el = es.els;
@@ -7850,6 +7954,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         E.reveal.push(node);
         return node;
       };
+      // The phase boundaries (1.4.4) stand under the curves, the names over them.
+      if (phaseMarks.length) add("phLines", "g", { "data-layer": "phase-lines" });
       if (hasPts) {
         shown("area", "path", { fill: "var(--primary-color)", "fill-opacity": 0.12, stroke: "none" });
       }
@@ -7960,7 +8066,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           "data-role": "pump-dot",
         });
       }
+      if (phaseMarks.length) add("phNames", "g", { "data-layer": "phase-names" });
       add("hover", "g", { "data-layer": "hover" });
+      es.phLinesHtml = es.phNamesHtml = null;
       es.layout = layout;
       es.revealing = null;
       es.hoverKey = "";
@@ -8084,6 +8192,20 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       }
     }
 
+    // ---- the phase marks: written when their markup changed (it follows the gliding scales)
+    if (phaseMarks.length) {
+      const parts = phaseMarkParts(gp, phaseMarks);
+      if (es.phLinesHtml !== parts.lines) {
+        es.phLinesHtml = parts.lines;
+        E.phLines.innerHTML = parts.lines;
+      }
+      if (es.phNamesHtml !== parts.names) {
+        es.phNamesHtml = parts.names;
+        E.phNames.innerHTML = parts.names;
+        fitPhaseDots(E.phNames);
+      }
+    }
+
     // ---- what moves at every frame: the shown end of the live line
     if (brew.live && hasPts) {
       const drawT = brew.drawT == null ? last[0] : brew.drawT;
@@ -8166,6 +8288,17 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (g.moving || this._ticksAnimating || this._cg) this._chartKick();
   }
 
+  // The phase marks of the espresso chart as drawn: a stored brew's all (its
+  // throttle record's phases), a live or replayed run's begun ones; none in the
+  // ready view and without a profile run (see phaseMarksOf).
+  _phaseMarks() {
+    if (this._readyView()) return [];
+    const l = this._live;
+    if (l) return phaseMarksOf(l.phases, true);
+    const summary = this._brews && this._brews[this._index];
+    return phaseMarksOf(summary && summary.throttle ? summary.throttle.phases : null, false);
+  }
+
   _chartKick() {
     if (this._glideRaf) return;
     this._glideRaf = requestAnimationFrame(() => {
@@ -8238,6 +8371,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       else dots.remove();
       replayEnd(E.plot, lineKeys.map((k) => E[k]).filter(Boolean), exit, ghostO != null ? ghostO : MOTION.GHOST, this._glideLeft());
       es.ghost = null;
+      this._phaseFade(E, prevE, leaving);
       return;
     }
     if (mode !== "replay") es.ghost = null;
@@ -8302,6 +8436,40 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       } else {
         const o0 = takeover(k);
         E[k]._mAnim = animateM(E[k], [{ opacity: o0 != null ? o0 : 0 }, { opacity: 1 }], { duration: MOTION.ENTER_MS, delay: glideLeft, easing: MOTION.EASE_ENTER, fill: "backwards" });
+      }
+    }
+  }
+
+  // The phase marks when a replay ends (the branch of _chartArrive that returns early): marks that
+  // come fade in (from where a leaving copy of them stood), marks that go fade out.
+  _phaseFade(E, prevE, leaving) {
+    for (const k of ["phLines", "phNames"]) {
+      if (E[k] && prevE[k]) {
+        // (Marks that were still coming in go on from where they were.)
+        const a = prevE[k]._mAnim;
+        if (a && a.playState === "running" && a.effect) {
+          const b = E[k].animate(a.effect.getKeyframes(), a.effect.getTiming());
+          b.currentTime = a.currentTime;
+          E[k]._mAnim = b;
+        }
+      } else if (E[k] && !prevE[k]) {
+        let o0 = 0;
+        for (const n of leaving) {
+          const old = n.querySelector(`:scope > [data-k="${k}"]`);
+          if (!old) continue;
+          o0 = (parseFloat(getComputedStyle(old).opacity) || 0) * (parseFloat(getComputedStyle(n).opacity) || 0);
+          old.remove();
+          break;
+        }
+        E[k]._mAnim = animateM(E[k], [{ opacity: o0 }, { opacity: 1 }], { duration: MOTION.ENTER_MS, easing: MOTION.EASE_ENTER, fill: "backwards" });
+      } else if (!E[k] && prevE[k]) {
+        const out = svgEl("g", { "data-layer": "out" });
+        prevE[k].setAttribute("data-k", k);
+        out.appendChild(prevE[k]);
+        E.plot.appendChild(out);
+        const a = animateM(out, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.EXIT_MS, easing: MOTION.EASE_EXIT, fill: "forwards" });
+        if (a) a.onfinish = () => out.remove();
+        else out.remove();
       }
     }
   }

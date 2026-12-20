@@ -602,11 +602,12 @@ let scenarios = 0;
   assert.equal(fr.axisHeads, 0, "no axis captions with units (the legend names the lines)");
   assert.doesNotMatch(svg, /data-role="axis-/);
   // Target time zone, named; begin and end marked (two dashed lines).
-  assert.match(svg, /data-role="zone" x="[\d.]+" y="34" width="[\d.]+"/);
+  assert.match(svg, /data-role="zone" x="[\d.]+" y="22" width="[\d.]+"/);
   assert.match(svg, /data-role="zone-label"[^>]*>Target time 2:00–2:30</);
   assert.equal([...svg.matchAll(/stroke-dasharray="6 3"/g)].length, 2);
-  // Pour marks with their numbers.
-  for (const n of ["1", "2", "3"]) assert.match(svg, new RegExp(`font-size="14"[^>]*>${n}</text>`));
+  // Pour marks: their numbers in the plot like a phase name (no strip above it); a line at every start but the first (the axis).
+  for (const n of ["1", "2", "3"]) assert.match(svg, new RegExp(`data-role="phase-name" data-phase="${n - 1}"[^>]*>${n}</text>`));
+  assert.equal([...svg.matchAll(/data-role="phase-line"/g)].length, 2);
   // The weight line: 3 px; the ramp dashed; the pace thin.
   assert.match(svg, /data-role="weight"[^>]*stroke="var\(--primary-text-color\)" stroke-width="3"/);
   assert.match(svg, /data-role="ramp"[^>]*stroke-dasharray="7 3"/);
@@ -629,7 +630,7 @@ let scenarios = 0;
   assert.deepEqual(bands.map((m) => m[1]), ["2"]);
   assert.ok(Math.abs(Number(bands[0][2]) - px(30)) < 0.2, "from the pour's start");
   assert.ok(Math.abs(Number(bands[0][4]) - (px(36) - px(30))) < 0.2, "6 s wide: the ramp, not the time to the next start");
-  const yF = (f) => 34 + (300 - 34 - 26) - (f / 12.5) * (300 - 34 - 26); // (the pace axis: 11.8 g/s -> 0-12.5 in steps of 2.5: 5 intervals, the least headroom)
+  const yF = (f) => 22 + (300 - 22 - 26) - (f / 12.5) * (300 - 22 - 26); // (the pace axis: 11.8 g/s -> 0-12.5 in steps of 2.5: 5 intervals, the least headroom)
   assert.ok(Math.abs(Number(bands[0][3]) - yF(10)) < 0.2 && Math.abs(Number(bands[0][3]) + Number(bands[0][5]) - yF(5)) < 0.2, "5 to 10 g/s");
   assert.match(svg, /data-role="band-hatch" data-pour="2" d="M[\d.]+ [\d.]+L/);
   // Pour 1 (before): its band is gone again; pour 3: the band of 9-10 over 14.2 s.
@@ -1443,7 +1444,7 @@ r2("T2-7", () => {
   const z = textsOf(svg, "zone-label");
   assert.equal(z.length, 1);
   assert.equal(z[0].t, "2:00–2:30");
-  assert.equal(z[0].y, 28);
+  assert.equal(z[0].y, 16);
   const weights = [...svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>(\d+ g)</g)].map((m) => +m[2]);
   assert.ok(weights.every((y) => Math.abs(y - z[0].y) > 14), "target weights clear of the zone name");
   assert.match(card._els.detail.innerHTML, /<span class="dose-src"> \(recipe dose\)<\/span>/);
