@@ -160,6 +160,22 @@ def _throttle(station: Any) -> dict[str, Any]:
             "base_count": throttle.journal.base.count,
             "entries": throttle.journal.entries,
         },
+        # 1.5.0b1 (decision 0089): the pump flow model (the setting *Flow at
+        # 100 %*, the learned band factors and their journal).
+        "flow_model": {
+            "params": None if throttle.flow_params() is None else {
+                "a": throttle.flow_params().a,
+                "slope": throttle.flow_params().slope,
+                "gamma": throttle.flow_params().gamma,
+                "f_m": throttle.flow_params().f_m,
+                "f": throttle.flow_params().f,
+            },
+            "factors": throttle.flow_factors.to_dict(),
+            "journal": {
+                "samples": len(throttle.flow_journal),
+                "entries": throttle.flow_journal.entries,
+            },
+        },
         "prediction_exponent": {
             "value": throttle.prediction_exponent,
             "samples": throttle.exponent.to_list(),

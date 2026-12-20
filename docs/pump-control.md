@@ -155,6 +155,20 @@ A flow phase holds a flow target on the scale flow.
 
 Without a measured pump minimum, a flow phase can decrease the pump to a power at which it supplies no water. A measured pump minimum prevents this.
 
+#### Flow phases with a pressure sensor (flow feed-forward)
+
+With a working [pressure sensor](pressure.md) and the setting *Flow at 100 %*, a flow phase does not wait for the scale.
+
+- A pump model turns the target flow into pump power at once. It uses the pressure that the sensor shows now. The pump gives less flow against more pressure, and the model knows this.
+- The power follows each new pressure value. A new target or a disturbance changes the power at once. There is no step limit and no wait.
+- A pressure cap in the phase still works. The lower power of the model and the cap applies.
+- The flow limit (*Max. flow*) of a pressure phase uses the same model.
+- The scale corrects the model slowly during the shot. It corrects only in steady windows: steady pressure, steady power, after the first drops, and a flow of at least 0.5 g/s. A jump of the weight stops it.
+- If the sensor fails during a phase, the pump keeps its last power. Then the scale controller continues from this power without a jump. The brew record shows the path of each flow phase in `flow_model` (`ff_ha`, `ff_device` or `scale`).
+- Without a sensor, or without *Flow at 100 %*, nothing changes. The scale controller works as before.
+
+**Learning.** The model starts from *Flow at 100 %* and a typical pump curve. After a **stored** brew, it learns the level of your pump curve in two pressure bands (4–6 bar and 6–8.5 bar). It uses only steady seconds of the brew, at least 3 s in a band. A run that you discard teaches nothing. If you delete a brew, its part is removed. The switch *Pump throttle learning* turns learning on and off. The button *Reset pump throttle learning* resets the learned factors. You do not need a new measurement.
+
 ## Pump throttle (profile Target time)
 
 The throttle runs only while the profile **Target time** is active. If a shot would end at least **5 s before the target shot time**, the throttle makes it slower while it runs. It decreases the pump power, so that the shot ends at the target shot time. Each shot starts at 100 %.
@@ -220,6 +234,7 @@ The values *Pump minimum*, *Flow at 100 %*, *Flow at pump minimum*, *Standard pu
 ## Limits
 
 - Very fast shots stay too fast (marked `unreachable`).
-- Flow targets use the scale flow, which comes late. The controller cannot follow fast changes.
+- Flow targets use the scale flow, which comes late. Without a pressure sensor, the controller cannot follow fast changes. With a sensor, the flow feed-forward reacts at once, but the model needs a few brews to learn your pump (the first brews can be off by 10 % or more).
+- The model learns your pump only from brews with steady pressure between 4 and 8.5 bar.
 - Profiles control only the pump power and, with a pressure sensor, the pressure. They do not control temperature or valve.
 - A scale value without a usable weight gives no auto-stop, no throttle and no pump profile. A throttle or profile that is active ends with `no_weight`, the pump returns to full power, and the integration logs a warning.

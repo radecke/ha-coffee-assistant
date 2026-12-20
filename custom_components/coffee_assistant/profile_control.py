@@ -233,6 +233,8 @@ class ProfileControl:
             phase.pressure is not None
             or phase.pressure_cap is not None
             or any(t.type == TARGET_PRESSURE for t in phase.targets)
+            # 1.5.0b1: the flow feed-forward acts on every new pressure value.
+            or (phase.flow is not None and run.run.ff_active)
         ):
             return
         self.tick()
@@ -361,6 +363,10 @@ class ProfileControl:
             dose=self._dose(),
             fast_flow=True,
             device_mode=run.device is not None,
+            # 1.5.0b1 (decision 0089): the flow feed-forward needs a working
+            # pressure sensor and the setting *Flow at 100 %*; else None and
+            # the flow controller is the one of 1.4.3.
+            flow_model=self.throttle.flow_params() if self.pressure_active() else None,
             # 1.0.0b3: with a machine switch the last phase's weight/ratio
             # exits are the auto-stop's target, not a phase end.
             stop_exits_end_shot=getattr(
@@ -1021,6 +1027,14 @@ class ProfileControl:
             # 1.2.0a1: per pressure phase the target, its start power and
             # where that came from (continued / previous / seed).
             data["pressure_phases"] = [dict(e) for e in prun.pressure_phases]
+        if traces:
+            # 1.5.0b1: the feed-forward's record (additive): per flow phase the
+            # path, factors and trim, the band sums and why nothing was learned.
+            model = prun.flow_model_record()
+            if model is not None:
+                if not self.throttle.learning and model.get("entry") is not None:
+                    model["reason"] = "learning_off"
+                data["flow_model"] = model
         if run.pressure_lost_t is not None:
             # 1.2.0a1: shot time (s since the relay) the profile run saw the
             # pressure sensor lost (the brew's own ``pressure_lost`` is in

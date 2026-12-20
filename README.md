@@ -480,6 +480,8 @@ CAUTION: Use only a pump that returns to full power **by itself** when Home Assi
 
 For profiles with a pause, turn off the **Auto timer stop** of the scale. If not, the scale can end the brew during the pause. A repair issue tells you when this function is on.
 
+**Flow phases with a pressure sensor.** A pump model turns the target flow and the measured pressure into pump power at once. The scale corrects the model slowly. After each stored brew, the integration learns the level of your pump curve (switch *Pump throttle learning*). Without a sensor, nothing changes. See [Pump control](docs/pump-control.md#flow-phases-with-a-pressure-sensor-flow-feed-forward).
+
 Safety rules, the profile format, all entities and flow phases: [Pump control](docs/pump-control.md).
 
 ## Pressure sensor
@@ -546,6 +548,7 @@ Read [Upgrading](docs/upgrading.md) before you update. It lists the changes that
 - With bean profiles, there is no "no bean" choice. To brew without a bean, delete all profiles.
 - The pump throttle (profile *Target time*) cannot slow a very fast shot enough. The shot stays too fast and is marked `unreachable`.
 - Pump profiles control the pump power and, with a pressure sensor, the pressure. They do not control temperature or valve.
+- Flow phases without a pressure sensor react slowly: the scale flow comes late. With a sensor, the model reacts at once but learns your pump over a few stored brews.
 - A scale value without a usable weight gives no auto-stop, no throttle and no pump profile. An example is a unit that the station cannot convert to grams.
 - In the recipe tile, the pump profile dropdown has no mark when it differs from the chosen recipe. The **modified** badge shows the difference. The pump minimum and the Allongé flow target have no control in the tile. Change them on their entities.
 

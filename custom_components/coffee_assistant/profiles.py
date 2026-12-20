@@ -183,6 +183,8 @@ from typing import Any
 import unicodedata
 
 from .brew import FIRST_DROP_GRAMS, FIRST_DROP_SUSTAIN
+from . import flow_model as _flow_model
+from .flow_model import FlowFeedForward, FlowParams
 from .pressure_model import (
     PRESSURE_INT_MAX_FAST,
     PRESSURE_LEAD,
@@ -479,6 +481,12 @@ FLOW_START_FULL = "full_flow"
 FLOW_START_PREVIOUS = "previous"
 # 1.1.3b7 (decision 0068): the last steady pair of the brew's recipe.
 FLOW_START_RECIPE = "recipe_pair"
+# 1.5.0b1 (decision 0089): the pump model with the pressure now.
+FLOW_START_MODEL = "model"
+# Which way a flow phase is controlled (stored with the brew, ``flow_model``).
+FLOW_PATH_FF_HA = "ff_ha"  # feed-forward computed by Home Assistant
+FLOW_PATH_FF_DEVICE = "ff_device"  # feed-forward computed on the pump device
+FLOW_PATH_SCALE = "scale"  # the scale controller (no pressure, or the sensor was lost)
 # A flow that is still running up (after a pause the pump and the puck
 # need seconds to reach their flow): the slope of the flow estimate, least
 # squares over FLOW_RISE_WINDOW s of fresh frames (at least
@@ -2457,6 +2465,8 @@ class ProfileRun:
         max_pressure: float = 9.0,
         fast_flow: bool = False,
         device_mode: bool = False,
+        flow_model: FlowParams | None = None,
+        flow_device: bool = False,
     ) -> None:
         self.profile = profile
         # 1.0.0b3 (module doc): the last phase's stop exits are the
@@ -2578,6 +2588,22 @@ class ProfileRun:
         self._cnoise: float | None = None
         self._probe: dict[str, Any] | None = None
         self._own_model: ThrottleModel | None = None
+        # 1.5.0b1 (decision 0089): the flow feed-forward. Only with a working
+        # pressure sensor and a model (``flow_model``: the setting *Flow at
+        # 100 %* is set); else None and every path below is the one of 1.4.3.
+        # ``flow_device``: the pump device computes the feed-forward itself
+        # (mode ``flow``, wired by ``ProfileControl``); this run then still
+        # computes the same power for the trace and for the hold after a lost
+        # sensor.
+        self._ff: FlowFeedForward | None = (
+            FlowFeedForward(flow_model, self.max_pressure)
+            if flow_model is not None and pressure_enabled
+            else None
+        )
+        self.flow_device = flow_device and self._ff is not None
+        # One record per flow phase (stored with the brew as ``flow_model``).
+        self.flow_model_phases: list[dict[str, Any]] = []
+        self._ff_skips: dict[str, int] = {}
         # One record per pressure phase (stored with the brew).
         self.pressure_phases: list[dict[str, Any]] = []
         self.pressure_skips = 0
@@ -2659,6 +2685,33 @@ class ProfileRun:
             self.pressure_enabled and not self.pressure_lost and self._pressure is not None
             and not self.pressure_stale
         )
+
+    @property
+    def ff_active(self) -> bool:
+        """The flow feed-forward steers (a model, a working sensor, not lost)."""
+        return self._ff is not None and not self.pressure_lost
+
+    @property
+    def flow_params(self) -> FlowParams | None:
+        """The model as it stands now (trim included), None without one: what
+        the pump device is given."""
+        return None if self._ff is None else self._ff.params
+
+    def _ff_fresh(self) -> bool:
+        """A filtered pressure to act on now."""
+        return (
+            self.ff_active and self._ff is not None and self._ff.pressure is not None
+            and not self.pressure_stale
+        )
+
+    def _ff_goal(self, target: float, t: float) -> float | None:
+        """The feed-forward power (physical %, within [F, 100], not quantised)
+        for the cup flow ``target``; None without a fresh pressure."""
+        if not self._ff_fresh():
+            return None
+        assert self._ff is not None
+        power = self._ff.power_for(target, t)
+        return None if power is None else self._clamp(power)
 
     @property
     def shot_over(self) -> bool:
@@ -2799,6 +2852,8 @@ class ProfileRun:
                 "flow_unreliable": self.flow_unreliable,
             }
             self.flow_phases.append(entry)
+            if self._ff is not None:
+                self._ff_phase_start(index, source)
 
     def _enter_pressure(
         self, phase: Phase, t: float, flow: float | None, power: float | None
@@ -2881,6 +2936,12 @@ class ProfileRun:
         self._flow_after_pause = after_pause
         self._flow_phase_t = t
         self._flow_first_raise_done = False  # decision 0071: reset per phase entry
+        if self.ff_active:
+            # 1.5.0b1 (decision 0089): the pump model with the pressure now. No
+            # scale flow, no recipe pair, no flow at 100 % is needed.
+            goal = self._ff_goal(target, t)
+            if goal is not None:
+                return goal, FLOW_START_MODEL
         if flow is not None and flow > FLOW_MIN and base > 0:
             self.flow_unreliable = self._flow_unreliable(t)
             if self.flow_unreliable is None and self._rising(t):
@@ -3069,6 +3130,13 @@ class ProfileRun:
             return self._pressure_control(phase, t, weight, flow, power)
         if phase.flow is not None:
             assert self.flow_start is not None
+            if self.ff_active:
+                return self._ff_want(phase, t)
+            if self._ff is not None and not self._flow_reached and self.command is not None:
+                # The sensor was lost in the transition: hold the last power;
+                # the scale controller continues from it (no jump).
+                self._flow_reached = True
+                return self._capped(phase, t, self._remember(t, self.command))
             value, complete = self._transition(phase, t, self.flow_start)
             if not complete:
                 return self._capped(phase, t, self._remember(t, value))
@@ -3092,6 +3160,141 @@ class ProfileRun:
         return self._capped(
             phase, t, self._transition(phase, t, self._scaled(phase.power))[0]
         )
+
+    def _ff_want(self, phase: Phase, t: float) -> float:
+        """A flow phase with the feed-forward (decision 0089): the power the
+        pump model gives for the target flow at the pressure now, at every new
+        pressure value. No step limit and no wait for the scale; a pressure cap
+        limits it (``_capped``: the lower of the two). Without a fresh pressure
+        the power is held. A transition runs from the power before to it."""
+        assert phase.flow is not None and self.flow_start is not None
+        goal = self._ff_goal(phase.flow, t)
+        if goal is None:
+            goal = (
+                self.command if self._flow_reached and self.command is not None
+                else self.flow_start
+            )
+        value, complete = self._transition(phase, t, goal)
+        if complete:
+            self._flow_reached = True
+        return self._capped(phase, t, self._remember(t, value))
+
+    def _ff_phase_start(self, index: int, source: str) -> None:
+        """Open the record of a flow phase (stored as ``flow_model``)."""
+        assert self._ff is not None
+        params = self._ff.params
+        path = (
+            FLOW_PATH_FF_DEVICE if self.flow_device else FLOW_PATH_FF_HA
+        ) if source == FLOW_START_MODEL else FLOW_PATH_SCALE
+        self.flow_model_phases.append(
+            {
+                "phase": index,
+                "path": path,
+                "s_start": [round(params.s_lo, 4), round(params.s_hi, 4)],
+                "trim_start": round(params.trim, 4),
+                "trim_end": round(params.trim, 4),
+            }
+        )
+
+    def _ff_note(self, t: float) -> None:
+        """Keep the open flow phase's record current (trim at the end, the
+        path changing to the scale controller when the sensor is lost)."""
+        if self._ff is None or not self.flow_model_phases:
+            return
+        record = self.flow_model_phases[-1]
+        if record["phase"] != self.index:
+            return
+        record["trim_end"] = round(self._ff.params.trim, 4)
+        if self.pressure_lost and record["path"] != FLOW_PATH_SCALE:
+            record["path"] = FLOW_PATH_SCALE
+            record["sensor_lost_t"] = round(t, 2)
+
+    def _ff_delay(self, span: float) -> float:
+        """What a power change needs to show in the scale's flow estimate (s):
+        the machine's learned half-response delay plus half the estimate's window."""
+        delays = self._lag_model().flow_delays
+        if delays:
+            ordered = sorted(delays)
+            mid = len(ordered) // 2
+            base = ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+        else:
+            base = _flow_model.DELAY_START
+        return base + span / 2
+
+    def _ff_after(
+        self, t: float, power: float, weight: float | None, flow: float | None, fresh: bool
+    ) -> None:
+        """After the command of this update: the power in effect goes into the
+        history; a fresh scale flow after the first drops feeds the in-shot
+        trim and the band sums (``FlowFeedForward.sample``)."""
+        ff = self._ff
+        assert ff is not None
+        in_effect = self._dev_power if self._dev_power is not None else power
+        ff.record(t, in_effect)
+        self._ff_note(t)
+        if not (fresh and weight is not None) or self.drop_t is None or not self.ff_active:
+            return
+        scale = self._ctl_flow(t) if self._fast else flow
+        if scale is None:
+            return
+        span = self._cspan if self._fast else FLOW_WINDOW
+        if self._jump_in_window(t):
+            reason = FLOW_UNRELIABLE_JUMP
+        else:
+            phase = self.phase
+            reason = ff.sample(
+                t, scale, self._ff_delay(span), span,
+                phase=self.index if phase is not None and phase.flow is not None else None,
+                learn=True,
+                flow_steady=self._flow_flat(t),
+                trim_ok=phase is not None,
+                target=None if phase is None else (
+                    phase.flow if phase.flow is not None else phase.flow_limit
+                ),
+            )
+        if reason is not None:
+            self._ff_skips[reason] = self._ff_skips.get(reason, 0) + 1
+
+    def flow_model_record(self) -> dict[str, Any] | None:
+        """The feed-forward part of the brew record (additive): per flow phase
+        the path, the factors and the trim at start and end and the band sums;
+        for the shot the band sums, the journal sample (None: nothing to learn)
+        and why not. None without a model (a run of the scale controller only)."""
+        ff = self._ff
+        if ff is None:
+            return None
+        phases = []
+        for record in self.flow_model_phases:
+            item = dict(record)
+            sums = ff.phase_sums.get(record["phase"])
+            if sums is not None:
+                item["bands"] = sums.to_dict()
+            phases.append(item)
+        entry = ff.entry()
+        reason = None
+        if entry is None:
+            # The gate that held back most ticks (or: no tick reached the gates
+            # in a band, ``band_seconds``).
+            reason = (
+                max(self._ff_skips, key=lambda k: self._ff_skips[k])
+                if self._ff_skips else "no_samples"
+            )
+            if sum(ff.sums.seconds.values()) > 0:
+                reason = "band_seconds"
+        params = ff.params
+        return {
+            "phases": phases,
+            "params": {
+                "a": params.a, "slope": params.slope, "gamma": round(params.gamma, 4),
+                "f_m": round(params.f_m, 2), "s_lo": round(ff.start_s[0], 4),
+                "s_hi": round(ff.start_s[1], 4), "trim": round(params.trim, 4),
+                "trim_updates": ff.trim_updates,
+            },
+            "bands": ff.sums.to_dict(),
+            "entry": entry,
+            "reason": reason,
+            "skips": dict(self._ff_skips),
+        }
 
     def _cap_acts(self, phase: Phase) -> bool:
         """A pressure cap acts in this phase: it has one, a working sensor is
@@ -3238,6 +3441,15 @@ class ProfileRun:
         up below it; as soon as the loop does not want more any more the
         limit is released."""
         limit = phase.flow_limit
+        if limit is not None and self.ff_active:
+            # 1.5.0b1 (decision 0089): the power at which the pump delivers the
+            # limit at the pressure now. Always a ceiling (the pressure loop is
+            # below it when it needs less), no wait for the scale.
+            goal = self._ff_goal(limit, t)
+            if goal is None:
+                return self._flim
+            self._flim = max(PRESSURE_P_MIN, profile_percent(goal, self.pump_min))
+            return self._flim
         if self._fast:
             flow = self._ctl_flow(t)
         if limit is None or flow is None or weight is None or self.drop_t is None:
@@ -3438,6 +3650,14 @@ class ProfileRun:
         self._pressure = pressure
         self._dev_power = device_power if self.device_mode else None
         self._note_pressure(t, pressure, pressure_age)
+        if (
+            self._ff is not None and pressure is not None and not pressure_lost
+            and not self.pressure_lost and not self.pressure_stale
+            and (pressure_age is None or self._pressure_new)
+        ):
+            self._ff.observe_pressure(
+                self._pressure_t if self._pressure_t is not None else t, pressure
+            )
         self._cflow = flow_fast
         self._cspan = flow_span
         self._cnoise = flow_noise
@@ -3482,6 +3702,8 @@ class ProfileRun:
         if fresh and flow is not None:
             self._observe_pair(t, flow, power)
         new = self.quantize(self._want(t, weight, flow, power))
+        if self._ff is not None:
+            self._ff_after(t, new, weight, flow, fresh)
         self._trace_device(t)
         if self.command is not None and abs(new - self.command) < 1e-6:
             return None

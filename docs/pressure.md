@@ -143,10 +143,15 @@ If the pump profile fails:
 - A pressure phase keeps the last power. In device mode, the device keeps its last target.
 - A cap does not act. Pressure exits do not fire. Duration, weight and ratio exits work as before.
 
+## Flow phases with a sensor
+
+With a working sensor and the setting *Flow at 100 %*, a flow phase uses a pump model. The model turns the target flow and the pressure that you measure into pump power at once. It does not wait for the scale. See [Pump control](pump-control.md#flow-phases-with-a-pressure-sensor-flow-feed-forward). In device mode, a pump device with older firmware (no flow mode) gets the power from Home Assistant, as in Home Assistant mode.
+
 ## Without a sensor
 
 - A profile with a pressure phase or a pressure exit cannot start. The select lists it as unavailable (`unavailable_profiles`: `needs_pressure_sensor`), and the editor shows it greyed out with *needs pressure sensor*. If a shot starts with such a profile, the pump stays at 100 %, and `last_outcome` is `pressure_unavailable`.
 - A profile with only caps runs without the caps.
+- A flow phase uses the scale controller, as in version 1.4.3.
 - The import, the services and the editor refuse a pressure phase and a pressure exit with the message *needs a pressure sensor*.
 - The two built-in profiles with pressure are not in the list.
 - The card shows nothing about pressure.

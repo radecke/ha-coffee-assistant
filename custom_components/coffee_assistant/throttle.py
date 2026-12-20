@@ -104,6 +104,13 @@ from .profiles import (
     PROFILE_TARGET_TIME,
 )
 from .stop_model import SWITCH_LATENCY_TIMEOUT, LearningJournal
+from .flow_model import (
+    FLOW_FIELDS,
+    FlowFactors,
+    FlowParams,
+    flow_journal,
+    parse_flow_journal,
+)
 from .throttle_model import (
     EVENT_CORRECTED,
     PowerGrid,
@@ -363,6 +370,10 @@ class ThrottleControl:
         self.rest_flow: float | None = None
         self.model = ThrottleModel()
         self.journal = throttle_journal()
+        # 1.5.0b1 (decision 0089): the learned band factors of the pump curve
+        # and their journal (one entry per stored shot, tied to the brew id).
+        self.flow_factors = FlowFactors()
+        self.flow_journal = flow_journal()
         # The installation's power-law exponent (prediction).
         self.exponent = ExponentModel()
         # Exponents of really throttled brews (their profile up to the
@@ -521,6 +532,28 @@ class ThrottleControl:
         100 % - the power where the model's flow is 0 (``model_minimum``)."""
         return model_minimum(self.pump_min, self.full_flow, self.rest_flow)
 
+    def flow_params(self) -> FlowParams | None:
+        """The pump flow model for a shot (decision 0089): from the setting
+        *Flow at 100 %*, the learned exponent, the band factors and the pump
+        minimum. None without that setting (no model: the scale controller)."""
+        if self.full_flow is None or self.full_flow <= 0:
+            return None
+        return FlowParams(
+            a=self.full_flow,
+            s_lo=self.flow_factors.s_lo,
+            s_hi=self.flow_factors.s_hi,
+            gamma=self.model.gamma,
+            f_m=self.model_min,
+            f=self.pump_min,
+        )
+
+    def refit_flow(self) -> None:
+        """Replay the factors from their journal with the flow at 100 %
+        (the journal holds sums per unit of it)."""
+        a = self.full_flow if self.full_flow else 1.0
+        self.flow_journal.update = flow_journal(a=a).update
+        self.flow_factors = self.flow_journal.replay()
+
     def physical_model(self) -> ThrottleModel:
         """The journal replayed in physical % (pump minimum 0): stored as
         ``model`` for a downgrade (versions before 1.0.0b2 read it as is)."""
@@ -578,6 +611,8 @@ class ThrottleControl:
         before = self.model_min
         self.full_flow = None if value <= 0 else round(min(FULL_FLOW_MAX, value), 2)
         self._model_minimum_changed(before)
+        if self.flow_journal.entries:
+            self.refit_flow()
         self._changed()
 
     @callback
@@ -1862,7 +1897,10 @@ class ThrottleControl:
 
     def learned(self, brew: dict[str, Any]) -> bool:
         """The brew has a sample in the throttle learning journal."""
-        return self.journal.index_of(brew.get("id"), brew.get("start")) is not None
+        return (
+            self.journal.index_of(brew.get("id"), brew.get("start")) is not None
+            or self.flow_journal.index_of(brew.get("id"), brew.get("start")) is not None
+        )
 
     def brew_stored(self, brew: dict[str, Any]) -> bool:
         """Give the journal entry learned just before the brew's id, and
@@ -1870,6 +1908,7 @@ class ThrottleControl:
         a really throttled one: its curve is the throttle's). True if
         something to save changed."""
         changed = self.journal.set_brew_id(brew["start"], brew["id"])
+        changed = self._learn_flow_model(brew) or changed
         # Only espresso shots of this setup: started with the relay and cut
         # at an auto-stop target (no pour-over, no shot by the machine's
         # button). A really throttled shot counts up to its trigger only
@@ -1903,6 +1942,33 @@ class ThrottleControl:
                 self._notify()
         return changed
 
+    def _learn_flow_model(self, brew: dict[str, Any]) -> bool:
+        """A stored brew teaches the pump's flow model (decision 0089): the
+        band sums of its record (steady ticks of a shot Home Assistant
+        controlled with a working pressure sensor) move the band factors, once
+        per brew, with the switch *Pump throttle learning* on. A discarded run
+        is never stored, so it teaches nothing. True if something to save
+        changed."""
+        record = brew.get("throttle")
+        model = record.get("flow_model") if isinstance(record, dict) else None
+        if not isinstance(model, dict) or not record.get("controlled"):
+            return False
+        if self.flow_journal.index_of(brew.get("id"), brew.get("start")) is not None:
+            return False  # counted already
+        entry = model.get("entry")
+        if not self.learning or not isinstance(entry, dict) or not self.full_flow:
+            return False
+        sample = LearningJournal.make(
+            {k: float(entry.get(k) or 0.0) for k in FLOW_FIELDS},
+            brew.get("id"), brew.get("start"), dt_util.utcnow().isoformat(),
+        )
+        if not self.flow_factors.update(sample, self.full_flow):
+            return False
+        self.flow_journal.update = flow_journal(a=self.full_flow).update
+        self.flow_journal.add(sample)
+        self.autostop.learned_changed()
+        return True
+
     @property
     def prediction_exponent(self) -> float:
         """The installation's exponent for the prediction: from unthrottled
@@ -1928,10 +1994,13 @@ class ThrottleControl:
         self.exponent_recent = [
             r for r in self.exponent_recent if start is None or r.get("start") != start
         ]
+        flow = self.flow_journal.remove(brew_id, start)
+        if flow:
+            self.refit_flow()  # the band factors replayed without the brew
         if not self.journal.remove(brew_id, start):
-            if exponent:
+            if exponent or flow:
                 self._changed()
-            return False  # True only for a learning sample of the power model
+            return bool(flow)  # True only for a learning sample of a model
         self.refit()
         self._changed()
         return True
@@ -1940,9 +2009,11 @@ class ThrottleControl:
     def async_reset(self) -> None:
         """Forget the learned power model, its journal and the learned
         exponent (back to its start value)."""
-        had = len(self.journal) > 0
+        had = len(self.journal) > 0 or len(self.flow_journal) > 0
         self.model = ThrottleModel()
         self.journal = throttle_journal(pump_min=self.model_min)
+        self.flow_factors = FlowFactors()  # 1.5.0b1: level and slope of the pump curve
+        self.flow_journal = flow_journal(a=self.full_flow or 1.0)
         self.exponent = ExponentModel()
         self.exponent_throttled = ExponentModel()
         self.exponent_recent = []
@@ -2021,6 +2092,19 @@ class ThrottleControl:
             self.refit()
         if model is not None:
             self.model.apply_measured(model.measured_dict())  # not in the journal
+        # Additive (1.5.0b1): absent in an older store (the factors start at 1).
+        stored = data.get("flow_model")
+        a = self.full_flow if self.full_flow else 1.0
+        fjournal = parse_flow_journal(
+            stored.get("journal") if isinstance(stored, dict) else None, a
+        )
+        factors = FlowFactors.parse(stored.get("factors") if isinstance(stored, dict) else None)
+        if fjournal is None:
+            self.flow_journal = flow_journal(factors, a=a)
+            self.flow_factors = factors if factors is not None else FlowFactors()
+        else:
+            self.flow_journal = fjournal
+            self.flow_factors = fjournal.replay()
         last = data.get("last")
         self.last = last if isinstance(last, dict) else None
         self.last_relay_off = _number(data.get("last_relay_off"))
@@ -2080,6 +2164,11 @@ class ThrottleControl:
             # read; this version refits from the journal on load.
             "model": {**self.physical_model().to_dict(), **self.model.measured_dict()},
             "journal": self.journal.to_dict(),
+            # Additive (1.5.0b1): the band factors replay from their journal.
+            "flow_model": {
+                "factors": self.flow_factors.to_dict(),
+                "journal": self.flow_journal.to_dict(),
+            },
             "last": self.last,
             "last_relay_off": self.last_relay_off,
             "exponent": self.exponent.to_list(),
