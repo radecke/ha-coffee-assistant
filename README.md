@@ -176,7 +176,7 @@ For a dashboard in YAML mode, add the resource manually. Add the version of the 
 ```yaml
 lovelace:
   resources:
-    - url: /coffee_assistant/coffee-assistant-card.js?v=1.4.3
+    - url: /coffee_assistant/coffee-assistant-card.js?v=1.4.4
       type: module
 ```
 

@@ -913,11 +913,11 @@ const click = async (el, action, data = {}) => {
   // A recipe without values: "–".
   const dash = await mountPick(pickHass("Pacandé Caicedonia Americano", "r-cai-am"));
   assert.match(native(dash).innerHTML, /Dosis – ·<\/span> <span class="rpart">Mahlgrad 8/);
-  // Pour-over: the card's pour-over icon, the mark stays.
+  // Pour-over: the card's pour-over icon in the button only.
   const pour = await mountPick(pickHass("Aero Press", "r-aero"));
   assert.match(native(pour).innerHTML, /fill="none" stroke="currentColor" stroke-width="1\.8"[^>]*width="20" height="20"><path d="M5 6h14l-5 8h-4z"\/><path d="M10 14v2M14 14v2M7 20h10"\/>/);
   assert.doesNotMatch(native(pour).innerHTML + bar(pour), /M2,21H20V19/, "the filled cup is gone");
-  assert.match(bar(pour), /data-role="pour-mark"/);
+  assert.doesNotMatch(bar(pour), /pour-mark|M5 6h14l-5 8h-4z/, "1.4.4: no pour-over icon beside the button, the button has one");
   assert.match(native(pour).innerHTML, /class="rbadge pourover"/, "pour-over badge carries the class for its warning colour");
   assert.doesNotMatch(native(await mountPick(pickHass("Pacandé El Pital Soup", "r-pit-soup"))).innerHTML, /rbadge pourover/);
   assert.match(native(pour).innerHTML, /<span class="rtop">Recipe<\/span>|<span class="rtop">Rezept<\/span>/);
