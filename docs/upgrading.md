@@ -18,6 +18,7 @@ This page lists what you must do when you update [Coffee Assistant](../README.md
 - [From 1.4.0 to 1.4.1](#from-140-to-141)
 - [From 1.4.1 to 1.4.2](#from-141-to-142)
 - [From 1.4.2 to 1.4.3](#from-142-to-143)
+- [From 1.4.3 to 1.4.4](#from-143-to-144)
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
@@ -387,3 +388,14 @@ You do not need to do anything in Home Assistant. Only the card changes.
 ### Going back to 1.4.2
 
 Install 1.4.2 over 1.4.3.
+
+## From 1.4.3 to 1.4.4
+
+You do not need to do anything in Home Assistant. Only the card changes.
+
+- **Recipe button.** A pour-over recipe no longer shows a second pour-over icon next to the recipe button. The button shows the icon. The button is wider.
+- **YAML dashboards.** Change `?v=` in the resource URL to 1.4.4.
+
+### Going back to 1.4.3
+
+Install 1.4.3 over 1.4.4.

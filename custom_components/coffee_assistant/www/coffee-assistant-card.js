@@ -293,7 +293,6 @@ const STRINGS = {
     recipe_rename: "Rename…",
     recipe_delete: "Delete…",
     recipe_save_new_title: "Save as new recipe",
-    recipe_pour_mark: "Pour-over recipe",
     recipe_copy_suffix: "copy",
     recipe_rename_title: "Rename recipe",
     recipe_delete_title: "Delete recipe",
@@ -520,7 +519,6 @@ const STRINGS = {
     recipe_rename: "Umbenennen …",
     recipe_delete: "Löschen …",
     recipe_save_new_title: "Als neues Rezept speichern",
-    recipe_pour_mark: "Pourover-Rezept",
     recipe_copy_suffix: "Kopie",
     recipe_rename_title: "Rezept umbenennen",
     recipe_delete_title: "Rezept löschen",
@@ -11740,10 +11738,6 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
         + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"></path></svg>${escapeHtml(this._t(label))}</button>`;
     };
     const html = `<style>${CoffeeAssistantRecipeSelect.styles}${CoffeeAssistantRecipeSelect.pickerStyles}</style>`
-      + (menu.pour
-        ? `<span class="mark" data-role="pour-mark" role="img" title="${escapeHtml(this._t("recipe_pour_mark"))}" aria-label="${escapeHtml(this._t("recipe_pour_mark"))}">`
-          + `<svg ${PICK_ICON_ATTRS}>${PICK_POUR_ICON}</svg></span>`
-        : "")
       + `<button class="more" data-action="menu" aria-haspopup="menu" aria-expanded="${this._menuOpen}" aria-label="${escapeHtml(this._t("recipe_actions"))}" title="${escapeHtml(this._t("recipe_actions"))}"${menu.available ? "" : " disabled"}>`
       + `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_MORE}"></path></svg></button>`
       + this._menuHtml(item);
@@ -12516,8 +12510,6 @@ CoffeeAssistantRecipeSelect.styles = `
   .rchev { flex: none; color: var(--secondary-text-color); }
   .bar { display: contents; }
   .badge { flex: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; white-space: nowrap; }
-  .mark { flex: none; width: 24px; height: var(--feature-height, 42px); display: flex; align-items: center; justify-content: center; color: var(--warning-color); }
-  .mark svg { width: 20px; height: 20px; }
   .more { position: relative; flex: none; width: var(--feature-height, 42px); height: var(--feature-height, 42px); padding: 0; border: none; border-radius: var(--feature-border-radius, 12px); color: var(--primary-text-color); background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; }
   .more::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background-color: var(--control-select-menu-background-color, var(--disabled-color)); opacity: var(--control-select-menu-background-opacity, 0.2); pointer-events: none; }
   .more[disabled] { opacity: 0.4; cursor: not-allowed; }

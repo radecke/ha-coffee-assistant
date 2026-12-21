@@ -26,7 +26,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "pytest-homeassistant-custom-component==0.13.333"
           constraints="$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / "package_constraints.txt")')"
-          python -m pip install -c "$constraints" aioesphomeapi serialx zeroconf cryptography
+          python -m pip install -c "$constraints" aioesphomeapi serialx zeroconf cryptography habluetooth bleak bleak-retry-connector
       - name: Pure Python tests
         run: python tests/test_brew.py
       - name: Card tests

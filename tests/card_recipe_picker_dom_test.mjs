@@ -465,7 +465,7 @@ for (const width of [390, 1180]) {
         assert.deepEqual(m.emptyRows, [], `empty row: ${where}`);
         assert.ok(m.rmidGap <= 1, `hidden space in the text column: ${where}`);
         if (modified) fits = m.badgeFits;
-        if (r.method === "pourover") assert.ok(m.mark && m.w < 280, `pour-over sign narrows the button: ${where}`);
+        assert.equal(m.mark, false, `1.4.4: no pour-over sign beside the button: ${where}`);
         if (r.bean) assert.ok(m.text.includes(r.bean_name || r.bean) || m.text.includes(r.name.split(" ")[0]), where);
         if (modified) assert.match(m.text, lang === "de" ? /geändert/ : /modified/, where);
         heights.push(m.h);
@@ -538,8 +538,8 @@ for (const width of [390, 1180]) {
   scenarios++;
 }
 
-// 10. Pour-over icon: the hand filter in the rows, the button badge and the
-//     mark, all in the warning colour, outline style (stroke 1.8).
+// 10. Pour-over icon: the hand filter in the rows and the button badge, in
+//     the warning colour, outline style (stroke 1.8); 1.4.4: no mark beside the button.
 for (const width of [390, 1180]) {
   const { ctx, page, errors } = await setup(width);
   await page.evaluate(() => {
@@ -552,17 +552,16 @@ for (const width of [390, 1180]) {
   await page.waitForTimeout(150);
   const info = await inShadow(page, (root) => {
     const sv = (s) => { const e = root.querySelector(s); return e ? { d: [...e.querySelectorAll("path")].map((p) => p.getAttribute("d")).join("|"), fill: getComputedStyle(e).fill, stroke: getComputedStyle(e).stroke, sw: getComputedStyle(e).strokeWidth, color: getComputedStyle(e).color } : null; };
-    return { row: sv(".pbadge.pourover svg"), badge: sv(".rbadge svg"), mark: sv(".mark svg"), espressoRow: sv(".pbadge.espresso svg"), markBox: Math.round(root.querySelector(".mark svg").getBoundingClientRect().width), markLabel: root.querySelector(".mark").getAttribute("aria-label") };
+    return { row: sv(".pbadge.pourover svg"), badge: sv(".rbadge svg"), mark: root.querySelector(".mark"), espressoRow: sv(".pbadge.espresso svg") };
   });
   const FILTER = "M5 6h14l-5 8h-4z|M10 14v2M14 14v2M7 20h10";
-  for (const k of ["row", "badge", "mark"]) {
+  for (const k of ["row", "badge"]) {
     assert.equal(info[k].d, FILTER, `${width} ${k}: hand filter`);
     assert.equal(info[k].fill, "none");
     assert.equal(info[k].stroke, "rgb(160, 114, 25)", `${width} ${k}: the plain warning colour (not the on-warning-quiet red)`);
     assert.equal(info[k].sw, "1.8px");
   }
-  assert.equal(info.markBox, 20);
-  assert.equal(info.markLabel, "Pour-over recipe");
+  assert.equal(info.mark, null, `${width}: no pour-over mark beside the button`);
   assert.equal(info.espressoRow.stroke, "rgb(200, 10, 30)", "espresso stays primary");
   assert.deepEqual(errors, []);
   await ctx.close();

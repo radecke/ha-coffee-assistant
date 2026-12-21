@@ -202,9 +202,9 @@ const hint = (el) => {
   return ((/data-role="recipe-hint">([^<]*)</.exec(inner) || [])[1] || "").replaceAll("&quot;", '"');
 };
 
-// 1. D59: the select feature gets Home Assistant's own hass; the pour-over
-//    mark is a symbol in the tile's bar, only for a recipe for a pour-over
-//    profile (title and label), the order is the integration's.
+// 1. D59: the select feature gets Home Assistant's own hass; 1.4.4: no
+//    pour-over mark in the tile's bar (the recipe button carries the icon),
+//    the order is the integration's.
 {
   const h = setup();
   const el = await mount(h, Select);
@@ -212,7 +212,7 @@ const hint = (el) => {
   assert.equal(inner.className, "recipe", "1.2.0a6: the recipe button, no hosted select-options feature");
   assert.equal(el._innerHass, undefined);
   const bar = () => el._barHtml;
-  assert.match(bar(), /data-role="pour-mark" role="img" title="Pour-over recipe" aria-label="Pour-over recipe"/);
+  assert.doesNotMatch(bar(), /pour-mark|M5 6h14l-5 8h-4z/, "1.4.4: no pour-over mark in the bar (the button has the icon)");
   const hm = setup({ modified: ["ratio"] });
   const em = await mount(hm, Select);
   assert.match(em._btnHtml, /<span class="badge" data-role="modified"/, "the modified badge sits in the name line of the button");
@@ -228,11 +228,9 @@ const hint = (el) => {
   assert.doesNotMatch(bar(), /pour-mark/);
   // German.
   const ed = await mount(setup({ recipe: R_OWN, profile: OWN, lang: "de" }), Select);
-  assert.match(ed._barHtml, /data-role="pour-mark"[^>]*title="Pourover-Rezept" aria-label="Pourover-Rezept"/);
-  assert.match(Select.styles, /\.mark \{[^}]*color: var\(--warning-color\)/, "the mark: the plain warning colour (N1c)");
-  assert.doesNotMatch(Select.styles + Select.pickerStyles, /\.(mark|rbadge\.pourover|pbadge\.pourover)[^{]*\{[^}]*(WARN_COLOR|on-warning-quiet)/);
-  assert.match(ed._barHtml, /<svg [^>]*fill="none" stroke="currentColor" stroke-width="1\.8"[^>]*><path d="M5 6h14l-5 8h-4z"><\/path>|<svg [^>]*fill="none" stroke="currentColor" stroke-width="1\.8"[^>]*><path d="M5 6h14l-5 8h-4z"\/>/, "the mark is the outline hand filter");
-  assert.doesNotMatch(ed._barHtml, /M2,21H20V19/);
+  assert.doesNotMatch(ed._barHtml, /pour-mark|M5 6h14l-5 8h-4z|M2,21H20V19/);
+  assert.doesNotMatch(Select.styles, /\.mark \{/, "1.4.4: the mark's styles are gone");
+  assert.doesNotMatch(Select.styles + Select.pickerStyles, /\.(rbadge\.pourover|pbadge\.pourover)[^{]*\{[^}]*(WARN_COLOR|on-warning-quiet)/);
   scenarios++;
 }
 
