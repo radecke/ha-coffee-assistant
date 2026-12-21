@@ -23,9 +23,9 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
 - **Beans, recipes and grind setting:** A recipe saves a bean, a brew profile, a ratio, a grind setting, a dose and the profile settings. One choice sets them all. A picker with search and filters finds a recipe.
 - **Steam after brew (optional):** An espresso recipe can turn on a steam switch at the end of each brew. The machine is then hot for steam when the cup is out.
 - **Pour-over:** The station guides a hand pour on the scale with a countdown, a target for each pour and the time to the next pour. Built-in profiles are *One and Done* and *Two and Done*. You can make your own.
-- **Dashboard cards:** The **brew card** shows the live flow curve, the pump power, the metrics of each brew and the last 200 brews. A replay plays a brew again. The **recipe card** sets the recipe, bean, profile, grind setting and dose, and shows a preview of the profile. The **profile editor** makes and changes your own pump profiles and pour-over profiles.
-- **Pressure sensor (optional, not tuned):** The card shows the pressure of each brew. Pump profiles can hold a pressure, limit it in a phase and end a phase at a pressure value.
-- **Device mode (optional):** An ESP32 with the ESPHome component `psm_pump` controls the pump pressure itself. The card then shows the pump power that the device reports.
+- **Dashboard cards:** The **brew card** shows the live flow curve, the pump power, the phases of the profile, the metrics of each brew and the last 200 brews. A replay plays a brew again. The **recipe card** sets the recipe, bean, profile, grind setting and dose, and shows a preview of the profile. The **profile editor** makes and changes your own pump profiles and pour-over profiles.
+- **Pressure sensor (optional, not tuned):** The card shows the pressure of each brew. Pump profiles can hold a pressure, limit it in a phase and end a phase at a pressure value. In flow phases, a learned pump model sets the pump power for the target flow.
+- **Device mode (optional):** An ESP32 with the ESPHome component `psm_pump` controls the pump pressure itself. It can also control the flow of a flow phase. The card then shows the pump power that the device reports.
 - **Import from DiFluid:** The station takes brews, learning data, beans, recipes and options from DiFluid Microbalance 0.7.0 / 1.0.0b.
 - **Services, events, diagnostics** and repair issues.
 
@@ -176,7 +176,7 @@ For a dashboard in YAML mode, add the resource manually. Add the version of the 
 ```yaml
 lovelace:
   resources:
-    - url: /coffee_assistant/coffee-assistant-card.js?v=1.5.0b1
+    - url: /coffee_assistant/coffee-assistant-card.js?v=1.5.0
       type: module
 ```
 
@@ -578,4 +578,4 @@ Scale integrations: [docs/scale_provider.md](docs/scale_provider.md) describes t
 
 ## License
 
-MIT
+GPL-3.0. See [LICENSE](LICENSE). Versions up to 1.4.4 were released under MIT.

@@ -19,6 +19,7 @@ This page lists what you must do when you update [Coffee Assistant](../README.md
 - [From 1.4.1 to 1.4.2](#from-141-to-142)
 - [From 1.4.2 to 1.4.3](#from-142-to-143)
 - [From 1.4.3 to 1.4.4](#from-143-to-144)
+- [From 1.4.4 to 1.5.0](#from-144-to-150)
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
@@ -399,3 +400,17 @@ You do not need to do anything in Home Assistant. Only the card changes.
 ### Going back to 1.4.3
 
 Install 1.4.3 over 1.4.4.
+
+## From 1.4.4 to 1.5.0
+
+You do not need to do anything in Home Assistant. The entities, the services and the options do not change. The changes of the stores are additive.
+
+- **License.** From 1.5.0, Coffee Assistant is licensed under GPL-3.0. Versions up to 1.4.4 stay under MIT.
+- **Flow phases with a pressure sensor.** With a working pressure sensor and the setting *Flow at 100 %*, flow phases use a pump model. The model learns your pump after each stored brew when the switch *Pump throttle learning* is on. See [Pump control](pump-control.md#flow-phases-with-a-pressure-sensor-flow-feed-forward).
+- **Device mode: flash the ESP32 (optional).** For the pump mode `flow` on the device, copy the new `esphome/components/psm_pump/` folder to your ESPHome configuration. Compile the firmware again and flash the ESP32. Your YAML does not change. The component creates nine more numbers for the mode `flow`. Without the flash, Home Assistant computes the flow model and sets the pump power.
+- **Brew card.** The chart shows the phases of the pump profile. The pour-over chart shows the pour numbers in the plot. The bar above the plot is gone. See [Chart](card.md#chart).
+- **YAML dashboards.** Change `?v=` in the resource URL to 1.5.0.
+
+### Going back to 1.4.4
+
+Install 1.4.4 over 1.5.0. Flash the 1.4.4 component to the ESP32 again if you updated it. Version 1.4.4 ignores the learned pump model and the field `flow_model` of stored brews.
