@@ -55,6 +55,7 @@ from custom_components.coffee_assistant.const import (  # noqa: E402
     SCALE_SOURCE_KEYS,
     STOP_STORAGE_KEY,
     STOP_STORAGE_MINOR_VERSION,
+    BREW_STATE_KEY,
     STORAGE_KEY,
     STORAGE_MINOR_VERSION,
 )
@@ -182,13 +183,30 @@ def scale_free(options: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in options.items() if k not in SCALE_SOURCE_KEYS}
 
 
-def snapshot(station_entry) -> dict[str, Any]:
+async def snapshot(station_entry, hass_storage: dict[str, Any]) -> dict[str, Any]:
     """What a station knows from its stores, plus what the auto-stop does
     with it (target for an 18 g dose, the learned overshoot model)."""
     station = station_entry.runtime_data
     stop = station.autostop
+    await station.brews.async_flush()
+    # No state file without any brew.
+    key = BREW_STATE_KEY.format(station_entry.entry_id)
+    state = hass_storage.get(key, {}).get("data", {})
     return {
-        "brews": station.brews._data_to_save(),  # noqa: SLF001
+        # 1.6.0: without ``analysis``, which is filled in the background.
+        "brews": {
+            "brews": [
+                {k: v for k, v in b.items() if k != "analysis"}
+                for b in station.brews.brews
+            ],
+            "brew_count": station.brews.brew_count,
+            "coffee_total": station.brews.coffee_total,
+            # Runs in progress, from the new state file.
+            **{
+                k: state.get(k)
+                for k in ("active", "pour_active", "timer_run_ended")
+            },
+        },
         "stop": stop._data_to_save(),  # noqa: SLF001
         "beans": stop.beans,
         "bean_states": stop.bean_states,
@@ -280,7 +298,7 @@ async def test_import_equals_the_direct_load(
     hass.config_entries.async_update_entry(entry, options=dict(data["options"]))
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    reference = snapshot(entry)
+    reference = await snapshot(entry, hass_storage)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
@@ -288,7 +306,7 @@ async def test_import_equals_the_direct_load(
     source = make_difluid(hass, hass_storage, data["options"], data["stores"])
     imported = await run_import(hass)
     assert imported.state is ConfigEntryState.LOADED
-    result = snapshot(imported)
+    result = await snapshot(imported, hass_storage)
     assert result == reference
     # Not vacuous: there is something to compare.
     assert result["brews"]["brews"] or "brews" not in data["stores"]
@@ -511,7 +529,7 @@ async def test_setup_again_never_repeats_the_import(
         hass_storage[f"difluid_scale.coffee_assistant_import.{source.entry_id}"]
     )
     # The station's own data moves on; a reload keeps it.
-    key = STORAGE_KEY.format(imported.entry_id)
+    key = BREW_STATE_KEY.format(imported.entry_id)
     hass_storage[key]["data"]["brew_count"] = 99
     assert await hass.config_entries.async_reload(imported.entry_id)
     await hass.async_block_till_done()

@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { fakeClock } from "./step_hold_clock.mjs";
+import { buttonName, choicesFor, dialog } from "./card_editor_pick.mjs";
 
 class FakeHTMLElement {
   constructor() {
@@ -153,6 +154,7 @@ function makeBackend() {
       if (type === "profile/list") {
         return { profiles: Object.values(store).map(({ id, label, name, builtin, revision }) => ({ id, label, name, builtin, revision })), active: be.active };
       }
+      if (type === "choices") return choicesFor(Object.values(store));
       if (type === "profile/get") {
         const p = store[msg.profile];
         if (!p) throw { code: "profile_unknown", message: "Unknown profile" };
@@ -244,8 +246,13 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.deepEqual(types(be), ["profile/list", "pourover_profile/list", "recipes", "profile/get", "profile/validate"]);
   assert.equal(lastOf(be, "profile/get").profile, "u1");
   const h = html();
-  assert.match(h, /<option value="blooming">Blooming<\/option>/);
-  assert.match(h, /<option value="u1" selected>Low Contact<\/option>/);
+  assert.match(h, /<slot name="profile-pick"><\/slot>/);
+  assert.equal(buttonName(el), "Low Contact");
+  const d = await dialog(el);
+  assert.equal(d.row("blooming").name, "Blooming");
+  assert.equal(d.row("blooming").current, false);
+  assert.equal(d.row("u1").name, "Low Contact");
+  assert.deepEqual(d.current, ["u1"]);
   assert.match(h, /data-role="kind">own</);
   assert.doesNotMatch(h, /data-role="modified"/);
   assert.match(h, /data-action="label"[^>]*value="Low Contact"/);
@@ -654,7 +661,8 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.deepEqual(el._confirm, { kind: "switch", to: "blooming" });
   assert.match(html(), /data-kind="switch"/);
   assert.match(html(), /“Low Contact” has unsaved changes/);
-  assert.match(html(), /<option value="u1" selected>/);
+  assert.equal(buttonName(el), "Low Contact");
+  assert.deepEqual((await dialog(el)).current, ["u1"]);
   el._act("switch-keep");
   assert.equal(el._confirm, null);
   assert.equal(el._draft.phases[0].raw.duration, 8.5);
@@ -664,6 +672,78 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   await flush();
   assert.equal(el._loaded.id, "blooming");
   assert.equal(el._confirm, null);
+  scenarios++;
+}
+
+// 16b. A profile made elsewhere, which the editor's list does not have yet:
+// the lists are fetched again, then it opens. What the user does while they
+// are on the way wins (another choice and an edit, an edit, a new profile).
+// A failed fetch and a deleted profile keep the open one and say so.
+{
+  const made = (be, id) => { be.store[id] = { id, label: id, name: `Made ${id}`, builtin: false, revision: "r9", draft: MINE, recipes: [] }; };
+  const holdList = (be) => {
+    const orig = be.callWS;
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    be.callWS = async (msg) => {
+      if (msg.type.endsWith("/profile/list")) await gate;
+      return orig(msg);
+    };
+    return async () => { release(); await flush(); await flush(); be.callWS = orig; };
+  };
+  {
+    const { el, be } = await makeEditor();
+    made(be, "u9");
+    el._act("choose", {}, "u9");
+    await flush();
+    await flush();
+    assert.equal(el._loaded.id, "u9");
+    assert.equal(buttonName(el), "Made u9");
+  }
+  const meanwhile = {
+    "another choice and an edit": async (el) => { el._act("choose", {}, "u2"); await flush(); el._act("label", {}, "Mine"); },
+    "an edit": async (el) => { el._act("label", {}, "Mine"); },
+    "a new profile": async (el) => { el._act("new"); el._act("pick-pump"); await flush(); },
+    "the open one chosen": async (el) => { el._act("choose", {}, el._selected); },
+  };
+  for (const [name, act] of Object.entries(meanwhile)) {
+    const { el, be } = await makeEditor();
+    be.store.u2 = { id: "u2", label: "Second", name: "Second", builtin: false, revision: "r2", draft: MINE, recipes: [] };
+    await el._loadList(false);
+    made(be, "u9");
+    const release = holdList(be);
+    el._act("choose", {}, "u9");
+    await act(el);
+    const before = [el._selected, JSON.stringify(el._draft.data.label), el._draft.phases.length];
+    await release();
+    assert.deepEqual([el._selected, JSON.stringify(el._draft.data.label), el._draft.phases.length], before, name);
+  }
+  {
+    const { el, be, html } = await makeEditor();
+    made(be, "u9");
+    const orig = be.callWS;
+    be.callWS = async (msg) => { if (msg.type.endsWith("/profile/list")) throw { code: "timeout" }; return orig(msg); };
+    el._act("choose", {}, "u9");
+    await flush();
+    assert.equal(el._state, "idle");
+    assert.equal(el._loaded.id, "u1");
+    assert.match(html(), /data-role="message"[^>]*>Could not load the profiles</);
+    assert.equal(buttonName(el), "Low Contact");
+    be.callWS = orig;
+  }
+  for (const [language, text] of [["en", "This profile no longer exists."], ["de", "Dieses Profil gibt es nicht mehr."]]) {
+    // Not in the fetched list any more, and still listed but gone.
+    for (const id of ["gone", "blooming"]) {
+      const { el, be, html } = await makeEditor({ language });
+      delete be.store.blooming;
+      el._act("choose", {}, id);
+      await flush();
+      await flush();
+      assert.equal(el._loaded.id, "u1");
+      assert.equal(el._selected, "u1");
+      assert.ok(html().includes(`data-role="message" role="alert">${text}<`), `${language} ${id}`);
+    }
+  }
   scenarios++;
 }
 
@@ -783,7 +863,7 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   el._act("choose", {}, "blooming");
   await flush();
   assert.equal(el._selected, "u1");
-  assert.match(html(), /<option value="u1" selected>/);
+  assert.equal(buttonName(el), "Low Contact");
   be.callWS = orig;
   el._act("move-down", { uid: p0.uid });
   assert.match(html(), /data-role="announce" data-patch="announce">Füllen moved to position 2</);
@@ -875,13 +955,22 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   }, () => root.fire("change", { target: target(field) }));
   assert.equal(el._draft.phases[0].raw.duration, 12.5);
   assert.ok(before !== 12.5);
-  // The dropdown: open while the select has the focus, then a change.
+  // The chooser: not rebuilt while its dialog is open, then a choice.
   await type();
-  const select = { localName: "select", value: "blooming", dataset: { action: "choose" } };
-  await tap(select, () => fireWindow("click"));
+  const pick = el._profilePick;
+  const button = { localName: "coffee-assistant-editor-profile-pick", dataset: {} };
+  await tap(button, () => {
+    fireWindow("click");
+    pick._picker = pick._pickerState(); // the click opened the dialog
+  });
+  root.activeElement = null;
+  const open = root.writes;
+  root.fire("focusout", {});
   await flush();
-  assert.equal(el._patched, true); // not rebuilt while the dropdown is open
-  root.fire("change", { target: target(select) });
+  assert.equal(el._patched, true);
+  assert.equal(root.writes, open); // not rebuilt while the dialog is open
+  root.activeElement = nameInput; // (the typing state again)
+  pick._choose({ id: "blooming" });
   assert.deepEqual(el._confirm, { kind: "switch", to: "blooming" });
   // (c) the confirmation shows although the card is in the typing state.
   assert.match(root.innerHTML, /data-kind="switch"/);
@@ -1193,7 +1282,8 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.ok(!be.calls.slice(n).some((c) => /profile\/(save|duplicate)/.test(c.type)), "nothing stored yet");
   assert.equal(el._draft.phases.length, 0);
   assert.equal(el._draft.data.label, "New profile 2", "free name");
-  assert.match(html(), /<option value="__new__" selected>New profile 2 \(not saved yet\)<\/option>/);
+  assert.equal(buttonName(el), "New profile 2 (not saved yet)");
+  assert.deepEqual((await dialog(el)).current, []);
   assert.match(html(), /<button class="btn primary" data-action="save" disabled>/);
   assert.doesNotMatch(html(), /data-action="duplicate"|data-action="delete"/);
   assert.match(html(), /At least one phase/);
@@ -1213,7 +1303,8 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
   assert.equal(saved.profile.label, "New profile 2");
   assert.equal(saved.profile.phases.length, 1);
   assert.ok(el._loaded.id && el._loaded.id.startsWith("new"));
-  assert.match(html(), new RegExp(`<option value="${el._loaded.id}" selected>New profile 2</option>`));
+  assert.equal(buttonName(el), "New profile 2");
+  assert.deepEqual((await dialog(el)).current, [el._loaded.id]);
   // Unsaved changes: "New" asks first (the profile change's question).
   el._act("label", {}, "Changed");
   el._act("new");

@@ -2136,6 +2136,311 @@ static void test_flow_matches_python() {
               rows, stalled, floor_rows, mid_rows, qrows, worst);
 }
 
+// ---------------------------------------------------------------------------
+// The drive of a flow phase and the free cap (1.7.0, decision 0094)
+// ---------------------------------------------------------------------------
+
+// drive_reference.txt (gen_drive_reference.py): the same inputs, the same answers as the Python code.
+static void test_drive_matches_python() {
+  std::ifstream f("drive_reference.txt");
+  CHECK(f.good(), "drive_reference.txt not found (run from esphome/tests)");
+  std::string line;
+  FlowFeedForward ff;
+  FlowDrive drive;
+  ControlParams prm;
+  CapLoop cap_loop;
+  float cap = 0.0f;
+  size_t cases = 0, steps = 0, cap_steps = 0, reasons[5] = {0, 0, 0, 0, 0};
+  double worst = 0.0;
+  while (std::getline(f, line)) {
+    std::istringstream is(line);
+    char kind;
+    is >> kind;
+    if (kind == 'D') {
+      double a, b, vlo, lo, hi, gamma, fm, fp, target, start, c, water;
+      is >> a >> b >> vlo >> lo >> hi >> gamma >> fm >> fp >> target >> start >> c >> water;
+      ff.set(FlowParam::A, (float) a);
+      ff.set(FlowParam::B, (float) b);
+      ff.set(FlowParam::LEVEL_VLO, (float) vlo);
+      ff.set(FlowParam::LEVEL_LO, (float) lo);
+      ff.set(FlowParam::LEVEL_HI, (float) hi);
+      ff.set(FlowParam::GAMMA, (float) gamma);
+      ff.set(FlowParam::F_MODEL, (float) fm);
+      ff.set(FlowParam::F_PUMP, (float) fp);
+      drive.start((float) target, (float) start,
+                  water < 0.0 ? std::numeric_limits<float>::quiet_NaN() : (float) water);
+      cap = (float) c;
+      cases++;
+    } else if (kind == 'd') {
+      double dt, p, u;
+      int alive, reason;
+      is >> dt >> p >> u >> alive >> reason;
+      const bool got = drive.update((float) dt, (float) p, (float) u, ff, cap);
+      CHECK(got == (alive != 0) && (int) drive.reason() == reason, "drive case %zu step %zu: C++ %d/%d vs Python %d/%d",
+            cases, steps, (int) got, (int) drive.reason(), alive, reason);
+      if (!got)
+        reasons[reason]++;
+      steps++;
+    } else if (kind == 'C') {
+      double c;
+      is >> c;
+      cap = (float) c;
+      prm = ControlParams();
+      cap_loop.configure(&prm);
+      cap_loop.set_free(true);
+    } else {
+      double t, dt, p, wanted, out;
+      is >> t >> dt >> p >> wanted >> out;
+      const float got = cap_loop.update(t, (float) dt, cap, (float) p, (float) wanted);
+      worst = std::max(worst, std::fabs(got - out));
+      CHECK(std::fabs(got - out) < 0.01, "free cap %g bar, t %g: C++ %.3f vs Python %.3f", (double) cap, t, got, out);
+      cap_steps++;
+    }
+  }
+  CHECK(cases == 60 && cap_steps > 1000, "cases %zu, cap steps %zu", cases, cap_steps);
+  CHECK(reasons[1] > 0 && reasons[2] > 0 && reasons[3] > 0 && reasons[4] > 0, "not every end reason is covered");
+  std::printf("drive: %zu cases, %zu steps (filled %zu, pressure %zu, backstop %zu, cap %zu); free cap: %zu steps, worst %.2e %%\n",
+              cases, steps, reasons[1], reasons[2], reasons[3], reasons[4], cap_steps, worst);
+}
+
+// A controller in mode flow with the model written and the sensor valid, at ``bar`` bar.
+static void drive_controller(PumpController &c, ControlParams &prm, float bar, float target = 4.0f) {
+  prm = ControlParams();
+  c.configure(prm, true);
+  c.set_flow_param(FlowParam::A, 6.3f);
+  c.set_flow_param(FlowParam::B, -0.41f);
+  c.set_flow_param(FlowParam::F_MODEL, 10.0f);
+  c.set_flow_param(FlowParam::F_PUMP, 10.0f);
+  c.set_api_connected(true);
+  for (int i = 0; i < 50; i++)
+    c.step(0.01f, bar);
+  c.set_target_flow(target);
+}
+
+static float run_for(PumpController &c, float seconds, float bar) {
+  float level = 0.0f;
+  for (int i = 0; i < (int) std::lround(seconds * 100.0f); i++)
+    level = c.step(0.01f, bar);
+  return level;
+}
+
+static void test_drive_controller() {
+  ControlParams prm;
+  const float bar = 0.9f;
+  float model;
+  {  // no drive armed: the model power, as before
+    PumpController c;
+    drive_controller(c, prm, bar);
+    CHECK(c.request_mode(PumpMode::FLOW), "flow mode");
+    model = run_for(c, 0.1f, bar);
+    CHECK(model > 40.0f && model < 90.0f, "model power %.1f", model);
+  }
+  {  // armed: 100 % from the first step, ends on its own, then the model power
+    PumpController c;
+    drive_controller(c, prm, bar);
+    c.set_flow_drive(0.8f);
+    c.request_mode(PumpMode::FLOW);
+    CHECK(run_for(c, 0.2f, bar) == 100.0f && c.drive().active(), "drive runs");
+    CHECK(std::fabs(run_for(c, 2.5f, bar) - model) < 0.5f && !c.drive().active(), "drive ended");
+  }
+  {  // the backstop: a pressure that never moves, no water counted (no flow at all)
+    PumpController c;
+    drive_controller(c, prm, bar, 12.0f);
+    c.set_flow_drive(0.0f);
+    c.request_mode(PumpMode::FLOW);
+    run_for(c, DRIVE_MAX - 0.1f, bar);
+    CHECK(c.drive().active(), "still driving");
+    run_for(c, 0.2f, bar);
+    CHECK(!c.drive().active() && c.drive().reason() == DriveReason::BACKSTOP, "backstop");
+  }
+  struct End {
+    const char *what;
+    void (*act)(PumpController &);
+  };
+  const End ends[] = {
+      {"a new target (phase change)", [](PumpController &c) { c.set_target_flow(2.0f); }},
+      {"mode power (brew stop)", [](PumpController &c) { c.request_mode(PumpMode::POWER); }},
+      {"mode cap", [](PumpController &c) { c.request_mode(PumpMode::CAP); }},
+      {"lost connection", [](PumpController &c) { c.set_api_connected(false); }},
+      {"cancel", [](PumpController &c) { c.set_flow_drive(-1.0f); }},
+      {"sensor lost", [](PumpController &c) { c.step(0.01f, NAN); }},
+  };
+  for (const End &e : ends) {
+    PumpController c;
+    drive_controller(c, prm, bar);
+    c.set_flow_drive(0.8f);
+    c.request_mode(PumpMode::FLOW);
+    run_for(c, 0.2f, bar);
+    CHECK(c.drive().active(), "%s: drive runs before", e.what);
+    e.act(c);
+    CHECK(!c.drive().active(), "%s ends the drive", e.what);
+    CHECK(run_for(c, 0.1f, bar) != 100.0f || c.mode() == PumpMode::CAP || c.mode() == PumpMode::POWER,
+          "%s: the pump does not stay at 100 %%", e.what);
+  }
+  {  // lost sensor: 100 % (the failsafe) while it is gone, the model power when it is back, no drive
+    PumpController c;
+    drive_controller(c, prm, bar);
+    c.set_flow_drive(0.8f);
+    c.request_mode(PumpMode::FLOW);
+    run_for(c, 0.2f, bar);
+    CHECK(run_for(c, 0.5f, NAN) == 100.0f, "failsafe");
+    CHECK(std::fabs(run_for(c, 0.1f, bar) - model) < 0.5f, "back without a drive");
+  }
+  {  // an armed drive that never reaches mode flow is dropped
+    PumpController c;
+    drive_controller(c, prm, bar);
+    c.set_flow_drive(0.8f);
+    run_for(c, DRIVE_PENDING_MAX + 0.1f, bar);
+    c.request_mode(PumpMode::FLOW);
+    CHECK(std::fabs(run_for(c, 0.1f, bar) - model) < 0.5f, "the stale drive did not start");
+  }
+  {  // the cap ends the drive and is never exceeded by it: pressure near the cap
+    PumpController c;
+    drive_controller(c, prm, 1.9f);
+    c.set_cap(2.0f);
+    c.set_flow_drive(0.8f);
+    c.request_mode(PumpMode::FLOW);
+    const float level = run_for(c, 0.1f, 1.9f);
+    CHECK(!c.drive().active() && level < 100.0f, "cap: level %.1f", level);
+  }
+  {  // the tick in which the cap's loop ends the drive is never above the model power (as in the integration)
+    PumpController c, m;
+    drive_controller(c, prm, 0.6f);
+    c.set_cap(2.0f);
+    c.set_flow_drive_water(20.0f);
+    c.set_flow_drive(0.8f);
+    c.request_mode(PumpMode::FLOW);
+    run_for(c, 0.05f, 0.6f);
+    CHECK(c.drive().active(), "drive runs under the cap");
+    ControlParams prm_m;
+    drive_controller(m, prm_m, 0.6f);
+    m.request_mode(PumpMode::FLOW);
+    float level = 100.0f, p = 0.6f, ff = 0.0f;
+    for (int i = 0; i < 100 && c.drive().active(); i++) {
+      p += 0.005f;
+      level = c.step(0.01f, p);
+      ff = m.step(0.01f, p);
+    }
+    CHECK(!c.drive().active() && c.drive().reason() == DriveReason::NONE, "ended by the cap's loop");
+    CHECK(level <= ff + 1.0f, "cap tick %.1f above the model power %.1f", level, ff);
+  }
+  {  // a pressure phase that starts during a drive takes the model power as its seed, not 100 %
+    float level[2];
+    for (int driving = 0; driving < 2; driving++) {
+      PumpController c;
+      ControlParams prm_s;
+      drive_controller(c, prm_s, 1.5f);
+      if (driving)
+        c.set_flow_drive(0.8f);
+      c.request_mode(PumpMode::FLOW);
+      run_for(c, 0.1f, 1.5f);
+      CHECK(c.drive().active() == (driving == 1), "drive %d", driving);
+      c.set_target(3.0f);
+      c.request_mode(PumpMode::PRESSURE);
+      level[driving] = run_for(c, 0.01f, 2.6f);
+    }
+    CHECK(std::fabs(level[0] - level[1]) < 0.5f && level[1] < 99.0f, "seed %.1f, after a drive %.1f", level[0], level[1]);
+  }
+  {  // the water Home Assistant writes sets the length of the drive
+    double lasted[2];
+    const float water[2] = {0.5f, 6.0f};
+    for (int k = 0; k < 2; k++) {
+      PumpController c;
+      drive_controller(c, prm, bar);
+      c.set_flow_drive_water(water[k]);
+      c.set_flow_drive(0.8f);
+      c.request_mode(PumpMode::FLOW);
+      int i = 0;
+      do {
+        c.step(0.01f, bar);
+        i++;
+      } while (c.drive().active() && i < 1000);
+      lasted[k] = i * 0.01;
+    }
+    CHECK(lasted[0] < 0.5 * lasted[1], "water 0.5 g: %.2f s, 6 g: %.2f s", lasted[0], lasted[1]);
+  }
+  // Two capped phases at full power: Home Assistant writes "Cap free" again (or anything else
+  // unchanged) at the second one; the loop that holds the pressure at the cap goes on.
+  for (float second : {2.0f, 3.0f}) {
+    PumpController c, undisturbed;
+    ControlParams prm_u;
+    drive_controller(c, prm, 1.0f);
+    drive_controller(undisturbed, prm_u, 1.0f);
+    float level = 0.0f, expected = 0.0f;
+    for (PumpController *x : {&c, &undisturbed}) {
+      x->set_cap(second);
+      x->set_cap_free(true);
+      x->set_wanted_power(100.0f);
+      x->request_mode(PumpMode::CAP);
+      run_for(*x, 3.0f, second + 0.4f);
+    }
+    c.set_cap_free(true);
+    c.set_cap(second);
+    level = run_for(c, 0.05f, second);
+    expected = run_for(undisturbed, 0.05f, second);
+    CHECK(level == expected && level < 60.0f, "second phase at %g bar: %.1f, undisturbed %.1f", (double) second,
+          level, expected);
+  }
+  {  // a second capped phase with a rising wish, after the first one's pressure rose: the power follows
+    PumpController c;
+    drive_controller(c, prm, 0.2f);
+    c.set_cap(2.0f);
+    c.set_cap_free(true);
+    c.set_wanted_power(20.0f);
+    c.request_mode(PumpMode::CAP);
+    for (int i = 0; i < 200; i++)
+      c.step(0.01f, std::min(0.8f, 0.2f + 0.005f * i));
+    run_for(c, 1.0f, 0.8f);
+    c.set_cap_free(true);  // the second phase
+    float level = 0.0f;
+    for (int i = 0; i < 200; i++) {
+      c.set_wanted_power(20.0f + 60.0f * i / 199.0f);
+      level = c.step(0.01f, 0.8f);
+    }
+    CHECK(std::fabs(level - 80.0f) < 0.5f, "second phase follows its rising wish: %.1f", level);
+  }
+  {  // no memory of an earlier rise: after it, a standing pressure still lets the power follow the wish
+    PumpController c;
+    drive_controller(c, prm, 0.2f);
+    c.set_cap(2.0f);
+    c.set_cap_free(true);
+    c.set_wanted_power(20.0f);
+    c.request_mode(PumpMode::CAP);
+    float level = 0.0f;
+    for (int i = 0; i < 200; i++)
+      level = c.step(0.01f, std::min(0.9f, 0.2f + 0.007f * i));
+    const float before = run_for(c, 1.0f, 0.9f);
+    CHECK(before <= 20.0f, "%.1f", before);
+    for (int i = 0; i < 200; i++) {
+      c.set_wanted_power(20.0f + 60.0f * i / 199.0f);
+      level = c.step(0.01f, 0.9f);
+    }
+    CHECK(level >= std::min(80.0f, 3.5f * before), "the ceiling rises with the wish after a rise: %.1f from %.1f",
+          level, before);
+  }
+  // Mode cap: with "Cap free" the power follows a rising wish at 1 bar under a 2 bar cap, without it
+  // (a pressure phase with a flow limit) the earlier hand-over holds it down.
+  for (int free = 0; free < 2; free++) {
+    PumpController c;
+    drive_controller(c, prm, 1.0f);
+    c.set_cap(2.0f);
+    c.set_cap_free(free != 0);
+    c.set_wanted_power(11.0f);
+    c.request_mode(PumpMode::CAP);
+    float level = 0.0f;
+    for (int i = 0; i < 200; i++) {
+      c.set_wanted_power(11.0f + 57.0f * i / 199.0f);
+      level = c.step(0.01f, 1.0f);
+    }
+    if (free)
+      CHECK(std::fabs(level - 68.0f) < 0.5f, "free cap follows the wish: %.1f", level);
+    else
+      CHECK(level < 30.0f, "hand-over band 0.7 holds it down: %.1f", level);
+    CHECK(run_for(c, 1.5f, 2.6f) < 40.0f, "the cap still limits above its value");
+  }
+  std::printf("drive: controller ends (phase, stop, connection, sensor, cap, backstop, stale) and free cap checked\n");
+}
+
 int main() {
   if (std::getenv("PSM_DUMP_BASELINE")) {  // only to regenerate BASE_*; the checks are void then
     g_dump = true;
@@ -2160,6 +2465,8 @@ int main() {
   test_open_pin();
   test_flow_mode();
   test_flow_matches_python();
+  test_drive_matches_python();
+  test_drive_controller();
   std::printf("\n%d checks, %d failed\n", g_checks, g_fail);
   std::printf(g_fail == 0 ? "ALL PASSED\n" : "FAILED\n");
   return g_fail == 0 ? 0 : 1;

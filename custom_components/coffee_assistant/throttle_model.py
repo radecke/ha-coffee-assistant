@@ -39,7 +39,8 @@ correction every ~3 s; the PI gains keep the loop bandwidth well below the
 ~0.5 rad/s that the ~2 s dead time allows.
 
 Power model ``g(d) = Q(d) / Q(100) = (d / 100) ** gamma`` with one learned
-parameter ``gamma`` (start 1: flow ~ power x flow at 100 %). A scale factor
+parameter ``gamma`` (start 1: flow ~ power x flow at 100 %, or from a measured
+flow at 50 %, ``start_gamma``). A scale factor
 (``k * d``) would cancel in the relative correction and could not be
 learned from it; the exponent is the one-parameter shape that keeps
 g(0) = 0, g(100) = 1, is monotone and invertible for gamma > 0, and can
@@ -304,6 +305,41 @@ def model_minimum(pump_min: float, full_flow: float | None, rest_flow: float | N
     if not 0.0 < share < 1.0:
         return f
     return min(f, max(0.0, (f - POWER_MAX * share) / (1.0 - share)))
+
+
+HALF_POWER = 50.0  # physical %: where *Flow at 50 %* is measured
+# Why a measured flow at 50 % does not set the start value of gamma.
+START_NOT_MEASURED = "not_measured"
+START_NO_FULL_FLOW = "no_full_flow"
+START_NOT_BELOW_FULL_FLOW = "not_below_full_flow"
+START_NO_MODEL_FLOW = "no_model_flow_at_50"
+START_OUT_OF_RANGE = "exponent_out_of_range"
+
+
+def start_gamma(
+    full_flow: float | None, half_flow: float | None, model_min: float
+) -> tuple[float, str | None]:
+    """The start value of gamma and why the measured flow at 50 % is not used
+    (None: it is). With ``full_flow`` and ``half_flow`` (g/s, at 100 % and at
+    50 % physical power) the model's flow at 50 %,
+    ``((50 - F_m) / (100 - F_m)) ** gamma`` of the flow at 100 %, is the
+    measured share (``model_min`` = F_m). Without a usable value: GAMMA_PRIOR,
+    never a clamped one."""
+    if half_flow is None or half_flow <= 0:
+        return GAMMA_PRIOR, START_NOT_MEASURED
+    if full_flow is None or full_flow <= 0:
+        return GAMMA_PRIOR, START_NO_FULL_FLOW
+    if half_flow >= full_flow:
+        return GAMMA_PRIOR, START_NOT_BELOW_FULL_FLOW
+    if model_min >= HALF_POWER:
+        return GAMMA_PRIOR, START_NO_MODEL_FLOW
+    share = (HALF_POWER - model_min) / (POWER_MAX - model_min)
+    # The device number's precision (both paths compute with the same value);
+    # a linear pump's measured value gives exactly 1.
+    gamma = round(math.log(half_flow / full_flow) / math.log(share), 3)
+    if not GAMMA_MIN <= gamma <= GAMMA_MAX:
+        return GAMMA_PRIOR, START_OUT_OF_RANGE
+    return gamma, None
 
 
 def model_power(

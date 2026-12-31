@@ -307,7 +307,7 @@ const inShadow = (page, fn, arg) => page.evaluate(({ src, arg }) => {
 }
 
 // 6. A modified recipe (realistic names): the badge sits in the name line
-//    after the name, never over the chevron; the bean and values lines keep
+//    after the name, never under the ⋮ target; the bean and values lines keep
 //    their whole text (no padding cut). Phone and tablet widths.
 for (const width of [390, 1180]) {
   const { ctx, page, errors } = await setup(width);
@@ -319,7 +319,8 @@ for (const width of [390, 1180]) {
     const r = (s) => q(s).getBoundingClientRect();
     const fits = (s) => q(s).scrollWidth <= q(s).clientWidth;
     return {
-      badge: r(".badge").right, chev: r(".rchev").left, btnRight: r(".rbtn").right,
+      badge: r(".badge").right, more: r(".more").left, btnRight: r(".rbtn").right,
+      textRight: Math.max(...[...root.querySelectorAll(".rbtn .rtop, .rbtn .rname, .rbtn .rvals")].map((e) => e.getBoundingClientRect().right)),
       badgeLeft: r(".badge").left, nameRight: r(".rname").right,
       valsW: Math.round(r(".rvals").width), midW: Math.round(r(".rmid").width),
       vals: q(".rvals").textContent, valsFit: fits(".rvals"), topFit: fits(".rtop"), nameFit: fits(".rname"),
@@ -328,7 +329,8 @@ for (const width of [390, 1180]) {
     };
   });
   assert.equal(info.inButton, true);
-  assert.ok(info.badge <= info.chev, `${width}: badge right ${info.badge} overlaps the chevron at ${info.chev}`);
+  assert.ok(info.badge <= info.more, `${width}: badge right ${info.badge} under the ⋮ target at ${info.more}`);
+  assert.ok(info.textRight <= info.more, `${width}: a text line ends at ${info.textRight}, ⋮ starts at ${info.more}`);
   assert.ok(info.badgeLeft >= info.nameRight, `${width}: the badge follows the name`);
   assert.equal(info.valsW, info.midW, `${width}: the values line has the full width`);
   assert.equal(info.vals, "Dosis 17,0 g · Mahlgrad 18");
@@ -366,7 +368,7 @@ for (const width of [390, 1180]) {
 //    button), German and English, modified or not. No line is truncated,
 //    nothing breaks inside a word or inside "Dosis 15,0 g" / "Mahlgrad 75"
 //    (the values line wraps only between its two parts), no line box is
-//    empty (no hidden stand-in), the badge stays clear of the chevron, and
+//    empty (no hidden stand-in), badge and lines stay clear of ⋮, and
 //    the button keeps its height when "modified" toggles wherever the
 //    badge fits into a line of the name; where it does not (narrow
 //    pour-over button) it may grow by the badge's own line.
@@ -397,13 +399,14 @@ for (const width of [390, 1180]) {
     const b = root.querySelector("button.rbtn");
     const lines = [...b.querySelectorAll(".rtop, .rname, .rvals")];
     const badge = b.querySelector(".badge:not(.ghost)");
-    const chev = b.querySelector(".rchev").getBoundingClientRect();
+    const more = root.querySelector("button.more").getBoundingClientRect();
     return {
       h: Math.round(b.getBoundingClientRect().height),
       w: Math.round(b.getBoundingClientRect().width),
       mark: !!root.querySelector(".mark"),
       cut: lines.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent),
-      badgeClear: badge ? badge.getBoundingClientRect().right <= chev.left : true,
+      badgeClear: badge ? badge.getBoundingClientRect().right <= more.left : true,
+      linesClear: lines.every((e) => e.getBoundingClientRect().right <= more.left),
       badgeHidden: badge ? badge.getBoundingClientRect().width === 0 : false,
       // a word split over two lines, and each value part's boxes (1 = whole)
       splitWords: (() => {
@@ -458,7 +461,8 @@ for (const width of [390, 1180]) {
         const m = await inShadow(page, measure);
         const where = `${lang} ${r.name} modified=${modified}: ${JSON.stringify(m)}`;
         assert.deepEqual(m.cut, [], `truncated: ${where}`);
-        assert.equal(m.badgeClear, true, `badge over the chevron: ${where}`);
+        assert.equal(m.badgeClear, true, `badge under the ⋮ target: ${where}`);
+        assert.equal(m.linesClear, true, `a text line under the ⋮ target: ${where}`);
         assert.equal(m.badgeHidden, false, where);
         assert.deepEqual(m.splitWords, [], `a word breaks over two lines: ${where}`);
         assert.ok(m.parts.length === 2 && m.parts.every(([, n]) => n === 1), `a value part breaks: ${where}`);

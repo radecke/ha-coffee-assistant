@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
+import { choicesFor, dialog } from "./card_editor_pick.mjs";
 
 class FakeHTMLElement {
   constructor() {
@@ -103,6 +104,7 @@ function backend({ sensor = true, unavailable = null } = {}) {
       calls.push(JSON.parse(JSON.stringify(msg)));
       const type = msg.type.replace("coffee_assistant/", "");
       const get = () => ({ id: "u1", label: "classic", name: "Classic 9 bar (copy)", builtin: false, revision: "r1", copyable: true, recipe_overrides: null, recipes: [], draft: JSON.parse(JSON.stringify(CLASSIC)), preview: { ...definition(CLASSIC), ...info }, pump_min: 40, full_flow: 5, auto_stop_target: true, limits: LIMITS, ...info });
+      if (type === "choices") return choicesFor((await be.callWS({ type: "coffee_assistant/profile/list" })).profiles);
       if (type === "profile/list") {
         return {
           profiles: [
@@ -347,7 +349,11 @@ const lastOf = (be, type) => [...be.calls].reverse().find((c) => c.type === `cof
 {
   const { el, html } = await makeEditor({ sensor: false, unavailable: "needs_pressure_sensor" });
   const h = html();
-  assert.match(h, /<option value="u2" disabled>With pressure — needs pressure sensor<\/option>/);
+  const d = await dialog(el);
+  assert.equal(d.row("u2").name, "With pressure");
+  assert.equal(d.row("u2").disabled, true);
+  assert.equal(d.row("u2").sub, "Needs a pressure sensor");
+  assert.equal(d.row("u1").disabled, false);
   // The open profile (the draft has pressure phases, so it shows them): they stay readable.
   assert.match(h, /data-action="pump-mode" data-value="pressure"/);
   // A phase without pressure gets nothing new: no pressure kind, no cap row, no pressure exit.

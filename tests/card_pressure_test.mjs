@@ -161,7 +161,7 @@ const stored = (summary, full, max = 9) => (c) => {
     c._hover = PROFILE[Math.round(10 / 0.25)];
   });
   assert.equal(role(all, "pressure-hover").length, 1, "marker on the pressure line");
-  assert.match(card._els.legend.innerHTML, /^<span class="readout">10\.0 s · 3\.2 g\/s.* g · 9\.0 bar<\/span>$/);
+  assert.match(card._els.legend.innerHTML, /^<span class="readout">10\.6 s · 3\.2 g\/s.* g · 9\.0 bar<\/span>$/);
   scenarios++;
 }
 
@@ -196,11 +196,12 @@ const stored = (summary, full, max = 9) => (c) => {
   const d = role(all, "pressure-line")[0].attrs.d;
   const g = card._geometry(card._chartBrew());
   const xs = [...d.matchAll(/[MC]?([\d.]+),([\d.]+)/g)].map((m) => Number(m[1]));
-  assert.ok(Math.max(...xs) <= g.x(lostAt) + 1e-6, "line ends at the loss");
-  assert.match(plain(card._els.stats.innerHTML), /pressure sensor lost at 12\.3 s/);
+  // (Path coordinates carry one decimal.)
+  assert.ok(Math.max(...xs) <= g.x(lostAt) + 0.05, "line ends at the loss");
+  assert.match(plain(card._els.stats.innerHTML), /pressure sensor lost at 12\.9 s/); // (from the pump start, 0.6 s before the timer start)
   // German.
   const de = renderCard((c) => { c._hass = { language: "de" }; stored(sum, full)(c); });
-  assert.match(plain(de.card._els.stats.innerHTML), /Drucksensor ausgefallen bei 12,3 s/);
+  assert.match(plain(de.card._els.stats.innerHTML), /Drucksensor ausgefallen bei 12,9 s/);
   assert.match(plain(de.card._els.stats.innerHTML), /Druck/);
   scenarios++;
 }
@@ -224,7 +225,8 @@ const stored = (summary, full, max = 9) => (c) => {
     const g = card._geometry(card._chartBrew());
     assert.equal(g.pAxis, null);
     assert.equal(g.plotW, 400 - 36 - 40, "the 1.1.3 plot width");
-    assert.equal(g.tAxis.max, 30);
+    // (30 s on the timer are 30.6 s from the pump start: the next tick.)
+    assert.equal(g.tAxis.max, 40);
   }
   scenarios++;
 }
@@ -483,8 +485,10 @@ const stored = (summary, full, max = 9) => (c) => {
     c._replayTick();
     c._renderLiveStats();
   });
-  assert.equal(rp.card._live.phase, "tail");
-  assert.equal(rp.card._live.pressurePts.length, withAfter.length, "all points were replayed");
+  // The replay ends at the stop: nothing recorded after it is played.
+  assert.equal(rp.card._live.phase, "brewing");
+  assert.deepEqual(rp.card._live.pressurePts, upTo, "the points up to the stop");
+  assert.match(plain(rp.card._els.stats.innerHTML), new RegExp(`Time\\s*${(STOP + 0.6).toFixed(1)}s`), "the clock stands at the brew time");
   assert.match(plain(rp.card._els.stats.innerHTML), new RegExp(`Pressure\\s*${lastUp.toFixed(1)}bar\\s*max ${peakUp.toFixed(1)} bar so far`));
   // The axes: the peak (bar) and the end of the time axis ignore what came after the stop.
   const clean = { ...FULL, duration: STOP, pressure: upTo };

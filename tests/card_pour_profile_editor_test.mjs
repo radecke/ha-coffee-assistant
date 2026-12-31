@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { buttonName, choicesFor, dialog } from "./card_editor_pick.mjs";
 
 class FakeHTMLElement {
   constructor() {
@@ -102,6 +103,7 @@ function makeBackend({ pour = true, method = "espresso", recipes = [] } = {}) {
       calls.push(JSON.parse(JSON.stringify(msg)));
       const type = msg.type.replace("coffee_assistant/", "");
       if (type === "profile/list") return { profiles: PUMPS, active: "u1" };
+      if (type === "choices") return choicesFor(PUMPS, pour ? be.store : []);
       if (type === "profile/get") return pumpGet(PUMPS.find((p) => p.id === msg.profile));
       if (type === "profile/validate") return { valid: true, errors: [] };
       if (type === "profile/preview") return { valid: true, errors: [], profile: pumpGet(PUMPS[1]).preview, pump_min: 40, auto_stop_target: true };
@@ -202,16 +204,20 @@ const value = (html, key) => new RegExp(`data-focus="f:${key.replace(/[.*+?^${}(
   const { el, be, html } = await make();
   assert.deepEqual(be.calls.map((c) => c.type.replace("coffee_assistant/", "")), ["profile/list", "pourover_profile/list", "recipes", "profile/get", "profile/validate"]);
   const h = html();
-  const groups = [...h.matchAll(/<optgroup label="([^"]*)">/g)].map((m) => m[1]);
-  assert.deepEqual(groups, ["Pump profiles · own", "Pump profiles · built-in", "Pour-over profiles · own", "Pour-over profiles · built-in"]);
-  assert.match(h, /<option value="u1" selected>Low Contact<\/option>/);
-  assert.match(h, /<option value="pour:u_v60">V60 four pours<\/option>/);
-  assert.match(h, /<option value="pour:builtin_one_and_done">One and Done<\/option>/);
+  const d = await dialog(el);
+  assert.deepEqual(d.groups, ["Flow", "Pump power", "Pour-over"]);
+  assert.match(d.chips, /data-action="pick-origin" data-value="own"[\s\S]*data-action="pick-origin" data-value="builtin"/);
+  assert.equal(buttonName(el), "Low Contact");
+  assert.deepEqual(d.current, ["u1"]);
+  assert.equal(d.row("blooming").name, "Blooming");
+  assert.equal(d.row("pour:u_v60").name, "V60 four pours");
+  assert.equal(d.row("pour:builtin_one_and_done").name, "One and Done");
   assert.match(h, /data-role="type" data-type="pump">Pump profile</);
   assert.equal(el._isPour, false);
   const old = await make({ pour: false });
-  const g = [...old.html().matchAll(/<optgroup label="([^"]*)">/g)].map((m) => m[1]);
-  assert.deepEqual(g, ["built-in", "own"]);
+  const od = await dialog(old.el);
+  assert.deepEqual(od.groups, ["Flow", "Pump power"]);
+  assert.deepEqual(od.ids, ["u1", "blooming"]);
   assert.doesNotMatch(old.html(), /data-role="type"/);
   // The configured profile may be a pour-over one (by id or name); with the
   // select on a pour-over profile the editor opens that one.
@@ -480,7 +486,8 @@ const value = (html, key) => new RegExp(`data-focus="f:${key.replace(/[.*+?^${}(
   assert.equal(el._pour.loaded.name, "One and Done copy");
   assert.equal(el._readOnly, false);
   assert.equal(el._selected, `pour:${el._pour.loaded.id}`);
-  assert.match(html(), /<option value="pour:copy4" selected>One and Done copy<\/option>/);
+  assert.equal(buttonName(el), "One and Done copy");
+  assert.deepEqual((await dialog(el)).current, ["pour:copy4"]);
   // Unsaved changes carry over to a copy.
   set("ratio", "17");
   await el._act("duplicate");
@@ -511,7 +518,8 @@ const value = (html, key) => new RegExp(`data-focus="f:${key.replace(/[.*+?^${}(
   assert.equal(el._isPour, true);
   assert.equal(el._isNew, true);
   assert.equal(el._pour.draft.name, "New pour-over profile");
-  assert.match(html(), /<option value="__new__" selected>New pour-over profile \(not saved yet\)<\/option>/);
+  assert.equal(buttonName(el), "New pour-over profile (not saved yet)");
+  assert.deepEqual((await dialog(el)).current, []);
   assert.match(html(), /data-role="type" data-type="pour">Pour-over profile</);
   assert.match(html(), /data-role="kind">new</);
   assert.doesNotMatch(html(), /data-action="duplicate"|data-action="delete"/);
@@ -536,7 +544,8 @@ const value = (html, key) => new RegExp(`data-focus="f:${key.replace(/[.*+?^${}(
   assert.equal(save.name, "Kalita");
   assert.equal(el._isNew, false);
   assert.equal(el._pour.loaded.id, "new4");
-  assert.match(html(), /<option value="pour:new4" selected>Kalita<\/option>/);
+  assert.equal(buttonName(el), "Kalita");
+  assert.deepEqual((await dialog(el)).current, ["pour:new4"]);
   // The server's name error (a profile created meanwhile) at the name field.
   el._act("new");
   el._act("pick-pour");
@@ -563,7 +572,7 @@ const value = (html, key) => new RegExp(`data-focus="f:${key.replace(/[.*+?^${}(
 // 10. Unsaved changes (the pump editor's question) between the kinds, in both
 // directions, and when asking for "New".
 {
-  const { el, html, open, set } = await make();
+  const { el, be, html, open, set } = await make();
   await open("u_v60");
   set("ratio", "17");
   el._act("choose", {}, "u1");
@@ -578,7 +587,8 @@ const value = (html, key) => new RegExp(`data-focus="f:${key.replace(/[.*+?^${}(
   await flush();
   assert.equal(el._isPour, false);
   assert.equal(el._loaded.id, "u1");
-  assert.match(html(), /<option value="u1" selected>/);
+  assert.equal(buttonName(el), "Low Contact");
+  assert.deepEqual((await dialog(el)).current, ["u1"]);
   await open("u_v60");
   assert.equal(el._pour.draft.ratio, "16", "the stored version");
   set("ratio", "17");
@@ -591,6 +601,11 @@ const value = (html, key) => new RegExp(`data-focus="f:${key.replace(/[.*+?^${}(
   // A new, untouched profile: choosing another one asks nothing.
   el._act("choose", {}, "pour:u_chemex");
   assert.equal(el._pour.loaded.id, "u_chemex");
+  // A pour-over profile made elsewhere: the lists are fetched again.
+  be.store.push(pp("u_new", "Made elsewhere", false, { ratio: 15, temperature: 93, time_min: 120, time_max: 150, pours: [{ start: 0, share: 1 }] }));
+  el._act("choose", {}, "pour:u_new");
+  await flush();
+  assert.equal(el._pour.loaded.id, "u_new");
   scenarios++;
 }
 
@@ -688,8 +703,9 @@ const value = (html, key) => new RegExp(`data-focus="f:${key.replace(/[.*+?^${}(
 {
   const { el, html, open, set } = await make({ language: "de", width: 390 });
   const h = html();
-  assert.match(h, /<optgroup label="Pourover-Profile · eigene">/);
-  assert.match(h, /<optgroup label="Pumpenprofile · eingebaute">/);
+  const d = await dialog(el);
+  assert.ok(d.groups.includes("Pourover"));
+  assert.match(d.chips, />Eigene<[\s\S]*>Vorlagen</);
   assert.match(h, /data-role="type" data-type="pump">Pumpenprofil</);
   assert.match(h, /data-action="new" aria-label="Neu"/);
   await open("u_v60");

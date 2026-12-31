@@ -2,18 +2,31 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Any
 
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
+from homeassistant.components.websocket_api import messages
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.json import json_bytes
 
-from .brews import BrewHistory, brew_summary
-from .const import DOMAIN, SIGNAL_BREWS_UPDATED, SIGNAL_LIVE
+from .analysis import build_row, evaluated_curves, resistance_points
+from .beans import NAME_MAX as BEAN_NAME_MAX, RESERVED_NAMES
+from .brews import BrewHistory, bean_usage, brew_summary, profile_usage, public_brew
+from .const import (
+    DOMAIN,
+    NOTE_MAX,
+    RATING_SCORES,
+    RATING_TASTES,
+    SIGNAL_BREW_CHANGE,
+    SIGNAL_LIVE,
+)
 from .station import CoffeeConfigEntry
 from .pourover_profiles import (
     METHOD_ESPRESSO,
@@ -32,7 +45,13 @@ from .pourover_profiles import (
     POURS_MIN,
     is_builtin,
 )
-from .recipes import POUR_RECIPE_KEYS, RecipeError, dose_config, grind_config
+from .recipes import (
+    POUR_RECIPE_KEYS,
+    RecipeError,
+    bean_suffix,
+    dose_config,
+    grind_config,
+)
 from .profiles import (
     PARAMS,
     PROFILE_STANDARD,
@@ -46,6 +65,8 @@ from .profiles import (
     stop_exits,
     stop_param_keys,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 _TARGET = {
     vol.Optional("entry_id"): str,
@@ -75,12 +96,17 @@ def param_info(profile: Profile, language: str | None) -> dict[str, dict[str, An
 @callback
 def async_register_websocket(hass: HomeAssistant) -> None:
     """Register the commands (once, from async_setup)."""
+    websocket_api.async_register_command(hass, ws_stations)
+    websocket_api.async_register_command(hass, ws_brew_index)
+    websocket_api.async_register_command(hass, ws_brew_curves)
+    websocket_api.async_register_command(hass, ws_brew_update)
     websocket_api.async_register_command(hass, ws_brews)
     websocket_api.async_register_command(hass, ws_brew)
     websocket_api.async_register_command(hass, ws_subscribe)
     websocket_api.async_register_command(hass, ws_subscribe_live)
     websocket_api.async_register_command(hass, ws_profile)
     websocket_api.async_register_command(hass, ws_recipes)
+    websocket_api.async_register_command(hass, ws_choices)
     websocket_api.async_register_command(hass, ws_recipe_set_param)
     websocket_api.async_register_command(hass, ws_recipe_set_steam)
     websocket_api.async_register_command(hass, ws_pourover_finish)
@@ -132,28 +158,271 @@ def _not_found(connection: websocket_api.ActiveConnection, msg_id: int) -> None:
     )
 
 
-@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/brews", **_TARGET})
+# Rows / summaries built per step: in between the event loop runs again.
+_CHUNK = 100
+_LIMIT = vol.All(vol.Coerce(int), vol.Range(min=1, max=1000))
+
+
+def _newest_first(
+    history: BrewHistory, before: str | None
+) -> list[dict[str, Any]] | None:
+    """A snapshot of the brews, newest first, from the one older than
+    ``before``; None for an unknown ``before``."""
+    brews = history.brews[::-1]
+    if before is None:
+        return brews
+    for i, brew in enumerate(brews):
+        if brew["id"] == before:
+            return brews[i + 1:]
+    return None
+
+
+async def _json_list(items: list[dict[str, Any]], build: Any) -> bytes:
+    """``[build(item), ...]`` as JSON, serialised in steps."""
+    parts: list[bytes] = []
+    for i in range(0, len(items), _CHUNK):
+        chunk = [build(item) for item in items[i : i + _CHUNK]]
+        parts.append(json_bytes([c for c in chunk if c is not None])[1:-1])
+        await asyncio.sleep(0)
+    return b"[" + b",".join(p for p in parts if p) + b"]"
+
+
+def _send_object(
+    connection: websocket_api.ActiveConnection,
+    msg_id: int,
+    head: dict[str, Any],
+    key: str,
+    items: bytes,
+) -> None:
+    """A result ``{**head, key: items}`` with ``items`` already serialised."""
+    payload = json_bytes(head)[:-1] + b',"' + key.encode() + b'":' + items + b"}"
+    connection.send_message(messages.construct_result_message(msg_id, payload))
+
+
+def _row(
+    hass: HomeAssistant, history: BrewHistory, brew: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The index row of a brew; None (logged) for a damaged one."""
+    entry = hass.config_entries.async_get_entry(history.entry_id)
+    station = getattr(entry, "runtime_data", None) if entry else None
+    learned = False
+    try:
+        if station is not None:
+            learned = station.autostop.learned(brew)
+        return build_row(brew, hass.config.language, learned)
+    except Exception:  # noqa: BLE001 - one damaged brew never blocks the rest
+        _LOGGER.warning("Brew %s cannot be shown", brew.get("id"), exc_info=True)
+        return None
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/stations"})
 @callback
-def ws_brews(
+def ws_stations(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Brew summaries (no profiles), newest first; each with ``learned``."""
+    """The loaded stations."""
+    connection.send_result(
+        msg["id"],
+        {
+            "stations": [
+                {"entry_id": e.entry_id, "title": e.title}
+                for e in hass.config_entries.async_loaded_entries(DOMAIN)
+            ]
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/brew_index",
+        vol.Optional("limit", default=500): _LIMIT,
+        vol.Optional("before"): str,
+        **_TARGET,
+    }
+)
+@websocket_api.async_response
+async def ws_brew_index(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Index rows for the list, the filters and the trends, newest first."""
     if (history := _resolve(hass, msg)) is None:
         _not_found(connection, msg["id"])
         return
-    result: dict[str, Any] = {
+    brews = _newest_first(history, msg.get("before"))
+    if brews is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown brew")
+        return
+    total = len(history.brews)
+    page = brews[: msg["limit"]]
+    head: dict[str, Any] = {
         "entry_id": history.entry_id,
-        "brews": [_flag_learned(hass, history, b) for b in history.summaries()],
+        "total": total,
+        "next": page[-1]["id"] if page and len(brews) > len(page) else None,
     }
+    if "before" not in msg:
+        head["profiles"] = history.profiles
+    rows = await _json_list(page, lambda b: _row(hass, history, b))
+    _send_object(connection, msg["id"], head, "rows", rows)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/brew_curves",
+        vol.Required("brew_ids"): vol.All([str], vol.Length(min=1, max=25)),
+        **_TARGET,
+    }
+)
+@websocket_api.async_response
+async def ws_brew_curves(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """The curves of several brews in one call."""
+    if (history := _resolve(hass, msg)) is None:
+        _not_found(connection, msg["id"])
+        return
+    curves: dict[str, Any] = {}
+    missing: list[str] = []
+    for brew_id in dict.fromkeys(msg["brew_ids"]):
+        brew = history.get(brew_id)
+        stored = None if brew is None else await history.async_curves(brew)
+        stored = None if brew is None else evaluated_curves(brew, stored)
+        if stored is None:
+            missing.append(brew_id)
+            continue
+        throttle = brew.get("throttle")
+        power = throttle.get("power") if isinstance(throttle, dict) else None
+        profile = stored.get("profile") or []
+        pressure = stored.get("pressure")
+        try:
+            resistance = resistance_points(
+                profile,
+                pressure,
+                (brew.get("metrics") or {}).get("first_drop"),
+                brew.get("duration"),
+            )
+        except (TypeError, ValueError, IndexError):
+            resistance = None
+        curves[brew_id] = {
+            "profile": profile,
+            "pressure": pressure or None,
+            "power": power or None,
+            "power_measured": stored.get("power_measured") or None,
+            "resistance": resistance,
+        }
+        await asyncio.sleep(0)
+    connection.send_result(
+        msg["id"],
+        {"entry_id": history.entry_id, "curves": curves, "missing": missing},
+    )
+
+
+def _score(value: Any) -> int | None:
+    """A grade 1-9 (whole number, no bool) or None."""
+    if value is None or (type(value) is int and 1 <= value <= 9):
+        return value
+    raise vol.Invalid("must be a whole number from 1 to 9, or null")
+
+
+def _tastes(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if (
+        not isinstance(value, list)
+        or len(value) > 2
+        or not all(isinstance(v, str) and v in RATING_TASTES for v in value)
+        or len(set(value)) != len(value)
+    ):
+        raise vol.Invalid("at most two different main tastes")
+    return value
+
+
+_RATING = vol.Schema(
+    {
+        **{vol.Optional(key): _score for key in RATING_SCORES},
+        vol.Optional("tastes"): _tastes,
+        vol.Optional("note"): vol.Any(None, vol.All(str, vol.Length(max=NOTE_MAX))),
+    }
+)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/brew_update",
+        vol.Required("brew_id"): str,
+        vol.Optional("rating"): vol.Any(None, _RATING),
+        vol.Optional("excluded"): bool,
+        **_TARGET,
+    }
+)
+@callback
+def ws_brew_update(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Rate a brew or leave it out of the evaluation."""
+    if (history := _resolve(hass, msg)) is None:
+        _not_found(connection, msg["id"])
+        return
+    try:
+        brew = history.async_rate(
+            msg["brew_id"],
+            msg.get("rating"),
+            msg.get("excluded"),
+            set_rating="rating" in msg,
+        )
+    except LookupError:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown brew")
+        return
+    connection.send_result(
+        msg["id"], {"entry_id": history.entry_id, "row": _row(hass, history, brew)}
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/brews",
+        vol.Optional("limit"): _LIMIT,
+        vol.Optional("before"): str,
+        **_TARGET,
+    }
+)
+@websocket_api.async_response
+async def ws_brews(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Brew summaries (no profiles), newest first; each with ``learned``. With
+    ``limit`` or ``before``: a page and ``total``."""
+    if (history := _resolve(hass, msg)) is None:
+        _not_found(connection, msg["id"])
+        return
+    brews = _newest_first(history, msg.get("before"))
+    if brews is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown brew")
+        return
+    head: dict[str, Any] = {"entry_id": history.entry_id}
+    if "limit" in msg or "before" in msg:
+        head["total"] = len(history.brews)
+    if "limit" in msg:
+        brews = brews[: msg["limit"]]
     entry = hass.config_entries.async_get_entry(history.entry_id)
     station = getattr(entry, "runtime_data", None) if entry else None
     if station is not None and station.pressure.active:
         # 1.2.0a1, additive and only with a working pressure sensor: the
         # pressure axis of the brew card (0 to ``max_pressure`` bar, fixed).
-        result["pressure"] = {"max_pressure": station.pressure.max_pressure}
-    connection.send_result(msg["id"], result)
+        head["pressure"] = {"max_pressure": station.pressure.max_pressure}
+    items = await _json_list(
+        brews, lambda b: _flag_learned(hass, history, brew_summary(b))
+    )
+    _send_object(connection, msg["id"], head, "brews", items)
 
 
 @websocket_api.websocket_command(
@@ -163,8 +432,8 @@ def ws_brews(
         **_TARGET,
     }
 )
-@callback
-def ws_brew(
+@websocket_api.async_response
+async def ws_brew(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
@@ -180,7 +449,7 @@ def ws_brew(
         return
     if brew is not None:
         brew = _flag_learned(
-            hass, history, {k: v for k, v in brew.items() if k != "counted_dose"}
+            hass, history, public_brew(await history.async_evaluated(brew))
         )
     connection.send_result(msg["id"], {"entry_id": history.entry_id, "brew": brew})
 
@@ -204,24 +473,27 @@ def ws_subscribe(
     msg_id = msg["id"]
 
     @callback
-    def _changed() -> None:
+    def _changed(change: dict[str, Any] | None = None) -> None:
         # Resolved at send time: a reload replaces the history object.
         station = getattr(entry, "runtime_data", None)
         if station is None:
             return
-        last = station.brews.last
-        connection.send_message(
-            websocket_api.event_message(
-                msg_id,
-                {
-                    "entry_id": entry.entry_id,
-                    "last": brew_summary(last) if last else None,
-                },
-            )
-        )
+        history = station.brews
+        last = history.last
+        message: dict[str, Any] = {
+            "entry_id": entry.entry_id,
+            "last": brew_summary(last) if last else None,
+        }
+        if change is not None:
+            brew = None if change["kind"] == "deleted" else history.get(change["brew_id"])
+            message["change"] = {
+                **change,
+                "row": None if brew is None else _row(hass, history, brew),
+            }
+        connection.send_message(websocket_api.event_message(msg_id, message))
 
     connection.subscriptions[msg_id] = async_dispatcher_connect(
-        hass, SIGNAL_BREWS_UPDATED.format(entry.entry_id), _changed
+        hass, SIGNAL_BREW_CHANGE.format(entry.entry_id), _changed
     )
     connection.send_result(msg_id)
 
@@ -704,6 +976,140 @@ def ws_recipes(
             "param_info": {
                 p.id: param_info(p, language) for p in library.user if p.own_params
             },
+        },
+    )
+
+
+def _profile_group(profile: Profile) -> str:
+    """Where the profile dialog lists a pump profile: by what its last phase
+    controls (``flow``, ``pressure``), else the pump ``power`` (also a pause
+    and the Target time throttle)."""
+    last = profile.phases[-1]
+    if profile.throttle is None and last.flow is not None:
+        return "flow"
+    if profile.throttle is None and last.pressure is not None:
+        return "pressure"
+    return "power"
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/choices",
+        vol.Optional("entity_id"): cv.entity_id,
+        vol.Optional("language"): str,
+        **_TARGET,
+    }
+)
+@callback
+def ws_choices(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """What the bean and brew profile dialogs list, in one answer: every
+    option of the profile select with its preview definition (as
+    ``coffee_assistant/profile`` / the pour-over profile list), every bean
+    with its recipes, and how often and when each was brewed (counted from
+    the stored brews in memory). The scale is found as in ``recipes``."""
+    entry = _entry_of(hass, msg)
+    if entry is None:
+        _not_found(connection, msg["id"])
+        return
+    station = entry.runtime_data
+    autostop = station.autostop
+    recipes = autostop.recipes
+    throttle = autostop.throttle
+    library = throttle.profiles.library
+    pour_profiles = {p["id"]: p for p in autostop.pourover_profiles.all}
+    language = msg.get("language") or hass.config.language
+    brews = station.brews.brews
+    beans = autostop.beans
+
+    def _pump_id(label: str) -> str | None:
+        profile = library.get(label)
+        return None if profile is None else profile.id
+
+    used_profiles = profile_usage(
+        brews,
+        {p.id for p in library.profiles},
+        set(pour_profiles),
+        _pump_id,
+        {p["name"].casefold(): pid for pid, p in pour_profiles.items()},
+    )
+    used_beans = bean_usage(brews, beans)
+    never = {"uses": 0, "last_used": None}
+
+    recipes_of_profile: dict[tuple[str, str], int] = {}
+    recipes_of_bean: dict[str, list[dict[str, Any]]] = {}
+    names = {b["id"]: b["name"] for b in beans}
+    for recipe in recipes.all:
+        method = recipes.method_of(recipe)
+        key = (method, recipe["profile"].casefold())
+        recipes_of_profile[key] = recipes_of_profile.get(key, 0) + 1
+        if (bean_id := recipe.get("bean")) in names:
+            recipes_of_bean.setdefault(bean_id, []).append({
+                "id": recipe["id"],
+                "name": recipe["name"],
+                "method": method,
+                "follows_rename": bean_suffix(recipe["name"], names[bean_id]) is not None,
+            })
+
+    unavailable = throttle.profiles.unavailable_profiles()
+    profiles: list[dict[str, Any]] = []
+    for option, method, pid in recipes.profile_choices():
+        if method == METHOD_POUROVER:
+            pour = pour_profiles[pid]
+            item = {
+                "name": pour["name"],
+                "builtin": is_builtin(pour),
+                "unavailable": None,
+                "group": METHOD_POUROVER,
+                "phases": [],
+                "definition": _pour_profile_entry(pour),
+            }
+        else:
+            profile = library.get(pid)
+            # As it runs (with its parameters' settings), like ``profile``.
+            running = throttle.profiles.effective(profile)
+            definition = profile_definition(running, language)
+            item = {
+                "name": definition["name"],
+                "builtin": profile.builtin,
+                "unavailable": unavailable.get(pid),
+                "group": _profile_group(running),
+                "phases": [p["name"] for p in definition["phases"]],
+                "definition": definition,
+            }
+        profiles.append({
+            "id": pid,
+            "label": option,
+            "method": method,
+            **item,
+            **used_profiles.get((method, pid), never),
+            "recipes": recipes_of_profile.get((method, pid.casefold()), 0),
+        })
+
+    connection.send_result(
+        msg["id"],
+        {
+            "entry_id": entry.entry_id,
+            "pump_min": throttle.pump_min,
+            "full_flow": throttle.full_flow,
+            "model_min": throttle.model_min,
+            "max_pressure": (
+                station.pressure.max_pressure if station.pressure.active else None
+            ),
+            "profiles": profiles,
+            "beans": [
+                {
+                    "id": b["id"],
+                    "name": b["name"],
+                    **used_beans.get(b["id"], never),
+                    "recipes": recipes_of_bean.get(b["id"], []),
+                }
+                for b in beans
+            ],
+            "bean_name": {"max": BEAN_NAME_MAX, "reserved": sorted(RESERVED_NAMES)},
         },
     )
 

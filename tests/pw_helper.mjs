@@ -53,6 +53,7 @@ export async function makePage(browser, width = 600, opts = {}) {
     viewport: { width: width + 100, height: 1400 },
     deviceScaleFactor: 1,
     ...(opts.reducedMotion ? { reducedMotion: "reduce" } : {}),
+    ...(opts.hasTouch ? { hasTouch: true } : {}),
   });
   if (opts.init) await ctx.addInitScript(opts.init);
   const page = await ctx.newPage();

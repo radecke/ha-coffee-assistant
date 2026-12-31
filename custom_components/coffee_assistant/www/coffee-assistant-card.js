@@ -42,6 +42,16 @@
  * computes per brew (time to first drop, peak flow, mean flow and its
  * variation in the main phase); parts that are missing are left out.
  *
+ * Rating (stored brews of a backend with ratings): a small button on the
+ * date line opens a popover in the top layer; the card never changes its
+ * size for it. A starting brew, browsing and a deletion close it; unsaved
+ * input is kept per brew. The list is loaded in pages (the newest, older
+ * ones while browsing).
+ *
+ * The analysis panel imports this same file and uses the card's own pieces:
+ * ``shared`` on the card class and the brew view, rating and delete dialog
+ * elements below.
+ *
  * Target: under the yield (stored brew) or the weight (live, ready) the
  * auto-stop target of that brew in small text; nothing while the auto-stop
  * is off or for brews stored without one. The line is always reserved, so
@@ -111,7 +121,7 @@
  * select-options feature, pointed at the bean entity, with a coffee bean icon).
  */
 
-const CARD_VERSION = "1.5.0";
+const CARD_VERSION = "1.7.0";
 const DOMAIN = "coffee_assistant";
 
 // The floor of a name that gives way to an ellipsis (6ch in the stylesheet):
@@ -124,6 +134,47 @@ function nameFloor(text) {
 
 const STRINGS = {
   en: {
+    rate: "Rate",
+    rate_label: "Rate this brew",
+    rate_label_value: "Rating {v}, change",
+    rating: "Rating",
+    rating_close: "Close rating",
+    rating_unrated: "not yet rated",
+    rating_no_score: "no score",
+    rating_word_1: "extremely low",
+    rating_word_2: "very low",
+    rating_word_3: "rather low",
+    rating_word_4: "slightly low",
+    rating_word_5: "neutral",
+    rating_word_6: "slightly high",
+    rating_word_7: "rather high",
+    rating_word_8: "very high",
+    rating_word_9: "extremely high",
+    rating_scale: "Overall, 1 to 9",
+    taste_group: "Main taste",
+    taste_heading: "Main taste, at most two",
+    taste_sweet: "sweet",
+    taste_sour: "sour",
+    taste_bitter: "bitter",
+    taste_salty: "salty",
+    taste_umami: "umami",
+    sub_show: "Scores and note",
+    sub_hide: "Hide scores and note",
+    sub_title: "How much do you like …",
+    sub_scale: "1 not at all, 9 very much",
+    sub_low: "not at all",
+    sub_high: "very much",
+    sub_aria: "How much you like it: {l}, 1 not at all to 9 very much",
+    sub_flavor: "Flavour",
+    sub_aftertaste: "Aftertaste",
+    sub_acidity: "Acidity",
+    sub_sweetness: "Sweetness",
+    sub_mouthfeel: "Mouthfeel",
+    note: "Note",
+    rating_error: "Not saved: {e}",
+    rating_retry: "Try again",
+    rating_offline: "no connection",
+    open_analysis: "Open analysis",
     title: "Espresso",
     title_pourover: "Pour-over",
     dose: "Dose",
@@ -327,6 +378,54 @@ const STRINGS = {
     recipe_chip_hint: "Recipe of this brew",
     profile_chip_hint: "Brew profile of this brew",
     recipe_chip_modified: "changed from the recipe",
+    choice_bean: "Bean",
+    choice_no_bean: "No bean",
+    choice_profile: "Brew profile",
+    choice_add: "Add",
+    choice_error: "That did not work",
+    choice_recipes: "{n} recipes",
+    choice_recipes_one: "1 recipe",
+    choice_recipes_none: "No recipe",
+    profile_picker_title: "Choose a brew profile",
+    profile_search: "Search profile or phase",
+    profile_filter_label: "Control",
+    profile_origin_label: "Origin",
+    profile_group_flow: "Flow",
+    profile_group_pressure: "Pressure",
+    profile_group_power: "Pump power",
+    profile_filter_power: "Power",
+    profile_own: "Own",
+    profile_builtins: "Built-in",
+    profile_builtin: "Built-in",
+    profile_needs_pressure: "Needs a pressure sensor",
+    profile_empty: "No profile matches. Change the search or the filters.",
+    profile_load_error: "Could not load the profiles",
+    profile_loading: "Loading profiles",
+    bean_picker_title: "Choose a bean",
+    bean_search: "Search bean",
+    bean_group_new: "New",
+    bean_group_old: "Not used for a while",
+    bean_empty: "No bean matches.",
+    bean_none_yet: "No beans yet.",
+    bean_load_error: "Could not load the beans",
+    bean_loading: "Loading beans",
+    bean_add_query: "Add “{name}”",
+    bean_new_label: "Name of the new bean",
+    bean_new_name: "New name",
+    bean_actions: "Actions for {name}",
+    bean_taken: "This bean exists already.",
+    bean_reserved: "This name is reserved.",
+    bean_gone: "This bean no longer exists.",
+    bean_delete_changed: "The recipes of this bean changed. Check the list and confirm again.",
+    bean_rename_one: "The recipe is then named “{example}”.",
+    bean_rename_many: "{n} recipes are renamed too, for example “{example}”.",
+    bean_rename_skipped: "Kept their name, the new one is taken or too long: {names}",
+    bean_delete_question: "Delete the bean “{name}”?",
+    bean_delete_recipes: "These recipes are deleted too:",
+    bean_brews_stay: "Stored brews are kept.",
+    bean_delete_ok: "Delete bean",
+    bean_delete_ok_one: "Delete bean and 1 recipe",
+    bean_delete_ok_many: "Delete bean and {n} recipes",
     picker_recipe: "Recipe",
     picker_no_recipe: "No recipe",
     picker_title: "Choose a recipe",
@@ -350,6 +449,47 @@ const STRINGS = {
     picker_brewed: "brewed {n}×",
   },
   de: {
+    rate: "Bewerten",
+    rate_label: "Bezug bewerten",
+    rate_label_value: "Bewertung {v}, ändern",
+    rating: "Bewertung",
+    rating_close: "Bewertung schließen",
+    rating_unrated: "noch offen",
+    rating_no_score: "ohne Note",
+    rating_word_1: "extrem niedrig",
+    rating_word_2: "sehr niedrig",
+    rating_word_3: "eher niedrig",
+    rating_word_4: "etwas niedrig",
+    rating_word_5: "neutral",
+    rating_word_6: "etwas hoch",
+    rating_word_7: "eher hoch",
+    rating_word_8: "sehr hoch",
+    rating_word_9: "extrem hoch",
+    rating_scale: "Gesamteindruck von 1 bis 9",
+    taste_group: "Hauptgeschmack",
+    taste_heading: "Hauptgeschmack, höchstens zwei",
+    taste_sweet: "süß",
+    taste_sour: "sauer",
+    taste_bitter: "bitter",
+    taste_salty: "salzig",
+    taste_umami: "umami",
+    sub_show: "Einzelnoten und Notiz",
+    sub_hide: "Einzelnoten ausblenden",
+    sub_title: "Wie gut gefällt dir …",
+    sub_scale: "1 gar nicht, 9 sehr",
+    sub_low: "gar nicht",
+    sub_high: "sehr",
+    sub_aria: "Wie gut gefällt dir: {l}, 1 gar nicht bis 9 sehr",
+    sub_flavor: "Geschmack",
+    sub_aftertaste: "Nachgeschmack",
+    sub_acidity: "Säure",
+    sub_sweetness: "Süße",
+    sub_mouthfeel: "Mundgefühl",
+    note: "Notiz",
+    rating_error: "Nicht gespeichert: {e}",
+    rating_retry: "Erneut versuchen",
+    rating_offline: "keine Verbindung",
+    open_analysis: "Auswertung öffnen",
     title: "Espresso",
     title_pourover: "Pourover",
     dose: "Dosis",
@@ -553,6 +693,54 @@ const STRINGS = {
     recipe_chip_hint: "Rezept dieses Bezugs",
     profile_chip_hint: "Brühprofil dieses Bezugs",
     recipe_chip_modified: "vom Rezept abgewichen",
+    choice_bean: "Bohne",
+    choice_no_bean: "Keine Bohne",
+    choice_profile: "Brühprofil",
+    choice_add: "Hinzufügen",
+    choice_error: "Das hat nicht geklappt",
+    choice_recipes: "{n} Rezepte",
+    choice_recipes_one: "1 Rezept",
+    choice_recipes_none: "Kein Rezept",
+    profile_picker_title: "Brühprofil wählen",
+    profile_search: "Profil oder Phase suchen",
+    profile_filter_label: "Steuerung",
+    profile_origin_label: "Herkunft",
+    profile_group_flow: "Fluss",
+    profile_group_pressure: "Druck",
+    profile_group_power: "Pumpenleistung",
+    profile_filter_power: "Leistung",
+    profile_own: "Eigene",
+    profile_builtins: "Vorlagen",
+    profile_builtin: "Vorlage",
+    profile_needs_pressure: "Braucht einen Drucksensor",
+    profile_empty: "Kein Profil passt. Suche oder Filter ändern.",
+    profile_load_error: "Die Profile konnten nicht geladen werden",
+    profile_loading: "Profile werden geladen",
+    bean_picker_title: "Bohne wählen",
+    bean_search: "Bohne suchen",
+    bean_group_new: "Neu",
+    bean_group_old: "Länger nicht benutzt",
+    bean_empty: "Keine Bohne passt.",
+    bean_none_yet: "Noch keine Bohne.",
+    bean_load_error: "Die Bohnen konnten nicht geladen werden",
+    bean_loading: "Bohnen werden geladen",
+    bean_add_query: "„{name}“ hinzufügen",
+    bean_new_label: "Name der neuen Bohne",
+    bean_new_name: "Neuer Name",
+    bean_actions: "Aktionen für {name}",
+    bean_taken: "Diese Bohne gibt es schon.",
+    bean_reserved: "Dieser Name ist reserviert.",
+    bean_gone: "Diese Bohne gibt es nicht mehr.",
+    bean_delete_changed: "Die Rezepte dieser Bohne haben sich geändert. Prüfe die Liste und bestätige erneut.",
+    bean_rename_one: "Das Rezept heißt dann „{example}“.",
+    bean_rename_many: "{n} Rezepte werden mit umbenannt, z. B. „{example}“.",
+    bean_rename_skipped: "Name behalten, der neue ist vergeben oder zu lang: {names}",
+    bean_delete_question: "Bohne „{name}“ löschen?",
+    bean_delete_recipes: "Diese Rezepte werden mit gelöscht:",
+    bean_brews_stay: "Gespeicherte Bezüge bleiben erhalten.",
+    bean_delete_ok: "Bohne löschen",
+    bean_delete_ok_one: "Bohne und 1 Rezept löschen",
+    bean_delete_ok_many: "Bohne und {n} Rezepte löschen",
     picker_recipe: "Rezept",
     picker_no_recipe: "Kein Rezept",
     picker_title: "Rezept wählen",
@@ -756,6 +944,10 @@ function timeTicks(max, count, roundUp) {
   return { max, step, ticks };
 }
 
+// Fields of a stored brew the card draws nowhere but in the rate button (and
+// the delete question, which reads them when it is asked).
+const UNDRAWN = new Set(["rating", "rated_at", "excluded", "learned"]);
+
 // Pressure (bar) at brew time t from [[t, bar], ...]; null before the first
 // value, after the last one (or the sensor loss) and where the gap is wide.
 function pressureAt(points, t, lost) {
@@ -769,6 +961,25 @@ function pressureAt(points, t, lost) {
   if (!b) return t - a[0] <= PRESSURE_HOVER_GAP ? a[1] : null;
   const r = (t - a[0]) / (b[0] - a[0] || 1);
   return a[1] + (b[1] - a[1]) * r;
+}
+// A damaged store can hold a point that is null, short or not a number: it is
+// left out where stored curves come in, so nothing that reads them has to
+// expect it. The same object when there is nothing to leave out.
+const CURVE_KEYS = ["profile", "pressure", "power", "power_measured", "resistance"];
+const readablePoint = (q) => Array.isArray(q) && q.length >= 2 && q.slice(0, 3).every(finiteNum);
+function readableCurves(data) {
+  if (!data) return data;
+  let out = data;
+  const set = (key, value) => (out = { ...out, [key]: value });
+  for (const key of CURVE_KEYS) {
+    const list = data[key];
+    if (Array.isArray(list) && !list.every(readablePoint)) set(key, list.filter(readablePoint));
+  }
+  if (data.throttle) {
+    const throttle = readableCurves(data.throttle);
+    if (throttle !== data.throttle) set("throttle", throttle);
+  }
+  return out;
 }
 // The pressure points of a brew up to its timer stop (``duration``): after the
 // stop the sensor measures against the valve, not the puck, so nothing later is
@@ -1152,7 +1363,7 @@ function axesWanted(g) {
   // fades when the pairing changes (the ratio glides).
   const fv = f.map((k) => Number(k.split("#")[0]));
   const pair = (step) => fv.map((v) => `${Math.round(v / g.fAxis.step) * step}@${v}`);
-  return { f, w: pair(g.wAxis.step), p: g.pAxis ? pair(g.pAxis.step) : [], t: upTo(g.tAxis.ticks, g.tMax) };
+  return { f, w: pair(g.wAxis.step), p: g.pAxis ? pair(g.pAxis.step) : [], t: upTo(g.tAxis.ticks, g.tMax + (g.off || 0)) };
 }
 
 // The frame as elements: [{tag, layer, attrs, text, o}], layer "frame" (grid and
@@ -1192,7 +1403,8 @@ function axesFrameItems(g, fmt, shown) {
   const mark = (layer, y, role, t, x, o) =>
     line(layer, { x1: x, x2: x, y1: y - TIME_MARK_LEN, y2: y, stroke: "var(--divider-color)", "stroke-width": 1, "shape-rendering": "crispEdges", "data-role": role, "data-v": t }, o);
   for (const { v: t, o } of shown.t) {
-    const x = g.x(t);
+    // (The ticks are on the shown clock, ``g.x`` takes stored times: see _clockOff.)
+    const x = g.x(t - (g.off || 0));
     mark("marks", markY, "time-mark", t, x, o);
     if (lowY != null) mark("marksLow", lowY, "time-mark-low", t, x, o);
     text({ x, y: g.chartH - 6, "text-anchor": "middle", "data-role": "time-tick", "data-v": t }, timeLabel(t), o);
@@ -1626,7 +1838,8 @@ function pourAxes(spec, plotW = 400) {
 // scales, ticks and sizes in the shape the espresso chart's _geometryRaw has,
 // so that the card glides it with the same code (_glideGeometry).
 function pourGeometryRaw(spec, W, H) {
-  const P = POUR_PAD;
+  // (Every pour has its number, so the strip of the names is there with any plan.)
+  const P = spec.steps.length ? padWithStrip(POUR_PAD) : POUR_PAD;
   const plotW = Math.max(10, W - P.left - P.right);
   const a = pourAxes(spec, plotW);
   return {
@@ -1701,8 +1914,9 @@ const POUR_HALO = "paint-order:stroke;stroke:var(--card-background-color, var(--
 
 // ------------------------------------------------ phase marks (1.4.4)
 // One block for both brew methods: a dashed line at every boundary (from the
-// plot's top to the pump band's baseline) and a name at the top of the plot,
-// just behind the boundary. An espresso chart names the profile's phases, a
+// names' strip to the pump band's baseline) and a name in that strip, just
+// behind the boundary. The strip lies above the plot's top grid line and takes
+// its height from the plot (1.7.0b6), so no curve can run through a name. An espresso chart names the profile's phases, a
 // pour-over chart numbers its pours. The running one (live and replay) is
 // bold in the primary text colour with a dot in the flow colour; the others
 // are secondary text, weight 500. Colours are theme tokens only.
@@ -1712,8 +1926,12 @@ const PHASE_PAD_X = 6; // px between a boundary and its name
 const PHASE_GAP = 4; // px that stay free before the next boundary
 const PHASE_DOT_R = 3;
 const PHASE_DOT_ROOM = 10; // px after a running name: the gap and the dot
-const PHASE_NAME_Y = 15; // px under the plot's top
+const PHASE_STRIP = 16; // px above the plot's top that the names stand in
+const PHASE_NAME_UP = 7; // px from a name's baseline to the plot's top
 const PHASE_MEASURE_MIN = 8; // px of room under which no name is tried
+
+// A chart's paddings with the names' strip above its plot.
+const padWithStrip = (pad) => ({ ...pad, top: pad.top + PHASE_STRIP, strip: PHASE_STRIP });
 
 // A name cut to ``room`` px with an ellipsis; "" when not even one character
 // and the ellipsis fit.
@@ -1755,6 +1973,9 @@ function phaseMarkParts(g, marks, n1 = (v) => Number(v).toFixed(1), measure = fa
   const P = g.pad;
   const left = P.left;
   const right = P.left + g.plotW;
+  // (While the strip still glides open or shut, names and line ends stand at its final place.)
+  const y1 = P.top - (P.strip || 0);
+  const ty = y1 + PHASE_STRIP - PHASE_NAME_UP;
   const y2 = P.top + g.plotH + (g.band ? g.band - 2 : 0);
   const tMin = g.tMin == null ? 0 : g.tMin;
   const xs = marks.map((m) => g.x(m.t));
@@ -1763,7 +1984,7 @@ function phaseMarkParts(g, marks, n1 = (v) => Number(v).toFixed(1), measure = fa
   marks.forEach((m, i) => {
     const x = xs[i];
     if (m.t > tMin + 1e-9 && x <= right + 0.5) {
-      lines += `<line data-role="phase-line" data-phase="${i}" x1="${n1(x)}" x2="${n1(x)}" y1="${n1(P.top)}" y2="${n1(y2)}" stroke="var(--primary-text-color)" stroke-opacity="0.32" stroke-width="1" stroke-dasharray="3 3"/>`;
+      lines += `<line data-role="phase-line" data-phase="${i}" x1="${n1(x)}" x2="${n1(x)}" y1="${n1(y1)}" y2="${n1(y2)}" stroke="var(--primary-text-color)" stroke-opacity="0.32" stroke-width="1" stroke-dasharray="3 3"/>`;
     }
     const tx = Math.max(x, left) + PHASE_PAD_X;
     const end = i + 1 < marks.length ? Math.min(xs[i + 1], right) : right;
@@ -1771,7 +1992,6 @@ function phaseMarkParts(g, marks, n1 = (v) => Number(v).toFixed(1), measure = fa
     const label = phaseFit(m.label, room);
     // (``measure``: a chart in the page cuts the name by the drawn text afterwards, fitPhaseNames: the estimate is the start.)
     if (!label && !(measure && room >= PHASE_MEASURE_MIN)) return;
-    const ty = P.top + PHASE_NAME_Y;
     names += `<text data-role="phase-name" data-phase="${i}"${m.run ? ' data-run="1"' : ""} data-full="${escapeHtml(m.label)}" data-room="${n1(room)}" x="${n1(tx)}" y="${n1(ty)}" text-anchor="start" font-size="${PHASE_FONT}" font-weight="${m.run ? 600 : 500}" fill="${m.run ? "var(--primary-text-color)" : "var(--secondary-text-color)"}" style="${POUR_HALO}">${escapeHtml(label)}</text>`;
     if (m.run) {
       // The dot follows the name (its place is refitted to the drawn text, fitPhaseDots).
@@ -1923,7 +2143,8 @@ function pourChartParts(spec, W, H, labels, fmt, geo) {
     // A long run squeezes the pours to the left: the name then goes right of the zone, not over the pour numbers.
     const lastX = spec.steps.length ? x(spec.steps[spec.steps.length - 1].start) : P.left;
     const right = !tiny && !narrow && x(z1) - zText.length * 6.5 < lastX + 16;
-    s += text(tiny ? P.left + plotW : right ? x(z1) + 4 : narrow ? x(z1) - 4 : x(z1), tiny ? P.top - 6 : narrow ? base - 22 : P.top - 6, right ? "start" : "end", zText, tiny ? 11 : 12, "var(--primary-text-color)", 600, `data-role="zone-label"${narrow && !tiny ? ` ${halo}` : ""}`);
+    const above = P.top - 6 - (P.strip || 0); // the row above the pour numbers' strip
+    s += text(tiny ? P.left + plotW : right ? x(z1) + 4 : narrow ? x(z1) - 4 : x(z1), tiny ? above : narrow ? base - 22 : above, right ? "start" : "end", zText, tiny ? 11 : 12, "var(--primary-text-color)", 600, `data-role="zone-label"${narrow && !tiny ? ` ${halo}` : ""}`);
   }
   const ramps = pourRamps(spec.steps, spec.zeit ? spec.zeit[0] : null);
   // Target pace band, hatched, only over the duration of the pour's ramp: all
@@ -1937,8 +2158,8 @@ function pourChartParts(spec, W, H, labels, fmt, geo) {
     s += `<rect data-role="band" data-pour="${i + 1}" x="${n1(x0)}" y="${n1(y0)}" width="${n1(x1 - x0)}" height="${n1(y1 - y0)}" fill="none" stroke="var(--primary-color)" stroke-opacity="0.7" stroke-width="1" stroke-dasharray="4 3"/>`;
     s += hatchPath(i + 1, x0, y0, x1 - x0, y1 - y0, n1);
   });
-  // Pour marks: the shared phase marks (phaseMarkParts) - a dashed line at every pour's start, its number at the top
-  // of the plot like a phase name. Live (after the countdown) the running pour is the highlighted one.
+  // Pour marks: the shared phase marks (phaseMarkParts) - a dashed line at every pour's start, its number above the
+  // plot like a phase name. Live (after the countdown) the running pour is the highlighted one.
   const pourMarks = phaseMarkParts(g, spec.steps.map((st, i) => ({ t: st.start, label: String(i + 1), run: mode === "live" && !(spec.pre > 0) && i === spec.cur })), n1, !!spec.measure);
   s += pourMarks.lines;
   const plot = s;
@@ -2666,9 +2887,10 @@ function powerSteps(power, tEnd) {
 
 // Value of a drawn step line (powerSteps points) at t: the step that holds
 // there (at a change the new value), null outside the drawn line.
-function stepAt(pts, t) {
+// ``from``: where the drawn window starts.
+function stepAt(pts, t, from = 0) {
   if (!pts.length || t == null) return null;
-  if (t < Math.max(0, pts[0][0]) - 1e-6 || t > pts[pts.length - 1][0] + 1e-6) return null;
+  if (t < Math.max(from, pts[0][0]) - 1e-6 || t > pts[pts.length - 1][0] + 1e-6) return null;
   let v = pts[0][1];
   for (const p of pts) {
     if (p[0] <= t + 1e-6) v = p[1];
@@ -2684,7 +2906,136 @@ function scaleOf(config) {
   return t;
 }
 
+// ---- pieces the card shares with the analysis panel (see SHARED below) ------
+
+// The brews the card holds: the newest ones, older pages as it is browsed.
+const BREW_PAGE = 30;
+const BREW_PAGE_SPARE = 10; // reload this far beyond the shown brew
+const BREW_LIMIT_MAX = 1000; // the backend's cap
+
+const ICON_STAR = "M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z";
+const RATING_TASTES = ["sweet", "sour", "bitter", "salty", "umami"];
+const RATING_SUBS = ["flavor", "aftertaste", "acidity", "sweetness", "mouthfeel"];
+const RATING_NOTE_MAX = 500;
+
+const textOf = (hass, key) => STRINGS[lang(hass)][key];
+
+function fmtNumber(hass, value, digits) {
+  if (value === null || value === undefined) return "–";
+  return Number(value).toLocaleString(lang(hass), { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+// A damaged stored brew has no start, or text that is no date: shown as "–"
+// (``new Date(null)`` would be 1970).
+const hasStart = (start) => typeof start === "string" && Number.isFinite(Date.parse(start));
+
+// The card's date line: "Sat, Dec 12, 07:42 AM".
+function fmtWhen(hass, start) {
+  if (!hasStart(start)) return "–";
+  return new Date(start).toLocaleString(lang(hass), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+// "23.11. 19:47" (de) / "Nov 23, 7:47 PM" (en), local time.
+function fmtWhenShort(hass, start) {
+  if (!hasStart(start)) return "–";
+  const d = new Date(start);
+  const l = lang(hass);
+  const date = d.toLocaleDateString(l, l === "de" ? { day: "2-digit", month: "2-digit" } : { day: "numeric", month: "short" });
+  const time = d.toLocaleTimeString(l, { hour: "2-digit", minute: "2-digit" });
+  return l === "de" ? `${date} ${time}` : `${date}, ${time}`;
+}
+
+// A failed call's message in the UI language (the integration's translated
+// exception, as HA's own toast does), else its raw message.
+async function serviceErrorText(hass, err) {
+  const key = err && err.translation_key;
+  if (key && hass && typeof hass.loadBackendTranslation === "function") {
+    try {
+      const domain = err.translation_domain || DOMAIN;
+      const localize = (await hass.loadBackendTranslation("exceptions", domain)) || hass.localize;
+      const text =
+        typeof localize === "function" &&
+        localize(`component.${domain}.exceptions.${key}.message`, err.translation_placeholders || {});
+      if (text) return text;
+    } catch (_e) {
+      // fall through to the raw message
+    }
+  }
+  return (err && err.message) || textOf(hass, "delete_error");
+}
+
+// No HA toast (notifyOnError false): the asking dialog shows the error.
+function deleteBrew(hass, brewId, target) {
+  return hass.callService(DOMAIN, "delete_brew", { brew_id: brewId, ...target }, undefined, false);
+}
+
+function updateBrew(hass, brewId, patch, target) {
+  return hass.callWS({ type: `${DOMAIN}/brew_update`, brew_id: brewId, ...patch, ...target });
+}
+
+const BUTTON_CSS = `
+        button { all: unset; cursor: pointer; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--primary-text-color); }
+        button:hover { background: var(--secondary-background-color); }
+        button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+        button[disabled] { cursor: default; color: var(--disabled-text-color, var(--secondary-text-color)); opacity: 0.4; background: none; }`;
+
+const CONFIRM_CSS = `
+        .confirm { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: 16px; border-radius: inherit; background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color)) 85%, transparent); }
+        .confirm-box { max-width: 320px; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; background: var(--ha-card-background, var(--card-background-color)); border: 1px solid var(--divider-color); color: var(--primary-text-color); font-size: 0.95rem; line-height: 1.4; }
+        .confirm-error { font-size: 0.85rem; color: var(--error-color); }
+        .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+        .confirm-actions button { width: auto; height: 36px; padding: 0 12px; border-radius: 18px; font-weight: 500; }
+        .confirm-actions .confirm-cancel { color: var(--primary-color); }
+        .confirm-actions .confirm-ok { color: var(--error-color); }`;
+
+const CONFIRM_HTML = `<div class="confirm hidden" role="alertdialog" aria-modal="true">
+          <div class="confirm-box">
+            <div class="confirm-text"></div>
+            <div class="confirm-error hidden" role="alert"></div>
+            <div class="confirm-actions">
+              <button class="confirm-cancel"></button>
+              <button class="confirm-ok"></button>
+            </div>
+          </div>
+        </div>`;
+
+// ``els``: confirmText, confirmError, confirmCancel, confirmOk; ``c``: {start, learned, busy, error}.
+function fillConfirm(els, c, hass) {
+  const ask = textOf(hass, "delete_confirm").replace("{when}", fmtWhenShort(hass, c.start));
+  els.confirmText.textContent = c.learned ? `${ask} ${textOf(hass, "delete_confirm_learned")}` : ask;
+  els.confirmError.textContent = c.error || "";
+  els.confirmError.classList.toggle("hidden", !c.error);
+  els.confirmCancel.textContent = textOf(hass, "delete_cancel");
+  els.confirmOk.textContent = textOf(hass, "delete_ok");
+  els.confirmCancel.disabled = c.busy;
+  els.confirmOk.disabled = c.busy;
+}
+
+// The rating button of the date line and its popover. The button shares the
+// line (it never adds height); the popover lies in the top layer, outside
+// every card, section and the expanded layer.
+const RATE_CSS = `
+        .whenl { display: flex; align-items: center; gap: 12px; min-width: 0; }
+        .whenl .when { flex: 1 1 auto; min-width: 0; }
+        button.rate { position: relative; flex: 0 1 auto; max-width: 60%; min-width: 0; width: auto; height: auto; align-self: stretch; display: inline-flex; align-items: center; gap: 5px; border-radius: 4px; font-size: 0.85rem; white-space: nowrap; color: var(--secondary-text-color); }
+        button.rate:hover { background: none; color: var(--primary-text-color); }
+        button.rate.failed { color: var(--error-color); }
+        /* 44 px to hit, mostly downwards: nothing there takes taps. */
+        button.rate::after { content: ""; position: absolute; inset: -6px -8px -24px; }
+        button.rate svg { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+        .rate-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        @container (max-width: 340px) { .rate-tastes { display: none; } }
+        .ratepop { position: fixed; inset: 0; z-index: 999; box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: transparent; color: inherit; touch-action: none; }
+        .ratepop:not(.on) { display: none; }
+        .ratepop-box { position: absolute; box-sizing: border-box; width: min(460px, calc(100vw - 16px)); overflow: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 14px 16px 12px; border-radius: 12px; border: 1px solid var(--divider-color); background: var(--ha-card-background, var(--card-background-color)); box-shadow: var(--ha-dialog-box-shadow, 0 6px 24px color-mix(in srgb, black 25%, transparent)); color: var(--primary-text-color); }
+        .rate-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary-color); font-size: 0.9rem; text-decoration: none; }`;
+
 class CoffeeAssistantBrewCard extends HTMLElement {
+  // What the panel takes from this file (the card stays one resource and one classic module).
+  static get shared() {
+    return SHARED;
+  }
+
   // The pour-over chart's pure functions (for the tests).
   static get pourChart() {
     return { ramps: pourRamps, targetAt: pourTargetAt, axes: pourAxes, svg: pourChartSvg, parts: pourChartParts, Chart: PourChart, stepAt: pourStepAt, fitNames: fitPhaseNames };
@@ -2697,12 +3048,20 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._hass = null;
     this._brews = null; // summaries, newest first
     this._index = 0;
+    this._total = 0; // stored brews; _brews holds the newest of them
+    this._more = null; // the older page in flight
+    this._noPaging = false; // the backend does not know limit/before
+    this._entryId = null;
+    this._rate = null; // open rating popover: { id, el }
     this._cache = new Map(); // brew id -> full brew
+    this._stale = new Set(); // cached brews to read again before the next use
+    this._drawn = null; // the stored brews as the last render drew them
     this._error = null;
     this._confirm = null; // brew asked to delete: { id, start, busy, error }
     this._pendingDelete = null; // { id, keep }: delete call running
     this._unsub = null;
     this._loadToken = 0;
+    this._loadDone = 0; // the last load that has finished
     this._hover = null;
     this._width = 0;
     this._built = false;
@@ -2843,7 +3202,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (changed) {
       this._brews = null;
       this._cache.clear();
+      this._stale.clear();
       this._index = 0;
+      this._total = 0;
       this._error = null;
       this._brewFailed = false;
       this._ready = false;
@@ -2866,6 +3227,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._hass = hass;
     const newConn = !first && hass && hass.connection !== this._conn;
     this._conn = hass ? hass.connection : null;
+    if (this._rate) this._rate.el.hass = hass;
     if (first && this.isConnected) {
       this._subscribe();
       this._load();
@@ -3036,6 +3398,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._closeRate(false);
     this._teardownExpansion();
     this._unsubscribe();
     this._cancelRetry();
@@ -3333,6 +3696,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         // Show the stored brew at once (live points as a stand-in profile
         // until the stored one is fetched), no flash of the previous brew.
         const brews = (this._brews || []).filter((b) => b.id !== msg.brew_id);
+        if (this._total && brews.length === (this._brews || []).length) this._total++;
         this._brews = [msg.brew, ...brews];
         this._cache.set(msg.brew_id, {
           ...msg.brew,
@@ -4592,7 +4956,9 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (now.flow > fMax) fMax = now.flow;
     const th = l.throttle ? throttleView(l.throttle, l.throttle.relay_offset) : null;
     const tTarget = th && th.targetT != null ? th.targetT + 1 : 0;
-    const tSpan = Math.max(tLast, l.elapsed || 0, tTarget) + 3;
+    // (On the shown clock, like the axis.)
+    const off = this._clockOff();
+    const tSpan = Math.max(tLast + off, (l.elapsed || 0) + off, tTarget && tTarget + off) + 3;
     const tNeed = Math.max(LIVE_MIN.t, Math.ceil(tSpan / LIVE_T_STEP) * LIVE_T_STEP);
     // Weight: the raw need (the scale's step comes from the flow grid, see
     // sharedWeightAxis); it does not glide itself, the drawn ratio does.
@@ -4773,14 +5139,23 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       return;
     }
     const brew = this._currentBrew();
-    const src = (brew && brew.profile) || [];
+    let src = (brew && brew.profile) || [];
     if (this._live || !src.length) return;
+    // The replay ends at the stop (the drip is in the stored view it returns
+    // to); a curve that ends before it, at its own end.
+    const stop = finiteNum(brew.duration) && brew.duration > 0 ? brew.duration : null;
+    if (stop != null) {
+      const cut = this._visiblePts(src, stop);
+      if (cut.length) src = cut;
+    }
     // Motion: the replay keeps the stored brew's scales (no jump to the live
     // range); its curves stay below as a ghost (see _chartArrive).
     const stored = this._chartBrew();
     const sg = stored && this._chartBox ? this._geometryRaw(stored) : null;
+    const off = this._clockOff();
     this._setLive({
-      fixed: sg ? { tAxis: sg.tAxis, fAxis: sg.fAxis, wAxis: sg.wAxis, tMax: sg.tMax, fMax: sg.fMax, wMax: sg.wMax, band: sg.band } : null,
+      off,
+      fixed: sg ? { off: sg.off, tAxis: sg.tAxis, fAxis: sg.fAxis, wAxis: sg.wAxis, tMax: sg.tMax, fMax: sg.fMax, wMax: sg.wMax, band: sg.band } : null,
       fixedId: brew.id || refId(brew),
       replay: true,
       source: src,
@@ -4791,17 +5166,18 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       targetSource: brew.target_source != null ? brew.target_source : null,
       points: [],
       pressureOn: Array.isArray(brew.pressure),
-      pressureSource: brew.pressure || [],
+      pressureSource: (stop != null ? brewPressure(brew) : brew.pressure) || [],
       pressureCursor: 0,
       pressurePts: [],
       pressureLostAt: brew.pressure_lost != null ? Number(brew.pressure_lost) : null,
       maxPressure: this._pressureMax,
       startedAt: performance.now(),
       phases: [],
-      phaseSource: this._replayPhases(brew),
+      // (Without the end entry: the replay ends at the stop, and the running phase's mark leaves with its view.)
+      phaseSource: this._replayPhases(brew).filter((e) => stop == null || e[0] < stop - 1e-9 || (typeof e[2] === "string" && e[2].trim() !== "")),
       phaseCursor: 0,
       // (A stored brew does not know its profile's phase count: the named entries of its list are the count.)
-      phaseCount: this._replayPhases(brew).filter((e) => typeof e[2] === "string" && e[2].trim() !== "").length,
+      phaseCount: finiteNum(brew.profile_phase_count) ? brew.profile_phase_count : this._replayPhases(brew).filter((e) => typeof e[2] === "string" && e[2].trim() !== "").length,
       ...this._replayPower(brew),
     });
     this._applyLiveValues({
@@ -5018,22 +5394,26 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
     if (added) l.rev++;
     const last = l.points[l.points.length - 1];
-    const inTail = l.duration != null && t >= l.duration;
-    const phaseBefore = l.phase;
+    // It ends at the stop (see _toggleReplay): the clock stands there while the line's end arrives.
     this._applyLiveValues({
       ...(powerNew && powerNew.length ? (l.powerMeasured ? { measured_points: powerNew } : { power_points: powerNew }) : {}),
       weight: last ? last[1] : 0,
       flow: last ? last[2] : 0,
-      elapsed: inTail ? l.duration : t,
-      phase: inTail ? "tail" : "brewing",
-      stop: inTail ? l.duration : null,
+      elapsed: l.duration > 0 ? Math.min(t, l.duration) : t,
+      // (Held: between two ticks the clock would run on past it.)
+      cut: l.duration > 0 && t >= l.duration ? l.duration : null,
+      phase: "brewing",
+      stop: null,
     });
     this._growAxes(false);
-    this._schedule(true, added > 0 || phaseBefore !== l.phase);
+    this._schedule(true, added > 0);
     // Done once every point is out and drawn: back to the stored view.
     if (l.cursor >= src.length && l.drawT >= src[src.length - 1][0] && (!l.pressureOn || l.pressureCursor >= l.pressureSource.length)) {
+      // (Unlike the stop button, the end comes while a phase still runs: its dot fades, see _phaseFade.)
+      this._replayDone = true;
       this._setLive(null);
       this._render();
+      this._replayDone = false;
     }
   }
 
@@ -5047,9 +5427,23 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   }
 
   _onUpdate(msg) {
-    // A new brew or a dose correction: drop the cached copy and reload.
-    if (msg && msg.last) this._cache.delete(msg.last.id);
-    const viewingLatest = this._index === 0;
+    const change = msg && msg.change;
+    if (change) {
+      // A change of a brew that is not loaded (an older one rated or corrected) changes nothing shown.
+      // (While a list is on its way it may bring that brew as it was before.)
+      const loading = this._loadDone !== this._loadToken;
+      if (change.kind === "updated" && !loading && this._brews && !this._brews.some((x) => x.id === change.brew_id)) return;
+      // "updated" keeps what is shown until the brew has been read again: a
+      // rating changes nothing on the card, and a render in between would
+      // draw it without its curves.
+      if (change.kind === "updated") this._stale.add(change.brew_id);
+      else this._cache.delete(change.brew_id);
+    } else {
+      // No ``change`` (learned flags, metrics added after an upgrade, an older backend): every cached brew may be old.
+      for (const id of this._cache.keys()) this._stale.add(id);
+    }
+    // While it is being rated the shown brew stays, also when it is the latest.
+    const viewingLatest = this._index === 0 && !this._rate;
     const currentId = this._brews && this._brews[this._index]?.id;
     const pending = this._pendingDelete;
     if (pending && currentId === pending.id) {
@@ -5057,7 +5451,23 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       this._load(pending.keep);
       return;
     }
-    this._load(viewingLatest ? null : currentId);
+    const gone = change && change.kind === "deleted" && change.brew_id === currentId;
+    this._load(viewingLatest || gone ? null : currentId, !change || change.kind === "updated");
+  }
+
+  // What of the stored brews is on screen when the card is rendered now.
+  _shownParts() {
+    const shown = this._brews && this._brews[this._index];
+    if (!this._brews || this._error || this._brewFailed) return null;
+    return [this._index, this._total, this._entryId, this._pressureMax, this._brews[0], shown, shown && this._cache.get(shown.id)];
+  }
+
+  // Whether a render would draw what the last one drew (the fields only the
+  // rate button shows aside: rating, "not evaluated", learned).
+  _isDrawn() {
+    const sig = (parts) => JSON.stringify(parts, (key, value) => (UNDRAWN.has(key) ? undefined : value));
+    const now = this._shownParts();
+    return !!now && !!this._drawn && sig(now) === sig(this._drawn);
   }
 
   // --------------------------------------------------------------- delete
@@ -5085,14 +5495,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   // "23.11. 19:47" (de) / "Nov 23, 7:47 PM" (en): the brew start, local time.
   _deleteWhen(start) {
-    const d = new Date(start);
-    const l = lang(this._hass);
-    const date = d.toLocaleDateString(
-      l,
-      l === "de" ? { day: "2-digit", month: "2-digit" } : { day: "numeric", month: "short" }
-    );
-    const time = d.toLocaleTimeString(l, { hour: "2-digit", minute: "2-digit" });
-    return l === "de" ? `${date} ${time}` : `${date}, ${time}`;
+    return fmtWhenShort(this._hass, start);
   }
 
   _renderConfirm() {
@@ -5100,39 +5503,19 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const c = this._confirm;
     e.confirm.classList.toggle("hidden", !c);
     if (!c) return;
-    const ask = this._t("delete_confirm").replace("{when}", this._deleteWhen(c.start));
-    e.confirmText.textContent = c.learned ? `${ask} ${this._t("delete_confirm_learned")}` : ask;
-    e.confirmError.textContent = c.error || "";
-    e.confirmError.classList.toggle("hidden", !c.error);
-    e.confirmCancel.textContent = this._t("delete_cancel");
-    e.confirmOk.textContent = this._t("delete_ok");
-    e.confirmCancel.disabled = c.busy;
-    e.confirmOk.disabled = c.busy;
+    fillConfirm(e, c, this._hass);
   }
 
-  // A failed service call's message in the UI language (the integration's
-  // translated exception, as HA's own toast does), else its raw message.
-  async _serviceError(err) {
-    const key = err && err.translation_key;
-    const hass = this._hass;
-    if (key && hass && typeof hass.loadBackendTranslation === "function") {
-      try {
-        const domain = err.translation_domain || DOMAIN;
-        const localize = (await hass.loadBackendTranslation("exceptions", domain)) || hass.localize;
-        const text =
-          typeof localize === "function" &&
-          localize(`component.${domain}.exceptions.${key}.message`, err.translation_placeholders || {});
-        if (text) return text;
-      } catch (_e) {
-        // fall through to the raw message
-      }
-    }
-    return (err && err.message) || this._t("delete_error");
+  // A failed service call's message in the UI language.
+  _serviceError(err) {
+    return serviceErrorText(this._hass, err);
   }
 
   async _confirmDelete() {
     const c = this._confirm;
     if (!c || c.busy || !this._hass) return;
+    // The next older one may not be loaded yet.
+    if (this._brews && this._brews.length < this._total && this._brews[this._brews.length - 1].id === c.id) await this._loadMore();
     const brews = this._brews || [];
     const idx = brews.findIndex((b) => b.id === c.id);
     // Next older brew, else the newer one, else none (empty state).
@@ -5144,14 +5527,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._pendingDelete = pending;
     this._renderConfirm();
     try {
-      // No HA toast (notifyOnError false): the card shows the error.
-      await this._hass.callService(
-        DOMAIN,
-        "delete_brew",
-        { brew_id: c.id, ...scaleOf(this._config) },
-        undefined,
-        false
-      );
+      await deleteBrew(this._hass, c.id, scaleOf(this._config));
     } catch (err) {
       if (this._pendingDelete === pending) this._pendingDelete = null;
       const message = await this._serviceError(err);
@@ -5168,6 +5544,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (this._confirm === c) this._confirm = null;
     this._cache.delete(c.id);
     if (this._brews) {
+      if (this._total && this._brews.some((b) => b.id === c.id)) this._total--;
       this._brews = this._brews.filter((b) => b.id !== c.id);
       const k = keep ? this._brews.findIndex((b) => b.id === keep) : -1;
       this._index = k > 0 ? k : 0;
@@ -5177,44 +5554,129 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._load(keep);
   }
 
-  async _load(keepId) {
+  // A brew read for a load that another one has overtaken: that one may have
+  // drawn it as it was before.
+  _drawLate() {
+    if (this._shownParts() && !this._isDrawn()) this._render();
+  }
+
+  // ``quiet``: after a change of a stored brew; nothing is rendered when
+  // nothing the card draws is different.
+  async _load(keepId, quiet = false) {
     if (!this._hass) return;
     const token = ++this._loadToken;
+    const from = this._index;
     try {
-      const res = await this._hass.callWS({
-        type: `${DOMAIN}/brews`,
-        ...scaleOf(this._config),
-      });
+      const res = await this._listBrews(keepId);
       if (token !== this._loadToken) return;
-      this._brews = res.brews || [];
+      const brews = res.brews || [];
+      // The brew asked for - or the one the user has stepped to meanwhile.
+      const target = () => {
+        const id = (this._index !== from && this._brews?.[this._index]?.id) || keepId;
+        return Math.max(0, id ? brews.findIndex((b) => b.id === id) : 0);
+      };
+      // The brew is read first: the list, the index and the screen then change
+      // together, so what is shown is what is rated, deleted and replayed.
+      let index;
+      do {
+        index = target();
+        await this._ensureBrew(brews[index] || null);
+        if (token !== this._loadToken) return this._drawLate();
+      } while (index !== target());
+      this._brews = brews;
+      this._total = Math.max(res.total || 0, brews.length);
+      this._entryId = res.entry_id || null;
       // 1.2.0a1: only with a working pressure sensor (the key is absent otherwise).
       this._pressureMax = res.pressure && Number(res.pressure.max_pressure) > 0 ? Number(res.pressure.max_pressure) : null;
+      this._index = index;
       this._error = null;
       this._brewFailed = false;
       this._retrySucceeded();
-      const idx = keepId ? this._brews.findIndex((b) => b.id === keepId) : 0;
-      this._index = idx > 0 ? idx : 0;
-      await this._ensureBrew();
     } catch (err) {
       if (token !== this._loadToken) return;
       this._error = (err && err.message) || this._t("error");
       this._brews = null;
       this._scheduleRetry();
     }
+    this._loadDone = token;
+    if (quiet && this._isDrawn()) {
+      this._syncRate();
+      return;
+    }
     this._render();
   }
 
-  async _ensureBrew() {
-    const summary = this._brews && this._brews[this._index];
+  // The newest brews, far enough back to hold the shown one. An older backend
+  // rejects ``limit`` (and sends everything).
+  async _listBrews(keepId) {
+    const all = () => this._hass.callWS({ type: `${DOMAIN}/brews`, ...scaleOf(this._config) });
+    const limit = Math.max(BREW_PAGE, keepId ? this._index + BREW_PAGE_SPARE : 0);
+    if (this._noPaging || limit > BREW_LIMIT_MAX) return all();
+    let res;
+    try {
+      res = await this._hass.callWS({ type: `${DOMAIN}/brews`, limit, ...scaleOf(this._config) });
+    } catch (err) {
+      if (!err || err.code !== "invalid_format") throw err;
+      this._noPaging = true;
+      return all();
+    }
+    const list = res.brews || [];
+    return keepId && res.total > list.length && !list.some((b) => b.id === keepId) ? all() : res;
+  }
+
+  // The next older page, appended (nothing shown changes).
+  _loadMore() {
+    if (this._more) return this._more;
+    const brews = this._brews;
+    if (!this._hass || !brews || !brews.length || brews.length >= this._total) return Promise.resolve();
+    const token = this._loadToken;
+    const run = this._hass
+      .callWS({ type: `${DOMAIN}/brews`, limit: BREW_PAGE, before: brews[brews.length - 1].id, ...scaleOf(this._config) })
+      .then(
+        (res) => {
+          if (token !== this._loadToken || !this._brews) return;
+          const have = new Set(this._brews.map((b) => b.id));
+          this._brews = this._brews.concat((res.brews || []).filter((b) => !have.has(b.id)));
+          if (res.total != null) this._total = Math.max(res.total, this._brews.length);
+        },
+        (err) => {
+          // (The oldest loaded one is gone: start over.)
+          if (token === this._loadToken && err && err.code === "not_found") return this._load(this._brews?.[this._index]?.id);
+        }
+      )
+      .finally(() => {
+        if (this._more === run) this._more = null;
+      });
+    this._more = run;
+    return run;
+  }
+
+  async _ensureBrew(summary = this._brews && this._brews[this._index]) {
     if (!summary) return;
     const cached = this._cache.get(summary.id);
-    if (cached && !cached.provisional) return;
-    const res = await this._hass.callWS({
-      type: `${DOMAIN}/brew`,
-      brew_id: summary.id,
-      ...scaleOf(this._config),
-    });
-    if (res.brew) this._cache.set(summary.id, res.brew);
+    const stale = this._stale.delete(summary.id); // (a change while it is read marks it again)
+    if (cached && !cached.provisional && !stale) return;
+    let res;
+    try {
+      res = await this._hass.callWS({
+        type: `${DOMAIN}/brew`,
+        brew_id: summary.id,
+        ...scaleOf(this._config),
+      });
+    } catch (err) {
+      if (stale) this._stale.add(summary.id);
+      throw err;
+    }
+    if (!res.brew) return;
+    const next = readableCurves(res.brew);
+    // The same drawn brew stays the same object: the chart is not drawn again.
+    const drawn = (b) => JSON.stringify(b, (key, value) => (UNDRAWN.has(key) ? undefined : value));
+    if (cached && !cached.provisional && drawn(cached) === drawn(next)) {
+      for (const key of UNDRAWN) {
+        if (key in next) cached[key] = next[key];
+        else delete cached[key];
+      }
+    } else this._cache.set(summary.id, next);
   }
 
   // Whether the "older" (delta 1) / "newer" (-1) button can be used right
@@ -5241,6 +5703,159 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (!this._navUsable(delta)) return false;
     this._step(delta);
     return true;
+  }
+
+  // --------------------------------------------------------------- rating
+
+  // The stored brew that can be rated now: none while the card shows anything
+  // else, and none from a backend without ratings.
+  _rateable() {
+    if (this._live || this._readyView() || this._pourView() || this._confirm || this._error || !this._brews) return null;
+    const summary = this._brews[this._index];
+    return summary && summary.rating !== undefined ? summary : null;
+  }
+
+  _syncRate() {
+    const e = this._els;
+    if (!e || !e.rate) return; // test doubles without it
+    const summary = this._rateable();
+    // A brew starting, browsing, a deletion: the popover goes (a started note is saved).
+    if (this._rate && (!summary || summary.id !== this._rate.id)) this._closeRate(!!summary);
+    e.rate.classList.toggle("hidden", !summary);
+    if (!summary) return;
+    // (Only a reloaded summary: the same one would take a just saved rating back.)
+    if (this._rate && this._rate.summary !== summary) this._rate.el.brew = this._rate.summary = summary;
+    const rating = (this._rate && this._rate.el.rating) || summary.rating || {};
+    const score = rating.overall ? String(rating.overall) : "";
+    const tastes = (rating.tastes || []).map((t) => this._t(`taste_${t}`)).join(", ");
+    const value = [score, tastes].filter(Boolean).join(" · ");
+    const html = value
+      ? `${score}<span class="rate-tastes">${escapeHtml(`${score && tastes ? " · " : ""}${tastes}`)}</span>`
+      : escapeHtml(this._t("rate"));
+    if (this._rateHtml !== html || !e.rateText.firstChild) {
+      this._rateHtml = html;
+      // (Narrow card: the score alone; tastes without a score stay.)
+      e.rateText.innerHTML = score ? html : escapeHtml(value || this._t("rate"));
+    }
+    e.rate.setAttribute("aria-label", value ? this._t("rate_label_value").replace("{v}", value) : this._t("rate_label"));
+    e.rate.classList.toggle("failed", CoffeeAssistantRating.failed(summary.id));
+  }
+
+  _rated({ brew_id, row }) {
+    const saved = row && this._brews && this._brews.find((b) => b.id === brew_id);
+    if (saved) saved.rating = row.rating;
+    this._syncRate();
+  }
+
+  _openRate() {
+    const summary = this._rateable();
+    const e = this._els;
+    if (!summary || this._rate) return;
+    const el = document.createElement("coffee-assistant-rating");
+    el.variant = "popover";
+    el.hass = this._hass;
+    el.target = scaleOf(this._config);
+    el.brew = summary;
+    const link = document.createElement("a");
+    link.className = "rate-link";
+    link.slot = "aside";
+    link.href = `/coffee-assistant/brew/${encodeURIComponent(summary.id)}${this._entryId ? `?entry_id=${encodeURIComponent(this._entryId)}` : ""}`;
+    link.textContent = this._t("open_analysis");
+    link.addEventListener("click", (ev) => this._openAnalysis(ev, link.getAttribute("href")));
+    el.appendChild(link);
+    // Focus stays inside: leaving at one end comes back at the other.
+    const guard = (first) => {
+      const g = document.createElement("span");
+      g.tabIndex = 0;
+      g.addEventListener("focus", () => (first ? el.focusLast(link) : el.focusFirst()));
+      return g;
+    };
+    e.rateBox.replaceChildren(guard(true), el, guard(false));
+    e.rateBox.setAttribute("aria-label", this._t("rate_label"));
+    this._rate = { id: summary.id, el, summary };
+    el.addEventListener("coffee-rating-changed", () => this._syncRate());
+    // (Also after closing: a note saved then shows on the button.)
+    el.addEventListener("coffee-rating-saved", (ev) => this._rated(ev.detail));
+    e.ratePop.classList.add("on");
+    try {
+      e.ratePop.showPopover?.();
+    } catch (_e) {
+      // (no top layer: the fixed overlay does)
+    }
+    e.rate.setAttribute("aria-expanded", "true");
+    const place = () => this._placeRate();
+    const keys = (ev) => {
+      if (ev.key !== "Escape") return;
+      ev.stopPropagation();
+      ev.preventDefault();
+      this._closeRate(true);
+    };
+    const vv = window.visualViewport;
+    window.addEventListener("keydown", keys, true);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    vv?.addEventListener("resize", place);
+    const size = typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
+    size?.observe(el);
+    this._rate.off = () => {
+      window.removeEventListener("keydown", keys, true);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      vv?.removeEventListener("resize", place);
+      size?.disconnect();
+    };
+    this._placeRate();
+    el.focusFirst();
+  }
+
+  // Below the button, else above it, else against the bottom edge; never
+  // taller than the window (it scrolls inside then).
+  _placeRate() {
+    if (!this._rate) return;
+    const { rate, rateBox: box } = this._els;
+    const vv = window.visualViewport;
+    const top0 = vv ? vv.offsetTop : 0;
+    const vh = vv ? vv.height : window.innerHeight;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const r = rate.getBoundingClientRect();
+    const cap = Math.min(640, vh - 16);
+    box.style.maxHeight = `${cap}px`;
+    const h = Math.min(box.scrollHeight + 2, cap);
+    const w = box.offsetWidth;
+    const right = this._card.getBoundingClientRect().right - 16;
+    box.style.left = `${Math.max(8, Math.min(right - w, vw - w - 8))}px`;
+    const below = r.bottom + 6;
+    const above = r.top - 6 - h;
+    const top = below + h <= top0 + vh - 8 ? below : above >= top0 + 8 ? above : Math.max(top0 + 8, top0 + vh - 8 - h);
+    box.style.top = `${top}px`;
+  }
+
+  _closeRate(refocus) {
+    const open = this._rate;
+    if (!open) return;
+    this._rate = null;
+    open.off();
+    open.el.flush();
+    const e = this._els;
+    try {
+      e.ratePop.hidePopover?.();
+    } catch (_e) {
+      // (not shown as a popover)
+    }
+    e.ratePop.classList.remove("on");
+    e.rateBox.replaceChildren();
+    e.rate.setAttribute("aria-expanded", "false");
+    if (refocus) e.rate.focus({ preventScroll: true });
+    this._syncRate();
+  }
+
+  // Into the panel without a page load (Home Assistant's own navigation).
+  _openAnalysis(ev, url) {
+    if (ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+    ev.preventDefault();
+    this._closeRate(false);
+    history.pushState(null, "", url);
+    window.dispatchEvent(new CustomEvent("location-changed", { bubbles: true, composed: true }));
   }
 
   // --------------------------------------------------------------- swipe
@@ -5398,6 +6013,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   async _step(delta) {
     if (!this._brews) return;
+    if (this._index + delta >= this._brews.length && this._index + delta < this._total) await this._loadMore();
     const next = this._index + delta;
     if (next < 0 || next >= this._brews.length) return;
     this._index = next;
@@ -5424,7 +6040,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       this._render();
       return;
     }
-    if (token !== this._loadToken || index !== this._index) return;
+    if (token !== this._loadToken || index !== this._index) return this._drawLate();
     if (this._brewFailed) {
       this._brewFailed = false;
       this._error = null;
@@ -5436,7 +6052,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
   // ------------------------------------------------------------- expansion
 
   _wantExpanded() {
-    return (
+    // (A boolean: ``set hass`` compares it, and renders when it differs.)
+    return !!(
       this._built &&
       this.isConnected &&
       this._config.expand_when_active === true &&
@@ -6656,10 +7273,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           .head-row .brew-switch { width: 32px; padding: 0; gap: 0; }
         }
         .nav { display: flex; align-items: center; gap: 2px; color: var(--secondary-text-color); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
-        button { all: unset; cursor: pointer; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--primary-text-color); }
-        button:hover { background: var(--secondary-background-color); }
-        button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-        button[disabled] { cursor: default; color: var(--disabled-text-color, var(--secondary-text-color)); opacity: 0.4; background: none; }
+        ${BUTTON_CSS}
         button svg { width: 22px; height: 22px; fill: currentColor; }
         .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
         .stat { min-width: 0; }
@@ -6705,13 +7319,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         .nav .delete svg { width: 20px; height: 20px; }
         .nav.replaying .delete { display: none; }
         ha-card { position: relative; }
-        .confirm { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: 16px; border-radius: inherit; background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color)) 85%, transparent); }
-        .confirm-box { max-width: 320px; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; background: var(--ha-card-background, var(--card-background-color)); border: 1px solid var(--divider-color); color: var(--primary-text-color); font-size: 0.95rem; line-height: 1.4; }
-        .confirm-error { font-size: 0.85rem; color: var(--error-color); }
-        .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
-        .confirm-actions button { width: auto; height: 36px; padding: 0 12px; border-radius: 18px; font-weight: 500; }
-        .confirm-actions .confirm-cancel { color: var(--primary-color); }
-        .confirm-actions .confirm-ok { color: var(--error-color); }
+        ${CONFIRM_CSS}
         .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--primary-color); padding: 1px 8px 1px 6px; border-radius: 999px; border: 1px solid currentColor; line-height: 1.4; }
         .badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
         .badge.parked { color: ${WARN_COLOR}; }
@@ -6764,6 +7372,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           .pv-plan { font-size: 0.95rem; line-height: 1.3; min-height: 2.6em; }
           .head-row .pv-no { margin-left: auto; }
         }
+        ${RATE_CSS}
         .hidden { display: none !important; }
         .backdrop { display: none; position: fixed; z-index: ${EXPAND_Z}; background: var(--lovelace-background, var(--primary-background-color)); background-attachment: fixed; }
         .backdrop.on { display: block; }
@@ -6790,7 +7399,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
             </div>
             <div class="pv-no hidden"></div>
           </div>
-          <div class="when"></div>
+          <div class="whenl"><div class="when"></div><button class="rate hidden" type="button" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_STAR}"></path></svg><span class="rate-text"></span></button></div>
           <div class="detail invisible"></div>
         </div>
         <div class="message hidden"></div>
@@ -6800,18 +7409,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         <div class="pour-hist hidden"></div>
         <div class="legend"></div>
         <div class="chart"></div>
-        <div class="confirm hidden" role="alertdialog" aria-modal="true">
-          <div class="confirm-box">
-            <div class="confirm-text"></div>
-            <div class="confirm-error hidden" role="alert"></div>
-            <div class="confirm-actions">
-              <button class="confirm-cancel"></button>
-              <button class="confirm-ok"></button>
-            </div>
-          </div>
-        </div>
+        ${CONFIRM_HTML}
         <div class="m-layer" aria-hidden="true"></div>
-      </ha-card>`;
+      </ha-card>
+      <div class="ratepop" popover="manual"><div class="ratepop-box" role="dialog" aria-modal="true" tabindex="-1"></div></div>`;
     const $ = (s) => this.shadowRoot.querySelector(s);
     this._pressureLayout = false; // the classes of the new elements start off
     this._els = {
@@ -6828,6 +7429,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       brewSwitchShort: $(".brew-switch-short"),
       brewSwitchIcon: $(".brew-switch-icon path"),
       when: $(".when"),
+      rate: $(".rate"),
+      rateText: $(".rate-text"),
+      ratePop: $(".ratepop"),
+      rateBox: $(".ratepop-box"),
       detail: $(".detail"),
       nav: $(".nav"),
       prev: $(".prev"),
@@ -6863,6 +7468,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (this._els.pourFinish) this._els.pourFinish.addEventListener("click", () => this._finishPour());
     if (this._els.brewSwitch) this._els.brewSwitch.addEventListener("click", () => this._toggleBrewSwitch());
     this._els.del.addEventListener("click", () => this._askDelete());
+    this._els.rate?.addEventListener("click", () => this._openRate());
+    this._els.ratePop?.addEventListener("click", (ev) => {
+      if (ev.target === this._els.ratePop) this._closeRate(true);
+    });
     this._els.confirmCancel.addEventListener("click", () => this._cancelDelete());
     this._els.confirmOk.addEventListener("click", () => this._confirmDelete());
     this._chartBox.addEventListener("pointermove", (ev) => this._onPointer(ev));
@@ -6883,6 +7492,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   _render() {
     if (!this._built) this._build();
+    this._syncRate();
     this._syncExpansion();
     if (this._renderHeld) {
       // Collapsing: the live view stays until the card is back in its slot.
@@ -6899,6 +7509,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
 
   _renderContent() {
     const e = this._els;
+    this._drawn = this._shownParts();
     this._setLine(e.title, this._config.title || this._titleText());
     e.prev.title = this._t("older");
     e.prev.setAttribute("aria-label", this._t("older"));
@@ -6982,22 +7593,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
 
     const summary = this._brews[this._index];
-    const total = this._brews.length;
+    const total = Math.max(this._total || 0, this._brews.length);
     e.pos.textContent = `${total - this._index} / ${total}`;
+    if (total > this._brews.length && this._index >= this._brews.length - 5) this._loadMore();
     this._setDisabled(e.prev, this._index >= total - 1);
     this._setDisabled(e.replay, !((this._currentBrew() || {}).profile || []).length);
     this._setDisabled(e.next, this._index <= 0);
     this._setDisabled(e.del, !!this._confirm);
-    this._setLine(
-      e.when,
-      new Date(summary.start).toLocaleString(lang(this._hass), {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    );
+    this._setLine(e.when, fmtWhen(this._hass, summary.start));
 
     this._renderRecipeChip(summary);
     const detail = this._isPourBrew(summary)
@@ -7023,7 +7626,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           this._t("time"),
           this._fmt(summary.shot_time != null ? summary.shot_time : summary.duration, 1),
           "s",
-          this._lostNote(this._timeNote(summary.throttle), summary.pressure_lost)
+          this._lostNote(this._timeNote(summary.throttle), summary.pressure_lost != null ? Number(summary.pressure_lost) + this._clockOff() : null)
         );
     // 1.2.0a1: the pressure tile only for a brew with pressure data (else the 1.1.3 tiles).
     const pressureStat = !pourBrew && this._pressureStored(summary) ? this._pressureStat(summary) : "";
@@ -7316,7 +7919,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const tile = (cls, label, value, unit, note) => ({ cls, label, value, unit, note: note || "" });
     // Shot time (from the pump relay) once the relay start is known.
     const th = l ? l.throttle : null;
-    const offset = th && th.relay_offset != null ? th.relay_offset : 0;
+    const offset = this._clockOff();
     // 1.2.0a1: with a pressure sensor the current pressure and the maximum so far.
     let pressureTile = null;
     if (l ? l.pressureOn : this._pressureMax != null) {
@@ -7339,7 +7942,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       );
     }
     const tiles = [
-      tile("big", this._t("time"), this._fmt(elapsed + offset, 1), "s", this._lostNote(this._timeNote(th), l ? l.pressureLost : null)),
+      tile("big", this._t("time"), this._fmt(elapsed + offset, 1), "s", this._lostNote(this._timeNote(th), l && l.pressureLost != null ? l.pressureLost + offset : null)),
       tile("big flow", this._t("flow_rate"), this._fmt(now.flow, 1), "g/s"),
       tile("big", this._t("weight"), this._fmt(now.weight, 1), "g", this._targetText(target, targetSource)),
       tile("big", this._t("dose"), this._fmt(dose, 1), dose == null ? "" : "g"),
@@ -7496,7 +8099,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const hb = !this._live && !this._readyView() ? this._chartBrew() : null;
       const hp = hb && Array.isArray(hb.pressure) ? brewPressureAt(hb, t) : null;
       const pressureText = hp != null ? ` · ${this._fmt(hp, 1)} bar` : "";
-      readout = `${this._fmt(t, 1)} s · ${this._fmt(f, 1)} g/s${smooth} · ${this._fmt(w, 1)} g${pumpText}${pressureText}`;
+      readout = `${this._fmt(t + this._clockOff(), 1)} s · ${this._fmt(f, 1)} g/s${smooth} · ${this._fmt(w, 1)} g${pumpText}${pressureText}`;
     }
     const cb = this._chartBrew();
     const pressureKey = cb && Array.isArray(cb.pressure)
@@ -7550,7 +8153,23 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (!brew) return null;
     const g = this._geometry(brew);
     const pts = g.pts;
-    return stepAt(this._pumpSteps(view, brew, g, pts.length ? pts[pts.length - 1][0] : null), t);
+    return stepAt(this._pumpSteps(view, brew, g, pts.length ? pts[pts.length - 1][0] : null), t, g.tMin);
+  }
+
+  // The espresso chart counts from the pump start (S7): the shown time is the
+  // stored one (0 = timer start: rows, curves, phases) plus this, in s. 0 without
+  // a pump offset, for pour-over and in the ready view. Every stored time is
+  // converted once: the geometry's x() takes stored times, only the tick labels
+  // and the texts add it.
+  _clockOff() {
+    const l = this._live;
+    let v;
+    if (l) v = l.replay ? l.off : l.throttle && l.throttle.relay_offset;
+    else if (!this._readyView()) {
+      const s = this._brews && this._brews[this._index];
+      if (s && !this._isPourBrew(s)) v = s.relay_offset;
+    }
+    return finiteNum(v) ? v : 0;
   }
 
   _currentBrew() {
@@ -7623,7 +8242,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const wRatio = raw.wAxis.ratio;
     // (The plot's padding glides too: another chart - the pour-over one needs a strip above its plot - has other paddings.)
     const rp = raw.pad || PAD;
-    const vals = { tMin: raw.tMin || 0, tMax: raw.tMax, fMax: raw.fMax, wMax: raw.wMax, band: raw.band, padRight: raw.padRight, chartH: raw.chartH, ratio, wRatio, padL: rp.left, padT: rp.top, padB: rp.bottom };
+    const vals = { off: raw.off || 0, tMin: raw.tMin || 0, tMax: raw.tMax, fMax: raw.fMax, wMax: raw.wMax, band: raw.band, padRight: raw.padRight, chartH: raw.chartH, ratio, wRatio, padL: rp.left, padT: rp.top, padB: rp.bottom, strip: rp.strip || 0 };
     let tw = this._geoTw;
     // (Only a swipe: it slides the content in; another brew by the buttons glides like any view.)
     // (Between the two methods' charts it glides: they have other paddings and scales.)
@@ -7632,7 +8251,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const jump =
       !!prev &&
       (prev.mode !== raw.mode ||
-        ["band", "padRight", "chartH", "padL", "padT", "padB"].some((k) => Math.abs(vals[k] - prev.target[k]) > 0.01) ||
+        ["off", "band", "padRight", "chartH", "padL", "padT", "padB"].some((k) => Math.abs(vals[k] - prev.target[k]) > 0.01) ||
         Math.abs(vals.ratio - prev.target.ratio) > 1e-9 ||
         Math.abs(vals.wRatio - prev.target.wRatio) > 1e-9 ||
         (!/^live/.test(raw.mode) && ["tMin", "tMax", "fMax", "wMax"].some((k) => Math.abs(vals[k] - prev.target[k]) > 1e-6)));
@@ -7649,7 +8268,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const k = EASE_MOVE_FN(p);
       shown = {};
       for (const key of Object.keys(vals)) shown[key] = tw.from[key] + (vals[key] - tw.from[key]) * k;
-      if (p >= 1) tw = null;
+      // (The end is the target itself, not its rounded sum.)
+      if (p >= 1) {
+        tw = null;
+        shown = { ...vals };
+      }
     }
     // Never drawn taller than the box: the SVG has the layout's height (the surface's edge may be moving it, see
     // _chartGlideTick, which is a glide of its own), so a drawing that still carries the old height would reach below it
@@ -7659,18 +8282,18 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // Drawn weight range: tied to the flow scale (wMax = drawn fMax / wRatio).
     shown.wMax = shown.fMax / shown.wRatio;
     this._geoTw = tw;
-    const pad = { left: shown.padL, top: shown.padT, bottom: shown.padB, right: shown.padRight };
+    const pad = { left: shown.padL, top: shown.padT, bottom: shown.padB, right: shown.padRight, strip: shown.strip };
     this._geo = { mode: raw.mode, kind: raw.kind, width: raw.width, target: vals, shown, free, pad };
     // The geometry of a set of drawn values (the frame's, or the final one for the pieces).
     const make = (sh, moving) => {
-      const pd = { left: sh.padL, top: sh.padT, bottom: sh.padB, right: sh.padRight };
+      const pd = { left: sh.padL, top: sh.padT, bottom: sh.padB, right: sh.padRight, strip: sh.strip };
       const plotW = Math.max(10, raw.width - pd.left - sh.padRight);
       const plotH = sh.chartH - pd.top - pd.bottom - sh.band;
       const { tMin, tMax, fMax, wMax } = sh;
       // Drawn pressure scale: tied to the flow scale (top = drawn fMax / ratio).
       const pAxis = raw.pAxis ? { ...raw.pAxis, ratio: sh.ratio, top: fMax / sh.ratio } : null;
       const sc = chartScales({ pad: pd, plotW, plotH, tMin, tMax, fMax, wRatio: sh.wRatio, pRatio: pAxis ? sh.ratio : null });
-      return { ...raw, moving, band: sh.band, bandShown: raw.band > 0 || sh.band > 0.5, chartH: sh.chartH, pad: pd, plotW, plotH, tMin, tMax, fMax, wMax, pAxis, yP: sc.yP, x: sc.x, yF: sc.yF, yW: sc.yW };
+      return { ...raw, moving, band: sh.band, bandShown: raw.band > 0 || sh.band > 0.5, chartH: sh.chartH, pad: pd, plotW, plotH, off: sh.off, tMin, tMax, fMax, wMax, pAxis, yP: sc.yP, x: sc.x, yF: sc.yF, yW: sc.yW };
     };
     const out = make(shown, !!tw);
     // Another chart came in (the method changed): its frame - the axes, the grid, the paddings - glides from the old one's,
@@ -7696,6 +8319,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     let fMax;
     let wMax;
     const fixed = brew.live && this._live && this._live.fixed;
+    // The time axis: ``tAxis`` is on the shown clock, ``tMin``/``tMax`` on the
+    // stored one like every drawn time. It starts at the pump start; samples less
+    // than a second before it open no empty interval, earlier ones stay.
+    const off = fixed ? fixed.off : this._clockOff();
+    const from = off <= -1 ? off : 0;
+    const tMin = from - off;
     if (fixed) {
       // A replay keeps the stored brew's scales (its curves stay as a ghost).
       ({ tAxis, fAxis, wAxis, tMax, fMax, wMax } = fixed);
@@ -7710,6 +8339,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       tMax = a.t.cur;
       fMax = a.f.cur;
       tAxis = keep(timeTicks(a.t.target, timeBudget(plotW, a.t.target)), tMax);
+      tMax -= off;
       // The grid decided in _growAxes (n, flow, weight, pressure together; its flow range is the
       // target flow axis), drawn on the current range.
       const grid = a.grid;
@@ -7732,9 +8362,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const bp = pNeed != null ? brewPressure(brew) : null;
       const pLast = bp && bp.length ? bp[bp.length - 1][0] : 0;
       // Exact whole-second ticks; the range ends on the last one.
-      const tNeed = Math.max(pts.length ? pts[pts.length - 1][0] : 0, tTarget, pLast, 5);
+      const shown = (t) => (t ? t + off : 0);
+      const tNeed = Math.max(shown(pts.length ? pts[pts.length - 1][0] : 0), shown(tTarget), shown(pLast), 5);
       tAxis = timeTicks(tNeed, timeBudget(plotW, tNeed), true);
-      tMax = tAxis.max;
+      tMax = tAxis.max - off;
       ({ fAxis, wAxis, pAxis } = sharedGrid(fPeak, 1, Math.max(wPeak, 10), pNeed));
       fMax = fAxis.max;
       wMax = wAxis.max;
@@ -7745,15 +8376,17 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     // power trace fills in later).
     const band = fixed ? fixed.band : th && th.pump ? BAND_H : 0;
     const chartH = this._chartHGoal != null ? this._chartHGoal : this._chartH;
-    const plotH = chartH - PAD.top - PAD.bottom - band;
+    const pad = this._phaseStrip() ? padWithStrip(PAD) : PAD;
+    const plotH = chartH - pad.top - pad.bottom - band;
     const l = this._live;
     const mode = fixed ? `fixed:${l.fixedId}` : brew.live ? "live" : `stored:${brew.id || refId(brew)}`;
-    const sc = chartScales({ pad: PAD, plotW, plotH, tMin: 0, tMax, fMax, wRatio: wAxis.ratio, pRatio: pAxis ? pAxis.ratio : null });
+    const sc = chartScales({ pad, plotW, plotH, tMin, tMax, fMax, wRatio: wAxis.ratio, pRatio: pAxis ? pAxis.ratio : null });
     return {
       mode,
       kind: "esp",
-      pad: PAD,
-      tMin: 0,
+      pad,
+      off,
+      tMin,
       chartH,
       padRight,
       band,
@@ -7955,7 +8588,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     let pressDot = false;
     if (hasPress && brew.live && lost == null && brew.duration == null) {
       const q = press[press.length - 1];
-      pressDot = q[1] <= g.pAxis.top && q[0] >= 0;
+      pressDot = q[1] <= g.pAxis.top && q[0] >= g.tMin;
     }
     const hasTrend = !!(brew.trend && brew.trend.length);
     const band = g.bandShown;
@@ -7981,7 +8614,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const prevMode = es.mode;
       const ghostO = es.ghost && es.ghost.isConnected ? parseFloat(getComputedStyle(es.ghost).opacity) : null;
       // Pieces still leaving from an earlier change (a view cancelled half-way) go on leaving.
-      const leaving = prevE && prevE.plot ? Array.from(prevE.plot.children).filter((n) => /^(out|exit)$/.test(n.getAttribute("data-layer") || "")) : [];
+      const leaving = prevE && prevE.plot ? [...prevE.plot.children, ...svg.children].filter((n) => /^(out|exit)$/.test(n.getAttribute("data-layer") || "")) : [];
       svg.replaceChildren();
       es.frame = es.data = "";
       es.els = {};
@@ -8021,8 +8654,12 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         E.reveal.push(node);
         return node;
       };
-      // The phase boundaries (1.4.4) stand under the curves, the names over them.
-      if (phaseMarks.length) add("phLines", "g", { "data-layer": "phase-lines" });
+      // The phase boundaries (1.4.4) stand under the curves, the names over them; both outside the plot's clip, which ends
+      // below the names' strip.
+      if (phaseMarks.length) {
+        E.phLines = svgEl("g", { "data-layer": "phase-lines" });
+        svg.insertBefore(E.phLines, E.plot);
+      }
       if (hasPts) {
         shown("area", "path", { fill: "var(--primary-color)", "fill-opacity": 0.12, stroke: "none" });
       }
@@ -8133,7 +8770,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           "data-role": "pump-dot",
         });
       }
-      if (phaseMarks.length) add("phNames", "g", { "data-layer": "phase-names" });
+      if (phaseMarks.length) {
+        E.phNames = svgEl("g", { "data-layer": "phase-names" });
+        svg.appendChild(E.phNames);
+      }
       add("hover", "g", { "data-layer": "hover" });
       es.phLinesHtml = es.phNamesHtml = null;
       es.layout = layout;
@@ -8148,10 +8788,14 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     put(svg, "height", this._chartH);
     put(svg, "viewBox", `0 0 ${g.width} ${this._chartH}`);
     put(svg, "aria-label", aria);
-    put(E.plotRect, "x", g.pad.left - 6);
-    put(E.plotRect, "y", g.pad.top - 6);
-    put(E.plotRect, "width", g.plotW + 12);
-    put(E.plotRect, "height", g.plotH + g.band + 12);
+    // (A window that starts after the first stored sample leaves that sample out.)
+    const lead = g.tMin > 0 ? 1 : 6;
+    put(E.plotRect, "x", g.pad.left - lead);
+    // (With the names' strip the curves end closer above the top grid line: below the names, mid-glide too.)
+    const over = 6 - 2 * Math.min(1, (g.pad.strip || 0) / PHASE_STRIP);
+    put(E.plotRect, "y", g.pad.top - over);
+    put(E.plotRect, "width", g.plotW + 6 + lead);
+    put(E.plotRect, "height", g.plotH + g.band + over + 6);
 
     // ---- the frame: grid, axes, labels, the timer stop
     const frame = [
@@ -8160,7 +8804,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       g.wMax, `${g.wAxis.step}/${g.wAxis.ratio}`, g.tAxis.step,
       g.pAxis ? `${g.pAxis.top}/${g.pAxis.step}/${g.pAxis.ratio}` : "",
       brew.duration && brew.duration < g.tMax ? brew.duration : "",
-      g.chartH, this._ticksAnimating ? performance.now() : "",
+      g.chartH, this._ticksAnimating ? performance.now() : "", g.off, g.tMin, g.pad.top,
     ].join("|");
     if (frame !== es.frame) {
       es.frame = frame;
@@ -8223,10 +8867,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
         es.pumpSteps = steps;
         if (steps.length) {
           const d = steps
-            .map((p, i) => `${i ? "L" : "M"}${gp.x(Math.max(0, p[0])).toFixed(1)},${yP(p[1]).toFixed(1)}`)
+            .map((p, i) => `${i ? "L" : "M"}${gp.x(Math.max(gp.tMin, p[0])).toFixed(1)},${yP(p[1]).toFixed(1)}`)
             .join("");
-          const x0 = gp.x(Math.max(0, steps[0][0])).toFixed(1);
-          const x1 = gp.x(Math.max(0, steps[steps.length - 1][0])).toFixed(1);
+          const x0 = gp.x(Math.max(gp.tMin, steps[0][0])).toFixed(1);
+          const x1 = gp.x(Math.max(gp.tMin, steps[steps.length - 1][0])).toFixed(1);
           put(E.pumpArea, "d", `${d}L${x1},${(top + h).toFixed(1)}L${x0},${(top + h).toFixed(1)}Z`);
           put(E.pumpLine, "d", d);
         } else {
@@ -8243,16 +8887,16 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const endT = hasPts ? Math.min(brew.drawT == null ? last[0] : brew.drawT, last[0]) : 0;
       put(E.revealRect, "x", 0);
       put(E.revealRect, "y", 0);
-      put(E.revealRect, "width", hasPts ? Math.max(0, gp.x(Math.max(0, endT))) : 0);
+      put(E.revealRect, "width", hasPts ? Math.max(0, gp.x(Math.max(gp.tMin, endT))) : 0);
       put(E.revealRect, "height", this._chartH);
       for (const n of E.pumpNodes) put(n, "clip-path", "url(#ca-reveal)");
       if (E.pumpDot) {
         // (A line that has ended - the timer stop - keeps its dot at its end.)
         const st = es.pumpSteps || [];
         const tDot = st.length ? Math.min(endT, st[st.length - 1][0]) : endT;
-        const v = hasPts ? stepAt(st, tDot) : null;
+        const v = hasPts ? stepAt(st, tDot, gp.tMin) : null;
         if (v != null) {
-          put(E.pumpDot, "cx", gp.x(Math.max(0, tDot)));
+          put(E.pumpDot, "cx", gp.x(Math.max(gp.tMin, tDot)));
           put(E.pumpDot, "cy", this._bandY(gp)(v));
           this._dotShown(E.pumpDot, true);
         } else this._dotShown(E.pumpDot, false);
@@ -8278,7 +8922,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       const drawT = brew.drawT == null ? last[0] : brew.drawT;
       const revealing = drawT < last[0] - 1e-9;
       if (revealing) {
-        const xr = gp.x(Math.max(0, drawT));
+        const xr = gp.x(Math.max(gp.tMin, drawT));
         put(E.revealRect, "width", Math.max(0, xr));
         put(E.revealRect, "height", this._chartH);
         if (es.revealing !== true) for (const n of E.reveal) put(n, "clip-path", "url(#ca-reveal)");
@@ -8319,7 +8963,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       if (E.pressHold) {
         put(E.pressHold, "d", hold ? `M${gp.x(lastP[0]).toFixed(1)},${gp.yP(lastP[1]).toFixed(1)}L${gp.x(endT).toFixed(1)},${gp.yP(lastP[1]).toFixed(1)}` : "");
       }
-      put(E.pressRect, "width", cut ? Math.min(gp.plotW, Math.max(0, gp.x(Math.max(0, endT)) - gp.pad.left)) : gp.plotW);
+      put(E.pressRect, "width", cut ? Math.min(gp.plotW, Math.max(0, gp.x(Math.max(gp.tMin, endT)) - gp.pad.left)) : gp.plotW);
       if (pressDot) {
         const pp = press;
         let k = pp.length;
@@ -8335,7 +8979,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
             q = [endT, a[1] + (b[1] - a[1]) * r];
           }
         }
-        if (q && q[0] >= 0 && q[1] <= gp.pAxis.top) {
+        if (q && q[0] >= gp.tMin && q[1] <= gp.pAxis.top) {
           put(E.pressDot, "cx", gp.x(q[0]));
           put(E.pressDot, "cy", gp.yP(q[1]));
           this._dotShown(E.pressDot, true);
@@ -8355,6 +8999,17 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (g.moving || this._ticksAnimating || this._cg) this._chartKick();
   }
 
+  // Whether the espresso chart keeps the strip for the phase names: it has
+  // marks, or will have. A live brew of a profile of two or more phases keeps it
+  // from the start, so the plot does not move when a phase begins.
+  _phaseStrip() {
+    if (this._readyView()) return false;
+    const l = this._live;
+    if (!l) return this._phaseMarks().length > 0;
+    if (!l.replay && l.phaseCount >= 2) return true;
+    return phaseMarksOf(l.replay ? l.phaseSource : l.phases, false, l.phaseCount).length > 0;
+  }
+
   // The phase marks of the espresso chart as drawn: a stored brew's all (its
   // throttle record's phases), a live or replayed run's begun ones; none in the
   // ready view and without a profile run (see phaseMarksOf).
@@ -8369,7 +9024,8 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       return phaseMarksOf(shown, l.phase !== "tail", l.phaseCount);
     }
     const summary = this._brews && this._brews[this._index];
-    return phaseMarksOf(summary && summary.throttle ? summary.throttle.phases : null, false);
+    // (``profile_phase_count``: a shot stopped in its first phase names it too; absent for older brews.)
+    return phaseMarksOf(summary && summary.throttle ? summary.throttle.phases : null, false, summary && summary.profile_phase_count);
   }
 
   _chartKick() {
@@ -8398,8 +9054,21 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     const E = es.els;
     const svg = es.svg;
     const motion = !!prevE && this._motionOn();
-    for (const n of leaving) E.plot.appendChild(n);
+    for (const n of leaving) {
+      if (n.hasAttribute("data-marks")) svg.insertBefore(n, E.hover);
+      else E.plot.appendChild(n);
+    }
     const lineKeys = ["area", "weight", "flow", "press", "trend", "pumpArea", "pumpLine"];
+    // An emptied chart (a visit whose detail had to load) is drawn while the plot's top may still glide open for the
+    // names' strip: the marks wait for it, as on a loaded visit, or the curves would pass through the names. (Not on a
+    // change of method: there every piece stands on its final scale.)
+    const tw = this._geoTw;
+    if (!prevE && !this._kindGlide && this._motionOn() && tw && this._geo.target.padT - tw.from.padT > 0.5) {
+      const delay = this._glideLeft();
+      for (const n of [E.phLines, E.phNames]) {
+        if (n) n._mAnim = animateM(n, [{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.ENTER_MS, delay, easing: MOTION.EASE_ENTER, fill: "backwards" });
+      }
+    }
     if (mode === "replay") {
       if (prevE && prevMode === "stored") {
         const g = svgEl("g", { "data-layer": "ghost" });
@@ -8444,7 +9113,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
       else dots.remove();
       replayEnd(E.plot, lineKeys.map((k) => E[k]).filter(Boolean), exit, ghostO != null ? ghostO : MOTION.GHOST, this._glideLeft());
       es.ghost = null;
-      this._phaseFade(E, prevE, leaving);
+      this._phaseFade(es, prevE, leaving);
       return;
     }
     if (mode !== "replay") es.ghost = null;
@@ -8454,6 +9123,10 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     let out = null;
     for (const k of Object.keys(prevE)) {
       if (skip.has(k) || E[k] || !prevE[k] || (mode === "replay" && prevMode === "stored" && lineKeys.includes(k))) continue;
+      if (k === "phLines" || k === "phNames") {
+        this._marksLeave(es, prevE[k], k);
+        continue;
+      }
       if (!out) {
         out = svgEl("g", { "data-layer": "out" });
         E.plot.appendChild(out);
@@ -8513,9 +9186,40 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     }
   }
 
+  // A group for phase marks that leave: beside the plot's clipped group, under the picked point.
+  _marksOut(es) {
+    const out = svgEl("g", { "data-layer": "out", "data-marks": "1" });
+    es.svg.insertBefore(out, es.els.hover);
+    return out;
+  }
+
+  // Marks (the lines' or the names' group, ``key``) that go fade out where they were.
+  _marksLeave(es, node, key) {
+    // (A swipe puts the other brew's chart in place at once: its curves stand where the marks were, and the old picture
+    // slides out beside it.)
+    if (this._inSwipe) return;
+    const out = this._marksOut(es);
+    node.setAttribute("data-k", key);
+    out.appendChild(node);
+    const a = animateM(out, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.EXIT_MS, easing: MOTION.EASE_EXIT, fill: "forwards" });
+    if (a) a.onfinish = () => out.remove();
+    else out.remove();
+  }
+
   // The phase marks when a replay ends (the branch of _chartArrive that returns early): marks that
   // come fade in (from where a leaving copy of them stood), marks that go fade out.
-  _phaseFade(E, prevE, leaving) {
+  _phaseFade(es, prevE, leaving) {
+    const E = es.els;
+    // The running phase's dot goes with the run (the replay ends at the stop, while the phase still runs): it fades.
+    const dot = prevE.phNames && prevE.phNames.querySelector('[data-role="phase-dot"]');
+    // (A stored view has no running phase.)
+    if (dot && this._replayDone) {
+      const out = this._marksOut(es);
+      out.appendChild(dot);
+      const a = animateM(out, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.EXIT_MS, easing: MOTION.EASE_EXIT, fill: "forwards" });
+      if (a) a.onfinish = () => out.remove();
+      else out.remove();
+    }
     for (const k of ["phLines", "phNames"]) {
       if (E[k] && prevE[k]) {
         // (Marks that were still coming in go on from where they were.)
@@ -8535,15 +9239,7 @@ class CoffeeAssistantBrewCard extends HTMLElement {
           break;
         }
         E[k]._mAnim = animateM(E[k], [{ opacity: o0 }, { opacity: 1 }], { duration: MOTION.ENTER_MS, easing: MOTION.EASE_ENTER, fill: "backwards" });
-      } else if (!E[k] && prevE[k]) {
-        const out = svgEl("g", { "data-layer": "out" });
-        prevE[k].setAttribute("data-k", k);
-        out.appendChild(prevE[k]);
-        E.plot.appendChild(out);
-        const a = animateM(out, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.EXIT_MS, easing: MOTION.EASE_EXIT, fill: "forwards" });
-        if (a) a.onfinish = () => out.remove();
-        else out.remove();
-      }
+      } else if (!E[k] && prevE[k]) this._marksLeave(es, prevE[k], k);
     }
   }
 
@@ -8702,9 +9398,11 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     if (!brew || !(brew.profile || []).length) return;
     const g = this._geometry(brew);
     const rect = this._chartBox.getBoundingClientRect();
-    const t = ((ev.clientX - rect.left - PAD.left) / g.plotW) * g.tMax;
-    let best = g.pts[0];
-    for (const p of g.pts) {
+    const t = g.tMin + ((ev.clientX - rect.left - PAD.left) / g.plotW) * (g.tMax - g.tMin);
+    // (A sample left out before the axis start is not read.)
+    const read = g.pts.filter((p) => p[0] >= g.tMin - 1e-9);
+    let best = read[0];
+    for (const p of read) {
       if (Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
     }
     if (this._hover === best) return;
@@ -8713,6 +9411,780 @@ class CoffeeAssistantBrewCard extends HTMLElement {
     this._renderLegend();
   }
 }
+
+// ---- the rating of one brew (the card's popover and the panel) --------------
+
+// Unsaved input per brew id, kept until the backend has it: it outlives the
+// element (a popover closed by a starting brew, a failed save).
+const RATING_DRAFTS = new Map();
+const ratingDraft = (id) => {
+  let d = RATING_DRAFTS.get(id);
+  if (!d) RATING_DRAFTS.set(id, (d = { pending: {}, note: null, error: null }));
+  return d;
+};
+
+const RATING_STYLE = `
+  :host { display: flex; flex-direction: column; gap: 10px; container-type: inline-size; color: var(--primary-text-color); font-variant-numeric: tabular-nums; font-size: 0.95rem; }
+  button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: 0; margin: 0; }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  button:disabled { cursor: default; opacity: 0.45; }
+  h3 { margin: 0; font-size: 0.9rem; font-weight: 500; color: var(--secondary-text-color); }
+  .hidden { display: none !important; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .head b { font-weight: 600; }
+  .word { color: var(--secondary-text-color); font-size: 0.85rem; }
+  .nums { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; }
+  .num, .opt, .sn i { border: 1px solid color-mix(in srgb, var(--primary-text-color) 24%, transparent); }
+  .num { height: 44px; border-radius: 10px; font-size: 1rem; }
+  :host([variant="panel"]) .num { height: 48px; }
+  .num[aria-pressed="true"], .sn[aria-pressed="true"] i { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, var(--card-background-color)); font-weight: 600; }
+  .tst { display: grid; grid-template-columns: repeat(5, minmax(0, auto)); gap: 4px; }
+  .opt { min-height: 44px; min-width: 0; padding: 0 4px; border-radius: 999px; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .opt[aria-pressed="true"] { background: color-mix(in srgb, var(--primary-color) 18%, transparent); border-color: var(--primary-color); font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; }
+  .tog { min-height: 44px; color: var(--primary-color); font-size: 0.9rem; }
+  .more { display: flex; flex-direction: column; gap: 6px; }
+  .snh { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; }
+  .snh span, .ends { font-size: 0.75rem; color: var(--secondary-text-color); }
+  .snh span { display: none; }
+  .ends { display: flex; justify-content: space-between; margin: 0 0 -4px 122px; }
+  .snr { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--divider-color); }
+  .snr > span { width: 112px; flex: none; }
+  .snr > div { display: flex; flex: 1; min-width: 0; }
+  .sn { flex: 1; min-width: 0; height: 44px; padding: 0 1px; display: flex; align-items: center; }
+  .sn i { flex: 1; height: 30px; line-height: 28px; border-radius: 8px; font-style: normal; font-size: 0.85rem; text-align: center; }
+  textarea { box-sizing: border-box; width: 100%; min-height: 72px; padding: 10px 12px; border-radius: 8px; resize: vertical; font: inherit; font-size: 16px; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, var(--primary-text-color) 24%, transparent); }
+  .error { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; color: var(--error-color); font-size: 0.85rem; }
+  .retry { min-height: 44px; color: var(--primary-color); font-weight: 500; }
+  @container (max-width: 420px) {
+    .nums { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+    .snr { display: block; padding-top: 5px; }
+    .snr > span { display: block; width: auto; }
+    .sn { height: 38px; }
+    .snh span { display: inline; }
+    .ends { display: none; }
+    .opt { font-size: 0.85rem; }
+  }`;
+
+class CoffeeAssistantRating extends HTMLElement {
+  static get observedAttributes() {
+    return ["open", "variant"];
+  }
+
+  // Whether the brew has input that could not be saved.
+  static failed(id) {
+    return !!RATING_DRAFTS.get(id)?.error;
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._hass = null;
+    this._brew = null;
+    this._target = {};
+    this._built = false;
+    this._lang = null;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._built && lang(hass) !== this._lang) this._build();
+    else if (!this._built) this._build();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  set target(target) {
+    this._target = target || {};
+  }
+
+  get target() {
+    return this._target;
+  }
+
+  set brew(brew) {
+    // Another brew: what was typed belongs to the old one.
+    if (this._brew && (!brew || brew.id !== this._brew.id)) this.flush();
+    this._brew = brew ? { id: brew.id, rating: brew.rating || null } : null;
+    if (this._built) this._render();
+    else this._build();
+  }
+
+  get brew() {
+    return this._brew;
+  }
+
+  // The rating as shown: saved, with the unsaved input on top.
+  get rating() {
+    if (!this._brew) return null;
+    const d = RATING_DRAFTS.get(this._brew.id);
+    return { ...(this._brew.rating || {}), ...(d ? d.pending : {}) };
+  }
+
+  set open(on) {
+    this.toggleAttribute("open", !!on);
+  }
+
+  get open() {
+    return this.hasAttribute("open");
+  }
+
+  set variant(v) {
+    this.setAttribute("variant", v);
+  }
+
+  get variant() {
+    return this.getAttribute("variant") || "panel";
+  }
+
+  attributeChangedCallback() {
+    if (this._built) this._render();
+  }
+
+  connectedCallback() {
+    this._build();
+  }
+
+  disconnectedCallback() {
+    this.flush();
+  }
+
+  focusFirst() {
+    this.shadowRoot.querySelector(".num")?.focus({ preventScroll: true });
+  }
+
+  focusLast(after) {
+    if (after) after.focus();
+    else this.shadowRoot.querySelector(".tog")?.focus();
+  }
+
+  // Saves a started note.
+  flush() {
+    const id = this._brew && this._brew.id;
+    const d = id != null && RATING_DRAFTS.get(id);
+    if (!d || d.note == null) return Promise.resolve();
+    const note = d.note;
+    d.note = null;
+    if (note === (d.pending.note !== undefined ? d.pending.note : this._brew.rating?.note) || (!note && !this._brew.rating?.note && d.pending.note === undefined)) return Promise.resolve();
+    d.pending.note = note || null;
+    return this._send();
+  }
+
+  _set(patch) {
+    if (!this._brew) return;
+    Object.assign(ratingDraft(this._brew.id).pending, patch);
+    this._send();
+  }
+
+  // All unsaved fields; each stays until the backend has taken exactly it.
+  async _send() {
+    const brew = this._brew;
+    const d = brew && RATING_DRAFTS.get(brew.id);
+    if (!d || !this._hass || !Object.keys(d.pending).length) return;
+    const sent = { ...d.pending };
+    d.error = null;
+    this._render();
+    this._changed();
+    try {
+      const res = await updateBrew(this._hass, brew.id, { rating: sent }, this._target);
+      for (const [key, value] of Object.entries(sent)) if (d.pending[key] === value) delete d.pending[key];
+      const rating = res && res.row ? res.row.rating : { ...(brew.rating || {}), ...sent };
+      if (this._brew && this._brew.id === brew.id) this._brew.rating = rating;
+      this._event("coffee-rating-saved", { brew_id: brew.id, row: res && res.row });
+    } catch (err) {
+      // A lost connection rejects with code 3, bare or with an English message of HA.
+      const code = typeof err === "number" ? err : err?.error?.code;
+      d.error = (code !== 3 && (err?.message || err?.error?.message)) || textOf(this._hass, "rating_offline");
+      this._event("coffee-rating-error", { brew_id: brew.id, error: d.error });
+    }
+    if (!d.error && d.note == null && !Object.keys(d.pending).length && RATING_DRAFTS.get(brew.id) === d) RATING_DRAFTS.delete(brew.id);
+    this._render();
+    this._changed();
+  }
+
+  _changed() {
+    this._event("coffee-rating-changed", { brew_id: this._brew?.id });
+  }
+
+  _event(name, detail) {
+    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
+  }
+
+  _build() {
+    if (!this._hass) return;
+    this._built = true;
+    this._lang = lang(this._hass);
+    const t = (k) => escapeHtml(textOf(this._hass, k));
+    const nine = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    this.shadowRoot.innerHTML = `<style>${RATING_STYLE}</style>
+      <div class="head"><b class="title">${t("rating")}</b><span class="word" aria-live="polite"></span></div>
+      <div class="nums" role="group" aria-label="${t("rating_scale")}">${nine.map((n) => `<button type="button" class="num" data-v="${n}">${n}</button>`).join("")}</div>
+      <div class="taste"><h3 class="taste-h">${t("taste_heading")}</h3><div class="tst" role="group" aria-label="${t("taste_group")}">${RATING_TASTES.map((k) => `<button type="button" class="opt" data-taste="${k}">${t(`taste_${k}`)}</button>`).join("")}</div></div>
+      <div class="row"><button type="button" class="tog"></button><slot name="aside"></slot></div>
+      <div class="more">
+        <h3 class="snh">${t("sub_title")}<span>${t("sub_scale")}</span></h3>
+        <div class="ends" aria-hidden="true"><span>${t("sub_low")}</span><span>${t("sub_high")}</span></div>
+        ${RATING_SUBS.map((k) => `<div class="snr" role="group" aria-label="${escapeHtml(textOf(this._hass, "sub_aria").replace("{l}", textOf(this._hass, `sub_${k}`)))}" data-sub="${k}"><span>${t(`sub_${k}`)}</span><div>${nine.map((n) => `<button type="button" class="sn" data-v="${n}"><i>${n}</i></button>`).join("")}</div></div>`).join("")}
+        <label><h3>${t("note")}</h3><textarea maxlength="${RATING_NOTE_MAX}"></textarea></label>
+      </div>
+      <div class="error hidden" role="alert"><span class="error-text"></span><button type="button" class="retry">${t("rating_retry")}</button></div>`;
+    const root = this.shadowRoot;
+    root.querySelector(".nums").addEventListener("click", (ev) => {
+      const b = ev.target.closest(".num");
+      if (!b) return;
+      const n = Number(b.dataset.v);
+      this._set({ overall: this.rating?.overall === n ? null : n });
+    });
+    root.querySelector(".tst").addEventListener("click", (ev) => {
+      const b = ev.target.closest(".opt");
+      if (!b) return;
+      const now = this.rating?.tastes || [];
+      const k = b.dataset.taste;
+      if (!now.includes(k) && now.length > 1) return;
+      this._set({ tastes: now.includes(k) ? now.filter((x) => x !== k) : [...now, k] });
+    });
+    root.querySelector(".more").addEventListener("click", (ev) => {
+      const b = ev.target.closest(".sn");
+      if (!b) return;
+      const key = b.closest(".snr").dataset.sub;
+      const n = Number(b.dataset.v);
+      this._set({ [key]: this.rating?.[key] === n ? null : n });
+    });
+    root.querySelector(".tog").addEventListener("click", () => {
+      this.open = !this.open;
+    });
+    root.querySelector(".retry").addEventListener("click", () => this._send());
+    const note = root.querySelector("textarea");
+    note.addEventListener("input", () => {
+      if (this._brew) ratingDraft(this._brew.id).note = note.value;
+    });
+    note.addEventListener("change", () => this.flush());
+    note.addEventListener("blur", () => this.flush());
+    this._render();
+  }
+
+  _render() {
+    if (!this._built) return;
+    const root = this.shadowRoot;
+    const r = this.rating || {};
+    const d = this._brew ? RATING_DRAFTS.get(this._brew.id) : null;
+    const tastes = r.tastes || [];
+    const word = r.overall ? textOf(this._hass, `rating_word_${r.overall}`) : textOf(this._hass, tastes.length ? "rating_no_score" : "rating_unrated");
+    root.querySelector(".word").textContent = word;
+    root.querySelector(".taste-h").classList.toggle("hidden", this.variant === "popover");
+    for (const b of root.querySelectorAll(".num")) b.setAttribute("aria-pressed", String(Number(b.dataset.v) === r.overall));
+    for (const b of root.querySelectorAll(".opt")) {
+      const on = tastes.includes(b.dataset.taste);
+      b.setAttribute("aria-pressed", String(on));
+      b.disabled = !on && tastes.length > 1;
+    }
+    const tog = root.querySelector(".tog");
+    tog.textContent = textOf(this._hass, this.open ? "sub_hide" : "sub_show");
+    tog.setAttribute("aria-expanded", String(this.open));
+    root.querySelector(".more").classList.toggle("hidden", !this.open);
+    for (const row of root.querySelectorAll(".snr")) {
+      for (const b of row.querySelectorAll(".sn")) b.setAttribute("aria-pressed", String(Number(b.dataset.v) === r[row.dataset.sub]));
+    }
+    // Never over what is being typed.
+    const note = root.querySelector("textarea");
+    const text = d && d.note != null ? d.note : r.note || "";
+    if (note.value !== text) note.value = text;
+    const error = root.querySelector(".error");
+    error.classList.toggle("hidden", !(d && d.error));
+    root.querySelector(".error-text").textContent = d && d.error ? textOf(this._hass, "rating_error").replace("{e}", d.error) : "";
+  }
+}
+
+// ---- one stored brew with the card's look (the panel's detail) --------------
+
+const VIEW_STYLE = `
+  ha-card { padding: 0; background: none; border: 0; box-shadow: none; }
+  .head-row, .whenl, .confirm, .backdrop, .ratepop { display: none !important; }
+  /* A sub-line may carry more here (target, median): it wraps in its tile. */
+  .stat-note { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+  /* The detail line wraps as far as it needs: here nothing has to keep the card's height. */
+  .detail, .detail.p3 { flex-wrap: wrap; height: auto; overflow: visible; white-space: normal; }
+  .detail-lead, .detail-metrics { flex-wrap: wrap; min-width: 0; max-width: 100%; overflow: visible; }
+  .detail-lead .brew-bean, .detail .brew-profile { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+  /* A pour-over brew: the guidance tiles of its replay come in two rows on the card. Here they stand in one row, and
+     the stored tiles keep the same room (the replay's tiles are a little taller), so a replay moves nothing below. */
+  ha-card .stats.live:not(.pv) .stat.big .value { font-size: 1.35rem; font-size: clamp(1.05rem, 7.5cqw, 1.35rem); font-weight: 400; line-height: inherit; }
+  ha-card .stats.live:not(.pv) .stat.big .unit { font-size: 0.85rem; }
+  ha-card .stats.pourover { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; height: 3.75rem; align-content: start; }
+  ha-card .stats.pourover.live .stat.big .value { font-size: clamp(1.1rem, 6cqw, 1.6rem); }
+  ha-card .stats.pourover.live .stat.big .value.pv-hot { margin-left: 0; padding: 0 4px; }
+  /* The small guidance lines (bar, on plan, to go) are the card's: without them the stored tiles keep little
+     room free. display: none takes them from screen readers too. */
+  ha-card .stats.pourover :is(.pv-bar, .pv-plan, .pv-note1) { display: none; }
+  @container (max-width: 440px) {
+    ha-card .stats.pourover { height: 5.25rem; }
+    ha-card .stats.pourover .stat-note { line-height: 1.2; }
+    ha-card .stats.pourover .stat .label { white-space: normal; overflow-wrap: anywhere; letter-spacing: 0; line-height: 1.2; min-height: 2.4em; }
+  }`;
+
+const NOTE_KEYS = ["dose", "yield", "ratio", "time", "pressure"]; // the tiles in their order
+
+// Whether two brews draw the same: id and everything a replay plays.
+function sameCurves(a, b) {
+  if (!a || !b) return false;
+  const key = (x) => {
+    const th = x.throttle || {};
+    return JSON.stringify([x.id, x.method, x.duration, x.relay_offset, x.profile, x.pressure, x.pressure_lost, th.power, th.power_measured, th.phases, x.pours]);
+  };
+  return a === b || key(a) === key(b);
+}
+
+class CoffeeAssistantBrewView extends CoffeeAssistantBrewCard {
+  constructor() {
+    super();
+    this._viewBrew = null;
+    this._notes = {};
+    this._layoutSent = null;
+    this._hoverSent = null;
+    this._hoverQueued = false;
+    this._target = null; // {entry_id}: the station whose real brews end a replay
+    this._brewWatch = null; // its live subscription, while a replay runs
+    this._replaySent = { replaying: false, t: null };
+    this._replayQueued = false;
+    this.setConfig({});
+  }
+
+  // No websocket, no navigation: the brew is handed in.
+  _subscribe() {}
+  _load() {}
+  _syncBrewSwitch() {}
+  _rateable() {
+    return null;
+  }
+
+  _build() {
+    if (this._built) return;
+    super._build();
+    const style = document.createElement("style");
+    style.textContent = VIEW_STYLE;
+    this.shadowRoot.appendChild(style);
+  }
+
+  set config(config) {
+    this.setConfig(config || {});
+  }
+
+  get config() {
+    return this._config;
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    super.hass = hass;
+    if (first && this._viewBrew) this._show();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  set brew(raw) {
+    const brew = readableCurves(raw);
+    // (The same brew again - rated, excluded, learned - neither ends nor restarts a replay.)
+    if (this.replaying && !(brew && sameCurves(this._viewBrew, brew))) this.stopReplay();
+    this._viewBrew = brew || null;
+    this._show();
+  }
+
+  get brew() {
+    return this._viewBrew;
+  }
+
+  set maxPressure(max) {
+    this._pressureMax = Number(max) > 0 ? Number(max) : null;
+    this._show();
+  }
+
+  get maxPressure() {
+    return this._pressureMax ?? null;
+  }
+
+  set notes(notes) {
+    this._notes = notes || {};
+    this._show();
+  }
+
+  get notes() {
+    return this._notes;
+  }
+
+  // The chart as drawn; times on the shown clock (0 = pump start with a pump
+  // offset, else timer start). ``offset``: shown time = stored time + offset.
+  get geometry() {
+    return this._layoutSent ? { ...this._layoutSent } : null;
+  }
+
+  connectedCallback() {
+    super.connectedCallback();
+    this._show();
+  }
+
+  // ---- replay of the shown brew: the card's own, started from outside.
+  // ``coffee-brew-view-replay`` {replaying, t}: at the start, as its time
+  // goes on (at most once per frame) and at the end (t null).
+
+  set target(target) {
+    this._target = target && (target.entry_id || target.device_id) ? scaleOf(target) : null;
+  }
+
+  get target() {
+    return this._target;
+  }
+
+  // There is a curve to play.
+  get replayable() {
+    const b = this._viewBrew;
+    return !!(b && Array.isArray(b.profile) && b.profile.length);
+  }
+
+  get replaying() {
+    return !!((this._live && this._live.replay) || this._preplay);
+  }
+
+  // Where the replay is, s on the shown clock (the drawn end of the lines); null without one.
+  get replayTime() {
+    if (this._preplay) return this._preplay.p ? this._preplay.p.elapsed : 0;
+    const l = this._live;
+    if (!l || !l.replay) return null;
+    return (l.drawT || 0) + this._clockOff();
+  }
+
+  startReplay() {
+    if (this.replaying || !this.replayable || !this.isConnected || !this._hass || !this._built) return false;
+    this._holdHeight();
+    this._toggleReplay();
+    if (!this.replaying) {
+      this._releaseHeight();
+      return false;
+    }
+    this._watchBrews();
+    this._queueReplay();
+    return true;
+  }
+
+  stopReplay() {
+    if (this.replaying) this._toggleReplay();
+  }
+
+  // Every way a replay ends goes through one of these two.
+  _setLive(live) {
+    const was = this.replaying;
+    super._setLive(live);
+    if (was && !this.replaying) this._replayOver();
+  }
+
+  _endPourReplay() {
+    const was = this.replaying;
+    super._endPourReplay();
+    if (was && !this.replaying) this._replayOver();
+  }
+
+  _replayOver() {
+    this._unwatchBrews();
+    this._releaseHeight();
+    this._queueReplay();
+  }
+
+  _queueReplay() {
+    if (this._replayQueued) return;
+    this._replayQueued = true;
+    requestAnimationFrame(() => {
+      this._replayQueued = false;
+      const next = { replaying: this.replaying, t: this.replayTime };
+      const was = this._replaySent;
+      if (next.replaying === was.replaying && next.t === was.t) return;
+      this._replaySent = next;
+      this.dispatchEvent(new CustomEvent("coffee-brew-view-replay", { detail: { ...next }, bubbles: true, composed: true }));
+    });
+  }
+
+  // A real brew or pour-over that starts ends the replay. What runs already
+  // when the subscription begins does not count: the espresso snapshot comes up
+  // to ``live_ready``, the pour-over's right after it, so its first message
+  // only tells what is going on and a start is a change from there on. (A
+  // station that can start one has a recipe chosen and therefore sends it.)
+  _watchBrews() {
+    const conn = this._hass.connection;
+    if (!this._target || !conn || typeof conn.subscribeMessage !== "function") return;
+    let snapshot = true;
+    let pouring = null; // null: no live_pour yet
+    const watch = conn.subscribeMessage(
+      (msg) => {
+        if (this._brewWatch !== watch || !msg) return;
+        if (msg.type === "live_ready") snapshot = false;
+        else if (msg.type === "live_idle") {
+          snapshot = true;
+          pouring = null;
+        } else if (msg.type === "live_pour") {
+          const on = msg.phase === "running" || msg.countdown === true;
+          const starts = !snapshot && on && pouring === false;
+          pouring = on;
+          if (starts) this.stopReplay();
+        } else if (!snapshot && msg.type === "live_start") this.stopReplay();
+      },
+      { type: `${DOMAIN}/subscribe_live`, ...this._target }
+    );
+    this._brewWatch = watch;
+    Promise.resolve(watch).catch(() => {});
+  }
+
+  _unwatchBrews() {
+    const watch = this._brewWatch;
+    this._brewWatch = null;
+    if (watch) Promise.resolve(watch).then((unsub) => typeof unsub === "function" && unsub(), () => {});
+  }
+
+  // The replay shows less than the stored brew (no metrics, no sub-lines):
+  // each block keeps the room it had, so the page below does not move.
+  _holdHeight() {
+    this._held = [this._els.detail, this._els.stats, this._els.legend].map((el) => [el, el.getBoundingClientRect().height]);
+    this._heldWidth = this._width;
+    // (``height``, not ``min-height``: the card sets the legend's min-height itself.)
+    for (const [el, h] of this._held) el.style.height = `${h}px`;
+  }
+
+  _releaseHeight() {
+    for (const [el] of this._held || []) el.style.height = "";
+    this._held = null;
+  }
+
+  // Drawn (no card scrolled away: the figures below a chart out of sight follow
+  // the replay); a hidden page ends it.
+  _visible() {
+    return !(typeof document !== "undefined" && document.hidden);
+  }
+
+  _syncVisible() {
+    if (typeof document !== "undefined" && document.hidden) this.stopReplay();
+    super._syncVisible();
+  }
+
+  _show() {
+    if (!this.isConnected || !this._hass || !this._built) return;
+    const brew = this._viewBrew;
+    // (Loading: the last brew keeps its room, unseen.)
+    this._card.style.visibility = brew ? "" : "hidden";
+    if (!brew) {
+      this._hover = null;
+      this._queueHover();
+      return;
+    }
+    if (!this._brews || this._brews[0] !== brew) this._hover = null;
+    this._brews = [brew];
+    this._total = 1;
+    this._index = 0;
+    this._error = null;
+    this._cache.set(brew.id, brew);
+    this._render();
+  }
+
+  _renderContent() {
+    this._els.stats.classList.toggle("pourover", this._isPourBrew(this._viewBrew));
+    super._renderContent();
+    // (The notes belong to the stored tiles; the replay's tiles are other ones.)
+    if (this.replaying) return;
+    const tiles = this._els.stats.children || [];
+    NOTE_KEYS.forEach((key, i) => {
+      const note = tiles[i] && tiles[i].querySelector(".stat-note");
+      if (!note) return;
+      const own = this._notes[key];
+      if (own != null) {
+        if (note._own === undefined) note._own = note.innerHTML;
+        note.textContent = own;
+      } else if (note._own !== undefined) {
+        note.innerHTML = note._own;
+        delete note._own;
+      }
+    });
+  }
+
+  _render() {
+    super._render();
+    this._sendLayout();
+  }
+
+  _renderChart() {
+    // (Another width: the held heights are those of the old one.)
+    if (this._held && this._width !== this._heldWidth) this._releaseHeight();
+    super._renderChart();
+    this._sendLayout();
+    this._queueHover();
+    if (this.replaying) this._queueReplay();
+  }
+
+  // The time of the hover readout (null: none), for a listener that shows its
+  // own value at that moment. Every start and end of the readout redraws the
+  // chart; at most one event per frame, only when the time changed.
+  _queueHover() {
+    if (this._hoverQueued) return;
+    this._hoverQueued = true;
+    requestAnimationFrame(() => {
+      this._hoverQueued = false;
+      const t = this._hover ? this._hover[0] + this._clockOff() : null;
+      if (t === this._hoverSent) return;
+      this._hoverSent = t;
+      this.dispatchEvent(new CustomEvent("coffee-brew-view-hover", { detail: { t }, bubbles: true, composed: true }));
+    });
+  }
+
+  _sendLayout() {
+    const g = this._geo;
+    // (The pour-over replay draws the live chart; nothing outside follows its axis.)
+    if (!g || !this._chartBox || !this._chartBox.clientWidth || !this._viewBrew || this._preplay) return;
+    const round = (v) => Math.round(v * 100) / 100;
+    const off = g.shown.off;
+    const next = { width: round(g.width), padLeft: round(g.pad.left), padRight: round(g.pad.right), tMin: round(g.shown.tMin + off), tMax: round(g.shown.tMax + off), offset: round(off) };
+    const was = this._layoutSent;
+    if (was && Object.keys(next).every((k) => was[k] === next[k])) return;
+    this._layoutSent = next;
+    this.dispatchEvent(new CustomEvent("coffee-brew-view-layout", { detail: { ...next }, bubbles: true, composed: true }));
+  }
+}
+
+// ---- the delete confirmation on its own (the panel) -------------------------
+
+class CoffeeAssistantDeleteDialog extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this.shadowRoot.innerHTML = `<style>${BUTTON_CSS}${CONFIRM_CSS}
+        .hidden { display: none !important; }
+        .confirm { position: fixed; z-index: 999; }
+      </style>${CONFIRM_HTML}`;
+    const $ = (s) => this.shadowRoot.querySelector(s);
+    this._els = { confirm: $(".confirm"), confirmText: $(".confirm-text"), confirmError: $(".confirm-error"), confirmCancel: $(".confirm-cancel"), confirmOk: $(".confirm-ok") };
+    this._hass = null;
+    this.target = {};
+    this._c = null;
+    this._els.confirmCancel.addEventListener("click", () => this._close());
+    this._els.confirmOk.addEventListener("click", () => this._confirm());
+    this._els.confirm.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        this._close();
+      } else if (ev.key === "Tab") {
+        // Two buttons: the focus stays on them.
+        ev.preventDefault();
+        const { confirmCancel: a, confirmOk: b } = this._els;
+        (this.shadowRoot.activeElement === a ? b : a).focus();
+      }
+    });
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  // ``brew``: {id, start, learned}.
+  show(brew) {
+    this._back = document.activeElement;
+    for (let n = this._back; n && n.shadowRoot && n.shadowRoot.activeElement; n = n.shadowRoot.activeElement) this._back = n.shadowRoot.activeElement;
+    this._c = { id: brew.id, start: brew.start, learned: brew.learned === true, busy: false, error: null };
+    this._render();
+    this._els.confirmCancel.focus();
+  }
+
+  _render() {
+    this._els.confirm.classList.toggle("hidden", !this._c);
+    if (this._c && this._hass) fillConfirm(this._els, this._c, this._hass);
+  }
+
+  _close() {
+    if (!this._c || this._c.busy) return;
+    this._c = null;
+    this._render();
+    this._back?.focus?.();
+    this.dispatchEvent(new CustomEvent("coffee-delete-closed", { bubbles: true, composed: true }));
+  }
+
+  async _confirm() {
+    const c = this._c;
+    if (!c || c.busy) return;
+    c.busy = true;
+    c.error = null;
+    this._render();
+    try {
+      await deleteBrew(this._hass, c.id, this.target);
+    } catch (err) {
+      c.busy = false;
+      c.error = await serviceErrorText(this._hass, err);
+      this._render();
+      return;
+    }
+    c.busy = false;
+    this.dispatchEvent(new CustomEvent("coffee-brew-deleted", { detail: { brew_id: c.id }, bubbles: true, composed: true }));
+    this._close();
+  }
+}
+
+// What the panel uses: the card's own functions, never a second implementation.
+const SHARED = Object.freeze({
+  version: CARD_VERSION,
+  lang,
+  t: textOf,
+  icons: Object.freeze({ play: ICON_PLAY, stop: ICON_STOP }),
+  readableCurves,
+  updateBrew,
+  deleteBrew,
+  errorText: serviceErrorText,
+  fmt: Object.freeze({
+    number: fmtNumber,
+    ratio: (hass, ratio, digits = 2) => (ratio == null ? "–" : `1:${fmtNumber(hass, ratio, digits)}`),
+    mmss: mmssOf,
+    timeLabel,
+    when: fmtWhen,
+    whenShort: fmtWhenShort,
+    grind: formatGrind,
+    profileName,
+    target: (hass, target, source) => CoffeeAssistantBrewCard.prototype._targetText.call({ _t: (k) => textOf(hass, k), _fmt: (v, d) => fmtNumber(hass, v, d) }, target, source),
+    escape: escapeHtml,
+  }),
+  chart: Object.freeze({
+    PAD,
+    POUR_PAD,
+    PRESSURE_PAD_RIGHT,
+    axis,
+    gridAxis,
+    sharedGrid,
+    sharedWeightAxis,
+    sharedPressureAxis,
+    timeTicks,
+    timeBudget,
+    chartScales,
+    axesFrameMarkup,
+    monotonePath,
+    displayProfile,
+    brewPressure,
+    phaseMarksOf,
+    phaseMarkParts,
+    fitPhaseNames,
+  }),
+  colors: Object.freeze({
+    flow: FLOW_COLOR,
+    weight: "var(--secondary-text-color)",
+    pressure: PRESSURE_COLOR,
+    pressureText: PRESSURE_TEXT_COLOR,
+    pump: PUMP_COLOR,
+    pumpArea: PUMP_AREA,
+    warn: WARN_COLOR,
+    grid: "var(--divider-color)",
+    text: "var(--primary-text-color)",
+    secondary: "var(--secondary-text-color)",
+    card: "var(--ha-card-background, var(--card-background-color))",
+  }),
+});
 
 class CoffeeAssistantBrewCardEditor extends HTMLElement {
   setConfig(config) {
@@ -9586,6 +11058,35 @@ function publishPour(entity, profile, ratio, temperature) {
   for (const fn of [...RECIPE_SHARED.listeners]) fn();
 }
 
+// The tiles whose profile button draws the graph (owner -> entity). The
+// profile preview of the same tile then leaves its own graph out.
+const PROFILE_GRAPH = { owners: new Map(), listeners: new Set() };
+function claimGraph(owner, entity) {
+  if (PROFILE_GRAPH.owners.get(owner) === entity) return;
+  PROFILE_GRAPH.owners.set(owner, entity);
+  for (const fn of [...PROFILE_GRAPH.listeners]) fn();
+}
+function releaseGraph(owner) {
+  if (!PROFILE_GRAPH.owners.delete(owner)) return;
+  for (const fn of [...PROFILE_GRAPH.listeners]) fn();
+}
+// The card an element stands in: its nearest ``ha-card``, else the first
+// ancestor that is no card feature wrapper.
+function tileOf(el) {
+  let first = null;
+  for (let n = composedParent(el); n; n = composedParent(n)) {
+    if (n.localName === "ha-card") return n;
+    if (!first && n.nodeType === 1 && n.localName !== "hui-card-feature" && !String(n.localName).startsWith("coffee-assistant-")) first = n;
+  }
+  return first;
+}
+function graphElsewhere(preview) {
+  const id = preview._entityId();
+  if (!PROFILE_GRAPH.owners.size || !id) return false;
+  const tile = tileOf(preview);
+  return [...PROFILE_GRAPH.owners].some(([owner, entity]) => entity === id && tile && tileOf(owner) === tile);
+}
+
 // What the extra key of the list loader holds for a profile select: the
 // brew method and the chosen recipe (its modified fields change when a value
 // is set by hand elsewhere).
@@ -9994,6 +11495,13 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     // 1.1.1b2: the height the hint line reserves (no text) while another
     // profile's definition loads: {timer}, or null.
     this._hold = null;
+    // Decision 0095: the instance inside the profile button draws only the
+    // graph (no rows, publishes nothing).
+    this._graphOnly = false;
+    this._onGraph = null;
+    this._hasGraph = false;
+    this._hadGraph = false;
+    this._relayout = () => this._render();
     // 1.0.2b2: the adjustable profile values being tapped, by key:
     // {wanted, timer, inflight, server, own: [values we sent]}.
     this._pv = {};
@@ -10078,6 +11586,13 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     }
     // The wrapper is known only now (hidden before it was attached).
     if (this._featureHidden != null) setFeatureHidden(this, this._featureHidden, this._featureShown);
+    if (this._graphOnly) {
+      // A ratio tapped in the preview shows in the button's water course.
+      RECIPE_SHARED.listeners.add(this._relayout);
+      return;
+    }
+    PROFILE_GRAPH.listeners.add(this._relayout);
+    if (PROFILE_GRAPH.owners.size) this._render();
     // Back on the page: publish the Brew Ratio again.
     this._espGone = false;
     const p = this._espShared;
@@ -10085,6 +11600,8 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   }
 
   disconnectedCallback() {
+    PROFILE_GRAPH.listeners.delete(this._relayout);
+    if (this._graphOnly) RECIPE_SHARED.listeners.delete(this._relayout);
     // A hold under way ends (its timer goes; what was shown is sent).
     if (this._press) this._press.stop();
     this._flushSteps();
@@ -10374,7 +11891,42 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     return !!(this._def && this._def[key]);
   }
 
+  // The graph alone, for the profile button: chips, plot and names, the
+  // same size as the preview draws it. While another profile loads an empty
+  // place of the same height, never the old picture.
+  _renderGraph() {
+    const st = this._hass && this._entityId() ? this._hass.states[this._entityId()] : null;
+    let html = "";
+    let busy = false;
+    if (st && (st.attributes || {}).method === "pourover") {
+      const pour = this._pourView();
+      if (pour && !pour.stale) html = this._pourGraph(pour);
+      else busy = !!this._rl && this._rl.retryAt == null;
+    } else if (st) {
+      const view = this._view();
+      if (view) html = view.mode === "graph" ? this._graphHtml(view.preview) : "";
+      else busy = this._loading;
+    }
+    this._hasGraph = !!html || busy;
+    if (!html && busy && this._hadGraph) {
+      html = `<div class="placeholder" data-role="loading" style="height: ${PREVIEW_CHIP_H + 4 + PREVIEW_GRAPH_H + PREVIEW_NAMES_H}px"></div>`;
+    }
+    this._hadGraph = !!html;
+    setFeatureHidden(this, !html, "block");
+    if (html !== this._html) {
+      this._html = html;
+      this.shadowRoot.innerHTML = html
+        ? `<style>${CoffeeAssistantProfilePreview.styles}:host { padding: 0 0 8px; } .graph svg text { stroke: var(--ca-graph-surface); }</style>${html}` : "";
+    }
+    if (this._onGraph) this._onGraph();
+  }
+
   _render() {
+    if (this._graphOnly) {
+      this._renderGraph();
+      return;
+    }
+    const omit = graphElsewhere(this);
     const pour = this._pourView();
     const view = pour ? null : this._view();
     // The yield basis for the recipe tile's hint line: the Brew Ratio number,
@@ -10400,13 +11952,13 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     }
     let html = "";
     if (pour) {
-      html = this._pourHtml(pour);
+      html = this._pourHtml(pour, omit);
     } else if (view) {
       // 0.9.0: a control whose value differs from the chosen recipe is
       // marked (the recipe select's modified_fields).
       const mod = this._hass ? recipeModified(this._hass, this._context) : new Set();
       let main;
-      if (view.mode === "graph") main = this._graphHtml(view.preview);
+      if (view.mode === "graph") main = omit ? "" : this._graphHtml(view.preview);
       else if (view.mode === "target") {
         main = this._rowHtml("main", view.state, { kind: "time", modified: mod.has("target_shot_time") });
       } else if (view.mode === "standard") {
@@ -10423,7 +11975,7 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
           ? this._rowHtml("ratio", view.ratio.state, { kind: "ratio", modified: mod.has("ratio") })
           : "";
       const params = this._paramsHtml(view, mod);
-      html = `<div class="mode-${view.mode}">${main}${params}${ratio}</div>`;
+      html = main || params || ratio ? `<div class="mode-${view.mode}">${main}${params}${ratio}</div>` : "";
     } else if (this._loading && this._html) {
       // Same height as before while the next definition loads.
       html = `<div class="placeholder" data-role="loading" style="height: ${Math.max(0, (this._lastHeight || 46) - PREVIEW_TOP)}px"></div>`;
@@ -10432,8 +11984,8 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     setFeatureHidden(this, !html);
     if (html === this._html) return;
     this._html = html;
-    if (pour) this._lastHeight = this._pourHeight();
-    else if (view) this._lastHeight = this._heightOf(view);
+    if (pour) this._lastHeight = this._pourHeight(omit);
+    else if (view) this._lastHeight = this._heightOf(view, omit);
     this.shadowRoot.innerHTML = html ? `<style>${CoffeeAssistantProfilePreview.styles}</style>${html}` : "";
   }
 
@@ -10441,9 +11993,9 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // padding adds to the tile's own feature gap (more room under the
   // dropdown); the block gap separates the graph or the main row from the
   // ratio row.
-  _heightOf(view) {
+  _heightOf(view, omit = false) {
     const main = view.mode === "graph"
-      ? PREVIEW_CHIP_H + 4 + PREVIEW_GRAPH_H + PREVIEW_NAMES_H
+      ? omit ? 0 : PREVIEW_CHIP_H + 4 + PREVIEW_GRAPH_H + PREVIEW_NAMES_H
       : view.mode === "none" ? 0 : PREVIEW_ROW_H;
     const row = view.ratio || view.stop || view.manual;
     const n = (view.params || []).length + (view.stopParams || []).length;
@@ -10665,8 +12217,9 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
     return { min: Number(lim.min ?? dflt.min), max: Number(lim.max ?? dflt.max), step: Number(lim.step ?? dflt.step) };
   }
 
-  _pourHeight() {
-    return PREVIEW_TOP + PREVIEW_CHIP_H + 4 + PREVIEW_GRAPH_H + PREVIEW_NAMES_H + PREVIEW_BLOCK_GAP + 2 * PREVIEW_ROW_H + PREVIEW_PARAM_GAP;
+  _pourHeight(omit = false) {
+    const graph = omit ? 0 : PREVIEW_CHIP_H + 4 + PREVIEW_GRAPH_H + PREVIEW_NAMES_H + PREVIEW_BLOCK_GAP;
+    return PREVIEW_TOP + graph + 2 * PREVIEW_ROW_H + PREVIEW_PARAM_GAP;
   }
 
   // The dose the water course is drawn for: the dose number of the tile, null
@@ -10682,23 +12235,33 @@ class CoffeeAssistantProfilePreview extends HTMLElement {
   // the water at the end of each pour, the plot with the target-time band,
   // the names) and below it the rows of ratio and temperature (− value +,
   // like the profile values of decision 0060).
-  _pourHtml(view) {
+  _pourGraph(view) {
     const profile = view.profile;
-    const ratio = this._pourValue(view, "ratio");
-    if (!view.stale) publishPour(this._entityId(), profile.id, ratio, this._pourValue(view, "temperature"));
+    let ratio = this._pourValue(view, "ratio");
+    if (this._graphOnly) {
+      // The preview of this tile publishes its tapped ratio.
+      const shared = RECIPE_SHARED.pour.get(this._entityId());
+      if (shared && shared.profile === profile.id && shared.ratio != null) ratio = shared.ratio;
+    }
     const dose = this._pourDose();
     const total = dose != null && Number.isFinite(ratio) ? dose * ratio : null;
     const W = this._width || this.clientWidth || 300;
     const H = PREVIEW_GRAPH_H;
     const plotW = Math.max(20, W - 8);
     const model = pourModel(profile, total != null ? total : 100);
-    const graph = pourGraphHtml(model, {
+    return pourGraphHtml(model, {
       W, H, left: 4, right: 4 + plotW, top: 3, bottom: H - 2,
       fmt: (g) => (total != null ? `${this._paramNum(g)} g` : `${this._paramNum(g)} %`),
       name: (n, short) => (short ? String(n) : this._t("pour_n").replace("{n}", String(n))),
       cls: { graph: "graph", chips: "chips", chip: "chip", names: "phases", name: "phase" },
       axis: null,
     });
+  }
+
+  _pourHtml(view, omit = false) {
+    const profile = view.profile;
+    if (!view.stale) publishPour(this._entityId(), profile.id, this._pourValue(view, "ratio"), this._pourValue(view, "temperature"));
+    const graph = omit ? "" : this._pourGraph(view);
     const mod = recipeModified(this._hass, this._context);
     const row = (key, label, text) => {
       const lim = this._pourLimits(view, key);
@@ -11026,255 +12589,6 @@ const ICON_BEAN = "M5.28,18.72A9.5,6.4 -45 1 1 18.72,5.28A9.5,6.4 -45 1 1 5.28,1
 const ICON_PROFILE_SELECT = "M3,14L3.5,14.07L8.07,9.5C7.89,8.85 8.06,8.11 8.59,7.59C9.37,6.8 10.63,6.8 11.41,7.59C11.94,8.11 12.11,8.85 11.93,9.5L14.5,12.07L15,12C15.18,12 15.35,12 15.5,12.07L19.07,8.5C19,8.35 19,8.18 19,8A2,2 0 0,1 21,6A2,2 0 0,1 23,8A2,2 0 0,1 21,10C20.82,10 20.65,10 20.5,9.93L16.93,13.5C17,13.65 17,13.82 17,14A2,2 0 0,1 15,16A2,2 0 0,1 13,14L13.07,13.5L10.5,10.93C10.18,11 9.82,11 9.5,10.93L4.93,15.5L5,16A2,2 0 0,1 3,18A2,2 0 0,1 1,16A2,2 0 0,1 3,14Z";
 const NATIVE_SELECT = "hui-select-options-card-feature";
 
-// Tile feature: the bean select of the same scale, in the recipe tile
-// (a native feature only serves its own tile's entity). It hosts Home
-// Assistant's own select-options feature, pointed at the bean, so it looks
-// and works like the profile's select-options feature (dropdown, disabled
-// while unavailable, select.select_option); only the coffee bean icon is added.
-// That element ships with the tile's card features (the same module creates
-// this one); until it is defined, nothing is shown.
-class CoffeeAssistantBeanSelect extends HTMLElement {
-  constructor() {
-    super();
-    this.attachShadow({ mode: "open" });
-    this._config = null;
-    this._hass = null;
-    this._context = null;
-    this._inner = null;
-    this._bean = null;
-    this._waiting = false;
-    this._cacheKey = null; // [hass.entities, context entity, config]
-    this._candidates = [];
-  }
-
-  static getStubConfig() {
-    return { type: "custom:coffee-assistant-bean-select" };
-  }
-
-  setConfig(config) {
-    if (!config) throw new Error("Invalid configuration");
-    this._config = config;
-    this._update();
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    // (An explicit entity of the config may be no entity of this integration.)
-    if (!hassMoved(this, hass, this._config && this._config.entity ? [String(this._config.entity)] : [])) return;
-    this._update();
-  }
-
-  get hass() {
-    return this._hass;
-  }
-
-  set context(context) {
-    this._context = context;
-    this._update();
-  }
-
-  // Before the context API (older Home Assistant): the entity's state.
-  set stateObj(stateObj) {
-    if (!this._context && stateObj) this._context = { entity_id: stateObj.entity_id };
-    this._update();
-  }
-
-  connectedCallback() {
-    // The wrapper is known only now (hidden before it was attached).
-    if (this._featureHidden != null) setFeatureHidden(this, this._featureHidden, this._featureShown);
-  }
-
-  disconnectedCallback() {
-    restoreFeatureWrapper(this);
-  }
-
-  _native() {
-    if (this._inner) return this._inner;
-    if (!customElements.get(NATIVE_SELECT)) {
-      if (!this._waiting && customElements.whenDefined) {
-        this._waiting = true;
-        const timer = setTimeout(() => {
-          if (customElements.get(NATIVE_SELECT) || CoffeeAssistantBeanSelect.warned) return;
-          CoffeeAssistantBeanSelect.warned = true;
-          console.warn(`coffee-assistant-bean-select: Home Assistant's ${NATIVE_SELECT} is not available; the bean select stays hidden`);
-        }, CoffeeAssistantBeanSelect.WAIT_WARN_MS);
-        customElements.whenDefined(NATIVE_SELECT).then(() => {
-          clearTimeout(timer);
-          this._update();
-        });
-      }
-      return null;
-    }
-    const el = document.createElement(NATIVE_SELECT);
-    // The base class's dropdown icon (an SVG path; select-options has none).
-    // Internal to Home Assistant: should it ever refuse the value, the
-    // dropdown just has no icon.
-    try {
-      el._dropdownIconPath = ICON_BEAN;
-    } catch (_err) {
-      // no icon
-    }
-    el.setConfig({ type: "select-options" });
-    // Full width like the native feature directly in the tile.
-    if (el.style) {
-      el.style.display = "block";
-      el.style.width = "100%";
-    }
-    this.shadowRoot.appendChild(el);
-    this._inner = el;
-    return el;
-  }
-
-  // Registry lookup only when the registry, the tile's entity or the
-  // config changed; which candidate has a state, and its options, on
-  // every update.
-  _beanCandidates() {
-    const hass = this._hass;
-    const key = [hass.entities, this._context && this._context.entity_id, this._config];
-    const old = this._cacheKey;
-    if (!old || old.some((v, i) => v !== key[i])) {
-      this._cacheKey = key;
-      this._candidates = beanCandidates(hass, this._context, this._config);
-      CoffeeAssistantBeanSelect.lookups++;
-    }
-    return this._candidates;
-  }
-
-  _update() {
-    if (!this._config || !this._hass) return;
-    let bean = pickBean(this._hass, this._beanCandidates());
-    // No bean profiles yet: only the placeholder "none", nothing to choose.
-    if (bean && beanNoneOnly(this._hass.states[bean])) bean = null;
-    const inner = bean ? this._native() : null;
-    // Nothing to show: no height, no row of its own.
-    setFeatureHidden(this, !inner, "block");
-    if (!inner) return;
-    if (bean !== this._bean) {
-      this._bean = bean;
-      inner.context = { entity_id: bean };
-    }
-    inner.hass = this._hass;
-    // 0.9.0: marked when the bean differs from the chosen recipe.
-    const modified = recipeModified(this._hass, this._context).has("bean");
-    if (inner.style && (modified || inner.style.outline)) {
-      inner.style.outline = modified ? `1px solid ${WARN_COLOR}` : "";
-      inner.style.outlineOffset = modified ? "-1px" : "";
-      inner.style.borderRadius = modified ? "var(--feature-border-radius, 12px)" : "";
-    }
-  }
-}
-CoffeeAssistantBeanSelect.WAIT_WARN_MS = 10000;
-CoffeeAssistantBeanSelect.warned = false;
-CoffeeAssistantBeanSelect.lookups = 0; // registry lookups (tests)
-
-// Tile feature (1.2.0a7): the pump profile select of the tile itself, as
-// Home Assistant's own select-options feature with a profile icon in front
-// of the dropdown (select-options has none). Behaves like the native
-// feature (dropdown, options, disabled while unavailable,
-// select.select_option); it is there for the tile's profile select of this
-// integration only. Until the native element is defined, nothing is shown.
-class CoffeeAssistantProfileSelect extends HTMLElement {
-  constructor() {
-    super();
-    this.attachShadow({ mode: "open" });
-    this._config = null;
-    this._hass = null;
-    this._context = null;
-    this._inner = null;
-    this._waiting = false;
-    this._entity = null;
-  }
-
-  static getStubConfig() {
-    return { type: "custom:coffee-assistant-profile-select" };
-  }
-
-  setConfig(config) {
-    if (!config) throw new Error("Invalid configuration");
-    this._config = config;
-    this._update();
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    if (!hassMoved(this, hass)) return;
-    this._update();
-  }
-
-  get hass() {
-    return this._hass;
-  }
-
-  set context(context) {
-    this._context = context;
-    this._update();
-  }
-
-  // Before the context API (older Home Assistant): the entity's state.
-  set stateObj(stateObj) {
-    if (!this._context && stateObj) this._context = { entity_id: stateObj.entity_id };
-    this._update();
-  }
-
-  connectedCallback() {
-    if (this._featureHidden != null) setFeatureHidden(this, this._featureHidden, this._featureShown);
-  }
-
-  disconnectedCallback() {
-    restoreFeatureWrapper(this);
-  }
-
-  _native() {
-    if (this._inner) return this._inner;
-    if (!customElements.get(NATIVE_SELECT)) {
-      if (!this._waiting && customElements.whenDefined) {
-        this._waiting = true;
-        const timer = setTimeout(() => {
-          if (customElements.get(NATIVE_SELECT) || CoffeeAssistantProfileSelect.warned) return;
-          CoffeeAssistantProfileSelect.warned = true;
-          console.warn(`coffee-assistant-profile-select: Home Assistant's ${NATIVE_SELECT} is not available; the profile select stays hidden`);
-        }, CoffeeAssistantProfileSelect.WAIT_WARN_MS);
-        customElements.whenDefined(NATIVE_SELECT).then(() => {
-          clearTimeout(timer);
-          this._update();
-        });
-      }
-      return null;
-    }
-    const el = document.createElement(NATIVE_SELECT);
-    // Internal to Home Assistant: should it refuse the value, no icon.
-    try {
-      el._dropdownIconPath = ICON_PROFILE_SELECT;
-    } catch (_err) {
-      // no icon
-    }
-    el.setConfig({ type: "select-options" });
-    if (el.style) {
-      el.style.display = "block";
-      el.style.width = "100%";
-    }
-    this.shadowRoot.appendChild(el);
-    this._inner = el;
-    return el;
-  }
-
-  _update() {
-    if (!this._config || !this._hass) return;
-    const id = isProfileSelect(this._hass, this._context) ? this._context.entity_id : null;
-    const inner = id ? this._native() : null;
-    setFeatureHidden(this, !inner, "block");
-    if (!inner) return;
-    if (id !== this._entity) {
-      this._entity = id;
-      inner.context = { entity_id: id };
-    }
-    inner.hass = this._hass;
-  }
-}
-
-CoffeeAssistantProfileSelect.WAIT_WARN_MS = 10000;
-CoffeeAssistantProfileSelect.warned = false;
-
 // mdi:coffee (the pour-over mark in the tile's recipe bar)
 const ICON_POUR = "M2,21H20V19H2M20,8H18V5H20M20,3H4V13A4,4 0 0,0 8,17H14A4,4 0 0,0 18,13V10H20A2,2 0 0,0 22,8V5C22,3.89 21.1,3 20,3Z";
 // mdi:dots-vertical, content-save-outline, undo, pencil-outline
@@ -11530,67 +12844,147 @@ function methodIconSvg(method, size, steam = false) {
   return `<svg ${PICK_ICON_ATTRS} width="${size}" height="${size}">${PICK_ESPRESSO_ICON}${steam ? PICK_ESPRESSO_STEAM : ""}</svg>`;
 }
 
-// Tile feature (0.9.0): the recipe of the same scale in the pump profile
-// tile, first row (decision 0055, variant A). Home Assistant's own
-// select-options feature, pointed at the recipe select (like the bean
-// select), with the "modified" badge and a ⋮ menu: save, save as new
-// recipe…, discard changes, rename…, delete… (only delete asks). The
-// controls a recipe differs in are marked by the profile preview (ratio,
-// target time / pump power) and the bean select; the tile's own profile
-// dropdown cannot be marked from a feature.
-class CoffeeAssistantRecipeSelect extends HTMLElement {
+// ------------------------------------------------------- shared picker
+//
+// Decision 0095: the recipe, bean and brew profile features of the recipe
+// tile share the button (.rbtn) and the dialog (head, search, filter chips,
+// list, loading, opening and closing). A subclass says what the dialog holds:
+// _pickerTitle, _pickerSearchTexts, _pickerChipsHtml, _pickerBodyHtml,
+// _pickerAvailable, _pickerState, _renderTrigger, _fetchPick / _pickArrived /
+// _pickFailed, _onClick (and, if wanted, _pickerHeadHtml, _pickerClasses).
+
+// The page behind an open modal dialog does not scroll (1.7.0b3). The top
+// layer alone does not stop it: wheel, touch and keys go on to the page
+// once the dialog is at an end, is too short to scroll or is not under the
+// pointer, and ``overscroll-behavior`` only acts on a box that scrolls.
+// As Home Assistant does for its own dialogs: ``overflow: hidden`` on the
+// body and a reserved scrollbar gutter, so that nothing moves. The lock is
+// an attribute and a style of our own on the document: no class, no inline
+// style that Home Assistant sets is written or removed.
+const SCROLL_LOCK_ATTR = "data-coffee-assistant-scroll-lock";
+const SCROLL_LOCK_PAD = "--coffee-assistant-scroll-lock-pad";
+const scrollLocks = new Set(); // the dialogs that hold the lock
+
+// Home Assistant hides a section or card (``display: none``) without taking
+// it off the page: an open modal dialog inside it loses its box, is not seen
+// and keeps the whole dashboard inert. Such a dialog closes, the normal way
+// (its ``close`` listeners). Scrolled or resized it keeps its box.
+let dialogBoxes = null; // one ResizeObserver: it reports a box that goes
+
+function closeWhenHidden(dlg) {
+  if (typeof ResizeObserver !== "function") return;
+  dialogBoxes = dialogBoxes || new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      if (target.open && target.isConnected && !target.getClientRects().length) target.close();
+    }
+  });
+  dialogBoxes.observe(dlg);
+}
+
+function lockPageScroll(dlg) {
+  const root = typeof document === "undefined" ? null : document.documentElement;
+  if (!root || !dlg || !dlg.addEventListener || !document.head) return;
+  syncPageScrollLock();
+  const first = !scrollLocks.size;
+  // Held from here on: whatever fails below, closing lets go of all of it.
+  scrollLocks.add(dlg);
+  // Closed by itself (Escape).
+  dlg.addEventListener("close", syncPageScrollLock);
+  try {
+    closeWhenHidden(dlg);
+    if (first) holdPage(root);
+  } catch (err) {
+    console.warn("coffee-assistant: the page behind the dialog is not held", err);
+  }
+}
+
+// The page's side of the lock.
+function holdPage(root) {
+  if (!document.getElementById(SCROLL_LOCK_ATTR)) {
+    const style = document.createElement("style");
+    style.id = SCROLL_LOCK_ATTR;
+    // The body's overflow is the window's, unless the root has one of its
+    // own: then only the root, or the body would become a second scroller
+    // and sticky elements would jump.
+    style.textContent = `html[${SCROLL_LOCK_ATTR}]:not([${SCROLL_LOCK_ATTR}~="root"]) body, html[${SCROLL_LOCK_ATTR}~="root"] { overflow: hidden !important; }
+html[${SCROLL_LOCK_ATTR}~="gutter"] { scrollbar-gutter: stable !important; }
+html[${SCROLL_LOCK_ATTR}~="pad"] body { padding-right: var(${SCROLL_LOCK_PAD}) !important; }`;
+    document.head.appendChild(style);
+  }
+  const flags = ["on"];
+  const css = getComputedStyle(root);
+  // A page that sets its own overflow on the root scrolls there.
+  if (css.overflowY && css.overflowY !== "visible") flags.push("root");
+  const width = root.clientWidth;
+  if (window.innerWidth > width && (!css.scrollbarGutter || css.scrollbarGutter === "auto")) flags.push("gutter");
+  root.setAttribute(SCROLL_LOCK_ATTR, flags.join(" "));
+  // No gutter kept (an older engine, or a ``::-webkit-scrollbar`` styled
+  // one): the body gives up the width the scrollbar had.
+  void document.body.offsetHeight; // the viewport's width follows only a layout
+  const grown = root.clientWidth - width;
+  if (grown > 0) {
+    root.style.setProperty(SCROLL_LOCK_PAD, `${grown + (parseFloat(getComputedStyle(document.body).paddingRight) || 0)}px`);
+    root.setAttribute(SCROLL_LOCK_ATTR, [...flags, "pad"].join(" "));
+  }
+}
+
+// Lets go for every dialog that is closed or gone from the page; after
+// every way a dialog can go.
+function syncPageScrollLock() {
+  if (!scrollLocks.size) return;
+  for (const dlg of scrollLocks) {
+    if (!dlg.open || dlg.isConnected === false) {
+      scrollLocks.delete(dlg);
+      if (dialogBoxes) dialogBoxes.unobserve(dlg);
+    }
+  }
+  if (scrollLocks.size) return;
+  document.documentElement.removeAttribute(SCROLL_LOCK_ATTR);
+  document.documentElement.style.removeProperty(SCROLL_LOCK_PAD);
+}
+
+// The picker button: badge and the lines (``mid``).
+function pickerButtonHtml({ cls, expanded, disabled, badgeCls = "", icon, mid }) {
+  return `<button class="${cls}" type="button" data-action="pick-open" aria-haspopup="dialog" aria-expanded="${expanded}"${disabled ? " disabled" : ""}>`
+    + `<span class="rbadge${badgeCls}" aria-hidden="true">${icon}</span>`
+    + `<span class="rmid">${mid}</span>`
+    + `</button>`;
+}
+
+// The check of the chosen row.
+const PICK_CHECK = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>`;
+
+// One filter chip.
+function pickerChipHtml(action, value, label, on, extra = "") {
+  return `<button class="chip${extra}" type="button" data-action="${action}" data-value="${escapeHtml(value)}" aria-pressed="${on}"><span>${escapeHtml(label)}</span></button>`;
+}
+
+class CoffeeAssistantPickerElement extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this._config = null;
     this._hass = null;
     this._context = null;
-    this._inner = null; // the recipe button's wrapper
-    this._recipe = null; // the recipe select's entity id
-    this._btnHtml = null;
-    this._pick = null; // the picker's host (the dialog host)
-    this._picker = null; // {query, method, bean} while the picker is open
-    this._pickList = null; // the list the picker last fetched
+    this._inner = null; // the button's wrapper
+    this._pick = null; // the dialog host
+    this._picker = null; // the dialog's state while it is open
+    this._pickError = false;
     this._pickToken = 0;
-    this._bar = null;
-    this._barHtml = null;
-    this._dlg = null;
-    this._dialog = null; // {kind: "save_new" | "rename" | "delete", ...}
-    this._menuOpen = false;
-    this._entryId = null; // from the websocket list (services need it)
-    this._busy = false;
-    // 1.1.0: which recipes are built in / pour-over (marked, built-ins first).
-    this._rl = new RecipeListLoader(() => this._update());
+    this._pickChipsHtml = null;
+    this._pickBodyHtml = null;
     if (this.shadowRoot && this.shadowRoot.addEventListener) {
       this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
       this.shadowRoot.addEventListener("input", (ev) => {
         const t = ev.target;
         if (t && t.dataset && t.dataset.role === "search") this._pickerInput(t.value);
       });
-      this.shadowRoot.addEventListener("keydown", (ev) => {
-        if (ev.target && ev.target.dataset && ev.target.dataset.role === "search") return;
-        if (ev.key === "Enter" && ev.target && ev.target.localName === "input") {
-          ev.preventDefault();
-          this._submit(ev.target.value);
-        }
-      });
     }
-  }
-
-  static getStubConfig() {
-    return { type: "custom:coffee-assistant-recipe-select" };
   }
 
   setConfig(config) {
     if (!config) throw new Error("Invalid configuration");
     this._config = config;
-    this._update();
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    // Nothing of ours changed: no update (a recipe list waiting for its retry goes on).
-    if ((!this._rl || this._rl.retryAt == null) && !hassMoved(this, hass)) return;
     this._update();
   }
 
@@ -11613,19 +13007,6 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     if (this._featureHidden != null) setFeatureHidden(this, this._featureHidden, this._featureShown);
   }
 
-  disconnectedCallback() {
-    restoreFeatureWrapper(this);
-    // Moved or removed (dashboard edit, view change): an open menu or
-    // dialog is dropped, not shown again in place on reattaching.
-    this._unwatchAnchor();
-    this._menuOpen = false;
-    this._barHtml = null;
-    this._dialog = null;
-    this._busy = false;
-    this._closePicker();
-    if (this._dlg) this._dlg.innerHTML = "";
-  }
-
   _t(key) {
     return STRINGS[lang(this._hass)][key] || STRINGS.en[key] || key;
   }
@@ -11635,44 +13016,11 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     return (h && ((h.locale && h.locale.language) || h.language)) || undefined;
   }
 
-  // The recipe button (in a wrapper), the bar (badge, mark, ⋮ menu) and the
-  // dialog host (name dialogs and the picker); made once.
-  _native() {
-    if (this._inner) return this._inner;
-    const el = document.createElement("div");
-    el.className = "recipe";
-    if (el.style) {
-      el.style.display = "block";
-      el.style.flex = "1 1 auto";
-      el.style.minWidth = "0";
-    }
-    const bar = document.createElement("div");
-    bar.className = "bar";
-    const dlg = document.createElement("div");
-    dlg.className = "dlg-host";
-    // Touching the recipe button sends a grind setting tapped in the
-    // grind feature first (long before a recipe can be picked) and ends
-    // that tap series: a recipe chosen after the taps wins (1.0.0b7: the
-    // grind row is a feature of its own, see GrindController).
-    if (el.addEventListener) {
-      for (const type of ["pointerdown", "keydown", "focusin"]) {
-        el.addEventListener(type, () => {
-          for (const ctrl of this._stepperCtrls()) {
-            ctrl.sendNow();
-            ctrl.end();
-          }
-        });
-      }
-    }
-    this.shadowRoot.appendChild(el);
-    this.shadowRoot.appendChild(bar);
-    this.shadowRoot.appendChild(dlg);
-    this._inner = el;
-    this._bar = bar;
-    this._dlg = dlg;
-    this._pick = dlg; // the picker is a dialog too: it uses the dialog host (never both open)
-    return el;
+  _q(root, sel) {
+    return root && root.querySelector ? root.querySelector(sel) : null;
   }
+
+  // ---- a grind setting or dose tapped in the grind feature goes first
 
   // The grind setting controller of this scale (shared with the grind
   // feature), or null without a grind number.
@@ -11699,6 +13047,346 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     for (const ctrl of ctrls) ctrl.end();
   }
 
+  // Touching the button sends a grind setting tapped in the grind feature
+  // first (long before a choice can be made) and ends that tap series: a
+  // choice made after the taps wins (1.0.0b7: the grind row is a feature of
+  // its own, see GrindController).
+  _sendGrindOnTouch(el) {
+    if (!el.addEventListener) return;
+    for (const type of ["pointerdown", "keydown", "focusin"]) {
+      el.addEventListener(type, () => {
+        for (const ctrl of this._stepperCtrls()) {
+          ctrl.sendNow();
+          ctrl.end();
+        }
+      });
+    }
+  }
+
+  // ---- the dialog
+
+  _pickerHeadHtml() {
+    return "";
+  }
+
+  _pickerClasses() {
+    return "";
+  }
+
+  _beforePick() {}
+
+  _now() {
+    return new Date();
+  }
+
+  _pickerShellHtml() {
+    const e = escapeHtml;
+    const p = this._picker;
+    const texts = this._pickerSearchTexts();
+    return `<dialog class="picker${this._pickerClasses()}" tabindex="-1" aria-labelledby="coffee-assistant-picker-title">`
+      + `<div class="phead"><div class="prow1"><h2 id="coffee-assistant-picker-title">${e(this._pickerTitle())}</h2>`
+      + this._pickerHeadHtml()
+      + `<button class="pclose" type="button" data-action="pick-close" aria-label="${e(this._t("picker_close"))}"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>`
+      + `<div class="psub"><label class="search"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>`
+      + `<span class="sr">${e(texts.label)}</span>`
+      + `<input type="text" data-role="search" autocomplete="off" enterkeyhint="search" placeholder="${e(texts.placeholder)}" value="${e(p ? p.query : "")}"></label>`
+      + `<div class="chips${this._pickerChipsClass()}" data-role="chips">${this._pickerChipsHtml()}</div></div>`
+      + `<div class="pbody" data-role="body">${this._pickerBodyHtml()}</div></dialog>`;
+  }
+
+  _pickerChipsClass() {
+    return "";
+  }
+
+  // Redraws the parts that change (never the search field: it keeps focus).
+  _pickerRefresh() {
+    if (!this._pickerAvailable()) {
+      this._closePicker();
+      return;
+    }
+    const chips = this._q(this._pick, "[data-role=chips]");
+    const body = this._q(this._pick, "[data-role=body]");
+    const chipsHtml = this._pickerChipsHtml();
+    const bodyHtml = this._pickerBodyHtml();
+    if (chips && chipsHtml !== this._pickChipsHtml) chips.innerHTML = chipsHtml;
+    if (body && bodyHtml !== this._pickBodyHtml) body.innerHTML = bodyHtml;
+    this._pickChipsHtml = chipsHtml;
+    this._pickBodyHtml = bodyHtml;
+  }
+
+  // Opens the dialog, always reset (search empty, no filter), and fetches
+  // its data.
+  async _openPicker() {
+    if (this._picker || !this._pick) return;
+    if (!this._pickerAvailable()) return;
+    this._beforePick();
+    this._picker = this._pickerState();
+    this._pickError = false;
+    this._renderTrigger();
+    this._pick.innerHTML = this._pickerShellHtml();
+    this._pickChipsHtml = this._pickerChipsHtml();
+    this._pickBodyHtml = this._pickerBodyHtml();
+    const dlg = this._q(this._pick, "dialog");
+    if (dlg) {
+      dlg.addEventListener("cancel", () => this._closePicker(true));
+      // Closed from outside (no ``cancel``). The event comes late: only for
+      // the dialog that is still the shown one.
+      dlg.addEventListener("close", () => {
+        if (!dlg.open && this._q(this._pick, "dialog") === dlg) this._closePicker(true);
+      });
+      // Divider under the sticky title row only while the list is scrolled under it.
+      dlg.addEventListener("scroll", () => {
+        const head = this._q(dlg, ".phead");
+        if (head) head.classList.toggle("scrolled", dlg.scrollTop > 0);
+      }, { passive: true });
+      // A click on the backdrop (the dialog itself, it has no padding).
+      dlg.addEventListener("click", (ev) => {
+        if (ev.target === dlg) this._closePicker();
+      });
+      if (typeof dlg.showModal === "function") {
+        try {
+          dlg.showModal();
+        } catch (_err) {
+          dlg.setAttribute("open", "");
+        }
+      } else {
+        dlg.setAttribute("open", "");
+      }
+      lockPageScroll(dlg);
+      const input = this._q(dlg, "input[data-role=search]") || this._q(dlg, "input");
+      if (input && finePointer() && typeof input.focus === "function") input.focus();
+      // Touch: the dialog itself (no on-screen keyboard, no ring on the close button).
+      else if (!finePointer() && typeof dlg.focus === "function") dlg.focus();
+    }
+    const token = ++this._pickToken;
+    try {
+      const res = await this._fetchPick();
+      if (token !== this._pickToken || !this._picker) return;
+      this._pickArrived(res);
+    } catch (_err) {
+      if (token !== this._pickToken || !this._picker) return;
+      this._pickFailed();
+    }
+    this._pickerRefresh();
+    this._renderTrigger();
+  }
+
+  // Closes the dialog (``native``: it closed itself, Escape).
+  _closePicker(native = false) {
+    if (!this._picker) return;
+    this._picker = null;
+    this._pickToken++;
+    const dlg = this._q(this._pick, "dialog");
+    try {
+      if (!native && dlg && dlg.open && typeof dlg.close === "function") dlg.close();
+    } catch (_err) {
+      // closed
+    }
+    if (this._pick) this._pick.innerHTML = "";
+    syncPageScrollLock();
+    if (this._inner) {
+      this._renderTrigger();
+      // The button was drawn anew: the focus goes back to it.
+      const btn = this._q(this._inner, ".rbtn");
+      if (btn && typeof btn.focus === "function") btn.focus({ preventScroll: true });
+    }
+  }
+
+  _pickerInput(value) {
+    if (!this._picker) return;
+    this._picker = { ...this._picker, query: String(value == null ? "" : value) };
+    this._pickerRefresh();
+  }
+
+  _pickerFilter(kind, value) {
+    if (!this._picker) return;
+    this._picker = { ...this._picker, [kind]: value };
+    this._pickerRefresh();
+  }
+}
+
+// The button (.rbtn) of the three pickers.
+CoffeeAssistantPickerElement.buttonStyles = `  .rbtn { width: 100%; min-height: 56px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: none; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); text-align: left; cursor: pointer; }
+  .rbtn:hover:not([disabled]), .rbtn.open { background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
+  .rbtn[disabled] { opacity: 0.4; cursor: not-allowed; }
+  .rbtn:focus-visible, .pclose:focus-visible, .prow:focus-visible, .rcard:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+  .rbadge, .pbadge { flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: color-mix(in srgb, var(--primary-color) 16%, transparent); color: var(--primary-color); }
+  .rbadge { width: 36px; height: 36px; }
+  .rbadge.pourover, .pbadge.pourover { background: color-mix(in srgb, var(--warning-color) 16%, transparent); color: var(--warning-color); }
+  .rmid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .rline { min-width: 0; line-height: 21px; word-spacing: 8px; }
+  .rline .badge { display: inline-block; margin: -3px 0; vertical-align: middle; word-spacing: normal; }
+  .rpart { display: inline-block; white-space: nowrap; }
+  .rtop { font-size: 12px; color: var(--secondary-text-color); }
+  .rname { word-spacing: normal; font-size: 16px; font-weight: var(--ha-font-weight-medium, 500); }
+  .rvals { font-size: 13px; color: var(--secondary-text-color); }
+  .rtop, .rvals, .rname, .pname, .pvals { overflow-wrap: break-word; }
+`;
+CoffeeAssistantPickerElement.menuStyles = `  .menu-items { display: flex; flex-direction: column; padding: 6px 0; }
+  .menu { display: none; position: absolute; top: calc(100% + 4px); right: 0; z-index: 8; margin: 0; min-width: 220px; padding: 0; border: none; border-radius: var(--ha-card-border-radius, 12px); background: var(--card-background-color, var(--ha-card-background, var(--primary-background-color))); color: var(--primary-text-color); box-shadow: var(--ha-card-box-shadow, 0 4px 16px var(--shadow-color, color-mix(in srgb, black 25%, transparent))); box-sizing: border-box; }
+  .menu:popover-open { display: flex; flex-direction: column; }
+  /* a modal like the other dialogs: HA's shadow colour, not the theme's card shadow */
+  .menu-dialog { overscroll-behavior: contain; position: fixed; inset: 0; margin: auto; height: fit-content; max-width: calc(100vw - 32px); box-shadow: 0 12px 40px var(--shadow-color, color-mix(in srgb, black 30%, transparent)); }
+  .menu-dialog[open] { display: flex; flex-direction: column; }
+  .menu-dialog::backdrop { background: var(--mdc-dialog-scrim-color, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, brightness(68%))); }
+  .item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; border: none; background: none; color: inherit; font-family: var(--ha-font-family-body, inherit); font-size: 14px; text-align: left; cursor: pointer; }
+  .item:hover:not([disabled]) { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
+  .item[disabled] { color: var(--disabled-text-color, var(--disabled-color)); cursor: not-allowed; }
+  .item.danger:not([disabled]) { color: var(--error-color); }
+  .item svg { position: relative; width: 20px; height: 20px; fill: currentColor; flex: none; }
+  .item:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+  .sep { height: 1px; margin: 4px 0; background: var(--divider-color); }
+`;
+CoffeeAssistantPickerElement.fieldStyles = `  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; }
+  .lbl { font-size: 12px; color: var(--secondary-text-color); }
+  .field input { height: 48px; box-sizing: border-box; padding: 0 14px; border: none; border-bottom: 2px solid var(--primary-color); border-radius: 8px 8px 0 0; background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); color: var(--primary-text-color); caret-color: var(--primary-color); outline: none; font: inherit; font-size: 16px; }
+`;
+CoffeeAssistantPickerElement.formStyles = `  .error { margin: 12px 0 0; font-size: 13px; color: var(--error-color); }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+  .text-btn, .filled-btn { height: 40px; padding: 0 16px; border: none; border-radius: 20px; font: inherit; font-size: 14px; font-weight: var(--ha-font-weight-medium, 500); cursor: pointer; }
+  .text-btn { background: none; color: var(--primary-color); }
+  .filled-btn { padding: 0 20px; background: var(--primary-color); color: var(--text-primary-color); }
+  .filled-btn.danger { background: var(--error-color); }
+  .filled-btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+`;
+// The dialog's rules (1.2.0a6), drawn together with the styles above.
+CoffeeAssistantPickerElement.pickerStyles = `
+  .picker { width: min(620px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: min(760px, calc(100dvh - 48px)); --phead-h: 68px; scroll-padding-top: var(--phead-h); box-sizing: border-box; padding: 0; border: none; border-radius: 16px; overflow-x: hidden; overflow-y: auto; /* opaque: the page colour under the theme's surface */ background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); box-shadow: 0 12px 40px var(--shadow-color, color-mix(in srgb, black 30%, transparent)); }
+  .picker { overscroll-behavior: contain; }
+  .picker[open] { display: block; }
+  .picker:focus { outline: none; }
+  .picker::backdrop { background: var(--mdc-dialog-scrim-color, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, brightness(68%))); }
+  @media (max-width: 600px) { .picker { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; } }
+  .phead { position: sticky; top: 0; z-index: 2; box-sizing: border-box; height: var(--phead-h); padding: 16px 16px 8px; background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); }
+  /* The divider shows only while content has scrolled under the title row (class set on scroll); a shadow, so the head keeps its height. */
+  .phead.scrolled { box-shadow: 0 1px 0 var(--divider-color); }
+  .psub { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 12px; border-bottom: 1px solid var(--divider-color); }
+  .prow1 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .phead h2 { margin: 0; font-size: 18px; font-weight: var(--ha-font-weight-medium, 500); }
+  .pclose { flex: none; width: 44px; height: 44px; padding: 0; border: none; border-radius: 50%; background: none; color: inherit; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .pclose:hover { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
+  .search { position: relative; display: flex; align-items: center; gap: 8px; height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); color: var(--secondary-text-color); }
+  .search:focus-within { outline: 2px solid var(--primary-color); }
+  .search svg { flex: none; }
+  .search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: none; outline: none; background: none; color: var(--primary-text-color); caret-color: var(--primary-color); font: inherit; font-size: 15px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+  .chips:empty { display: none; }
+  .chip-row { display: flex; flex-wrap: wrap; column-gap: 8px; }
+  .chip-sep { flex: none; width: 1px; height: 24px; margin: 0 4px; background: var(--divider-color); }
+  .chip { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: none; background: none; color: var(--primary-text-color); font: inherit; cursor: pointer; }
+  .chip span { display: inline-flex; align-items: center; height: 36px; box-sizing: border-box; padding: 0 14px; border: 1px solid var(--divider-color); border-radius: 18px; font-size: 13px; font-weight: var(--ha-font-weight-medium, 500); white-space: nowrap; }
+  .chip.bean span { padding: 0 12px; }
+  .chip[aria-pressed="true"] span { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+  .chip:focus-visible span { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .pbody { padding: 8px 0; }
+  .plabel, .ghead { margin: 0; font-size: 12px; font-weight: var(--ha-font-weight-medium, 500); letter-spacing: 0.06em; text-transform: uppercase; color: var(--secondary-text-color); }
+  .plabel { padding: 8px 16px 4px; }
+  .ghead { padding: 10px 16px 4px; }
+  .recent { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 4px 16px 12px; }
+  .rcard { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 72px; box-sizing: border-box; padding: 10px 12px; border: 1px solid transparent; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .rcard.current { border-color: var(--primary-color); }
+  .rc-bean { font-size: 11px; color: var(--secondary-text-color); overflow-wrap: anywhere; }
+  .rc-name { font-size: 14px; font-weight: var(--ha-font-weight-medium, 500); overflow-wrap: anywhere; }
+  .rc-last { margin-top: auto; font-size: 12px; color: var(--primary-color); }
+  .prow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; box-sizing: border-box; padding: 8px 16px; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .prow:hover { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
+  .prow.current { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+  .pbadge { width: 32px; height: 32px; }
+  .pmid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .pname { font-size: 15px; font-weight: var(--ha-font-weight-medium, 500); }
+  .pvals { font-size: 13px; color: var(--secondary-text-color); }
+  .pright { flex: none; display: flex; flex-direction: column; align-items: flex-end; min-width: 96px; font-size: 12px; color: var(--secondary-text-color); }
+  .pcheck { flex: none; width: 20px; height: 20px; color: var(--primary-color); }
+  .ploading { display: flex; flex-direction: column; gap: 8px; min-height: 240px; padding: 8px 16px; box-sizing: border-box; }
+  .pskel { display: block; height: 52px; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
+  .pempty { margin: 0; padding: 24px 16px; font-size: 14px; color: var(--secondary-text-color); }
+`;
+
+// Tile feature (0.9.0): the recipe of the same scale in the pump profile
+// tile, first row (decision 0055, variant A). Home Assistant's own
+// select-options feature, pointed at the recipe select (like the bean
+// select), with the "modified" badge and a ⋮ menu: save, save as new
+// recipe…, discard changes, rename…, delete… (only delete asks). The
+// controls a recipe differs in are marked by the profile preview (ratio,
+// target time / pump power) and the bean select; the tile's own profile
+// dropdown cannot be marked from a feature.
+class CoffeeAssistantRecipeSelect extends CoffeeAssistantPickerElement {
+  constructor() {
+    super();
+    this._recipe = null; // the recipe select's entity id
+    this._btnHtml = null;
+    this._pickList = null; // the list the picker last fetched
+    this._bar = null;
+    this._barHtml = null;
+    this._dlg = null;
+    this._dialog = null; // {kind: "save_new" | "rename" | "delete", ...}
+    this._menuOpen = false;
+    this._entryId = null; // from the websocket list (services need it)
+    this._busy = false;
+    // 1.1.0: which recipes are built in / pour-over (marked, built-ins first).
+    this._rl = new RecipeListLoader(() => this._update());
+    if (this.shadowRoot && this.shadowRoot.addEventListener) {
+      this.shadowRoot.addEventListener("keydown", (ev) => {
+        if (ev.target && ev.target.dataset && ev.target.dataset.role === "search") return;
+        if (ev.key === "Enter" && ev.target && ev.target.localName === "input") {
+          ev.preventDefault();
+          this._submit(ev.target.value);
+        }
+      });
+    }
+  }
+
+  static getStubConfig() {
+    return { type: "custom:coffee-assistant-recipe-select" };
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    // Nothing of ours changed: no update (a recipe list waiting for its retry goes on).
+    if ((!this._rl || this._rl.retryAt == null) && !hassMoved(this, hass)) return;
+    this._update();
+  }
+
+  disconnectedCallback() {
+    restoreFeatureWrapper(this);
+    // Moved or removed (dashboard edit, view change): an open menu or
+    // dialog is dropped, not shown again in place on reattaching.
+    this._unwatchAnchor();
+    this._menuOpen = false;
+    this._barHtml = null;
+    this._dialog = null;
+    this._busy = false;
+    this._closePicker();
+    if (this._dlg) this._dlg.innerHTML = "";
+    syncPageScrollLock(); // the ⋮ menu's dialog went with the element
+  }
+
+  // The recipe button (in a wrapper), the bar (badge, mark, ⋮ menu) and the
+  // dialog host (name dialogs and the picker); made once.
+  _native() {
+    if (this._inner) return this._inner;
+    const el = document.createElement("div");
+    el.className = "recipe";
+    if (el.style) {
+      el.style.display = "block";
+      el.style.minWidth = "0";
+    }
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const dlg = document.createElement("div");
+    dlg.className = "dlg-host";
+    this._sendGrindOnTouch(el);
+    this.shadowRoot.appendChild(el);
+    this.shadowRoot.appendChild(bar);
+    this.shadowRoot.appendChild(dlg);
+    this._inner = el;
+    this._bar = bar;
+    this._dlg = dlg;
+    this._pick = dlg; // the picker is a dialog too: it uses the dialog host (never both open)
+    return el;
+  }
+
   _state() {
     return this._recipe && this._hass ? this._hass.states[this._recipe] || null : null;
   }
@@ -11707,7 +13395,13 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     if (!this._config || !this._hass) return;
     const recipe = findRecipeSelect(this._hass, this._context);
     const inner = recipe ? this._native() : null;
-    setFeatureHidden(this, !inner, "flex");
+    if (!inner) {
+      // A dialog of a hidden feature is not seen, but it blocks the page.
+      this._closePicker();
+      this._closeMenu();
+      if (this._dialog) this._closeDialog();
+    }
+    setFeatureHidden(this, !inner, "grid");
     if (!inner) return;
     if (recipe !== this._recipe) {
       this._closePicker();
@@ -11715,7 +13409,12 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
       this._entryId = null;
       this._pickList = null;
     }
-    this._rl.sync(this._hass, recipe, this._language());
+    // The bean's options too: a renamed bean that renames no recipe changes
+    // nothing of the recipe select, but the name the button shows.
+    const beanId = pickBean(this._hass, siblingSelects(this._hass, this._context, "bean"));
+    const beanState = beanId ? this._hass.states[beanId] : null;
+    const beanOptions = ((beanState && beanState.attributes && beanState.attributes.options) || []).join("\u0001");
+    this._rl.sync(this._hass, recipe, this._language(), undefined, beanOptions);
     this._renderButton();
     this._renderBar();
     if (this._picker) this._pickerRefresh();
@@ -11745,6 +13444,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     this._barHtml = html;
     this._bar.innerHTML = html;
     if (this._menuOpen) this._showMenu();
+    syncPageScrollLock();
   }
 
   // The words the picker and the button use for times and values.
@@ -11769,7 +13469,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
   }
 
   // Row 1: the recipe button (1.2.0a6): icon of the method, "Recipe · bean",
-  // the short name, "Dose … · Grind setting …", chevron. Without a chosen
+  // the short name, "Dose … · Grind setting …". Without a chosen
   // recipe "No recipe"; while the list is not loaded the name of the select
   // and a reserved values line (never another recipe's values).
   _buttonHtml() {
@@ -11781,7 +13481,6 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const name = menu.chosen ? recipeShortName(menu.chosen, bean) : this._t("picker_no_recipe");
     let values = "";
     if (menu.chosen) values = entry ? this._buttonValuesHtml(entry) : "&nbsp;";
-    const cls = `rbtn${menu.modified ? " mod" : ""}${this._picker ? " open" : ""}`;
     // The "modified" badge sits in the name line after the name (the name
     // truncates first); the bean and values lines keep their full width.
     // Lines wrap between words (never inside a value part) instead of
@@ -11790,13 +13489,15 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const badge = menu.modified
       ? `<span class="badge" data-role="modified" title="${e(this._t("recipe_modified_hint"))}">${e(this._t("recipe_modified"))}</span>`
       : "";
-    return `<button class="${cls}" type="button" data-action="pick-open" aria-haspopup="dialog" aria-expanded="${!!this._picker}"${menu.available ? "" : " disabled"}>`
-      + `<span class="rbadge${menu.pour ? " pourover" : ""}" aria-hidden="true">${methodIconSvg(menu.pour ? "pourover" : "espresso", 20, !menu.pour)}</span>`
-      + `<span class="rmid"><span class="rtop">${e(top)}</span><span class="rline"><span class="rname">${e(name)}</span>${badge ? " " + badge : ""}</span>`
-      + (menu.chosen ? `<span class="rvals">${values}</span>` : "")
-      + `</span>`
-      + `<svg class="rchev" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>`
-      + `</button>`;
+    return pickerButtonHtml({
+      cls: `rbtn${menu.modified ? " mod" : ""}${this._picker ? " open" : ""}`,
+      expanded: !!this._picker,
+      disabled: !menu.available,
+      badgeCls: menu.pour ? " pourover" : "",
+      icon: methodIconSvg(menu.pour ? "pourover" : "espresso", 20, !menu.pour),
+      mid: `<span class="rtop">${e(top)}</span><span class="rline"><span class="rname">${e(name)}</span>${badge ? " " + badge : ""}</span>`
+        + (menu.chosen ? `<span class="rvals">${values}</span>` : ""),
+    });
   }
 
   _renderButton() {
@@ -11836,7 +13537,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     p.method = model.method;
     p.bean = model.bean;
     const e = escapeHtml;
-    const chip = (action, value, label, on, extra = "") => `<button class="chip${extra}" type="button" data-action="${action}" data-value="${e(value)}" aria-pressed="${on}"><span>${e(label)}</span></button>`;
+    const chip = pickerChipHtml;
     const methods = [[PICK_ALL, "picker_method_all"], ["espresso", "picker_method_espresso"], ["pourover", "picker_method_pourover"]]
       .map(([v, k]) => chip("pick-method", v, this._t(k), p.method === v)).join("");
     const beans = chip("pick-bean", PICK_ALL, this._t("picker_beans_all"), p.bean === PICK_ALL, " bean")
@@ -11886,126 +13587,50 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
             + `<span class="pbadge ${r.method}" aria-hidden="true">${methodIconSvg(r.method, 18)}</span>`
             + `<span class="pmid"><span class="pname">${e(r.short)}</span><span class="pvals">${this._buttonValuesHtml(r.recipe)}</span></span>`
             + `<span class="pright"><span>${e(formatLastUsed(r.recipe.last_used, now, language, words))}</span><span>${n ? e(this._t("picker_brewed").replace("{n}", String(n))) : "&nbsp;"}</span></span>`
-            + `<span class="pcheck" aria-hidden="true">${cur ? `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>` : ""}</span></button>`;
+            + `<span class="pcheck" aria-hidden="true">${cur ? PICK_CHECK : ""}</span></button>`;
         }).join("") + `</div>`;
     }
     if (model.empty) html += `<p class="pempty">${e(this._t("picker_empty"))}</p>`;
     return html;
   }
 
-  _pickerShellHtml() {
-    const e = escapeHtml;
-    const p = this._picker;
-    return `<dialog class="picker" tabindex="-1" aria-labelledby="coffee-assistant-picker-title">`
-      + `<div class="phead"><div class="prow1"><h2 id="coffee-assistant-picker-title">${e(this._t("picker_title"))}</h2>`
-      + `<button class="pclose" type="button" data-action="pick-close" aria-label="${e(this._t("picker_close"))}"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>`
-      + `<div class="psub"><label class="search"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>`
-      + `<span class="sr">${e(this._t("picker_search_label"))}</span>`
-      + `<input type="text" data-role="search" autocomplete="off" enterkeyhint="search" placeholder="${e(this._t("picker_search_placeholder"))}" value="${e(p ? p.query : "")}"></label>`
-      + `<div class="chips" data-role="chips">${this._pickerChipsHtml()}</div></div>`
-      + `<div class="pbody" data-role="body">${this._pickerBodyHtml()}</div></dialog>`;
+  _pickerTitle() {
+    return this._t("picker_title");
   }
 
-  // Redraws the parts that change (never the search field: it keeps focus).
-  _pickerRefresh() {
-    const menu = recipeMenu(this._state());
-    if (!menu.available) {
-      this._closePicker();
-      return;
-    }
-    const chips = this._q(this._pick, "[data-role=chips]");
-    const body = this._q(this._pick, "[data-role=body]");
-    const chipsHtml = this._pickerChipsHtml();
-    const bodyHtml = this._pickerBodyHtml();
-    if (chips && chipsHtml !== this._pickChipsHtml) chips.innerHTML = chipsHtml;
-    if (body && bodyHtml !== this._pickBodyHtml) body.innerHTML = bodyHtml;
-    this._pickChipsHtml = chipsHtml;
-    this._pickBodyHtml = bodyHtml;
+  _pickerSearchTexts() {
+    return { label: this._t("picker_search_label"), placeholder: this._t("picker_search_placeholder") };
   }
 
-  // Opens the picker, always reset (search empty, all methods, all beans),
-  // and fetches the list again (the counts and last uses change with every
-  // brew; what is known shows meanwhile).
-  async _openPicker() {
-    if (this._picker || !this._pick) return;
-    if (!recipeMenu(this._state()).available) return;
+  _pickerAvailable() {
+    return recipeMenu(this._state()).available;
+  }
+
+  _pickerState() {
+    return { query: "", method: PICK_ALL, bean: PICK_ALL };
+  }
+
+  _beforePick() {
     this._closeMenu();
-    this._picker = { query: "", method: PICK_ALL, bean: PICK_ALL };
-    this._pickError = false;
-    this._renderButton();
-    this._pick.innerHTML = this._pickerShellHtml();
-    this._pickChipsHtml = this._pickerChipsHtml();
-    this._pickBodyHtml = this._pickerBodyHtml();
-    const dlg = this._q(this._pick, "dialog");
-    if (dlg) {
-      dlg.addEventListener("cancel", () => this._closePicker(true));
-      // Divider under the sticky title row only while the list is scrolled under it.
-      dlg.addEventListener("scroll", () => {
-        const head = this._q(dlg, ".phead");
-        if (head) head.classList.toggle("scrolled", dlg.scrollTop > 0);
-      }, { passive: true });
-      // A click on the backdrop (the dialog itself, it has no padding).
-      dlg.addEventListener("click", (ev) => {
-        if (ev.target === dlg) this._closePicker();
-      });
-      if (typeof dlg.showModal === "function") {
-        try {
-          dlg.showModal();
-        } catch (_err) {
-          dlg.setAttribute("open", "");
-        }
-      } else {
-        dlg.setAttribute("open", "");
-      }
-      const input = this._q(dlg, "input");
-      if (input && finePointer() && typeof input.focus === "function") input.focus();
-      // Touch: the dialog itself (no on-screen keyboard, no ring on the close button).
-      else if (!finePointer() && typeof dlg.focus === "function") dlg.focus();
-    }
-    const token = ++this._pickToken;
-    try {
-      const res = await this._list();
-      if (token !== this._pickToken || !this._picker) return;
-      this._pickList = res && Array.isArray(res.recipes) ? res : null;
-      this._pickError = !this._pickList;
-    } catch (_err) {
-      if (token !== this._pickToken || !this._picker) return;
-      this._pickError = !this._pickRecipes().length;
-    }
-    this._pickerRefresh();
+  }
+
+  _renderTrigger() {
     this._renderButton();
   }
 
-  // Closes the picker (``native``: the dialog closed itself, Escape).
-  _closePicker(native = false) {
-    if (!this._picker) return;
-    this._picker = null;
-    this._pickToken++;
-    const dlg = this._q(this._pick, "dialog");
-    try {
-      if (!native && dlg && dlg.open && typeof dlg.close === "function") dlg.close();
-    } catch (_err) {
-      // closed
-    }
-    if (this._pick) this._pick.innerHTML = "";
-    if (this._inner) {
-      this._renderButton();
-      // The button was drawn anew: the focus goes back to it.
-      const btn = this._q(this._inner, ".rbtn");
-      if (btn && typeof btn.focus === "function") btn.focus();
-    }
+  // Fetches the list again (the counts and last uses change with every
+  // brew; what is known shows meanwhile).
+  _fetchPick() {
+    return this._list();
   }
 
-  _pickerInput(value) {
-    if (!this._picker) return;
-    this._picker = { ...this._picker, query: String(value == null ? "" : value) };
-    this._pickerRefresh();
+  _pickArrived(res) {
+    this._pickList = res && Array.isArray(res.recipes) ? res : null;
+    this._pickError = !this._pickList;
   }
 
-  _pickerFilter(kind, value) {
-    if (!this._picker) return;
-    this._picker = { ...this._picker, [kind]: value };
-    this._pickerRefresh();
+  _pickFailed() {
+    this._pickError = !this._pickRecipes().length;
   }
 
   // A recipe chosen in the picker: a grind tap first (the tap series ends),
@@ -12043,10 +13668,6 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     if (popoverSupported()) return `<div class="menu" popover="auto">${inner}</div>`;
     // No padding on the dialog itself: a click on it is a backdrop click.
     return `<dialog class="menu menu-dialog">${inner}</dialog>`;
-  }
-
-  _q(root, sel) {
-    return root && root.querySelector ? root.querySelector(sel) : null;
   }
 
   // The ⋮ button moves while the menu is open (the page or one of Home
@@ -12091,6 +13712,9 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
           this._renderBar();
         };
         menu.addEventListener("cancel", closed); // Escape
+        menu.addEventListener("close", () => { // from outside
+          if (!menu.open && this._q(this._bar, ".menu") === menu) closed();
+        });
         // A click on the backdrop (outside the dialog's box) closes it.
         menu.addEventListener("click", (ev) => {
           const box = menu.querySelector && menu.querySelector(".menu-items");
@@ -12110,6 +13734,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
         } catch (_err) {
           menu.setAttribute("open", "");
         }
+        lockPageScroll(menu);
       }
       return;
     }
@@ -12396,6 +14021,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
     const d = this._dialog;
     if (!d) {
       this._dlg.innerHTML = "";
+      syncPageScrollLock();
       return;
     }
     const title = this._t(d.kind === "save_new" ? "recipe_save_new_title"
@@ -12432,6 +14058,12 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
         this._dialog = null;
         this._renderDialog();
       });
+      el.addEventListener("close", () => { // without ``cancel``: hidden, or from outside
+        if (!el.open && this._q(this._dlg, "dialog") === el) {
+          this._dialog = null;
+          this._renderDialog();
+        }
+      });
       if (typeof el.showModal === "function") {
         try {
           el.showModal();
@@ -12441,6 +14073,7 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
       } else {
         el.setAttribute("open", "");
       }
+      lockPageScroll(el);
       const input = this._q(el, "input");
       if (input && typeof input.focus === "function" && !d.loading) {
         input.focus();
@@ -12490,117 +14123,1334 @@ class CoffeeAssistantRecipeSelect extends HTMLElement {
 // Theme tokens only: the badge and the marked controls in the warning
 // colour, the dialog like Home Assistant's dialogs (surface, primary).
 CoffeeAssistantRecipeSelect.styles = `
-  :host { position: relative; gap: 8px; align-items: center; width: 100%; }
-  .recipe { display: block; flex: 1 1 auto; min-width: 0; }
-  .rbtn { width: 100%; min-height: 56px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: none; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); text-align: left; cursor: pointer; }
-  .rbtn:hover:not([disabled]), .rbtn.open { background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
-  .rbtn[disabled] { opacity: 0.4; cursor: not-allowed; }
-  .rbtn:focus-visible, .pclose:focus-visible, .prow:focus-visible, .rcard:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
-  .rbadge, .pbadge { flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: color-mix(in srgb, var(--primary-color) 16%, transparent); color: var(--primary-color); }
-  .rbadge { width: 36px; height: 36px; }
-  .rbadge.pourover, .pbadge.pourover { background: color-mix(in srgb, var(--warning-color) 16%, transparent); color: var(--warning-color); }
-  .rmid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .rline { min-width: 0; line-height: 21px; word-spacing: 8px; }
-  .rline .badge { display: inline-block; margin: -3px 0; vertical-align: middle; word-spacing: normal; }
-  .rpart { display: inline-block; white-space: nowrap; }
-  .rtop { font-size: 12px; color: var(--secondary-text-color); }
-  .rname { word-spacing: normal; font-size: 16px; font-weight: var(--ha-font-weight-medium, 500); }
-  .rvals { font-size: 13px; color: var(--secondary-text-color); }
-  .rtop, .rvals, .rname, .pname, .pvals { overflow-wrap: break-word; }
-  .rchev { flex: none; color: var(--secondary-text-color); }
-  .bar { display: contents; }
+  /* one grid cell: the recipe button and, over its top right corner, ⋮ (both
+     start at the row's top, also in a feature row higher than the button) */
+  :host { position: relative; grid-template-columns: minmax(0, 1fr); align-content: center; width: 100%; }
+  .recipe { display: block; grid-area: 1 / 1; min-width: 0; }
+${CoffeeAssistantPickerElement.buttonStyles}  .bar { display: contents; }
   .badge { flex: none; padding: 2px 8px; border-radius: 10px; font-family: var(--ha-font-family-body, inherit); font-size: 11px; font-weight: var(--ha-font-weight-medium, 500); line-height: 1.4; color: var(--primary-text-color); background: color-mix(in srgb, ${WARN_COLOR} 22%, transparent); border: 1px solid ${WARN_COLOR}; white-space: nowrap; }
-  .more { position: relative; flex: none; width: var(--feature-height, 42px); height: var(--feature-height, 42px); padding: 0; border: none; border-radius: var(--feature-border-radius, 12px); color: var(--primary-text-color); background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-  .more::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background-color: var(--control-select-menu-background-color, var(--disabled-color)); opacity: var(--control-select-menu-background-opacity, 0.2); pointer-events: none; }
+  .recipe .rbtn { padding-right: 56px; } /* the ⋮ target (44px, 6px from the edge) and 6px to the text */
+  .more { grid-area: 1 / 1; justify-self: right; align-self: start; position: relative; width: 44px; height: 44px; margin: 6px 6px 0 0; padding: 0; border: none; border-radius: 50%; color: var(--primary-text-color); background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .more::after { content: ""; position: absolute; inset: 0; } /* the whole 44px square taps, also the corners the circle cuts */
+  .more:hover:not([disabled]) { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
   .more[disabled] { opacity: 0.4; cursor: not-allowed; }
-  .more svg, .item svg { position: relative; width: 20px; height: 20px; fill: currentColor; flex: none; }
-  .more:focus-visible, .item:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
-  .menu-items { display: flex; flex-direction: column; padding: 6px 0; }
-  .menu { display: none; position: absolute; top: calc(100% + 4px); right: 0; z-index: 8; margin: 0; min-width: 220px; padding: 0; border: none; border-radius: var(--ha-card-border-radius, 12px); background: var(--card-background-color, var(--ha-card-background, var(--primary-background-color))); color: var(--primary-text-color); box-shadow: var(--ha-card-box-shadow, 0 4px 16px var(--shadow-color, color-mix(in srgb, black 25%, transparent))); box-sizing: border-box; }
-  .menu:popover-open { display: flex; flex-direction: column; }
-  /* a modal like the other dialogs: HA's shadow colour, not the theme's card shadow */
-  .menu-dialog { position: fixed; inset: 0; margin: auto; height: fit-content; max-width: calc(100vw - 32px); box-shadow: 0 12px 40px var(--shadow-color, color-mix(in srgb, black 30%, transparent)); }
-  .menu-dialog[open] { display: flex; flex-direction: column; }
-  .menu-dialog::backdrop { background: var(--mdc-dialog-scrim-color, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, brightness(68%))); }
-  .item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; border: none; background: none; color: inherit; font-family: var(--ha-font-family-body, inherit); font-size: 14px; text-align: left; cursor: pointer; }
-  .item:hover:not([disabled]) { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
-  .item[disabled] { color: var(--disabled-text-color, var(--disabled-color)); cursor: not-allowed; }
-  .item.danger:not([disabled]) { color: var(--error-color); }
-  .sep { height: 1px; margin: 4px 0; background: var(--divider-color); }
-  .dialog { width: min(440px, calc(100vw - 32px)); box-sizing: border-box; padding: 24px; border: none; border-radius: var(--ha-dialog-border-radius, 24px); /* opaque: the page colour under the theme's surface (which may be translucent) */ background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); }
+  .more svg { width: 20px; height: 20px; fill: currentColor; }
+  .more:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+  .dlg-host { display: contents; } /* no grid row for the dialogs */
+${CoffeeAssistantPickerElement.menuStyles}  .dialog { width: min(440px, calc(100vw - 32px)); box-sizing: border-box; padding: 24px; border: none; border-radius: var(--ha-dialog-border-radius, 24px); /* opaque: the page colour under the theme's surface (which may be translucent) */ background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); }
+  .dialog { overscroll-behavior: contain; }
   .dialog::backdrop { background: var(--mdc-dialog-scrim-color, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, brightness(68%))); }
   .dialog h2 { margin: 0 0 18px; font-size: 22px; font-weight: 400; }
-  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; }
-  .lbl { font-size: 12px; color: var(--secondary-text-color); }
-  .field input { height: 48px; box-sizing: border-box; padding: 0 14px; border: none; border-bottom: 2px solid var(--primary-color); border-radius: 8px 8px 0 0; background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); color: var(--primary-text-color); caret-color: var(--primary-color); outline: none; font: inherit; font-size: 16px; }
-  .values { display: flex; flex-direction: column; padding: 4px 14px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 5%, transparent); }
+${CoffeeAssistantPickerElement.fieldStyles}  .values { display: flex; flex-direction: column; padding: 4px 14px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 5%, transparent); }
   .kv { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; font-size: 13px; border-bottom: 1px solid var(--divider-color); }
   .kv:last-child { border-bottom: none; }
   .k { color: var(--secondary-text-color); }
   .v { text-align: right; overflow-wrap: anywhere; }
   .hint, .text { margin: 18px 0 0; font-size: 12px; line-height: 1.5; color: var(--secondary-text-color); }
   .text { font-size: 14px; color: var(--primary-text-color); margin-top: 0; }
-  .error { margin: 12px 0 0; font-size: 13px; color: var(--error-color); }
-  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
-  .text-btn, .filled-btn { height: 40px; padding: 0 16px; border: none; border-radius: 20px; font: inherit; font-size: 14px; font-weight: var(--ha-font-weight-medium, 500); cursor: pointer; }
-  .text-btn { background: none; color: var(--primary-color); }
-  .filled-btn { padding: 0 20px; background: var(--primary-color); color: var(--text-primary-color); }
-  .filled-btn.danger { background: var(--error-color); }
-  .filled-btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+${CoffeeAssistantPickerElement.formStyles}`;
+
+
+// ------------------------------------------- bean and brew profile pickers
+//
+// Decision 0095: the bean and the brew profile of the recipe tile are buttons
+// like the recipe button; each opens a picker dialog. Both dialogs read one
+// websocket answer (``coffee_assistant/choices``). The functions here hold the
+// logic (no DOM), the classes below draw it.
+
+const PROFILE_GROUPS = ["flow", "pressure", "power", "pourover"];
+const BEAN_RECENT_DAYS = 14;
+
+// What the profile picker shows for the profiles of the answer and the
+// user's choices (``state``: {query, group: "all" | group, origin: null |
+// "own" | "builtin"}): the offered group and origin chips, the last used
+// profiles (only with no search and no filter), the groups and whether
+// nothing matches.
+function profileModel(profiles, state, language) {
+  const all = Array.isArray(profiles) ? profiles : [];
+  const cmp = (a, b) => pickerCompare(a.name, b.name, language) || pickerCompare(a.id, b.id, language);
+  const present = PROFILE_GROUPS.filter((g) => all.some((p) => p.group === g));
+  const hasOrigins = all.some((p) => p.builtin) && all.some((p) => !p.builtin);
+  // A filter whose chip is not drawn, or whose value is gone, counts as "all".
+  const group = present.length > 1 && present.includes(state.group) ? state.group : PICK_ALL;
+  const origin = hasOrigins && (state.origin === "own" || state.origin === "builtin") ? state.origin : null;
+  const terms = foldText(state.query || "").split(/\s+/).filter(Boolean);
+  const filtered = !!(terms.length || group !== PICK_ALL || origin);
+  const shown = all.filter((p) => {
+    if (group !== PICK_ALL && p.group !== group) return false;
+    if (origin && p.builtin !== (origin === "builtin")) return false;
+    const hay = foldText(`${p.name} ${(p.phases || []).join(" ")}`);
+    return terms.every((t) => hay.includes(t));
+  });
+  const groups = PROFILE_GROUPS
+    .map((g) => ({ key: g, items: shown.filter((p) => p.group === g).sort(cmp) }))
+    .filter((g) => g.items.length);
+  const recent = filtered ? [] : all
+    .filter((p) => !p.unavailable && recipeLastUsed(p) != null)
+    .sort((a, b) => recipeLastUsed(b) - recipeLastUsed(a) || cmp(a, b))
+    .slice(0, PICK_RECENT_MAX);
+  return { group, origin, present, hasOrigins, recent, groups, empty: !shown.length };
+}
+
+// The usage group of a bean: never brewed, brewed within the last
+// BEAN_RECENT_DAYS calendar days, or longer ago.
+function beanUsageGroup(bean, now) {
+  const t = recipeLastUsed(bean);
+  if (t == null) return "new";
+  const day = (x) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  return Math.round((day(now) - day(new Date(t))) / 86400000) <= BEAN_RECENT_DAYS ? "used" : "old";
+}
+
+// What the bean picker shows (``state``: {query, method: "all" | "espresso" |
+// "pourover"}): the groups by usage, alphabetical in each. A method filter
+// needs recipes of both methods; a bean without a recipe is under "all" only.
+function beanModel(beans, state, now, language) {
+  const all = Array.isArray(beans) ? beans : [];
+  const has = (b, m) => (b.recipes || []).some((r) => r.method === m);
+  const methods = all.some((b) => has(b, "espresso")) && all.some((b) => has(b, "pourover"));
+  const method = methods && (state.method === "espresso" || state.method === "pourover") ? state.method : PICK_ALL;
+  const terms = foldText(state.query || "").split(/\s+/).filter(Boolean);
+  const shown = all.filter((b) => (method === PICK_ALL || has(b, method)) && terms.every((t) => foldText(b.name).includes(t)));
+  const groups = ["new", "used", "old"]
+    .map((key) => ({
+      key,
+      items: shown.filter((b) => beanUsageGroup(b, now) === key)
+        .sort((a, b) => pickerCompare(a.name, b.name, language) || pickerCompare(a.id, b.id, language)),
+    }))
+    .filter((g) => g.items.length);
+  return { method, methods, groups, empty: !shown.length };
+}
+
+// Why a bean name is refused (the integration's rules as ``bean_name`` of
+// the answer lists them), or null. ``own``: the bean that is renamed.
+function beanNameError(name, beans, own, rules) {
+  const low = String(name || "").trim().toLowerCase();
+  if (!low) return null;
+  if (((rules && rules.reserved) || []).includes(low)) return "reserved";
+  return (beans || []).some((b) => b.id !== own && String(b.name).trim().toLowerCase() === low) ? "taken" : null;
+}
+
+// The hint under the rename field: how many recipes are renamed with the
+// bean, with one example (null: none, or nothing changes).
+function beanRenameHint(bean, name) {
+  const typed = String(name || "").trim();
+  if (!bean || !typed || typed === bean.name) return null;
+  const moved = (bean.recipes || []).filter((r) => r.follows_rename);
+  if (!moved.length) return null;
+  return { count: moved.length, example: `${typed} ${String(moved[0].name).slice(String(bean.name).length + 1)}` };
+}
+
+// A profile's shape, small: no texts, no hatching. ``data``: the answer's
+// full_flow / pump_min / model_min / max_pressure.
+function miniGraphHtml(profile, data, width, height) {
+  const def = (profile && profile.definition) || {};
+  const W = 100;
+  const H = 36;
+  const top = 4;
+  const bottom = H - 2;
+  const line = (d, color, extra = "") => `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"${extra}></path>`;
+  const area = (d, color, opacity) => `<path d="${d}" fill="${color}" fill-opacity="${opacity}" stroke="none"></path>`;
+  const y = (p) => bottom - (Math.max(0, Math.min(100, p)) / 100) * (bottom - top);
+  let body = "";
+  if (profile && profile.method === "pourover") {
+    const model = pourModel(def, 100);
+    const x = (t) => 1 + (t / model.xmax) * (W - 2);
+    const gy = (g) => bottom - Math.max(0, Math.min(1, g / model.total)) * (bottom - top);
+    body = line(model.ramps.pts.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${gy(p[1]).toFixed(1)}`).join(""), FLOW_COLOR);
+  } else if (def.standard) {
+    body = line(`M1,${top}L${W - 1},${top}`, PUMP_COLOR);
+  } else if (def.throttle === "target_time") {
+    body = line(`M1,${top}L${W - 1},${top}`, PUMP_COLOR, ' stroke-dasharray="4 3"');
+  } else {
+    const preview = profilePreview(def, data && data.full_flow, (data && data.pump_min) || 0, data && data.model_min, data && data.max_pressure);
+    if (preview && preview.kind === "graph" && preview.tMax > 0) {
+      const x = (t) => 1 + (t / preview.tMax) * (W - 2);
+      const colorOf = (seg) => (seg.kind === "pressure" ? PRESSURE_COLOR : seg.kind === "flow" || seg.flow != null ? FLOW_COLOR : PUMP_COLOR);
+      body = preview.segments.map((seg) => {
+        const fade = seg.fade ? ' stroke-opacity="0.45"' : "";
+        if (seg.type === "pause") {
+          return line(`M${x(seg.t0).toFixed(1)},${bottom}L${x(seg.t1).toFixed(1)},${bottom}`, PUMP_COLOR, ' stroke-dasharray="1 4"' + fade);
+        }
+        const color = colorOf(seg);
+        if (seg.type === "open") {
+          const x0 = x(seg.t0).toFixed(1);
+          const x1 = x(seg.t1).toFixed(1);
+          const y0 = (seg.level != null ? y(seg.level) : top).toFixed(1);
+          return area(`M${x0},${y0}L${x1},${y0}L${x1},${bottom}L${x0},${bottom}Z`, color, seg.fade ? 0.12 : 0.24)
+            + (seg.level != null ? line(`M${x0},${y0}L${x1},${y0}`, color, fade) : "");
+        }
+        const d = seg.pts.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+        const ramp = (seg.kind === "pressure" || seg.kind === "flow") && seg.pts.length > 1
+          ? area(`${d}L${x(seg.pts[seg.pts.length - 1][0]).toFixed(1)},${bottom}L${x(seg.pts[0][0]).toFixed(1)},${bottom}Z`, color, 0.24) : "";
+        return ramp + line(d, color, (seg.dashed ? ' stroke-dasharray="4 3"' : "") + fade);
+      }).join("");
+    }
+  }
+  return `<svg class="mini" width="${width}" height="${height}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">`
+    + `<line x1="1" x2="${W - 1}" y1="${bottom}" y2="${bottom}" stroke="var(--divider-color)" stroke-width="1" vector-effect="non-scaling-stroke"></line>${body}</svg>`;
+}
+
+const PICK_PLUS = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`;
+
+// What the bean and the profile feature share: the button's wrapper, one
+// websocket answer per opening, rows of choices. A subclass gives the entity
+// (``_entity``), the data key (``_dataKey``) and the texts.
+class CoffeeAssistantChoiceElement extends CoffeeAssistantPickerElement {
+  constructor() {
+    super();
+    this._entity = null;
+    this._data = null; // the choices answer of this opening
+    this._dataFor = null; // the option lists it was fetched for
+    this._fresh = false; // the latest fetch answered
+    this._fetchFailed = false;
+    this._job = null; // the latest _refetch
+    this._btnHtml = null;
+  }
+
+  disconnectedCallback() {
+    restoreFeatureWrapper(this);
+    this._closePicker();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    // (An explicit entity of the config may be no entity of this integration.)
+    if (!hassMoved(this, hass, this._config && this._config.entity ? [String(this._config.entity)] : [])) return;
+    this._update();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  _state() {
+    return this._entity && this._hass ? this._hass.states[this._entity] || null : null;
+  }
+
+  // unavailable / unknown is not knowing: nothing can be chosen.
+  _available() {
+    return isKnownState(this._state());
+  }
+
+  // What the answer depends on: the options of the select, and the recipe
+  // select of the scale (recipes are counted per bean and profile).
+  _optionsKey() {
+    const st = this._state();
+    const rid = this._hass ? findRecipeSelect(this._hass, this._context) : null;
+    const recipe = rid ? this._hass.states[rid] : null;
+    const list = (x) => ((x && x.attributes && x.attributes.options) || []).join("\u0001");
+    return [list(st), recipe ? recipe.state : "", list(recipe)].join("\u0000");
+  }
+
+  // The answer is there and belongs to the present options.
+  _current() {
+    return this._fresh && this._dataFor === this._optionsKey();
+  }
+
+  _build() {
+    if (this._inner) return this._inner;
+    const wrap = document.createElement("div");
+    wrap.className = "choice";
+    if (wrap.style) {
+      wrap.style.display = "block";
+      wrap.style.width = "100%";
+    }
+    const style = document.createElement("style");
+    style.textContent = CoffeeAssistantPickerElement.buttonStyles + CoffeeAssistantPickerElement.menuStyles
+      + CoffeeAssistantPickerElement.fieldStyles + CoffeeAssistantPickerElement.formStyles
+      + CoffeeAssistantPickerElement.pickerStyles + CoffeeAssistantChoiceElement.styles;
+    const dlg = document.createElement("div");
+    dlg.className = "dlg-host";
+    this._sendGrindOnTouch(wrap);
+    this.shadowRoot.appendChild(wrap);
+    this.shadowRoot.appendChild(style);
+    this.shadowRoot.appendChild(dlg);
+    this._inner = wrap;
+    this._pick = dlg;
+    return wrap;
+  }
+
+  _pickerAvailable() {
+    // Once open, the dialog stays (a typed entry is never lost); choosing is
+    // refused while the select is not available.
+    return !!this._picker || this._available();
+  }
+
+  _pickerClasses() {
+    return " compact";
+  }
+
+  _fetchChoices() {
+    return this._hass.callWS({ type: `${DOMAIN}/choices`, entity_id: this._entity, language: this._language() });
+  }
+
+  _validChoices(res) {
+    return !!res && Array.isArray(res.profiles) && Array.isArray(res.beans);
+  }
+
+  async _fetchPick() {
+    this._dataFor = this._optionsKey();
+    this._fresh = false;
+    this._fetchFailed = false;
+    return this._fetchChoices();
+  }
+
+  _pickArrived(res) {
+    const valid = this._validChoices(res);
+    if (valid) this._data = res;
+    this._fresh = valid;
+    this._fetchFailed = !valid;
+    this._pickError = !this._data;
+  }
+
+  _pickFailed() {
+    this._fresh = false;
+    this._fetchFailed = true;
+    this._pickError = !this._data;
+  }
+
+  _beforePick() {
+    this._data = null;
+    this._dataFor = null;
+    this._fresh = false;
+    this._fetchFailed = false;
+  }
+
+  // The options changed while the dialog is open (a bean, profile or recipe
+  // added or removed elsewhere): fetch again, keeping what is shown
+  // meanwhile. Resolves when the newest fetch is drawn.
+  _refetch() {
+    const token = ++this._pickToken;
+    const job = (async () => {
+      let res = null;
+      let failed = false;
+      try {
+        res = await this._fetchPick();
+      } catch (_err) {
+        failed = true;
+      }
+      // Overtaken by a newer fetch: wait for that one.
+      if (token !== this._pickToken) return this._job !== job ? this._job : undefined;
+      if (!this._picker) return undefined;
+      if (failed) this._pickFailed();
+      else this._pickArrived(res);
+      this._pickerRefresh();
+      return undefined;
+    })();
+    this._job = job;
+    return job;
+  }
+
+  // A button that is drawn anew (a chosen filter, the delete form while it
+  // reads) keeps the focus.
+  _pickerRefresh() {
+    const active = this.shadowRoot.activeElement;
+    const { action, id, value } = (active && active.dataset) || {};
+    super._pickerRefresh();
+    if (action && !this._focusNext && !active.isConnected) {
+      const again = this._q(this._pick, `[data-action="${action}"]${id ? `[data-id="${id}"]` : ""}${value ? `[data-value="${value}"]` : ""}`);
+      if (again && !again.disabled) again.focus({ preventScroll: true });
+    }
+  }
+
+  _syncPicker() {
+    if (!this._picker) return;
+    if (this._dataFor != null && this._dataFor !== this._optionsKey()) this._refetch();
+    this._pickerRefresh();
+  }
+
+  _loadingHtml(errorKey, loadingKey) {
+    if (this._data) return null;
+    if (this._pickError) return `<p class="pempty" role="alert">${escapeHtml(this._t(errorKey))}</p>`;
+    return `<div class="ploading" role="status" aria-busy="true" aria-label="${escapeHtml(this._t(loadingKey))}">`
+      + `<span class="pskel"></span><span class="pskel"></span><span class="pskel"></span><span class="pskel"></span></div>`;
+  }
+
+  // "3 recipes" / "1 recipe" / "No recipe".
+  _recipeCount(n) {
+    if (!n) return this._t("choice_recipes_none");
+    return n === 1 ? this._t("choice_recipes_one") : this._t("choice_recipes").replace("{n}", String(n));
+  }
+
+  // The last use and the number of brews right of a row; on a phone the last
+  // use stands in the second line (``.inl``) and the number is left out.
+  _usageHtml(item) {
+    const n = recipeUses(item);
+    const last = escapeHtml(formatLastUsed(item.last_used, this._now(), lang(this._hass), this._pickWords()));
+    return {
+      right: `<span class="pright"><span>${last}</span><span>${n ? escapeHtml(this._t("picker_brewed").replace("{n}", String(n))) : "&nbsp;"}</span></span>`,
+      inline: `<span class="inl"> · ${last}</span>`,
+    };
+  }
+
+  _pickWords() {
+    return {
+      today: this._t("picker_today"),
+      yesterday: this._t("picker_yesterday"),
+      days_ago: this._t("picker_days_ago"),
+      never: this._t("picker_never"),
+    };
+  }
+
+  _toast(message) {
+    if (typeof this.dispatchEvent !== "function" || typeof CustomEvent === "undefined") return;
+    this.dispatchEvent(new CustomEvent("hass-notification", {
+      detail: { message }, bubbles: true, composed: true,
+    }));
+  }
+
+  _errorText(err) {
+    return (err && (err.message || (err.error && err.error.message))) || this._t("choice_error");
+  }
+
+  // A choice: a grind tap first, then the select entity sets it (as the
+  // dropdown did); the dialog closes. The chosen one already: only closes.
+  async _select(option) {
+    if (!this._available()) return;
+    const st = this._state();
+    if (st.state === option) {
+      this._closePicker();
+      return;
+    }
+    await this._flushGrind();
+    this._closePicker();
+    try {
+      await this._hass.callService("select", "select_option", { entity_id: this._entity, option });
+    } catch (err) {
+      this._toast(this._errorText(err));
+    }
+  }
+}
+
+CoffeeAssistantChoiceElement.styles = `
+  :host { display: block; width: 100%; }
+  .choice { border-radius: 10px; }
+  .choice .rbadge svg { width: 20px; height: 20px; }
+  .rbtn.profile { display: block; padding: 0; --ca-graph-surface: color-mix(in srgb, var(--primary-text-color) 6%, var(--card-background-color, var(--ha-card-background))); }
+  .rbtn.profile:hover:not([disabled]), .rbtn.profile.open { --ca-graph-surface: color-mix(in srgb, var(--primary-text-color) 10%, var(--card-background-color, var(--ha-card-background))); }
+  .rrow { display: flex; align-items: center; gap: 12px; min-height: 56px; box-sizing: border-box; padding: 10px 12px; }
+  .rbtn.profile coffee-assistant-profile-preview { display: block; width: 100%; }
+  .chips.split { column-gap: 8px; }
+  .chips.split .chip-row { column-gap: 8px; }
+  .mini { display: block; flex: none; }
+  .rcard .mini { width: 100%; margin-bottom: 4px; }
+  .pline { position: relative; display: flex; align-items: center; }
+  .pline:hover { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
+  .pline.current { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+  .pline .prow, .pline .prow:hover, .pline .prow.current { flex: 1; min-width: 0; background: none; }
+  .prow[disabled] { cursor: not-allowed; }
+  .prow[disabled] .mini, .prow[disabled] .pname, .prow[disabled] .pbadge { opacity: 0.4; }
+  .prow[disabled]:hover { background: none; }
+  .pmore { flex: none; width: 44px; height: 44px; margin-right: 8px; padding: 0; border: none; border-radius: 50%; background: none; color: inherit; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .pmore:hover { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
+  .pmore svg { width: 20px; height: 20px; fill: currentColor; }
+  .pmenu { position: absolute; z-index: 1; right: 12px; top: calc(100% - 6px); min-width: 200px; border-radius: var(--ha-card-border-radius, 12px); background-color: var(--primary-background-color); background-image: linear-gradient(var(--card-background-color, var(--primary-background-color)), var(--card-background-color, var(--primary-background-color))); box-shadow: 0 4px 16px var(--shadow-color, color-mix(in srgb, black 25%, transparent)); }
+  .padd { flex: none; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border: none; border-radius: 22px; background: none; color: var(--primary-color); font: inherit; font-size: 14px; font-weight: var(--ha-font-weight-medium, 500); cursor: pointer; margin-left: auto; }
+  .prow1 h2 { flex: 0 1 auto; min-width: 0; }
+  .prow1 .pclose { margin-left: auto; }
+  .prow1 .padd + .pclose { margin-left: 0; }
+  .prow1 { gap: 4px; }
+  .pform { display: flex; flex-direction: column; gap: 10px; margin: 8px 16px; padding: 14px; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 5%, transparent); }
+  .pform .field { margin-bottom: 0; }
+  .pform .field input { width: 100%; }
+  .pform .error { margin: 0; }
+  .pform .note { margin: 0; font-size: 13px; color: var(--secondary-text-color); overflow-wrap: anywhere; }
+  .pform .ptext { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+  .pform ul { margin: 0; padding-left: 20px; font-size: 14px; overflow-wrap: anywhere; }
+  .pform .actions { margin-top: 0; flex-wrap: wrap; }
+  .pform .text-btn, .pform .filled-btn { height: 44px; border-radius: 22px; }
+  .padd:focus-visible, .pmore:focus-visible, .text-btn:focus-visible, .filled-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+  .paddq { margin: 0 16px; }
+  .inl { display: none; }
+  @media (max-width: 600px) {
+    .compact .pright { display: none; }
+    .compact .inl { display: inline; }
+    .chips.split { flex-direction: column; align-items: flex-start; row-gap: 0; }
+    .chips.split .chip-sep { display: none; }
+    .chips.split .chip-row { column-gap: 6px; }
+    .chips.split .chip span { padding: 0 11px; }
+    .compact .mini { width: 92px; }
+    .compact .rcard .mini { width: 100%; }
+  }
 `;
 
-// The picker's rules (1.2.0a6), drawn together with the styles above.
-CoffeeAssistantRecipeSelect.pickerStyles = `
-  .picker { width: min(620px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: min(760px, calc(100dvh - 48px)); --phead-h: 68px; scroll-padding-top: var(--phead-h); box-sizing: border-box; padding: 0; border: none; border-radius: 16px; overflow-x: hidden; overflow-y: auto; /* opaque: the page colour under the theme's surface */ background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); color: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); box-shadow: 0 12px 40px var(--shadow-color, color-mix(in srgb, black 30%, transparent)); }
-  .picker[open] { display: block; }
-  .picker:focus { outline: none; }
-  .picker::backdrop { background: var(--mdc-dialog-scrim-color, transparent); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, brightness(68%))); }
-  @media (max-width: 600px) { .picker { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; } }
-  .phead { position: sticky; top: 0; z-index: 2; box-sizing: border-box; height: var(--phead-h); padding: 16px 16px 8px; background-color: var(--primary-background-color); background-image: linear-gradient(var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color))), var(--ha-dialog-surface-background, var(--card-background-color, var(--primary-background-color)))); }
-  /* The divider shows only while content has scrolled under the title row (class set on scroll); a shadow, so the head keeps its height. */
-  .phead.scrolled { box-shadow: 0 1px 0 var(--divider-color); }
-  .psub { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 12px; border-bottom: 1px solid var(--divider-color); }
-  .prow1 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .phead h2 { margin: 0; font-size: 18px; font-weight: var(--ha-font-weight-medium, 500); }
-  .pclose { flex: none; width: 44px; height: 44px; padding: 0; border: none; border-radius: 50%; background: none; color: inherit; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-  .pclose:hover { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
-  .search { position: relative; display: flex; align-items: center; gap: 8px; height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); color: var(--secondary-text-color); }
-  .search:focus-within { outline: 2px solid var(--primary-color); }
-  .search svg { flex: none; }
-  .search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: none; outline: none; background: none; color: var(--primary-text-color); caret-color: var(--primary-color); font: inherit; font-size: 15px; }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .chips { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
-  .chips:empty { display: none; }
-  .chip-row { display: flex; flex-wrap: wrap; column-gap: 8px; }
-  .chip-sep { flex: none; width: 1px; height: 24px; margin: 0 4px; background: var(--divider-color); }
-  .chip { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: none; background: none; color: var(--primary-text-color); font: inherit; cursor: pointer; }
-  .chip span { display: inline-flex; align-items: center; height: 36px; box-sizing: border-box; padding: 0 14px; border: 1px solid var(--divider-color); border-radius: 18px; font-size: 13px; font-weight: var(--ha-font-weight-medium, 500); white-space: nowrap; }
-  .chip.bean span { padding: 0 12px; }
-  .chip[aria-pressed="true"] span { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
-  .chip:focus-visible span { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .pbody { padding: 8px 0; }
-  .plabel, .ghead { margin: 0; font-size: 12px; font-weight: var(--ha-font-weight-medium, 500); letter-spacing: 0.06em; text-transform: uppercase; color: var(--secondary-text-color); }
-  .plabel { padding: 8px 16px 4px; }
-  .ghead { padding: 10px 16px 4px; }
-  .recent { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 4px 16px 12px; }
-  .rcard { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 72px; box-sizing: border-box; padding: 10px 12px; border: 1px solid transparent; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); color: inherit; font: inherit; text-align: left; cursor: pointer; }
-  .rcard.current { border-color: var(--primary-color); }
-  .rc-bean { font-size: 11px; color: var(--secondary-text-color); overflow-wrap: anywhere; }
-  .rc-name { font-size: 14px; font-weight: var(--ha-font-weight-medium, 500); overflow-wrap: anywhere; }
-  .rc-last { margin-top: auto; font-size: 12px; color: var(--primary-color); }
-  .prow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; box-sizing: border-box; padding: 8px 16px; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-  .prow:hover { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
-  .prow.current { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
-  .pbadge { width: 32px; height: 32px; }
-  .pmid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .pname { font-size: 15px; font-weight: var(--ha-font-weight-medium, 500); }
-  .pvals { font-size: 13px; color: var(--secondary-text-color); }
-  .pright { flex: none; display: flex; flex-direction: column; align-items: flex-end; min-width: 96px; font-size: 12px; color: var(--secondary-text-color); }
-  .pcheck { flex: none; width: 20px; height: 20px; color: var(--primary-color); }
-  .ploading { display: flex; flex-direction: column; gap: 8px; min-height: 240px; padding: 8px 16px; box-sizing: border-box; }
-  .pskel { display: block; height: 52px; border-radius: 10px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
-  .pempty { margin: 0; padding: 24px 16px; font-size: 14px; color: var(--secondary-text-color); }
-`;
+// Tile feature: the bean of the same scale. A button that opens the bean
+// picker (choose, add, rename, delete). Without a bean entity nothing; without
+// beans "No bean" (else the first could not be added). An explicit entity of
+// another integration (YAML) keeps Home Assistant's own dropdown.
+class CoffeeAssistantBeanSelect extends CoffeeAssistantChoiceElement {
+  constructor() {
+    super();
+    this._native = null; // HA's dropdown for a foreign entity
+    this._waiting = false;
+    this._cacheKey = null; // [hass.entities, context entity, config]
+    this._candidates = [];
+    this._busy = false;
+    this._form = 0; // counts forms and closings: a late answer is not a newer form's
+    this._sending = null; // the form whose service call is on the way
+    this._focusNext = null;
+    if (this.shadowRoot.addEventListener) {
+      this.shadowRoot.addEventListener("keydown", (ev) => this._onKey(ev));
+      this.shadowRoot.addEventListener("input", (ev) => {
+        const t = ev.target;
+        if (t && t.dataset && t.dataset.role === "name") this._nameInput(t.value);
+      });
+    }
+  }
+
+  static getStubConfig() {
+    return { type: "custom:coffee-assistant-bean-select" };
+  }
+
+  // Registry lookup only when the registry, the tile's entity or the
+  // config changed; which candidate has a state on every update.
+  _beanCandidates() {
+    const hass = this._hass;
+    const key = [hass.entities, this._context && this._context.entity_id, this._config];
+    const old = this._cacheKey;
+    if (!old || old.some((v, i) => v !== key[i])) {
+      this._cacheKey = key;
+      this._candidates = beanCandidates(hass, this._context, this._config);
+      CoffeeAssistantBeanSelect.lookups++;
+    }
+    return this._candidates;
+  }
+
+  _isOwnBean(id) {
+    const e = this._hass.entities && this._hass.entities[id];
+    return !!e && e.platform === DOMAIN && e.translation_key === "bean";
+  }
+
+  _update() {
+    if (!this._config || !this._hass) return;
+    const bean = pickBean(this._hass, this._beanCandidates());
+    if (bean && !this._isOwnBean(bean)) {
+      this._updateNative(bean);
+      return;
+    }
+    if (this._native) {
+      this._native.remove();
+      this._native = null;
+    }
+    const inner = bean ? this._build() : null;
+    // Nothing to show: no height, no row of its own.
+    setFeatureHidden(this, !inner, "block");
+    if (inner && inner.style) inner.style.display = "block";
+    if (!inner) {
+      this._closePicker();
+      return;
+    }
+    if (bean !== this._entity) {
+      this._closePicker();
+      this._entity = bean;
+    }
+    this._renderTrigger();
+    // 0.9.0: marked when the bean differs from the chosen recipe.
+    const modified = recipeModified(this._hass, this._context).has("bean");
+    if (inner.style && (modified || inner.style.outline)) {
+      inner.style.outline = modified ? `1px solid ${WARN_COLOR}` : "";
+      inner.style.outlineOffset = modified ? "-1px" : "";
+    }
+    this._syncPicker();
+  }
+
+  // An explicit entity that is no bean select of this integration: Home
+  // Assistant's own select-options feature (as before the picker).
+  _updateNative(bean) {
+    this._closePicker();
+    if (this._inner && this._inner.style) this._inner.style.display = "none";
+    this._entity = null;
+    if (!this._native) {
+      if (!customElements.get(NATIVE_SELECT)) {
+        if (!this._waiting && customElements.whenDefined) {
+          this._waiting = true;
+          const timer = setTimeout(() => {
+            if (customElements.get(NATIVE_SELECT) || CoffeeAssistantBeanSelect.warned) return;
+            CoffeeAssistantBeanSelect.warned = true;
+            console.warn(`coffee-assistant-bean-select: Home Assistant's ${NATIVE_SELECT} is not available; the bean select stays hidden`);
+          }, CoffeeAssistantBeanSelect.WAIT_WARN_MS);
+          customElements.whenDefined(NATIVE_SELECT).then(() => {
+            clearTimeout(timer);
+            this._update();
+          });
+        }
+        setFeatureHidden(this, true, "block");
+        return;
+      }
+      const el = document.createElement(NATIVE_SELECT);
+      // Internal to Home Assistant: should it refuse the value, no icon.
+      try {
+        el._dropdownIconPath = ICON_BEAN;
+      } catch (_err) {
+        // no icon
+      }
+      el.setConfig({ type: "select-options" });
+      if (el.style) {
+        el.style.display = "block";
+        el.style.width = "100%";
+      }
+      this.shadowRoot.appendChild(el);
+      this._native = el;
+    }
+    setFeatureHidden(this, false, "block");
+    this._native.context = { entity_id: bean };
+    this._native.hass = this._hass;
+  }
+
+  _renderTrigger() {
+    const st = this._state();
+    const available = this._available();
+    const none = !st || st.state === "none";
+    const name = !available ? "–" : none ? this._t("choice_no_bean") : st.state;
+    const html = pickerButtonHtml({
+      cls: `rbtn${this._picker ? " open" : ""}`,
+      expanded: !!this._picker,
+      disabled: !available,
+      icon: `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="${ICON_BEAN}"/></svg>`,
+      mid: `<span class="rtop">${escapeHtml(this._t("choice_bean"))}</span><span class="rline"><span class="rname">${escapeHtml(name)}</span></span>`,
+    });
+    if (html === this._btnHtml) return;
+    this._btnHtml = html;
+    this._inner.innerHTML = html;
+  }
+
+  // ---- the picker
+
+  _pickerTitle() {
+    return this._t("bean_picker_title");
+  }
+
+  _pickerSearchTexts() {
+    return { label: this._t("bean_search"), placeholder: this._t("bean_search") };
+  }
+
+  _pickerState() {
+    return { query: "", method: PICK_ALL, menu: null, edit: null, draft: "", error: null };
+  }
+
+  _pickerHeadHtml() {
+    return `<button class="padd" type="button" data-action="bean-add">${PICK_PLUS}${escapeHtml(this._t("choice_add"))}</button>`;
+  }
+
+  _model() {
+    return beanModel(this._data && this._data.beans, this._picker, this._now(), lang(this._hass));
+  }
+
+  _pickerChipsHtml() {
+    const p = this._picker;
+    if (!p || !this._data) return "";
+    const model = this._model();
+    p.method = model.method;
+    if (!model.methods) return "";
+    const chips = [[PICK_ALL, "picker_method_all"], ["espresso", "picker_method_espresso"], ["pourover", "picker_method_pourover"]]
+      .map(([v, k]) => pickerChipHtml("pick-method", v, this._t(k), p.method === v)).join("");
+    return `<div class="chip-row" role="group" aria-label="${escapeHtml(this._t("picker_method"))}">${chips}</div>`;
+  }
+
+  _beanOf(id) {
+    return ((this._data && this._data.beans) || []).find((b) => b.id === id) || null;
+  }
+
+  _nameErrorText(name, own) {
+    const code = beanNameError(name, this._data && this._data.beans, own, this._data && this._data.bean_name);
+    return code ? this._t(code === "taken" ? "bean_taken" : "bean_reserved") : "";
+  }
+
+  // The message and hint under the name field, and whether it can be sent.
+  _editFeedback() {
+    const p = this._picker;
+    const edit = p.edit;
+    const bean = edit.kind === "rename" ? this._beanOf(edit.id) : null;
+    const gone = edit.kind === "rename" && !bean;
+    const error = p.error || (gone ? this._t("bean_gone") : this._nameErrorText(p.draft, edit.id || null));
+    const hint = bean ? beanRenameHint(bean, p.draft) : null;
+    const note = !hint ? "" : hint.count === 1
+      ? this._t("bean_rename_one").replace("{example}", () => hint.example)
+      : this._t("bean_rename_many").replace("{n}", String(hint.count)).replace("{example}", () => hint.example);
+    const typed = p.draft.trim();
+    const bad = !typed || gone || !!this._nameErrorText(p.draft, edit.id || null) || this._busy
+      || !this._data || !this._available();
+    return { error, note, bad };
+  }
+
+  _formHtml(title, ok) {
+    const e = escapeHtml;
+    const p = this._picker;
+    const f = this._editFeedback();
+    const max = (this._data && this._data.bean_name && this._data.bean_name.max) || 60;
+    return `<div class="pform" data-form="${p.edit.kind}"><label class="field"><span class="lbl">${e(title)}</span>`
+      + `<input type="text" data-role="name" maxlength="${max}" autocomplete="off" enterkeyhint="done" value="${e(p.draft)}"></label>`
+      + `<p class="error" role="alert"${f.error ? "" : " hidden"}>${e(f.error)}</p>`
+      + `<p class="note" data-role="note"${f.note ? "" : " hidden"}>${e(f.note)}</p>`
+      + `<div class="actions"><button class="text-btn" type="button" data-action="bean-cancel">${e(this._t("recipe_cancel"))}</button>`
+      + `<button class="filled-btn" type="button" data-action="bean-ok"${f.bad ? " disabled" : ""}>${e(ok)}</button></div></div>`;
+  }
+
+  _deleteHtml(bean) {
+    const e = escapeHtml;
+    const p = this._picker;
+    const recipes = bean.recipes || [];
+    const n = recipes.length;
+    const ok = !n ? this._t("bean_delete_ok") : n === 1 ? this._t("bean_delete_ok_one") : this._t("bean_delete_ok_many").replace("{n}", String(n));
+    const error = p.error || (this._fetchFailed ? this._t("bean_load_error") : "");
+    // Only a list that was just read may be confirmed.
+    const locked = this._busy || !this._current() || !this._available();
+    return `<div class="pform" data-form="delete"><p class="ptext">${e(this._t("bean_delete_question").replace("{name}", () => bean.name))}</p>`
+      + (n ? `<p class="note">${e(this._t("bean_delete_recipes"))}</p><ul>${recipes.map((r) => `<li>${e(r.name)}</li>`).join("")}</ul>` : "")
+      + `<p class="note">${e(this._t("bean_brews_stay"))}</p>`
+      + `<p class="error" role="alert"${error ? "" : " hidden"}>${e(error)}</p>`
+      + `<div class="actions"><button class="text-btn" type="button" data-action="bean-cancel">${e(this._t("recipe_cancel"))}</button>`
+      + `<button class="filled-btn danger" type="button" data-action="bean-ok"${locked ? " disabled" : ""}>${e(ok)}</button></div></div>`;
+  }
+
+  _beanRowHtml(bean) {
+    const e = escapeHtml;
+    const p = this._picker;
+    if (p.edit && p.edit.id === bean.id) {
+      return p.edit.kind === "delete" ? this._deleteHtml(bean) : this._formHtml(this._t("bean_new_name"), this._t("recipe_ok_rename"));
+    }
+    const st = this._state();
+    const cur = !!st && st.state === bean.name;
+    const usage = this._usageHtml(bean);
+    const label = this._t("bean_actions").replace("{name}", () => bean.name);
+    const menu = p.menu === bean.id
+      ? `<div class="pmenu"><div class="menu-items" role="menu" aria-label="${e(label)}">`
+        + `<button class="item" type="button" role="menuitem" data-action="bean-rename" data-id="${e(bean.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_RENAME}"></path></svg>${e(this._t("recipe_ok_rename"))}</button>`
+        + `<button class="item danger" type="button" role="menuitem" data-action="bean-delete" data-id="${e(bean.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_DELETE}"></path></svg>${e(this._t("recipe_ok_delete"))}</button>`
+        + `</div></div>`
+      : "";
+    const off = this._available() ? "" : " disabled";
+    return `<div class="pline${cur ? " current" : ""}"><button class="prow" type="button" data-action="pick" data-id="${e(bean.id)}"${cur ? ' aria-current="true"' : ""}${off}>`
+      + `<span class="pbadge" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="${ICON_BEAN}"/></svg></span>`
+      + `<span class="pmid"><span class="pname">${e(bean.name)}</span><span class="pvals">${e(this._recipeCount((bean.recipes || []).length))}${usage.inline}</span></span>`
+      + usage.right
+      + `<span class="pcheck" aria-hidden="true">${cur ? PICK_CHECK : ""}</span></button>`
+      + `<button class="pmore" type="button" data-action="bean-menu" data-id="${e(bean.id)}" aria-haspopup="menu" aria-expanded="${p.menu === bean.id}" aria-label="${e(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_MORE}"></path></svg></button>`
+      + menu + `</div>`;
+  }
+
+  _pickerBodyHtml() {
+    const p = this._picker;
+    if (!p) return "";
+    const loading = this._loadingHtml("bean_load_error", "bean_loading");
+    // "Add" shows its field at once, also without the list.
+    if (loading) {
+      return (p.edit && p.edit.kind === "add" ? this._formHtml(this._t("bean_new_label"), this._t("choice_add")) : "") + loading;
+    }
+    const e = escapeHtml;
+    const model = this._model();
+    p.method = model.method;
+    let html = p.notice ? `<p class="pempty" role="alert">${e(p.notice)}</p>` : "";
+    if (p.edit && (p.edit.kind === "add" || (p.edit.kind === "rename" && !this._beanOf(p.edit.id)))) {
+      html += this._formHtml(this._t(p.edit.kind === "add" ? "bean_new_label" : "bean_new_name"),
+        this._t(p.edit.kind === "add" ? "choice_add" : "recipe_ok_rename"));
+    }
+    // A form stays in the list even when the search or a filter hides its bean.
+    const shownIds = new Set(model.groups.flatMap((g) => g.items.map((b) => b.id)));
+    if (p.edit && p.edit.id && this._beanOf(p.edit.id) && !shownIds.has(p.edit.id)) {
+      html += this._beanRowHtml(this._beanOf(p.edit.id));
+    }
+    const titles = { new: "bean_group_new", used: "picker_recent", old: "bean_group_old" };
+    for (const g of model.groups) {
+      html += `<div class="grp"><h3 class="ghead">${e(this._t(titles[g.key]))}</h3>${g.items.map((b) => this._beanRowHtml(b)).join("")}</div>`;
+    }
+    const query = p.query.trim();
+    if (model.empty) {
+      html += `<p class="pempty">${e(this._t(this._data.beans.length ? "bean_empty" : "bean_none_yet"))}</p>`;
+      if (query && !p.edit && !this._nameErrorText(query, null)) {
+        html += `<p class="paddq"><button class="padd" type="button" data-action="bean-add-query"${this._available() ? "" : " disabled"}>${PICK_PLUS}${e(this._t("bean_add_query").replace("{name}", () => query))}</button></p>`;
+      }
+    }
+    return html;
+  }
+
+  // The bean of an open delete form is gone (and not by this form's own
+  // call): the form closes, the dialog says why, the focus goes to "Add".
+  _pickArrived(res) {
+    super._pickArrived(res);
+    const p = this._picker;
+    if (!p || !p.edit || p.edit.kind !== "delete" || !this._fresh) return;
+    if (this._sending === this._form || this._beanOf(p.edit.id)) return;
+    this._form++;
+    this._picker = { ...p, edit: null, error: null, notice: this._t("bean_gone") };
+    this._focusNext = "[data-action=bean-add]";
+    this._toTop = true; // drawn above the list: scroll there
+  }
+
+  // Redraws keep the focus and caret of the name field.
+  _pickerRefresh() {
+    const active = this.shadowRoot.activeElement;
+    const inName = active && active.dataset && active.dataset.role === "name";
+    const at = inName ? [active.selectionStart, active.selectionEnd] : null;
+    const dlg = this._q(this._pick, "dialog");
+    super._pickerRefresh();
+    if (this._toTop) {
+      this._toTop = false;
+      if (dlg) dlg.scrollTop = 0;
+    }
+    const field = this._q(this._pick, "input[data-role=name]");
+    if (inName && field && field !== this.shadowRoot.activeElement) {
+      // Lay out first: else WebKit scrolls to the new field all the same.
+      if (dlg) void dlg.scrollHeight;
+      field.focus({ preventScroll: true });
+      if (at[0] != null) field.setSelectionRange(at[0], at[1]);
+    }
+    const next = this._focusNext;
+    if (next) {
+      const el = this._q(this._pick, next);
+      if (el && typeof el.focus === "function") {
+        this._focusNext = null;
+        el.focus();
+        if (el.localName === "input" && typeof el.select === "function") el.select();
+      }
+    }
+  }
+
+  // Typing in the name field: only the message, the hint and the button.
+  _nameInput(value) {
+    const p = this._picker;
+    if (!p || !p.edit) return;
+    p.draft = String(value);
+    p.error = null;
+    const form = this._q(this._pick, "[data-form]");
+    if (!form) return;
+    const f = this._editFeedback();
+    const set = (sel, text) => {
+      const el = this._q(form, sel);
+      if (!el) return;
+      el.textContent = text;
+      el.hidden = !text;
+    };
+    set(".error", f.error);
+    set("[data-role=note]", f.note);
+    const ok = this._q(form, "[data-action=bean-ok]");
+    if (ok) ok.disabled = f.bad;
+    this._pickBodyHtml = this._pickerBodyHtml();
+  }
+
+  _startEdit(edit, draft = "") {
+    const p = this._picker;
+    if (!p) return;
+    this._focusNext = edit.kind === "delete" ? "[data-action=bean-cancel]" : "input[data-role=name]";
+    this._form++;
+    this._picker = { ...p, menu: null, edit, draft, error: null, notice: null };
+    // Deleting takes the recipes along: read them again first.
+    if (edit.kind === "delete") this._refetch();
+    this._pickerRefresh();
+  }
+
+  _endEdit() {
+    const p = this._picker;
+    if (!p) return;
+    const id = p.edit && p.edit.id;
+    this._focusNext = id ? `[data-action=bean-menu][data-id="${id}"]` : "[data-action=bean-add]";
+    this._form++;
+    this._picker = { ...p, edit: null, draft: "", error: null };
+    this._pickerRefresh();
+    // The head's button is not redrawn with the body.
+    const head = this._focusNext && this._q(this._pick, this._focusNext);
+    if (head) {
+      this._focusNext = null;
+      head.focus();
+    }
+  }
+
+  _setMenu(id) {
+    const p = this._picker;
+    if (!p) return;
+    this._focusNext = id ? ".pmenu .item" : `[data-action=bean-menu][data-id="${p.menu}"]`;
+    this._picker = { ...p, menu: id };
+    this._pickerRefresh();
+  }
+
+  _onKey(ev) {
+    const p = this._picker;
+    if (!p) return;
+    const role = ev.target && ev.target.dataset && ev.target.dataset.role;
+    if (ev.key === "Escape") {
+      // First the menu or the entry, then (the dialog's own) the dialog.
+      if (p.menu) {
+        ev.preventDefault();
+        this._setMenu(null);
+      } else if (p.edit) {
+        ev.preventDefault();
+        this._endEdit();
+      }
+    } else if (ev.key === "Enter" && role === "name") {
+      ev.preventDefault();
+      this._submit();
+    }
+  }
+
+  _onClick(ev) {
+    const target = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
+    const action = target && !target.disabled ? target.dataset.action : null;
+    const p = this._picker;
+    if (p && p.menu && action !== "bean-menu" && action !== "bean-rename" && action !== "bean-delete") this._setMenu(null);
+    if (!action) return;
+    ev.stopPropagation();
+    const id = target.dataset.id;
+    if (action === "pick-open") this._openPicker();
+    else if (action === "pick-close") this._closePicker();
+    else if (action === "pick-method") this._pickerFilter("method", target.dataset.value);
+    else if (action === "pick") {
+      const bean = this._beanOf(id);
+      if (bean) this._select(bean.name);
+    } else if (action === "bean-menu") this._setMenu(p.menu === id ? null : id);
+    else if (action === "bean-rename") {
+      const bean = this._beanOf(id);
+      if (bean) this._startEdit({ kind: "rename", id }, bean.name);
+    } else if (action === "bean-delete") this._startEdit({ kind: "delete", id });
+    else if (action === "bean-add") {
+      // After a load error: try again.
+      if (!this._data && this._pickError) {
+        this._pickError = false;
+        this._refetch();
+      }
+      this._startEdit({ kind: "add" }, this._picker.edit && this._picker.edit.kind === "add" ? this._picker.draft : "");
+    }
+    else if (action === "bean-add-query") {
+      this._form++;
+      this._picker = { ...p, edit: { kind: "add" }, draft: p.query.trim(), error: null, notice: null };
+      this._submit();
+    } else if (action === "bean-cancel") this._endEdit();
+    else if (action === "bean-ok") this._submit();
+  }
+
+  _recipeIds(bean) {
+    return ((bean && bean.recipes) || []).map((r) => r.id).sort().join("\u0001");
+  }
+
+  // A fresh answer that belongs to the present options, or null.
+  async _recheck() {
+    for (let i = 0; i < 3; i++) {
+      const key = this._optionsKey();
+      let res = null;
+      try {
+        res = await this._fetchChoices();
+      } catch (_err) {
+        return null;
+      }
+      if (key !== this._optionsKey()) continue;
+      return this._validChoices(res) ? { res, key } : null;
+    }
+    return null;
+  }
+
+  // Add, rename or delete. The dialog stays open; a failure shows at the
+  // field and keeps the entry. Closing meanwhile leaves the call running.
+  async _submit() {
+    const p = this._picker;
+    if (!p || !p.edit || this._busy || !this._data) return;
+    const { kind, id } = p.edit;
+    let bean = id ? this._beanOf(id) : null;
+    const name = p.draft.trim();
+    if (kind !== "delete" && (!name || this._nameErrorText(name, id || null))) return;
+    if (kind !== "add" && !bean) return;
+    if (!this._available() || (kind === "delete" && !this._current())) return;
+    const shown = this._recipeIds(bean); // the recipes in the confirmation
+    const form = this._form;
+    const open = () => form === this._form && !!this._picker && !!this._picker.edit;
+    this._busy = true;
+    this._picker = { ...p, error: null };
+    this._pickerRefresh();
+    try {
+      await this._flushGrind();
+      if (kind === "delete") {
+        // Read once more: never delete a recipe the confirmation did not show.
+        const now = await this._recheck();
+        // Closed or cancelled before anything was sent: nothing is deleted.
+        if (!open() || !this._available()) {
+          this._busy = false;
+          if (this._picker) this._pickerRefresh();
+          return;
+        }
+        if (now) {
+          this._dataFor = now.key;
+          this._pickArrived(now.res); // a bean that is gone closes the form
+          bean = this._beanOf(id);
+        }
+        if (!now || !bean || this._recipeIds(bean) !== shown) {
+          this._busy = false;
+          if (!now) this._pickFailed();
+          if (open()) {
+            this._focusNext = "[data-action=bean-cancel]";
+            if (now) this._picker = { ...this._picker, error: this._t("bean_delete_changed") };
+          }
+          this._pickerRefresh();
+          return;
+        }
+      }
+      const entry = { config_entry_id: this._data.entry_id };
+      let response = null;
+      this._sending = form;
+      if (kind === "add") {
+        await this._hass.callService(DOMAIN, "add_bean", { ...entry, name, activate: false }, undefined, false);
+      } else if (kind === "rename") {
+        const res = await this._hass.callService(DOMAIN, "rename_bean", { ...entry, bean: id, name }, undefined, false, true);
+        response = res && res.response;
+      } else {
+        await this._hass.callService(DOMAIN, "delete_bean", {
+          ...entry, bean_id: id, ...((bean.recipes || []).length ? { delete_recipes: true } : {}),
+        }, undefined, false);
+      }
+      this._busy = false;
+      this._sending = null;
+      const skipped = (response && response.skipped_recipes) || [];
+      if (skipped.length) {
+        this._toast(this._t("bean_rename_skipped").replace("{names}", () => skipped.map((r) => r.name).join(", ")));
+      }
+      if (!open()) {
+        if (this._picker) this._refetch();
+        return;
+      }
+      // Added: it stands under "New" in the whole list.
+      this._picker = { ...this._picker, edit: null, draft: "", error: null, ...(kind === "add" ? { query: "", method: PICK_ALL } : {}) };
+      if (kind === "add") {
+        const search = this._q(this._pick, "input[data-role=search]");
+        if (search) search.value = "";
+      }
+      const after = this._form;
+      await this._refetch();
+      if (after === this._form) this._focusDone(kind, id, name);
+    } catch (err) {
+      this._busy = false;
+      this._sending = null;
+      if (!open()) {
+        this._toast(this._errorText(err));
+        if (this._picker) this._pickerRefresh();
+        return;
+      }
+      this._focusNext = kind === "delete" ? "[data-action=bean-cancel]" : "input[data-role=name]";
+      this._picker = { ...this._picker, error: this._errorText(err) };
+      // A failed delete: list the recipes that are there now.
+      if (kind === "delete") this._refetch();
+      this._pickerRefresh();
+    }
+  }
+
+  // The form is gone: the focus goes to the bean's row (added, renamed) or
+  // to "Add" (deleted, or the row is not shown). Buttons only, so no
+  // on-screen keyboard opens.
+  _focusDone(kind, id, name) {
+    const p = this._picker;
+    if (!p || p.edit || p.menu) return;
+    const active = this.shadowRoot.activeElement;
+    if (active && active.dataset && active.dataset.role === "search") return;
+    const beans = (this._data && this._data.beans) || [];
+    const bean = kind === "add" ? beans.find((b) => String(b.name).toLowerCase() === name.toLowerCase())
+      : kind === "rename" ? this._beanOf(id) : null;
+    const row = bean ? this._q(this._pick, `button.prow[data-id="${bean.id}"]`) : null;
+    const el = row && !row.disabled ? row : this._q(this._pick, "[data-action=bean-add]");
+    if (el && typeof el.focus === "function") el.focus();
+  }
+
+  _closePicker(native = false) {
+    if (this._picker) this._form++;
+    this._focusNext = null;
+    super._closePicker(native);
+  }
+}
+CoffeeAssistantBeanSelect.WAIT_WARN_MS = 10000;
+CoffeeAssistantBeanSelect.warned = false;
+CoffeeAssistantBeanSelect.lookups = 0; // registry lookups (tests)
+
+// Tile feature: the brew profile select of the tile itself as a button with
+// the profile's graph; it opens the profile picker. For the tile's profile
+// select of this integration only.
+class CoffeeAssistantProfileSelect extends CoffeeAssistantChoiceElement {
+  constructor() {
+    super();
+    this._graph = null; // a profile preview drawing only the graph
+  }
+
+  static getStubConfig() {
+    return { type: "custom:coffee-assistant-profile-select" };
+  }
+
+  connectedCallback() {
+    super.connectedCallback();
+    this._claimGraph();
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    releaseGraph(this);
+  }
+
+  _update() {
+    if (!this._config || !this._hass) return;
+    const id = isProfileSelect(this._hass, this._context) ? this._context.entity_id : null;
+    const inner = id ? this._build() : null;
+    setFeatureHidden(this, !inner, "block");
+    if (!inner) {
+      this._closePicker();
+      releaseGraph(this);
+      return;
+    }
+    if (id !== this._entity) {
+      this._closePicker();
+      this._entity = id;
+    }
+    this._renderTrigger();
+    this._syncPicker();
+  }
+
+  // The option as Home Assistant shows it (built-in profiles translated).
+  _optionName() {
+    const st = this._state();
+    if (!this._available()) return "–";
+    const shown = this._hass.formatEntityState ? this._hass.formatEntityState(st) : null;
+    return shown || profileName(st.state, lang(this._hass));
+  }
+
+  _renderTrigger() {
+    let btn = this._q(this._inner, ".rbtn");
+    if (!btn) {
+      this._inner.innerHTML = `<button class="rbtn profile" type="button" data-action="pick-open" aria-haspopup="dialog"><span class="rrow"></span></button>`;
+      btn = this._q(this._inner, ".rbtn");
+      if (!btn) return;
+      this._graph = document.createElement("coffee-assistant-profile-preview");
+      this._graph._graphOnly = true;
+      this._graph._onGraph = () => this._claimGraph();
+      this._graph.setConfig({ type: "custom:coffee-assistant-profile-preview" });
+      btn.appendChild(this._graph);
+      this._btnHtml = null;
+    }
+    this._drawButton(btn, this._q(btn, ".rrow"));
+    this._graph.context = this._context;
+    this._graph.hass = this._hass;
+    this._claimGraph();
+  }
+
+  // The button's state and its badge, label and name (drawn into ``host``).
+  _drawButton(btn, host) {
+    btn.disabled = !this._available();
+    btn.setAttribute("aria-expanded", String(!!this._picker));
+    btn.classList.toggle("open", !!this._picker);
+    // Label and name only: without this the graph's texts are read as well.
+    btn.setAttribute("aria-label", `${this._t("choice_profile")}: ${this._optionName()}`);
+    const html = this._buttonHtml();
+    if (html !== this._btnHtml) {
+      this._btnHtml = html;
+      host.innerHTML = html;
+    }
+  }
+
+  _buttonHtml() {
+    return `<span class="rbadge" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="${ICON_PROFILE_SELECT}"/></svg></span>`
+      + `<span class="rmid"><span class="rtop">${escapeHtml(this._t("choice_profile"))}</span><span class="rline"><span class="rname">${escapeHtml(this._optionName())}</span></span></span>`;
+  }
+
+  // This tile's button draws the graph: the profile preview of the same
+  // tile leaves its own out (never twice, never none).
+  _claimGraph() {
+    const owns = !!(this.isConnected && this._graph && this._graph._hasGraph);
+    if (owns) claimGraph(this, this._entity);
+    else releaseGraph(this);
+  }
+
+  // ---- the picker
+
+  _pickerTitle() {
+    return this._t("profile_picker_title");
+  }
+
+  _pickerSearchTexts() {
+    return { label: this._t("profile_search"), placeholder: this._t("profile_search") };
+  }
+
+  _pickerState() {
+    return { query: "", group: PICK_ALL, origin: null };
+  }
+
+  // Two filters: one line on a tablet with a divider, two lines on a phone.
+  _pickerChipsClass() {
+    return " split";
+  }
+
+  _model() {
+    return profileModel(this._data && this._data.profiles, this._picker, lang(this._hass));
+  }
+
+  _pickerChipsHtml() {
+    const p = this._picker;
+    if (!p || !this._data) return "";
+    const model = this._model();
+    p.group = model.group;
+    p.origin = model.origin;
+    const e = escapeHtml;
+    let html = "";
+    if (model.present.length > 1) {
+      const names = { flow: "profile_group_flow", pressure: "profile_group_pressure", power: "profile_filter_power", pourover: "picker_method_pourover" };
+      html += `<div class="chip-row" role="group" aria-label="${e(this._t("profile_filter_label"))}">`
+        + pickerChipHtml("pick-group", PICK_ALL, this._t("picker_method_all"), p.group === PICK_ALL)
+        + model.present.map((g) => pickerChipHtml("pick-group", g, this._t(names[g]), p.group === g)).join("") + `</div>`;
+    }
+    if (model.hasOrigins) {
+      if (html) html += `<span class="chip-sep" aria-hidden="true"></span>`;
+      html += `<div class="chip-row" role="group" aria-label="${e(this._t("profile_origin_label"))}">`
+        + pickerChipHtml("pick-origin", "own", this._t("profile_own"), p.origin === "own")
+        + pickerChipHtml("pick-origin", "builtin", this._t("profile_builtins"), p.origin === "builtin") + `</div>`;
+    }
+    return html;
+  }
+
+  _isChosen(profile) {
+    const st = this._state();
+    return !!st && st.state === profile.label;
+  }
+
+  _pickerBodyHtml() {
+    const p = this._picker;
+    if (!p) return "";
+    const loading = this._loadingHtml("profile_load_error", "profile_loading");
+    if (loading) return loading;
+    const e = escapeHtml;
+    const model = this._model();
+    p.group = model.group;
+    p.origin = model.origin;
+    const off = (x) => (x.unavailable || !this._available() ? " disabled" : "");
+    const words = this._pickWords();
+    let html = "";
+    if (model.recent.length) {
+      html += `<h3 class="plabel">${e(this._t("picker_recent"))}</h3><div class="recent">`
+        + model.recent.map((x) => {
+          const cur = this._isChosen(x);
+          return `<button class="rcard${cur ? " current" : ""}" type="button" data-action="pick" data-id="${e(x.id)}"${cur ? ' aria-current="true"' : ""}${off(x)}>`
+            + miniGraphHtml(x, this._data, "100%", 30)
+            + `<span class="rc-name">${e(x.name)}</span>`
+            + `<span class="rc-last">${e(formatLastUsed(x.last_used, this._now(), lang(this._hass), words))}</span></button>`;
+        }).join("") + `</div>`;
+    }
+    const titles = { flow: "profile_group_flow", pressure: "profile_group_pressure", power: "profile_group_power", pourover: "picker_method_pourover" };
+    for (const g of model.groups) {
+      html += `<div class="grp"><h3 class="ghead">${e(this._t(titles[g.key]))}</h3>`
+        + g.items.map((x) => {
+          const cur = this._isChosen(x);
+          const usage = this._usageHtml(x);
+          const count = x.recipes ? this._recipeCount(x.recipes) : x.builtin ? "" : this._recipeCount(0);
+          const sub = x.unavailable
+            ? e(this._t("profile_needs_pressure"))
+            : e([x.builtin ? this._t("profile_builtin") : "", count].filter(Boolean).join(" · ")) + usage.inline;
+          return `<button class="prow${cur ? " current" : ""}" type="button" data-action="pick" data-id="${e(x.id)}"${cur ? ' aria-current="true"' : ""}${off(x)}>`
+            + miniGraphHtml(x, this._data, 112, 32)
+            + `<span class="pmid"><span class="pname">${e(x.name)}</span><span class="pvals">${sub}</span></span>`
+            + usage.right
+            + `<span class="pcheck" aria-hidden="true">${cur ? PICK_CHECK : ""}</span></button>`;
+        }).join("") + `</div>`;
+    }
+    if (model.empty) html += `<p class="pempty">${e(this._t("profile_empty"))}</p>`;
+    return html;
+  }
+
+  _onClick(ev) {
+    const target = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
+    if (!target || target.disabled) return;
+    ev.stopPropagation();
+    const { action, value, id } = target.dataset;
+    if (action === "pick-open") this._openPicker();
+    else if (action === "pick-close") this._closePicker();
+    else if (action === "pick-group") this._pickerFilter("group", value);
+    else if (action === "pick-origin") this._pickerFilter("origin", this._picker.origin === value ? null : value);
+    else if (action === "pick") {
+      const profile = ((this._data && this._data.profiles) || []).find((x) => x.id === id);
+      if (profile && !profile.unavailable) this._choose(profile);
+    }
+  }
+
+  // A row or recent card was chosen: the tile sets the scale's profile.
+  _choose(profile) {
+    this._select(profile.label);
+  }
+}
+
+// The profile editor's chooser (1.7.0b8): the tile's profile button, without
+// the graph, and the same dialog. The editor is the source of the open
+// profile, of availability and of the data; a choice only opens the profile
+// there. The element is a light DOM child of the editor, shown through a
+// slot, so the editor's redraws never replace it.
+class CoffeeAssistantEditorProfilePick extends CoffeeAssistantProfileSelect {
+  constructor() {
+    super();
+    this._editor = null;
+  }
+
+  // Called with every draw of the editor (and once it has a shadow root to
+  // draw into).
+  sync(editor) {
+    this._editor = editor;
+    this._hass = editor._hass;
+    if (this.shadowRoot.appendChild && typeof document.createElement === "function") {
+      this._build();
+      this._renderTrigger();
+    }
+    this._syncPicker();
+  }
+
+  get isOpen() {
+    return !!this._picker;
+  }
+
+  _renderTrigger() {
+    let btn = this._q(this._inner, ".rbtn");
+    if (!btn) {
+      this._inner.innerHTML = `<button class="rbtn" type="button" data-action="pick-open" aria-haspopup="dialog"></button>`;
+      btn = this._q(this._inner, ".rbtn");
+      if (!btn) return;
+      this._btnHtml = null;
+    }
+    this._drawButton(btn, btn);
+  }
+
+  // No grind setting in the editor: nothing to send before a touch.
+  _stepperCtrls() {
+    return [];
+  }
+
+  _available() {
+    return !!this._editor && !this._editor._busy;
+  }
+
+  _optionName() {
+    return this._editor ? this._editor._pickName() : "–";
+  }
+
+  // What the answer depends on: the profile lists the editor follows.
+  _optionsKey() {
+    const ed = this._editor;
+    const list = (ed && ed._pourList && ed._pourList.profiles) || [];
+    return [ed ? ed._optionsKey : null, ...list.map((p) => `${p.id}:${p.revision}`)].join("\u0001");
+  }
+
+  _fetchChoices() {
+    return this._editor._ws("choices");
+  }
+
+  // The editor names a pour-over profile "pour:<id>".
+  _pickArrived(res) {
+    super._pickArrived(this._validChoices(res)
+      ? { ...res, profiles: res.profiles.map((p) => (p.method === "pourover" ? { ...p, id: `pour:${p.id}` } : p)) }
+      : res);
+  }
+
+  _isChosen(profile) {
+    return !!this._editor && profile.id === this._editor._selected;
+  }
+
+  _choose(profile) {
+    if (!this._available()) return;
+    this._closePicker();
+    this._editor._act("choose", {}, profile.id);
+  }
+
+  _closePicker(native = false) {
+    const was = this.isOpen;
+    super._closePicker(native);
+    // The editor held its redraws while the dialog was open.
+    if (was && this._editor) this._editor._render();
+  }
+}
 
 // ------------------------------------------------- grind setting feature
 //
@@ -13334,6 +16184,7 @@ const EDITOR_STRINGS = {
     reload: "Reload",
     failed: "Could not save the profile",
     load_failed: "Could not load the profiles",
+    profile_gone: "This profile no longer exists.",
     no_scale: "No coffee station found",
     loading: "Loading…",
     phases: "Phases",
@@ -13422,10 +16273,6 @@ const EDITOR_STRINGS = {
     type_pump: "Pump profile",
     type_pour: "Pour-over profile",
     new_badge: "new",
-    group_pump_own: "Pump profiles · own",
-    group_pump_builtin: "Pump profiles · built-in",
-    group_pour_own: "Pour-over profiles · own",
-    group_pour_builtin: "Pour-over profiles · built-in",
     new_label_pour: "New pour-over profile",
     newkind_title: "New profile",
     newkind_text: "Which kind of profile should it be? The kind cannot be changed after it is created.",
@@ -13519,6 +16366,7 @@ const EDITOR_STRINGS = {
     reload: "Neu laden",
     failed: "Profil konnte nicht gespeichert werden",
     load_failed: "Profile konnten nicht geladen werden",
+    profile_gone: "Dieses Profil gibt es nicht mehr.",
     no_scale: "Keine Kaffeestation gefunden",
     loading: "Lädt…",
     phases: "Phasen",
@@ -13607,10 +16455,6 @@ const EDITOR_STRINGS = {
     type_pump: "Pumpenprofil",
     type_pour: "Pourover-Profil",
     new_badge: "neu",
-    group_pump_own: "Pumpenprofile · eigene",
-    group_pump_builtin: "Pumpenprofile · eingebaute",
-    group_pour_own: "Pourover-Profile · eigene",
-    group_pour_builtin: "Pourover-Profile · eingebaute",
     new_label_pour: "Neues Pourover-Profil",
     newkind_title: "Neues Profil",
     newkind_text: "Welche Art von Profil soll es werden? Die Art lässt sich nach dem Anlegen nicht mehr ändern.",
@@ -14239,6 +17083,9 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     this._drag = null;
     this._optionsKey = null;
     this._html = null;
+    this._actionSeq = 0; // counts the actions that replace the open profile
+    // 1.7.0b8: the profile chooser, a light DOM child (see its class).
+    this._profilePick = new CoffeeAssistantEditorProfilePick();
     // 1.1.0b2: the second kind of profile, the pour-over profile.
     this._kind = "pump"; // pump | pour: what the editor shows
     this._pourList = null; // pourover_profile/list result (null: none / not offered)
@@ -14615,11 +17462,11 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     let res;
     try {
       res = await this._ws("profile/get", { profile: id });
-    } catch (_err) {
+    } catch (err) {
       if (this._selected !== id) return;
       // The chooser goes back to the profile still shown.
       this._selected = this._selectedValue();
-      this._message = { kind: "error", text: this._t("load_failed") };
+      this._message = { kind: "error", text: this._t(err && err.code === "profile_unknown" ? "profile_gone" : "load_failed") };
       this._render();
       return;
     }
@@ -14633,10 +17480,56 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     return this._loaded ? (this._isNew ? EDITOR_NEW : this._loaded.id) : null;
   }
 
-  // Opens a chooser value: a pump profile's id or "pour:<id>".
-  _go(value) {
-    if (String(value).startsWith("pour:")) this._pLoad(String(value).slice(5));
-    else this._load(value);
+  // Opens a chooser value: a pump profile's id or "pour:<id>". The dialog
+  // may be newer than the editor's lists (made elsewhere): they are fetched
+  // again first. Whatever goes wrong, the open profile stays; and anything
+  // the user did meanwhile (another choice or action, an edit) wins.
+  async _go(value) {
+    const pour = String(value).startsWith("pour:");
+    const open = () => (pour ? this._pLoad(String(value).slice(5)) : this._load(value));
+    if (this._listed(value)) {
+      open();
+      return;
+    }
+    const seq = this._actionSeq;
+    const content = () => (this._isPour ? this._pSnapshot() : JSON.stringify(definitionFromDraft(this._draft)));
+    const before = content();
+    const [list, pours, recipes] = await Promise.all([
+      this._ws("profile/list").catch(() => null), this._pFetchList(), this._pFetchRecipes(),
+    ]);
+    if (seq !== this._actionSeq || this._busy || (this._dirty && content() !== before)) return;
+    const failed = !list || (pour && !pours);
+    if (!failed) {
+      this._list = list;
+      this._pourList = pours || this._pourList;
+      if (recipes) this._recipesAnswer = recipes;
+      if (this._listed(value)) {
+        open();
+        return;
+      }
+    }
+    this._message = { kind: "error", text: this._t(failed ? "load_failed" : "profile_gone") };
+    this._render();
+  }
+
+  // The list entry of a chooser value, or null.
+  _listed(value) {
+    const v = String(value);
+    const pour = v.startsWith("pour:");
+    const list = (pour ? this._pourList : this._list) || {};
+    return (list.profiles || []).find((p) => p.id === (pour ? v.slice(5) : v)) || null;
+  }
+
+  // The name on the chooser button: the open profile's, a new one's marked.
+  _pickName() {
+    const pour = this._isPour;
+    if (this._isNew) {
+      const name = pour ? (this._pour.draft.name || this._t("new_label_pour")) : (this._draft.data.label || this._t("new_label"));
+      return `${name} (${this._t("new_unsaved")})`;
+    }
+    const open = this._selected == null ? null : this._listed(this._selected);
+    if (open) return open.name;
+    return (pour ? this._pour.loaded && this._pour.loaded.name : this._loaded && this._loaded.label) || "";
   }
 
   // A profile as the server has it: the draft starts from its definition.
@@ -14759,6 +17652,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   _act(action, d = {}, value = undefined) {
     const ro = this._readOnly;
     const ph = d.uid ? this._phase(d.uid) : null;
+    // A choice still waiting for the lists gives way to these (see ``_go``).
+    if (["choose", "new", "save", "duplicate", "delete-ok", "reload"].includes(action)) this._actionSeq++;
     switch (action) {
       case "choose":
         if (!value || value === this._selected || value === EDITOR_NEW) return;
@@ -14772,7 +17667,6 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
         return;
       case "switch-keep":
         this._confirm = null;
-        this._html = null; // the chooser shows the open profile again
         this._render();
         return;
       case "switch-discard": {
@@ -15308,7 +18202,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     if (!el) return;
     const action = el.dataset.action;
     const text = ["label", "phase-name", "p-set"].includes(action);
-    const field = action === "set" || action === "choose";
+    const field = action === "set";
     if (kind === "input") {
       // Typing: the draft follows without a redraw (the field keeps its
       // focus and caret); validation and preview after a pause.
@@ -15534,6 +18428,19 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   _render(force = false) {
     const root = this.shadowRoot;
     if (!root) return;
+    const pick = this._profilePick;
+    // The open profile dialog stays untouched by redraws; the card is drawn
+    // when it closes. Without the card's content there is no chooser left.
+    if (this._loaded && this._draft) {
+      if (this.appendChild && pick.parentNode !== this) {
+        pick.setAttribute("slot", "profile-pick");
+        this.appendChild(pick);
+      }
+      const ready = this._state === "idle";
+      if (!ready && pick.isOpen) pick._closePicker();
+      pick.sync(this);
+      if (pick.isOpen) return;
+    }
     // While a phase is dragged the rows stay as they are (redrawn at the end).
     if (this._drag && !force) return;
     const html = `<style>${CoffeeAssistantProfileEditor.styles}</style><ha-card>${this._bodyHtml()}</ha-card>`;
@@ -15608,32 +18515,8 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
   _headHtml() {
     const ro = this._readOnly;
     const pour = this._isPour;
-    const profiles = this._list.profiles || [];
-    const pours = this._pourList ? this._pourList.profiles || [] : null;
-    const opt = (value, name, selected, off = false) => `<option value="${escapeHtml(value)}"${selected ? " selected" : ""}${off ? " disabled" : ""}>${escapeHtml(name)}</option>`;
-    // 1.2.0a1: a profile that needs the pressure sensor, while none works, stays listed but cannot be chosen.
-    const pumpOpt = (p) => (p.unavailable === "needs_pressure_sensor"
-      ? opt(p.id, `${p.name} — ${this._t("needs_pressure_sensor")}`, !pour && p.id === this._selected, p.id !== this._selected)
-      : opt(p.id, p.name, !pour && p.id === this._selected));
-    const pourOpt = (p) => opt(`pour:${p.id}`, p.name, pour && `pour:${p.id}` === this._selected);
+    const pours = !!this._pourList;
     const isNew = this._isNew;
-    // 1.0.0b4: a new profile shows in the chooser until it is saved.
-    const freshName = pour ? (this._pour.draft.name || this._t("new_label_pour")) : (this._draft.data.label || this._t("new_label"));
-    const fresh = isNew ? `<option value="${EDITOR_NEW}" selected>${escapeHtml(`${freshName} (${this._t("new_unsaved")})`)}</option>` : "";
-    let groups;
-    if (pours) {
-      // 1.1.0b2: pump and pour-over profiles in four groups.
-      const group = (label, html) => (html ? `<optgroup label="${escapeHtml(this._t(label))}">${html}</optgroup>` : "");
-      groups = group("group_pump_own", profiles.filter((p) => !p.builtin).map(pumpOpt).join("") + (isNew && !pour ? fresh : ""))
-        + group("group_pump_builtin", profiles.filter((p) => p.builtin).map(pumpOpt).join(""))
-        + group("group_pour_own", pours.filter((p) => !p.builtin).map(pourOpt).join("") + (isNew && pour ? fresh : ""))
-        + group("group_pour_builtin", pours.filter((p) => p.builtin).map(pourOpt).join(""));
-    } else {
-      const builtins = profiles.filter((p) => p.builtin).map(pumpOpt).join("");
-      const own = profiles.filter((p) => !p.builtin).map(pumpOpt).join("") + fresh;
-      groups = `<optgroup label="${escapeHtml(this._t("builtin"))}">${builtins}</optgroup>`
-        + (own ? `<optgroup label="${escapeHtml(this._t("own"))}">${own}</optgroup>` : "");
-    }
     const kindBadge = pours ? `<span class="badge kind" data-role="type" data-type="${pour ? "pour" : "pump"}">${escapeHtml(this._t(pour ? "type_pour" : "type_pump"))}</span>` : "";
     const badges = kindBadge + `<span class="badge" data-role="kind">${escapeHtml(this._t(isNew && pour ? "new_badge" : ro ? "builtin" : "own"))}</span>`
       + (this._dirty ? `<span class="badge mod" data-role="modified">${escapeHtml(this._t("modified"))}</span>` : "");
@@ -15649,9 +18532,7 @@ class CoffeeAssistantProfileEditor extends HTMLElement {
     const del = ro || isNew ? "" : `<button class="btn icon danger" data-action="delete" aria-label="${escapeHtml(this._t("delete"))}"${busy || (used ? " disabled" : "")}>${this._icon(ICON_DELETE)}</button>`;
     return `
       <div class="head${narrow ? " narrow" : ""}" data-patch="head">
-        <label class="chooser"><span class="lbl">${escapeHtml(this._t("profile"))}</span>
-          <select data-action="choose" data-focus="choose" aria-label="${escapeHtml(this._t("profile"))}">${groups}</select>
-        </label>
+        <div class="chooser"><slot name="profile-pick"></slot></div>
         <div class="badges">${badges}</div>
         <div class="actions">${save}${add}${dup}${del}</div>
       </div>`;
@@ -16690,7 +19571,7 @@ CoffeeAssistantProfileEditor.styles = `
   button svg { width: 20px; height: 20px; flex: none; }
   .state { padding: 8px 0; color: var(--secondary-text-color); }
   .lbl { font-size: 12px; color: var(--secondary-text-color); letter-spacing: 0.2px; }
-  .head { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+  .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .chooser { display: flex; flex-direction: column; gap: 4px; flex: 1 1 220px; min-width: 0; }
   select, input.text { height: 44px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--primary-text-color) 18%, transparent); border-radius: 12px; padding: 0 12px; background: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, transparent)); color: var(--primary-text-color); font: inherit; font-size: 16px; min-width: 0; width: 100%; }
   select option, select optgroup { background: var(--card-background-color); color: var(--primary-text-color); }
@@ -16891,12 +19772,21 @@ class CoffeeAssistantPouroverEditor extends HTMLElement {
 }
 
 // Pure helpers, for tests (tests/card_flow_test.mjs).
-CoffeeAssistantBrewCard.math = { LiveDisplay, StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, foldText, recipeShortName, pickerModel, formatLastUsed, recipeValuesLine, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems, sharedPressureAxis, sharedWeightAxis, sharedGrid, gridAxis, timeTicks, timeLabel, timeBudget, pressureAt };
+CoffeeAssistantBrewCard.math = { LiveDisplay, StepHold, HOLD_DELAY_MS, HOLD_INTERVAL_MS, HOLD_FAST_AFTER_MS, HOLD_FAST_INTERVAL_MS, HOLD_MOVE_PX, observedOnly, monotone, smoothedFlow, displayProfile, parseFlowSmoothing, despike, isotonic, trendFlow, throttleView, powerSteps, stepAt, hasPump, escapeHtml, profilePreview, previewFlowLevel, previewArt, isProfileSelect, findBeanSelect, beanNoneOnly, setFeatureHidden, layoutChips, profileName, BUILTIN_PROFILES, foldText, recipeShortName, pickerModel, profileModel, beanModel, beanUsageGroup, beanNameError, beanRenameHint, miniGraphHtml, formatLastUsed, recipeValuesLine, findRecipeSelect, findGrindNumber, findDoseNumber, findBrewSwitch, grindStep, STEP_CLEAR, formatGrind, grindController, recipeModified, recipeMenu, suggestRecipeName, suggestCopyName, pourRecipeNames, stopExits, stopTargetKeys, isStopExit, stopTargetText, previewChipItems, sharedPressureAxis, sharedWeightAxis, sharedGrid, gridAxis, timeTicks, timeLabel, timeBudget, pressureAt };
 // The motion settings, for tests (``scale`` slows every transition down).
 CoffeeAssistantBrewCard.motion = MOTION;
 
 if (!customElements.get("coffee-assistant-brew-card")) {
   customElements.define("coffee-assistant-brew-card", CoffeeAssistantBrewCard);
+}
+if (!customElements.get("coffee-assistant-brew-view")) {
+  customElements.define("coffee-assistant-brew-view", CoffeeAssistantBrewView);
+}
+if (!customElements.get("coffee-assistant-rating")) {
+  customElements.define("coffee-assistant-rating", CoffeeAssistantRating);
+}
+if (!customElements.get("coffee-assistant-delete-dialog")) {
+  customElements.define("coffee-assistant-delete-dialog", CoffeeAssistantDeleteDialog);
 }
 if (!customElements.get("coffee-assistant-brew-card-editor")) {
   customElements.define("coffee-assistant-brew-card-editor", CoffeeAssistantBrewCardEditor);
@@ -16913,6 +19803,9 @@ if (!customElements.get("coffee-assistant-profile-select")) {
 }
 if (!customElements.get("coffee-assistant-recipe-select")) {
   customElements.define("coffee-assistant-recipe-select", CoffeeAssistantRecipeSelect);
+}
+if (!customElements.get("coffee-assistant-editor-profile-pick")) {
+  customElements.define("coffee-assistant-editor-profile-pick", CoffeeAssistantEditorProfilePick);
 }
 if (!customElements.get("coffee-assistant-profile-editor")) {
   customElements.define("coffee-assistant-profile-editor", CoffeeAssistantProfileEditor);

@@ -110,14 +110,17 @@ for (const cls of ["title", "brew-switch", "nav"]) {
   const n = find(head, cls);
   assert.ok(n && n.parent === row, `.${cls} sits in the title row`);
 }
-for (const cls of ["when", "detail"]) {
+// The date line is a row of its own (the rating button shares it): it and
+// the detail line are direct children of .head.
+const dateLine = find(head, "whenl");
+for (const [cls, parent] of [["whenl", head], ["when", dateLine], ["rate", dateLine], ["detail", head]]) {
   const n = find(head, cls);
-  assert.ok(n && n.parent === head, `.${cls} is a direct child of .head, below the row`);
+  assert.ok(n && n.parent === parent, `.${cls} sits below the title row`);
   assert.ok(!within(n, row), `.${cls} is not in the title row (full card width)`);
 }
-// Order: row first, then when, then detail.
+// Order: row first, then the date line, then detail.
 const order = head.children.map((c) => c.classes[0]);
-assert.deepEqual(order, ["head-row", "when", "detail"]);
+assert.deepEqual(order, ["head-row", "whenl", "detail"]);
 
 // ------------------------------------------------------------------ CSS
 const style = markup.slice(markup.indexOf("<style>"), markup.indexOf("</style>"));

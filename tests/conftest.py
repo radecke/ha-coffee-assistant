@@ -51,6 +51,16 @@ if HAS_HA:
         """Load custom_components/ in every HA test."""
         yield
 
+    @pytest.fixture(autouse=True)
+    def frontend_loaded(request: pytest.FixtureRequest) -> None:
+        """The integration depends on ``panel_custom`` (the sidebar entry); the
+        frontend itself needs the built web app, which the test packages do not
+        ship. Both count as set up: registering a panel needs nothing else."""
+        if "hass" in request.fixturenames:
+            components = request.getfixturevalue("hass").config.components
+            components.add("frontend")
+            components.add("panel_custom")
+
 
 class Clock:
     """Replaces ``time`` in the station."""
@@ -165,3 +175,13 @@ if HAS_HA:
         )
         e.add_to_hass(hass)
         return e
+
+
+def stored_brews(hass_storage: dict, entry_id: str) -> dict:
+    """The brew history as stored (index files and state, 1.6.0)."""
+    state = hass_storage[f"coffee_assistant.brew_state.{entry_id}"]["data"]
+    rows = []
+    for month in state["months"]:
+        key = f"coffee_assistant.brew_index.{entry_id}.{month}"
+        rows += hass_storage[key]["data"]["brews"] if key in hass_storage else []
+    return {**state, "brews": rows}

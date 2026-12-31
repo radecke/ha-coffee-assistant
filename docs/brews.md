@@ -25,7 +25,7 @@ A brew starts with the **timer of the scale** or with the [Brew switch](#brew-sw
   - The station uses each weighed dose for one saved brew only.
   - Without a weighed dose, the brew uses the number *Dose*. Without both, dose and ratio stay unknown.
   - A cup with the yield can become the dose of the next brew if you put it back on the scale. Weigh the coffee again before the next brew, or make the range smaller.
-- **Yield.** The yield is the last recorded weight. If you lift the cup after the timer stop, the yield is the last weight before the lift.
+- **Yield.** The yield is the last recorded weight. If you lift the cup after the timer stop, the yield is the last weight before the lift. A short push on the cup or the scale that lets go again does not change the yield.
 - **Ratio.** The ratio is yield ÷ dose.
 - **Connection drops.** A connection drop during a brew does not split it. The brew continues when the scale connects again and its timer still runs from the same start. If the scale does not come back within 30 s, the station saves the brew with the data up to the drop. A reload of the integration or a restart of Home Assistant during a brew does not split it.
 - **Delayed data.** If Home Assistant or the connection stalls, the readings arrive late. The station puts them back at the time when the scale measured them. The saved curve shows no gap.
@@ -91,7 +91,7 @@ If the station has the same name as the scale, the entity ID of the station butt
 | Tare | Button. See [Tare button](#tare-button). |
 | Prepare brew | Switch. It tells the station that a brew starts soon. The [card](card.md#ready-mode) shows an empty live chart. [Pump profiles](pump-control.md#prepare-brew-gate) run only if the switch is on when the pump relay turns on. The switch turns off when the brew ends, or after 10 minutes without a brew. After a restart, it is off. |
 
-The brew entities keep their values while the scale is off. Home Assistant stores the last 200 brews with their flow profiles. `brew_count` and `coffee_total` are *total increasing* sensors. A deleted brew does not decrease them.
+The brew entities keep their values while the scale is off. Home Assistant stores every brew with its flow profile. `brew_count` and `coffee_total` are *total increasing* sensors. A deleted brew does not decrease them.
 
 ## Brew metrics
 
@@ -123,6 +123,8 @@ Each stored brew has `id`, `start`, `dose`, `yield`, `ratio`, `duration` and the
 | `switch_latency` | Seconds from the switch-off call until the machine switch reported `off` |
 | `relay_offset`, `first_drop_shot`, `shot_time`, `since_last_relay_off` | Timing of a brew that the pump relay started, in seconds. `relay_offset`: relay on to the timer start of the scale. `first_drop_shot`: relay on to the first drop. `shot_time`: relay on to the end of the brew time. `since_last_relay_off`: since the machine switch last turned off |
 | `throttle` | The record of the pump throttle and of the pump profile |
+| `rating` | The [rating](analysis.md#rating): `overall`, `tastes`, `flavor`, `aftertaste`, `acidity`, `sweetness`, `mouthfeel`, `note`. Null without a rating |
+| `excluded` | True with **Do not evaluate** |
 
 **Pour-over brews** are in the same list. They have `method: pourover` and these differences:
 
@@ -135,7 +137,7 @@ Each stored brew has `id`, `start`, `dose`, `yield`, `ratio`, `duration` and the
 | `profile_name`, `temperature`, `time_window` | The name of the pour-over profile, its temperature and its target time window |
 | `pours` | One entry for each pour: `n`, `start`, `target`, `flow_min`, `flow_max`, `actual_start`, `end_weight`, `flow_mean` |
 
-A pour-over brew has no `metrics`, `target` or `throttle`. It counts in `brew_count` and in the coffee total. The auto-stop learning does not use it.
+A pour-over brew has no `metrics`, `target` or `throttle` in the record. It counts in `brew_count` and in the coffee total. The auto-stop learning does not use it.
 
 ## Event `coffee_assistant_brew_completed`
 
@@ -147,17 +149,56 @@ Your own frontends can use these commands. Each command accepts an optional `ent
 
 | Command | Result |
 |---|---|
-| `coffee_assistant/brews` | The brew summaries (no profiles), newest first |
+| `coffee_assistant/brews` | The brew summaries (no profiles), newest first. With `limit` (and `before`, a brew id) one page of them, and `total` |
 | `coffee_assistant/brew` | One brew with its profile (`brew_id`, default the newest) |
-| `coffee_assistant/subscribe_brews` | An event with the newest summary each time the station saves a brew or you correct a dose |
+| `coffee_assistant/subscribe_brews` | An event with the newest summary each time the stored brews change. `change` says which brew was `added`, `updated` or `deleted`. Without `change`, load the list again |
+| `coffee_assistant/stations` | The loaded stations |
+| `coffee_assistant/brew_index` | One row for each brew with its values and metrics, in pages (`limit`, `before`) |
+| `coffee_assistant/brew_curves` | The curves of up to 25 brews (`brew_ids`) |
+| `coffee_assistant/brew_update` | Sets the rating or **Do not evaluate** of a brew (`brew_id`, `rating`, `excluded`) |
 | `coffee_assistant/subscribe_live` | The live data of the brew or pour-over in progress |
 | `coffee_assistant/recipes` | The recipes of the scale, the chosen recipe and its modified fields |
 | `coffee_assistant/recipe/set_param` | Sets an adjustable value of the chosen recipe (`key`, `value`) |
 | `coffee_assistant/recipe/set_steam` | Sets *Heat for steam after brew* for the chosen espresso recipe (`value`, a boolean) |
+| `coffee_assistant/choices` | The brew profiles and beans with their use, for the selection dialogs of the card |
 | `coffee_assistant/profile` | The definition of a pump profile |
 | `coffee_assistant/profile/list`, `get`, `validate`, `preview`, `save`, `duplicate`, `delete` | The commands of the pump profile editor |
 | `coffee_assistant/pourover_profile/list`, `save`, `rename`, `duplicate`, `delete` | The commands of the pour-over profile editor |
 | `coffee_assistant/pourover/finish` | Ends the pour-over in progress as "Done" |
+
+**`coffee_assistant/choices`.** One request gives all brew profiles and all beans of a station. Add `entity_id` (any entity of the station), `entry_id` or `device_id` to choose the station. `language` sets the language of the names (default: the server language). The error code is `not_found` when no loaded station matches.
+
+The answer has these keys:
+
+| Key | Content |
+|---|---|
+| `entry_id` | The config entry of the station |
+| `pump_min`, `full_flow`, `model_min` | As in `coffee_assistant/profile`. `full_flow` is `null` when not measured |
+| `max_pressure` | In bar. `null` without a pressure sensor that works |
+| `profiles` | One entry for each option of the brew profile select, in the same order |
+| `beans` | One entry for each bean, in the order of the bean select |
+| `bean_name` | The name rules: `max` (length) and `reserved` (names in lower case) |
+
+A profile entry has:
+
+| Key | Content |
+|---|---|
+| `id` | Profile id |
+| `label` | The option of the select |
+| `name` | The name in `language` |
+| `method` | `espresso` or `pourover` |
+| `builtin` | `true` for a built-in profile |
+| `unavailable` | `null`, or `needs_pressure_sensor` |
+| `group` | `pourover` for a pour-over profile. Else the control of the last phase: `flow`, `pressure` or `power` (fixed pump power, pause, target time) |
+| `phases` | The phase names (empty for pour-over) |
+| `definition` | For espresso, the `profile` of `coffee_assistant/profile` with the settings in effect. For pour-over, the entry of `pourover_profiles` in `coffee_assistant/recipes` |
+| `uses` | The number of saved brews with the profile |
+| `last_used` | Start of the latest of these brews, or `null` |
+| `recipes` | The number of recipes with the profile |
+
+A bean entry has `id`, `name`, `uses`, `last_used` and `recipes`. Each recipe has `id`, `name`, `method` and `follows_rename`. `follows_rename` is `true` when `rename_bean` also renames the recipe.
+
+The counts come from the saved brews. A brew counts by the id that it saved at its start. An older brew counts by the current name. A brew that you delete no longer counts.
 
 **`coffee_assistant/recipe/set_steam`.** The parameter `value` must be a boolean (`true` or `false`). Add `entity_id` (any entity of the station), `entry_id` or `device_id` to choose the station. The value applies from the next brew and does not change the stored recipe. The command needs a steam switch in the options and a chosen espresso recipe.
 

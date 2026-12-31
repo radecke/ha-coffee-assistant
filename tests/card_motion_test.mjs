@@ -273,6 +273,23 @@ const SCENARIOS = {
       return { from };
     },
   },
+  // The rating popover is open when the brew is prepared: it closes, the card moves as in "a".
+  rate: {
+    label: "rating popover open -> Prepare brew",
+    end: "ready",
+    only: { stages: [1], layouts: ["full"], reduced: false },
+    brew: (stage) => ({ ...real(stage), rating: null }),
+    async run(M) {
+      await M.mount("stored");
+      await M.ev(() => window.__mh.card.shadowRoot.querySelector("button.rate").click());
+      const from = await armed(M, {}, () => M.ev(() => window.__mh.setSwitch(true)));
+      await M.stepMs(250);
+      await finish(M);
+      const open = await M.ev(() => window.__mh.card.shadowRoot.querySelector(".ratepop").classList.contains("on"));
+      if (open) throw new Error("the rating popover stayed open");
+      return { from };
+    },
+  },
   // A slow espresso brew (the real one 1.3x longer, no pressure sensor): its flow stays below the first flow range, the
   // weight and flow ranges grow together - the grid (flow, weight) is one decision per moment, every frame on its lines and inside the plot.
   slow: {
@@ -364,7 +381,7 @@ const SCENARIOS = {
       await M.mount("stored-new");
       await M.ev(() => window.__mh.clickReplay());
       await M.stepMs(700);
-      await M.ev(() => window.__mh.replaySeek(37.2));
+      await M.ev(() => window.__mh.replaySeek(33.2));
       await M.stepMs(200);
       const from = await armed(M, {}, async () => {});
       await M.until(() => window.__mh.replayDone(), null, 3000);
@@ -828,7 +845,7 @@ async function longFrames(bname, browser) {
     ["b brew start", "ready", async (M) => M.ev(() => window.__mh.startStream(0))],
     ["c brew end", "live@37", async (M) => M.ev(() => window.__mh.startStream(37)), 9000, async (M) => M.ev(() => window.__mh.stop())],
     ["d replay start", "stored-new", async (M) => M.ev(() => window.__mh.clickReplay())],
-    ["e replay end (natural)", "stored-new", async (M) => M.ev(() => window.__mh.replaySeek(37.2)), 3000, async (M) => {
+    ["e replay end (natural)", "stored-new", async (M) => M.ev(() => window.__mh.replaySeek(33.2)), 3000, async (M) => {
       await M.ev(() => window.__mh.clickReplay());
       await sleep(M, 700);
     }],

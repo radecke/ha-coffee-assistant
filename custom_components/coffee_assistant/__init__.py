@@ -31,7 +31,11 @@ from .const import (
     STOP_STORAGE_KEY,
     STOP_STORAGE_VERSION,
 )
-from .frontend import async_register_card
+from .frontend import (
+    async_add_panel,
+    async_register_card,
+    async_watch_stations,
+)
 from .importer import (
     ImportFailed,
     async_reload_difluid,
@@ -73,6 +77,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_register_pourover_editor(hass)
     async_register_services(hass)
     await async_register_card(hass)
+    async_watch_stations(hass)
     return True
 
 
@@ -110,8 +115,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> bo
         name=entry.title,
     )
 
-    await station.brews.async_load()
+    try:
+        await station.brews.async_load()
+        await _async_finish_setup(hass, entry, station)
+    except Exception:
+        await station.brews.async_close()
+        raise
+    return True
+
+
+async def _async_finish_setup(
+    hass: HomeAssistant, entry: CoffeeConfigEntry, station: Station
+) -> None:
+    """The setup once the brew history is loaded."""
+    source = station.source
     await station.autostop.async_load()
+    station.autostop.remember_learned()
+    station.brews.async_start_maintenance()
     entry.runtime_data = station
     if not station.has_pump_entities:
         _async_remove_pump_entities(hass, entry)
@@ -149,7 +169,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: CoffeeConfigEntry) -> bo
             station.pressure.async_remove_issue()
 
     entry.async_on_unload(_clear_issue_if_disabled)
-    return True
+    await async_add_panel(hass)
 
 
 async def _async_import(

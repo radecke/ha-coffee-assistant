@@ -54,6 +54,9 @@ from homeassistant.helpers.event import (
 from .const import (
     MAX_PRESSURE_MAX,
     MAX_PRESSURE_MIN,
+    PRESSURE_DEVICE_CAP_FREE,
+    PRESSURE_DEVICE_DRIVE,
+    PRESSURE_DEVICE_DRIVE_WATER,
     PRESSURE_DEVICE_FLOW_LEVELS,
     PRESSURE_DEVICE_FLOW_PARAMS,
     PRESSURE_DEVICE_FLOW_PLATFORM,
@@ -125,6 +128,9 @@ class FlowEntities:
 
     target: str
     params: dict[str, str]
+    # 1.7.0: the optional numbers ``Flow drive`` and ``Flow drive water`` (None: firmware without the drive).
+    drive: str | None = None
+    drive_water: str | None = None
 
 
 @dataclass(frozen=True)
@@ -144,6 +150,8 @@ class DeviceEntities:
     # 1.5.0: the optional numbers of mode ``flow`` (None: older firmware, Home Assistant computes
     # the feed-forward). Not stored with the device restore either.
     flow: FlowEntities | None = None
+    # 1.7.0: the optional number ``Cap free`` (None: older firmware). Also not stored.
+    cap_free: str | None = None
 
     def as_dict(self) -> dict[str, str]:
         return {
@@ -175,6 +183,7 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
     step: str | None = None
     max_pressure: str | None = None
     flow_found: dict[str, str] = {}
+    drive_numbers: dict[str, str] = {}  # ``Flow drive``, ``Flow drive water`` and ``Cap free``
     flow_ids = {
         oid: name for oid, name, *_ in (PRESSURE_DEVICE_FLOW_TARGET, *PRESSURE_DEVICE_FLOW_PARAMS)
     }
@@ -200,6 +209,11 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
             and typ == entry.domain == PRESSURE_DEVICE_FLOW_PLATFORM
         ):
             flow_found[oid] = entry.entity_id
+        if (
+            oid in (PRESSURE_DEVICE_DRIVE[0], PRESSURE_DEVICE_DRIVE_WATER[0], PRESSURE_DEVICE_CAP_FREE[0])
+            and typ == entry.domain == PRESSURE_DEVICE_FLOW_PLATFORM
+        ):
+            drive_numbers[oid] = entry.entity_id
         if oid in PRESSURE_DEVICE_OBJECT_IDS:
             index = PRESSURE_DEVICE_OBJECT_IDS.index(oid)
             if (
@@ -215,10 +229,19 @@ def detect(hass: HomeAssistant, pump_entity: str | None) -> DeviceEntities | Non
         flow = FlowEntities(
             flow_found[PRESSURE_DEVICE_FLOW_TARGET[0]],
             {oid: flow_found[oid] for oid, *_ in PRESSURE_DEVICE_FLOW_PARAMS},
+            # the drive only with both of its numbers
+            drive=(
+                drive_numbers.get(PRESSURE_DEVICE_DRIVE[0])
+                if PRESSURE_DEVICE_DRIVE_WATER[0] in drive_numbers else None
+            ),
+            drive_water=drive_numbers.get(PRESSURE_DEVICE_DRIVE_WATER[0]),
         )
     else:
         _note_without_flow(hass, pump.device_id)
-    return DeviceEntities(*ids, step=step, max_pressure=max_pressure, flow=flow)
+    return DeviceEntities(
+        *ids, step=step, max_pressure=max_pressure, flow=flow,
+        cap_free=drive_numbers.get(PRESSURE_DEVICE_CAP_FREE[0]),
+    )
 
 
 def _note_without_flow(hass: HomeAssistant, device_id: str) -> None:
@@ -324,6 +347,10 @@ class Setpoint:
     # (``const.PRESSURE_DEVICE_FLOW_PARAMS``; the three levels carry the in-shot trim).
     flow: float | None = None
     flow_params: Mapping[str, float] | None = None
+    # Mode flow, once: (start flow, water) that arms the device's drive ((-1, None) cancels it).
+    drive: tuple[float, float | None] | None = None
+    # Mode cap: the cap is that of a power or flow phase (None: leave).
+    cap_free: bool | None = None
 
 
 class DeviceLink:
@@ -398,6 +425,10 @@ class DeviceLink:
         # Cap: the cap value (for a pressure phase with a flow limit ProfileRun
         # passes the target as the cap), then the mode; the pump power number
         # (the maximum in this mode) is written by the pump queue.
+        if ents.cap_free is not None and setpoint.cap_free is not None:
+            value = 1.0 if setpoint.cap_free else 0.0
+            if not self._device_has(ents.cap_free, value, PRESSURE_DEVICE_CAP_FREE[4]):
+                commands.append(("number", ents.cap_free, value))
         previous = self._last_value(ents.cap)
         due = self._target_t is None or now - self._target_t >= TARGET_INTERVAL
         if (previous is None or abs(cap - previous) >= TARGET_STEP) and (
@@ -449,9 +480,21 @@ class DeviceLink:
                 previous = self._last_value(flow.target)
                 moved = previous is None or abs(target - previous) >= FLOW_TARGET_STEP - 1e-9
                 due = self._target_t is None or now - self._target_t >= TARGET_INTERVAL
-                if moved and (due or self.mode != MODE_FLOW):
+                # A drive is for this target: the target goes first, without waiting.
+                if moved and (due or self.mode != MODE_FLOW or setpoint.drive is not None):
                     commands.append(("number", flow.target, target))
                     self._target_t = now
+        if flow.drive is not None and flow.drive_water is not None and setpoint.drive is not None:
+            start_flow, water = setpoint.drive
+            if water is not None:  # before the start it belongs to
+                _oid, _name, lo, hi, step = PRESSURE_DEVICE_DRIVE_WATER
+                value = self._clean(water, lo, hi, step)
+                if value is not None:
+                    commands.append(("number", flow.drive_water, value))
+            _oid, _name, lo, hi, step = PRESSURE_DEVICE_DRIVE
+            value = self._clean(start_flow, lo, hi, step)
+            if value is not None:
+                commands.append(("number", flow.drive, value))  # every time: a press, not a state
         if self.mode != MODE_FLOW and self._refused != MODE_FLOW:
             commands.append(("select", self.entities.mode, MODE_FLOW))
         return commands

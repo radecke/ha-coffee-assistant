@@ -53,15 +53,17 @@
       },
       "pump": {
         "title": "Pumpenwerte",
-        "description": "Optional. Trage die Werte ein, die du für deine Pumpe gemessen hast. Sie sind die Startwerte der Entitäten **Fördergrenze**, **Fluss bei 100 %** und **Fluss bei Fördergrenze**; später änderst du sie dort. Ein leeres Feld misst du später.\n\nSo misst du: [Fördergrenze]({url_pump_minimum}), [Fluss bei voller Leistung]({url_full_flow}), [Fluss bei Fördergrenze]({url_rest_flow}).",
+        "description": "Optional. Trage die Werte ein, die du für deine Pumpe gemessen hast. Sie sind die Startwerte der Entitäten **Fördergrenze**, **Fluss bei 100 %**, **Fluss bei 50 %** und **Fluss bei Fördergrenze**; später änderst du sie dort. Ein leeres Feld misst du später.\n\nSo misst du: [Fördergrenze]({url_pump_minimum}), [Fluss bei voller Leistung]({url_full_flow}), [Fluss bei halber Leistung]({url_half_flow}), [Fluss bei Fördergrenze]({url_rest_flow}).",
         "data": {
           "pump_min_start": "Fördergrenze",
           "full_flow_start": "Fluss bei 100 %",
+          "half_flow_start": "Fluss bei 50 %",
           "rest_flow_start": "Fluss bei Fördergrenze"
         },
         "data_description": {
           "pump_min_start": "Die kleinste Pumpenleistung, bei der noch Wasser kommt, in % des Maximums der Pumpen-Entität (0–90). Ohne Siebträger messen. Leer = nicht gemessen.",
           "full_flow_start": "Der Fluss deiner Pumpe bei voller Leistung in g/s, wie die Waage ihn misst (0–15). Leer = nicht gemessen.",
+          "half_flow_start": "Der Fluss deiner Pumpe bei 50 % Leistung in g/s, wie die Waage ihn misst (0–15). Braucht den Fluss bei 100 % und muss darunter liegen, sonst wird er ignoriert. Leer = nicht gemessen.",
           "rest_flow_start": "Der Fluss deiner Pumpe bei der Fördergrenze in g/s, wie die Waage ihn misst (0–15). Braucht die beiden anderen Werte. Leer = nicht gemessen."
         }
       },
@@ -75,7 +77,7 @@
       },
       "done_pump": {
         "title": "Station fertig",
-        "description": "Deine Station ist eingerichtet. Nächste Schritte:\n\n- Karte hinzufügen: Dashboard bearbeiten, **Karte hinzufügen** wählen, dann **Coffee Assistant Bezugsprofil** auswählen.\n- Einen Bezug startest du mit dem Schalter **Bezug** der Station (oder der Taste der Karte). Er schaltet das Relais ein und startet so den Bezug. Ein Start über den Timer der Waage (oder deiner Timer-Entität) zeichnet nur auf und schaltet das Relais nicht. Wiege vorher die Dosis: Waage tarieren, dann die Bohnen daraufgeben.\n- Der Auto-Stopp lernt in deinen ersten Bezügen und wird dann genauer.\n- Ist ein Pumpenwert noch leer, miss ihn und trag ihn in der gleichnamigen Entität der Station ein. So misst du: [Fördergrenze]({url_pump_minimum}), [Fluss bei voller Leistung]({url_full_flow}), [Fluss bei Fördergrenze]({url_rest_flow}).\n\nAlle Einstellungen änderst du später unter **Konfigurieren**."
+        "description": "Deine Station ist eingerichtet. Nächste Schritte:\n\n- Karte hinzufügen: Dashboard bearbeiten, **Karte hinzufügen** wählen, dann **Coffee Assistant Bezugsprofil** auswählen.\n- Einen Bezug startest du mit dem Schalter **Bezug** der Station (oder der Taste der Karte). Er schaltet das Relais ein und startet so den Bezug. Ein Start über den Timer der Waage (oder deiner Timer-Entität) zeichnet nur auf und schaltet das Relais nicht. Wiege vorher die Dosis: Waage tarieren, dann die Bohnen daraufgeben.\n- Der Auto-Stopp lernt in deinen ersten Bezügen und wird dann genauer.\n- Alle Pumpenwerte sind optional. Um einen noch leeren zu ergänzen, miss ihn und trag ihn in der gleichnamigen Entität der Station ein. So misst du: [Fördergrenze]({url_pump_minimum}), [Fluss bei voller Leistung]({url_full_flow}), [Fluss bei halber Leistung]({url_half_flow}), [Fluss bei Fördergrenze]({url_rest_flow}).\n\nAlle Einstellungen änderst du später unter **Konfigurieren**."
       },
       "done_no_switch": {
         "title": "Station fertig",
@@ -383,7 +385,8 @@
           "stop_switch": "Maschinen-Schalter",
           "stop_switch_type": "Schalterart",
           "pump_power": "Pumpenleistung",
-          "steam_switch": "Dampf-Schalter"
+          "steam_switch": "Dampf-Schalter",
+          "boiler_temperature_entity": "Kesseltemperatur"
         },
         "data_description": {
           "tail_seconds": "Mit Auto-Stopp: Nach dem Abschalten läuft der Timer der Waage weiter, bis das Gewicht ruhig ist, und dann noch so lange für späte Tropfen; erst dann wird der Timer angehalten, und das Gewicht in diesem Moment ist das Endgewicht (und das, woraus der Auto-Stopp lernt). Abheben der Tasse beendet das sofort. Ohne Auto-Stopp (Timer von Hand oder von der Waage gestoppt) wird nach dem Timer-Stopp ebenfalls so lange weiter aufgezeichnet, aber die angehaltene Waage sendet kein Gewicht, Tropfen nach dem Stopp zählen also nicht: Stoppe den Timer erst, wenn die Tropfen drin sind.",
@@ -397,7 +400,8 @@
           "stop_switch": "Optional. Der Schalter, der die Espressomaschine oder ihre Pumpe mit Strom versorgt (er schaltet die Maschine aus; der Bezug endet erst, wenn das Nachtropfen erfasst ist). Die Art wählst du unten: Mit Relais schaltet der Schalter „Bezug“ ihn außerdem ein, um einen Bezug zu starten; eine Steckdose schaltet er nie. Während eines Bezugs schaltet die Integration ihn so früh aus, dass die Tasse nach dem Nachtropfen beim Ziel landet, und lernt Verzögerung und Nachtropfen der Maschine aus jedem Bezug. Das Ziel ist die Entität „Zielverhältnis“ × Dosis oder ein Ausstieg „Gewicht ≥“ / „Verhältnis ≥“ in der letzten Phase des Brühprofils. Ein Bezug ohne Ziel wird nicht abgeschaltet und über das Ereignis „Auto-Stopp“ gemeldet („Kein Ziel“). Leer lassen, um den Auto-Stopp abzuschalten.",
           "stop_switch_type": "Relais: Der Schalter **Bezug** startet den Bezug, Pumpenprofile arbeiten. Steckdose: Den Bezug startest du an der Maschine; Pumpenprofile steuern die Pumpe nicht.",
           "pump_power": "Optional. Eine Number-Entität, die die Pumpenleistung setzt. Nur wenn deine Maschine die Pumpenleistung regeln kann, z. B. mit einem Dimmer im Pumpenkreis. Ihr Bereich (min bis max) gilt als 0–100 %. Braucht ein Relais als Maschinen-Schalter: mit ihm kann die Pumpendrosselung einen Bezug bremsen, der zu früh fertig würde (Entität „Pumpendrosselung“: Aus, Beobachten, Drosseln). Die Pumpe muss ohne Home Assistant selbst auf volle Leistung zurückfallen. Sonst leer lassen.",
-          "steam_switch": "Optional. Ein Schalter, der die Maschine für Dampf aufheizt, z. B. indem er den Kessel auf Dampf stellt. Damit bekommt jedes Espresso-Rezept die Option „Nach Bezug für Dampf aufheizen“: Ist sie an, wird dieser Schalter am Ende jedes Bezugs eingeschaltet (auch nach einem Auto-Stopp oder einem Stopp von Hand), sodass die Maschine für Dampf heiß ist, wenn die Tasse fertig ist. Die Integration schaltet ihn nie aus. Leer lassen, um die Funktion abzuschalten."
+          "steam_switch": "Optional. Ein Schalter, der die Maschine für Dampf aufheizt, z. B. indem er den Kessel auf Dampf stellt. Damit bekommt jedes Espresso-Rezept die Option „Nach Bezug für Dampf aufheizen“: Ist sie an, wird dieser Schalter am Ende jedes Bezugs eingeschaltet (auch nach einem Auto-Stopp oder einem Stopp von Hand), sodass die Maschine für Dampf heiß ist, wenn die Tasse fertig ist. Die Integration schaltet ihn nie aus. Leer lassen, um die Funktion abzuschalten.",
+          "boiler_temperature_entity": "Optional. Ein Temperatursensor am Kessel der Maschine. Er wird beim Start jedes Espresso-Bezugs gelesen und beim Bezug in der Auswertung angezeigt. Sonst leer lassen."
         }
       },
       "grind": {
@@ -1084,6 +1088,27 @@
       "full_flow": {
         "name": "Fluss bei 100 %"
       },
+      "half_flow": {
+        "name": "Fluss bei 50 %",
+        "state_attributes": {
+          "used": {
+            "name": "Vom Pumpenmodell genutzt"
+          },
+          "start_exponent": {
+            "name": "Start-Exponent"
+          },
+          "reason": {
+            "name": "Nicht genutzt, weil",
+            "state": {
+              "no_full_flow": "Fluss bei 100 % ist nicht gemessen",
+              "not_below_full_flow": "Nicht kleiner als der Fluss bei 100 %",
+              "no_model_flow_at_50": "Das Pumpenmodell hat bei 50 % keinen Fluss",
+              "exponent_out_of_range": "Ergibt eine unplausible Pumpenkurve",
+              "after_reset": "Gelernte Werte bleiben; gilt nach „Pumpendrosselung Lernen zurücksetzen“"
+            }
+          }
+        }
+      },
       "rest_flow": {
         "name": "Fluss bei Fördergrenze"
       },
@@ -1229,6 +1254,24 @@
         }
       }
     },
+    "rename_bean": {
+      "name": "Bohnenprofil umbenennen",
+      "description": "Gibt einer Bohne einen neuen Namen. Notiz, Zielzeit und ID bleiben. Rezepte dieser Bohne, deren Name mit dem alten Namen und einem Leerzeichen beginnt, bekommen den neuen Namen vorangestellt. Gespeicherte Bezüge behalten den alten Namen.",
+      "fields": {
+        "bean": {
+          "name": "Bohne",
+          "description": "Name (oder ID) der Bohne."
+        },
+        "name": {
+          "name": "Neuer Name",
+          "description": "Der neue Name der Bohne; eindeutig (ohne Groß-/Kleinschreibung), höchstens 60 Zeichen, nicht „none“/„Keine“/„unknown“/„unavailable“."
+        },
+        "config_entry_id": {
+          "name": "Station",
+          "description": "Konfigurationseintrag der Station. Nur bei mehreren Stationen nötig."
+        }
+      }
+    },
     "delete_bean": {
       "name": "Bohnenprofil löschen",
       "description": "Löscht ein Bohnenprofil: nach Name, nach ID oder die aktive Bohne mit active: true (genau eines davon). Gespeicherte Bezüge behalten den Bohnennamen; war es die aktive Bohne, wird die neueste verbleibende aktiv; nach der letzten ist keine aktiv.",
@@ -1244,6 +1287,10 @@
         "active": {
           "name": "Aktive Bohne",
           "description": "Die aktive Bohne löschen (statt Name oder ID)."
+        },
+        "delete_recipes": {
+          "name": "Rezepte mitlöschen",
+          "description": "Auch die Rezepte löschen, die die Bohne verwenden. Ohne diese Option wird eine Bohne, die Rezepte verwenden, nicht gelöscht."
         },
         "config_entry_id": {
           "name": "Station",

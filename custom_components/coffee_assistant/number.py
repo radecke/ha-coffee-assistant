@@ -27,6 +27,8 @@ from .station import CoffeeConfigEntry
 from .throttle import (
     FULL_FLOW_MAX,
     FULL_FLOW_MIN,
+    HALF_FLOW_MAX,
+    HALF_FLOW_MIN,
     TARGET_TIME_MAX,
     PUMP_MIN_MAX,
     PUMP_MIN_MIN,
@@ -124,6 +126,19 @@ FULL_FLOW = NumberEntityDescription(
     entity_category=EntityCategory.CONFIG,
 )
 
+# Flow at 50 % power: measured by the user like the flow at 100 %; the two
+# give the pump model's curve shape. 0 = not measured.
+HALF_FLOW = NumberEntityDescription(
+    key="half_flow",
+    translation_key="half_flow",
+    native_unit_of_measurement="g/s",
+    native_min_value=HALF_FLOW_MIN,
+    native_max_value=HALF_FLOW_MAX,
+    native_step=0.1,
+    mode=NumberMode.BOX,
+    entity_category=EntityCategory.CONFIG,
+)
+
 # Flow at the pump minimum (1.1.3b7, decision 0068): measured by the user
 # without a portafilter; with the flow at 100 % it gives the pump model its
 # minimum. 0 = not measured.
@@ -181,6 +196,7 @@ async def async_setup_entry(
                 StationStandardPowerNumber(station, STANDARD_PUMP_POWER),
                 StationAllongeFlowNumber(station, ALLONGE_FLOW),
                 StationFullFlowNumber(station, FULL_FLOW),
+                StationHalfFlowNumber(station, HALF_FLOW),
                 StationRestFlowNumber(station, REST_FLOW),
             ]
         )
@@ -317,6 +333,39 @@ class StationFullFlowNumber(StationThrottleEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Set the measured flow."""
         self.station.autostop.throttle.set_full_flow(value)
+
+
+class StationHalfFlowNumber(StationThrottleEntity, NumberEntity):
+    """The pump's flow at 50 % (g/s on the scale), as measured by the user;
+    0 = not measured. With the flow at 100 % it sets where the pump model's
+    gamma starts. The attributes tell whether the value is used."""
+
+    @property
+    def native_value(self) -> float:
+        """The measured flow, 0 if not measured."""
+        return self.station.autostop.throttle.half_flow or 0.0
+
+    @property
+    def extra_state_attributes(self) -> dict[str, bool | float | str]:
+        """``used`` with the start value, or why the value is not used."""
+        throttle = self.station.autostop.throttle
+        if throttle.half_flow is None:
+            return {}
+        gamma, reason = throttle.start_gamma()
+        if reason is not None:
+            return {"used": False, "reason": reason}
+        after_reset = throttle.start_after_reset
+        if after_reset is None:
+            # Older learned values whose start value is not known: no claim.
+            return {"start_exponent": gamma}
+        if after_reset:
+            # Kept learned values decide the exponent: Reset starts from this one.
+            return {"used": False, "reason": "after_reset", "start_exponent": gamma}
+        return {"used": True, "start_exponent": gamma}
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Set the measured flow."""
+        self.station.autostop.throttle.set_half_flow(value)
 
 
 class StationRestFlowNumber(StationThrottleEntity, NumberEntity):

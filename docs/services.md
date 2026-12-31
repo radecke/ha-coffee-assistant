@@ -62,6 +62,22 @@ Returns `brew_id`, `cut_offset`, `weight_at_cut`, `flow_at_cut`, `clean_cut`, `f
 
 Adds a bean profile like *Configure* does. With `activate`, the bean becomes the active bean. The first bean always becomes active. Returns `bean_id`, `name`, `active` (and `shot_time` when it is set). If a dashboard button calls the service, the frontend shows an error (for example an empty name) as a notification.
 
+### `coffee_assistant.rename_bean`
+
+| Field | Required | Meaning |
+|---|---|---|
+| `bean` | yes | Bean id or current name |
+| `name` | yes | New name. The rules of `add_bean` apply |
+| `config_entry_id` | no | Only with more than one station |
+
+Gives a bean a new name. The id, note, target shot time and use of the bean stay. You can change only the capitals of a name.
+
+A [recipe](#recipe-services) of the bean gets the new name when its name starts with the old bean name and a space. The capitals do not matter. For example, "Old Bag Morning" becomes "New Bag Morning". Other recipes keep their names. A recipe also keeps its name when the new name is taken or too long. The chosen recipe stays chosen. Saved brews keep the old name.
+
+Returns `bean_id`, `name`, `renamed_recipes` (`recipe_id`, `old_name`, `name`) and `skipped_recipes` (`recipe_id`, `name`, `reason`). The `reason` is `recipe_name_taken` or `recipe_name_too_long`.
+
+A new name in *Configure* does the same.
+
 ### `coffee_assistant.delete_bean`
 
 Give exactly one of these fields, and optionally `config_entry_id`:
@@ -72,7 +88,13 @@ Give exactly one of these fields, and optionally `config_entry_id`:
 | `bean_id` | Bean id |
 | `active: true` | The active bean |
 
-The service does not delete a bean that a [recipe](#recipe-services) uses. The error names the recipes. Saved brews keep the name. If the bean was the active bean, the newest bean that remains becomes active. Returns `bean_id`, `name`.
+| Field | Required | Meaning |
+|---|---|---|
+| `delete_recipes` | no | Default: off. Also delete the recipes of the bean |
+
+Without `delete_recipes`, the service does not delete a bean that a [recipe](#recipe-services) uses. The error names the recipes. With `delete_recipes`, the service deletes these recipes and the bean. If one of the recipes was chosen, no recipe is chosen after that. *Configure* does not delete a bean that a recipe uses.
+
+Saved brews keep the name. If the bean was the active bean, the newest bean that remains becomes active. Returns `bean_id`, `name`. With `delete_recipes`, it also returns `deleted_recipes` (`recipe_id`, `name`).
 
 ## Pump profile services
 

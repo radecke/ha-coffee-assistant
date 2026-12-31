@@ -315,7 +315,7 @@ function renderCard(setup) {
   // 0 % lies on the band's bottom line.
   const g = card._geometry(card._chartBrew());
   const ys = [...power.attrs.d.matchAll(/[ML][\d.]+,([\d.]+)/g)].map((m) => Number(m[1]));
-  const bottom = 10 + g.plotH + 6 + (g.band - 6 - 2); // PAD.top, BAND_GAP
+  const bottom = g.pad.top + g.plotH + 6 + (g.band - 6 - 2); // BAND_GAP
   assert.ok(ys.some((y) => Math.abs(y - bottom) < 0.6), `${ys} / ${bottom}`);
   const view = throttleView({ ...rec, mode: "observe", applied: false, pump: true }, 0.6);
   assert.equal(view.observe, true);
@@ -553,7 +553,8 @@ function renderCard(setup) {
   };
   // Boundary 7.5 s: 100 -> 62; just before it still 100.
   const at = hoverAt(BREW, 7.5);
-  assert.match(at.card._els.legend.innerHTML, /7\.5 s · .* g · Pump 62 %/);
+  // (The readout counts from the pump start, 0.6 s before the timer start.)
+  assert.match(at.card._els.legend.innerHTML, /8\.1 s · .* g · Pump 62 %/);
   const marker = at.all.find((e) => e.attrs["data-role"] === "pump-hover");
   assert.ok(marker, "marker on the pump line");
   assert.equal(marker.attrs.fill, "var(--coffee-assistant-pump-color, var(--color-42))");

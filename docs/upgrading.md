@@ -20,6 +20,7 @@ This page lists what you must do when you update [Coffee Assistant](../README.md
 - [From 1.4.2 to 1.4.3](#from-142-to-143)
 - [From 1.4.3 to 1.4.4](#from-143-to-144)
 - [From 1.4.4 to 1.5.0](#from-144-to-150)
+- [From 1.5.0 to 1.7.0](#from-150-to-170)
 
 ## From DiFluid 0.7.0 / 1.0.0b to DiFluid 1.0.0 + Coffee Assistant 1.0.0
 
@@ -241,7 +242,7 @@ You do not need to do anything. The entities, the services and the options do no
 
 You do not need to do anything. The entities, the services, the options and the data format do not change.
 
-- A phase has *Weight*, *Ratio* and *Time* once, and *Flow* twice (one *≥* and one *≤*). A profile with repeated exits still loads and runs. The editor shows the error when you open the profile. Remove the repeated exit before you save.
+- A phase has *Weight*, *Ratio* and *Time* once, and *Flow* two times (one *≥* and one *≤*). A profile with repeated exits still loads and runs. The editor shows the error when you open the profile. Remove the repeated exit before you save.
 
 ### Going back to 1.1.4
 
@@ -414,3 +415,71 @@ You do not need to do anything in Home Assistant. The entities, the services and
 ### Going back to 1.4.4
 
 Install 1.4.4 over 1.5.0. Flash the 1.4.4 component to the ESP32 again if you updated it. Version 1.4.4 ignores the learned pump model and the field `flow_model` of stored brews.
+
+## From 1.5.0 to 1.7.0
+
+There is no public version 1.6.0. You update from 1.5.0 to 1.7.0 in one step. The entities, the services and the options of 1.5.0 stay. The new ones are optional.
+
+### Before and after the update
+
+1. Make a backup.
+2. Update Coffee Assistant in HACS and restart Home Assistant.
+3. Reload the browser page one time, so that it loads the new cards.
+4. With a YAML dashboard, change `?v=` in the resource URL to 1.7.0.
+
+### Stored brews
+
+- **All brews.** The station now stores every brew, not only the last 200.
+- **New files.** At the first start, the station copies the brew history into new files. It does not change the old file.
+- **Short pushes and lifts.** A push on the cup, or a lift before the timer stop, no longer counts as coffee. The station corrects stored brews one time, so a yield can change. The brew count and the coffee total do not change.
+- **Older brews.** Brews from 1.5.0 did not save all set values. The [analysis page](analysis.md) shows them and marks what it does not know.
+
+### Changes that you can see
+
+- **Coffee analysis.** A new page in the sidebar shows the brews. You can also [rate](card.md#rating) each brew.
+- **Brew time.** The espresso chart, the time tile and the replay count from the start of the pump. The stored record, the entities and the events stay on the timer clock.
+- **Recipe card.** *Bean* and *Brew profile* are now buttons that open a dialog. Your YAML does not change. The [bean dialog](card.md#bean-dialog) adds, renames and deletes beans.
+- **Profile editor.** It uses the same [brew profile dialog](card.md#brew-profile-dialog) to choose a profile.
+- **Phase names.** They stand in a strip above the plot, so no curve runs through them.
+
+### Changes in pump control
+
+These changes apply only with pump control. Those for flow phases and pressure caps also need a pressure sensor.
+
+- **Drive.** With the setting *Flow at 100 %*, a flow phase without a transition starts with the pump at 100 %. For a softer start, give the phase a transition. The strength is learned only with the switch *Pump throttle learning*. See [Flow phases](pump-control.md#flow-phases-with-a-pressure-sensor-flow-feed-forward).
+- **Pressure cap.** In a power or flow phase, the cap now lets a rising power through while the pressure is well below the cap.
+- **Correction during a brew.** The scale counts water that is still on its way to the cup less as a sign of a weaker pump. This also applies to *Max. flow* of a pressure phase. If *Flow at 100 %* is clearly too high, the correction can take more time. Make sure that the value is correct.
+- **Flow at 50 % (optional).** A new pump value describes the curve of your pump. See [How to measure the flow at 50 %](pump-control.md#how-to-measure-the-flow-at-50-).
+- **After you enter it:** if the integration already learned from brews, press *Reset pump throttle learning*.
+
+### Pump device (ESP32)
+
+Flash the new `psm_pump` component only if you use [device mode](pressure.md#device-mode-pressure-control-on-the-esp32) and want these two functions on the device:
+
+- the drive of flow phases,
+- the pressure cap that lets a rising power through.
+
+1. Copy the new `esphome/components/psm_pump/` folder to your ESPHome configuration.
+2. Compile the firmware again and flash the ESP32. Your YAML does not change.
+
+The component creates three more numbers: `Flow drive`, `Flow drive water` and `Cap free`. Without the flash, pressure phases, caps and the mode `flow` of 1.5.0 work as before. Flow phases that the device controls then have no drive.
+
+### For your own frontends and scripts
+
+- The event of `coffee_assistant/subscribe_brews` now also reports changed and deleted brews, in the field `change`. See [Websocket API](brews.md#websocket-api).
+- The new service [`coffee_assistant.rename_bean`](services.md#coffee_assistantrename_bean) renames a bean. `delete_bean` has the new field `delete_recipes`.
+
+### Going back to 1.5.0
+
+1.5.0 reads the old file. 1.7.0 never changes it, so 1.5.0 shows the history as it was at the upgrade:
+
+- The brews, ratings, **Do not evaluate** marks, deletions and dose corrections that you made in 1.7.0 are not there.
+- The brew count and the coffee total go back to their values at the upgrade.
+
+Brews made in 1.7.0 are back when you install 1.7.0 again. Then, at the next start, the station also adds the brews that you made in 1.5.0. It counts them in the brew count and in the coffee total. It does not apply changes or deletions that you made in 1.5.0 to older brews. A brew that is in progress during that restart is not resumed.
+
+After the return, reload the browser page. With a YAML dashboard, set `?v=` in the resource URL back to 1.5.0.
+
+If you flashed the new `psm_pump` component, flash the 1.5.0 component again. If you used *Flow at 50 %*, press *Reset pump throttle learning* after you return.
+
+If you remove the integration, it deletes the old and the new files.

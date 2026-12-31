@@ -184,7 +184,23 @@ import unicodedata
 
 from .brew import FIRST_DROP_GRAMS, FIRST_DROP_SUSTAIN
 from . import flow_model as _flow_model
-from .flow_model import FlowFeedForward, FlowParams
+from .flow_model import (
+    DRIVE_ARM_WINDOW,
+    DRIVE_BACKSTOP,
+    DRIVE_BREW_END,
+    DRIVE_CANCEL,
+    DRIVE_CAP,
+    DRIVE_DEVICE,
+    DRIVE_DEVICE_DELAY,
+    DRIVE_NEAR,
+    DRIVE_PHASE_END,
+    DRIVE_SENSOR,
+    DRIVE_TAU_CAUTIOUS,
+    FlowDrive,
+    drive_credit,
+    FlowFeedForward,
+    FlowParams,
+)
 from .pressure_model import (
     PRESSURE_INT_MAX_FAST,
     PRESSURE_LEAD,
@@ -2467,6 +2483,8 @@ class ProfileRun:
         device_mode: bool = False,
         flow_model: FlowParams | None = None,
         flow_device: bool = False,
+        device_drive: bool = False,
+        drive_tau: float = DRIVE_TAU_CAUTIOUS,
     ) -> None:
         self.profile = profile
         # 1.0.0b3 (module doc): the last phase's stop exits are the
@@ -2557,7 +2575,7 @@ class ProfileRun:
         self._pplateau_sum = [0.0, 0.0, 0.0]
         self._pplateau_t = -1e9  # when a steady pair was last learned
         self._ppair_in_shot = False
-        self._pcap = CapLoop(max_pressure=self.max_pressure)
+        self._pcap = CapLoop(max_pressure=self.max_pressure, free=True)  # decision 0094
         self._ptarget: float | None = None  # the target of the last pressure phase
         self._ptarget_now: float | None = None
         self._pfrom: float = 0.0
@@ -2605,6 +2623,24 @@ class ProfileRun:
         self.flow_model_phases: list[dict[str, Any]] = []
         self._ff_skips: dict[str, int] = {}
         self._power_unknown = False
+        # 1.7.0b1 (decision 0094): the drive of a flow phase without a transition
+        # (``FlowDrive``). ``device_drive``: the pump device has one itself; a
+        # device that runs mode ``flow`` without it gets no drive (decisions.md).
+        self.device_drive = device_drive
+        self.drive_tau = drive_tau  # s: the learned strength (``flow_model.DriveStrength``)
+        # One record per drive (stored with the brew as ``flow_drives``).
+        self.flow_drives: list[dict[str, Any]] = []
+        self._drive: FlowDrive | None = None
+        self._drive_pending = False
+        self._drive_t = 0.0
+        self._drive_goal = 0.0  # the model power behind the drive (where it ends)
+        self._drive_full = False  # device mode: its power has reached 100 %
+        self._effect = start_power  # the power in effect (physical %)
+        # What the pump device is to be told: (start flow, water) of a new drive,
+        # or (-1, None) to cancel the one it may still run (None: nothing).
+        self._device_drive_value: tuple[float, float | None] | None = None
+        self._drive_ended_t: float | None = None
+        self._device_drive_armed = False
         # One record per pressure phase (stored with the brew).
         self.pressure_phases: list[dict[str, Any]] = []
         self.pressure_skips = 0
@@ -2842,6 +2878,14 @@ class ProfileRun:
         self.from_power = self.command if self.command is not None else self.start_power
         if self._dev_power is not None:
             self.from_power = self._dev_power  # the device regulated: its power was in effect
+        if self._drive is not None:
+            # The 100 % of the drive is not the power the next phase starts from.
+            self.from_power = self._drive_goal
+            self._end_drive(t, DRIVE_PHASE_END)
+        self._drive_pending = False
+        if self._device_drive_armed:
+            # The device may still run the drive of the phase that ends.
+            self._device_drive_value, self._device_drive_armed = (DRIVE_CANCEL, None), False
         if index >= len(self.profile.phases):
             self.done = True
             self.index = len(self.profile.phases)
@@ -2876,6 +2920,18 @@ class ProfileRun:
             self.flow_phases.append(entry)
             if self._ff is not None:
                 self._ff_phase_start(index, source)
+        record = self.flow_drives[-1] if self.flow_drives else None
+        if record is not None and record["phase"] == index - 1 and phase.pressure is None and (
+            phase.pause or (phase.flow is not None and phase.flow <= record["target"])
+        ):
+            record["tail"] = True  # the flow cannot rise here: the drive's result may show late
+        prev = self.profile.phases[index - 1] if index > 0 else None
+        self._drive_pending = (
+            self._ff is not None and phase.flow is not None and phase.pressure is None
+            and (phase.transition == TRANSITION_INSTANT or phase.transition_duration <= 0)
+            # A step down (or the same target) of a flow phase needs no drive.
+            and not (prev is not None and prev.flow is not None and prev.flow >= phase.flow)
+        )
 
     def _enter_pressure(
         self, phase: Phase, t: float, flow: float | None, power: float | None
@@ -3006,6 +3062,8 @@ class ProfileRun:
             return
         if power is None or flow <= FLOW_MIN:
             return
+        if self._ff is not None and self._ff.drive_until is not None and t - self._ff.drive_until < FLOW_WAIT:
+            return  # the drive's flow is no steady pair
         self.steady_pair.observe(t, flow, power, self._flow_unreliable(t) is None)
 
     def _rise_slope(self, t: float) -> float:
@@ -3156,6 +3214,11 @@ class ProfileRun:
             assert self.flow_start is not None
             if self.ff_active:
                 return self._ff_want(phase, t)
+            if self._drive is not None:
+                # The sensor was lost during the drive: not its 100 % but the
+                # model power behind it is held (then the scale controller).
+                self._end_drive(t, DRIVE_SENSOR)
+                return self._capped(phase, t, self._remember(t, self._drive_goal))
             if self._ff is not None and not self._flow_reached and self.command is not None:
                 # The sensor was lost in the transition: hold the last power;
                 # the scale controller continues from it (no jump).
@@ -3192,6 +3255,17 @@ class ProfileRun:
         limits it (``_capped``: the lower of the two). Without a fresh pressure
         the power is held. A transition runs from the power before to it."""
         assert phase.flow is not None and self.flow_start is not None
+        if self._drive_pending and self._ff_fresh():
+            self._start_drive(phase, t)
+        elif t - self.phase_start > DRIVE_ARM_WINDOW:
+            self._drive_pending = False
+        if self._drive is not None:
+            value = self._drive_step(phase, t)
+            if value is not None:
+                return value
+            if not self._ff_fresh():
+                # The reading is too old to steer on: hold the model power.
+                return self._capped(phase, t, self._remember(t, self._drive_goal))
         goal = self._ff_goal(phase.flow, t)
         if goal is None:
             goal = (
@@ -3202,6 +3276,102 @@ class ProfileRun:
         if complete:
             self._flow_reached = True
         return self._capped(phase, t, self._remember(t, value))
+
+    def _start_drive(self, phase: Phase, t: float) -> None:
+        """A drive for this flow phase, if it is worth one: the scale does not
+        show the target yet and the model power leaves room up to 100 %."""
+        assert phase.flow is not None
+        self._drive_pending = False
+        if self.flow_device and not self.device_drive:
+            return  # the device steers this phase and its firmware has no drive
+        start_flow = max(0.0, self._rise[-1][1]) if self._rise else 0.0
+        goal = self._ff_goal(phase.flow, t)
+        if goal is None or goal >= POWER_MAX - 0.5 or start_flow >= DRIVE_NEAR * phase.flow:
+            return
+        assert self._ff is not None
+        water = self.drive_tau * (phase.flow - start_flow)
+        credit = drive_credit(self._ff.samples(), t, start_flow, self._ff.params)
+        credited = credit > water / 2  # mostly the line's water: the drive says little about its strength
+        water -= credit
+        if self.flow_device and self._ff.pressure is not None:
+            # before the device has the drive, the pump runs on at its power (before a first command: 100 %)
+            power = self._dev_power
+            if power is None:
+                power = self.command if self.command is not None else POWER_MAX
+            running = self._ff.params.flow(power, self._ff.pressure)
+            water -= max(0.0, running - start_flow) * DRIVE_DEVICE_DELAY
+        if water <= 0.0:
+            return  # the line holds what the target needs already
+        self._drive = FlowDrive(phase.flow, start_flow, water)
+        self._probe = None  # an open step measurement would take the drive's flow for its own
+        self._drive_t = t
+        self._drive_goal = goal
+        self._drive_full = False
+        if self.flow_device:
+            self._device_drive_value = (round(start_flow, 2), round(water, 2))
+            self._device_drive_armed = True
+        self.flow_drives.append({
+            "phase": self.index, "start": round(t, 2), "target": phase.flow, "tau": round(self.drive_tau, 2),
+            **({"credited": True} if credited else {}),
+            **({"capped": True} if self._cap_acts(phase) else {}),
+        })
+
+    def _drive_step(self, phase: Phase, t: float) -> float | None:
+        """The drive's power (physical %) at ``t``; None when it has ended."""
+        assert phase.flow is not None and self._drive is not None and self._ff is not None
+        if not self._ff_fresh() or self._ff.pressure is None:
+            self._end_drive(t, DRIVE_SENSOR)
+            return None
+        if self.flow_device and self._dev_power is not None:
+            # The device's own drive: its power drops when it ends (the cap too).
+            if self._dev_power >= POWER_MAX - 1.0:
+                self._drive_full = True
+            elif self._drive_full:
+                self._end_drive(t, DRIVE_DEVICE)
+                return None
+        goal = self._ff_goal(phase.flow, t)
+        if goal is not None:
+            self._drive_goal = goal
+        alive = self._drive.update(
+            t - self._drive_t, self._ff.pressure, self._effect, self._ff.params,
+            phase.pressure_cap if self._cap_acts(phase) else 0.0,
+        )
+        self._drive_t = t
+        if not alive:
+            self._end_drive(t, self._drive.reason or DRIVE_BACKSTOP)
+            return None
+        self._flow_reached = True
+        self._ff.note_drive(t)
+        value = self._capped(phase, t, self._remember(t, POWER_MAX))
+        if value < POWER_MAX - 0.5:
+            # The cap limits: nothing left to drive. Never above the model power (as the device).
+            self._end_drive(t, DRIVE_CAP)
+            value = min(value, self._remember(t, self._drive_goal))
+        return value
+
+    def _end_drive(self, t: float, reason: str) -> None:
+        if self._drive is None:
+            return
+        self._drive = None
+        self._drive_ended_t = t  # the step back is no measured step (flow delay)
+        self.flow_drives[-1].update(end=round(t, 2), reason=reason)
+
+    @property
+    def driving(self) -> bool:
+        return self._drive is not None
+
+    def take_device_drive(self) -> tuple[float, float | None] | None:
+        """What the pump device is to be told about its drive, once: (start flow
+        g/s, water g) of a new one, (-1, None) to cancel, None for nothing."""
+        value, self._device_drive_value = self._device_drive_value, None
+        return value
+
+    def device_cap_free(self) -> bool:
+        """A rising wish lifts the limit of the device's cap of this phase while
+        the pressure is well below it (power and flow phases); a pressure phase
+        with a flow limit keeps the hand-over of its step."""
+        phase = self.phase
+        return phase is not None and phase.pressure is None and phase.pressure_cap is not None
 
     def _ff_phase_start(self, index: int, source: str) -> None:
         """Open the record of a flow phase (stored as ``flow_model``)."""
@@ -3699,6 +3869,8 @@ class ProfileRun:
         frames) and the window it spans, in s."""
         self._pressure = pressure
         self._dev_power = device_power if self.device_mode else None
+        self._effect = device_power if self._dev_power is not None else (
+            self.command if self.command is not None else self.start_power)
         self._power_unknown = power_unknown and self.device_mode
         self._note_pressure(t, pressure, pressure_age)
         if (
@@ -3767,7 +3939,8 @@ class ProfileRun:
         self.last_change_t = t
         if not self._dev_flow_traced():
             self._trace(t, new)
-        self._probe_command(t, before, new, quiet)
+        if not self.driving and self._drive_ended_t != t:
+            self._probe_command(t, before, new, quiet)  # the drive is no measured step
         return new
 
     def _held_power(self, phase: Phase) -> float:
@@ -3863,6 +4036,8 @@ class ProfileRun:
 
     def finish(self, t: float | None) -> None:
         """The shot ended (relay off, cut, unload)."""
+        if t is not None:
+            self._end_drive(t, DRIVE_BREW_END)
         if not self.done and t is not None:
             self.phases.append([round(t, 2), self.index, None, EXIT_END])
         self.done = True

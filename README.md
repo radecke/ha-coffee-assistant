@@ -11,7 +11,7 @@ Coffee Assistant is a custom integration for Home Assistant. It makes a coffee s
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-dark.png">
-  <img alt="Brew card of a real espresso: 17.1 g dose, 47.4 g yield (target 47.9 g from the profile), ratio 1:2.77, 32.4 s shot time, 8.1 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Lever 9→6 bar, shot metrics, the smoothed flow line, the pump power band that shows the measured pump power, and the pressure line that ends at the timer stop" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
+  <img alt="Brew card of a real espresso: 16.9 g dose, 33.4 g yield (target 33.8 g from the profile), ratio 1:1.98, 33.6 s, 8.8 bar peak pressure, with the recipe chip, the Start brew button, the Rate button, the phase names above the plot, the pump power band and the pressure line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
 </picture>
 
 It works with **any scale that has a weight sensor in Home Assistant** (basic mode). A **scale integration that provides the Coffee Assistant scale interface** gives the station every frame of the scale, its timer and its commands. An example is [DiFluid Microbalance](https://github.com/radecke/ha-difluid-microbalance) 1.0.
@@ -23,7 +23,8 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
 - **Beans, recipes and grind setting:** A recipe saves a bean, a brew profile, a ratio, a grind setting, a dose and the profile settings. One choice sets them all. A picker with search and filters finds a recipe.
 - **Steam after brew (optional):** An espresso recipe can turn on a steam switch at the end of each brew. The machine is then hot for steam when the cup is out.
 - **Pour-over:** The station guides a hand pour on the scale with a countdown, a target for each pour and the time to the next pour. Built-in profiles are *One and Done* and *Two and Done*. You can make your own.
-- **Dashboard cards:** The **brew card** shows the live flow curve, the pump power, the phases of the profile, the metrics of each brew and the last 200 brews. A replay plays a brew again. The **recipe card** sets the recipe, bean, profile, grind setting and dose, and shows a preview of the profile. The **profile editor** makes and changes your own pump profiles and pour-over profiles.
+- **Dashboard cards:** The **brew card** shows the live flow curve, the pump power, the phases of the profile, the metrics of each brew and the stored brews. A replay plays a brew again. The **recipe card** sets the recipe, bean, profile, grind setting and dose, and shows a preview of the profile. The **profile editor** makes and changes your own pump profiles and pour-over profiles.
+- **Coffee analysis:** A page in the sidebar lists all brews with filters, shows one shot in detail, lays the same shots over each other, compares up to four shots and shows trends. You can rate each brew. See [Coffee analysis](docs/analysis.md).
 - **Pressure sensor (optional, not tuned):** The card shows the pressure of each brew. Pump profiles can hold a pressure, limit it in a phase and end a phase at a pressure value. In flow phases, a learned pump model sets the pump power for the target flow.
 - **Device mode (optional):** An ESP32 with the ESPHome component `psm_pump` controls the pump pressure itself. It can also control the flow of a flow phase. The card then shows the pump power that the device reports.
 - **Import from DiFluid:** The station takes brews, learning data, beans, recipes and options from DiFluid Microbalance 0.7.0 / 1.0.0b.
@@ -42,6 +43,7 @@ It works with **any scale that has a weight sensor in Home Assistant** (basic mo
   - [Brew card](#brew-card)
   - [Recipe card](#recipe-card)
   - [Profile editor](#profile-editor)
+- [Coffee analysis](#coffee-analysis)
 - [Auto-stop](#auto-stop)
 - [Bean profiles](#bean-profiles)
 - [Recipes](#recipes)
@@ -98,7 +100,7 @@ Each **coffee station** is one entry. It has its own device, entities, brews, le
    - **Entities (basic mode):** Choose the weight sensor. Optionally, choose the flow sensor, the tare button and the timer.
 4. Optional: In **Machine control**, choose the **machine switch** for the [auto-stop](#auto-stop) and its **switch type**. There is no preset type.
 5. Optional: In **Machine control**, choose the **pump power** entity for [pump control](#pump-profiles-and-pump-throttle). This needs a *relay*. Without a machine switch, or with a *socket*, the form shows an error at this field.
-6. Only with a relay and a pump power entity: the step **Pump values** asks for three values. They are the *Pump minimum*, the *Flow at 100 %* and the *Flow at pump minimum*. All fields are optional. To measure later, leave a field empty (see [how to measure](docs/pump-control.md#how-to-measure-the-flow-at-100-)).
+6. Only with a relay and a pump power entity: the step **Pump values** asks for four values. They are the *Pump minimum*, the *Flow at 100 %*, the *Flow at 50 %* and the *Flow at pump minimum*. All fields are optional. To measure later, leave a field empty (see [how to measure](docs/pump-control.md#how-to-measure-the-flow-at-100-)).
 7. Read the last page, **Station ready**. It lists the next steps for your choices. An import from DiFluid does not show it.
 8. Add the [brew card](#brew-card) to a dashboard.
 
@@ -107,7 +109,7 @@ Each **coffee station** is one entry. It has its own device, entities, brews, le
 **Options.** To change the options later, go to **Settings → Devices & services → Coffee Assistant → Configure**:
 
 - **Scale source:** Change between scale integration and entities, or choose other entities.
-- **Brew detection and machine switch:** The brew detection thresholds, the **machine switch** with its **switch type**, the **pump power** entity and the **steam switch**. The steam switch is for [Heat for steam after brew](#heat-for-steam-after-brew).
+- **Brew detection and machine switch:** The brew detection thresholds, the **machine switch** with its **switch type**, the **pump power** entity and the **steam switch**. The steam switch is for [Heat for steam after brew](#heat-for-steam-after-brew). The optional **boiler temperature** sensor adds the temperature to each brew in the [analysis](docs/analysis.md).
 - **Grind setting range:** The minimum, maximum and step of the number *Grind setting*.
 - **Pressure sensor:** See [Pressure sensor](#pressure-sensor).
 - **Add / Edit / Delete bean profile:** See [Bean profiles](#bean-profiles).
@@ -133,7 +135,7 @@ The entity IDs in the examples are for a station with the name "Kitchen". The en
 | Brews | Sensors: **Next dose**, **Last dose**, **Last yield**, **Brew ratio**, **Brew duration**, **Brew count**, **Coffee ground total**. Also **Dose correction** (number: sets the dose of the latest brew), **Brew** and **Prepare brew** (switches) and **Tare** (button) — [details](docs/brews.md#brew-entities) |
 | Auto-stop | **Target ratio**, **Learned stop latency**, **Stop drip**, **Last switch latency**, **Stop learning samples**, **Stop deviation**, **Auto-stop** (event), **Reset stop learning** — [details](docs/auto-stop.md#entities) |
 | Beans and recipes | **Bean**, **Recipe** (selects), **Grind setting** (number), **Dose** (number: the dose that a brew uses when the station did not weigh one) — [recipes](#recipes) |
-| Pump control | **Brew profile** (select, each station has it). Only with a [machine switch of the type relay](#auto-stop): the select and event **Pump throttle**, the learning switch, button and sensors. The numbers are *Target shot time*, *Pump minimum*, *Standard pump power*, *Allongé flow target*, *Flow at 100 %* and *Flow at pump minimum*. [Details](docs/pump-control.md#entities) |
+| Pump control | **Brew profile** (select, each station has it). Only with a [machine switch of the type relay](#auto-stop): the select and event **Pump throttle**, the learning switch, button and sensors. The numbers are *Target shot time*, *Pump minimum*, *Standard pump power*, *Allongé flow target*, *Flow at 100 %*, *Flow at 50 %* and *Flow at pump minimum*. [Details](docs/pump-control.md#entities) |
 
 The brew entities keep their values while the scale is off.
 
@@ -148,7 +150,7 @@ The station records each brew automatically. It uses the **timer of the scale** 
 - **Yield:** the last recorded weight. If you lift the cup after the stop, the station ignores that weight. **Ratio:** yield ÷ dose.
 - Without the auto-stop, stop the timer when the last drips are in the cup.
 - A Bluetooth drop or a Home Assistant restart during the brew does not split a brew. Exception: [basic mode](#limitations) with a timer entity.
-- Home Assistant stores the last 200 brews with their flow profiles and shot metrics.
+- Home Assistant stores every brew with its flow profile and shot metrics. The [analysis page](docs/analysis.md) in the sidebar shows them.
 
 All rules and stored fields: [Brews](docs/brews.md).
 
@@ -176,7 +178,7 @@ For a dashboard in YAML mode, add the resource manually. Add the version of the 
 ```yaml
 lovelace:
   resources:
-    - url: /coffee_assistant/coffee-assistant-card.js?v=1.5.0
+    - url: /coffee_assistant/coffee-assistant-card.js?v=1.7.0
       type: module
 ```
 
@@ -186,10 +188,10 @@ The brew card shows the **flow rate** of a brew over time, with the weight as a 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-dark.png">
-  <img alt="Brew card of a real espresso: 17.1 g dose, 47.4 g yield (target 47.9 g from the profile), ratio 1:2.77, 32.4 s shot time, 8.1 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Lever 9→6 bar, shot metrics, the smoothed flow line, the pump power band that shows the measured pump power, and the pressure line that ends at the timer stop" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
+  <img alt="Brew card of a real espresso: 16.9 g dose, 33.4 g yield (target 33.8 g from the profile), ratio 1:1.98, 33.6 s, 8.8 bar peak pressure, with the recipe chip, the Start brew button, the Rate button, the phase names above the plot, the pump power band and the pressure line" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/brew-card-light.png" width="100%">
 </picture>
 
-<sub>A real brew recorded by the integration with a pump profile, a pressure sensor and a pump device that reports its power. The dose is 17.1 g, the yield is 47.4 g (target 47.9 g from the profile), the ratio is 1:2.77, the shot time is 32.4 s and the peak pressure is 8.1 bar. The pump band shows the measured pump power.</sub>
+<sub>A real brew with a pump profile, a pressure sensor and a pump device that reports its power. The dose is 16.9 g, the yield is 33.4 g (target 33.8 g from the profile), the ratio is 1:1.98, the time is 33.6 s and the peak pressure is 8.8 bar.</sub>
 
 ```yaml
 type: custom:coffee-assistant-brew-card
@@ -208,22 +210,40 @@ flow_smoothing: 3                       # optional: seconds (0–10), 0 = raw sc
 
 All options and views: [Brew card](docs/card.md).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/rating-dark.png">
+  <img alt="Brew card with the open rating window: the score from 1 to 9 with 9 chosen, the main taste with sweet chosen, Scores and note, and Open analysis" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/rating-light.png" width="100%">
+</picture>
+
+<sub>The rating window on a real brew. See [Rating](docs/card.md#rating).</sub>
+
 ### Recipe card
 
 The recipe card is a tile card of the *Brew profile* select with five tile features. Together, they set everything for the next brew:
 
-- **Recipe select:** The *Recipe* as a button in the first row, with a ⋮ menu. The button opens the [recipe picker](#recipes).
-- **Bean select:** Only the bean changes. It has a bean icon.
-- **Profile select:** The dropdown of the profile, with a profile icon.
-- **Profile preview:** The pump power of the profile, the condition that ends each phase and the phase names. Flow phases and pressure phases are hatched, also during the ramp into them. Below the preview, rows with − and + set the target and the values that the profile makes *adjustable in recipe*.
+- **Recipe select:** The *Recipe* as a button in the first row. The ⋮ menu is in the top right corner of the button. The button opens the [recipe picker](#recipes).
+- **Bean select:** A button that opens the [bean dialog](docs/card.md#bean-dialog). There you choose, add, rename and delete beans.
+- **Profile select:** A button that opens the [brew profile dialog](docs/card.md#brew-profile-dialog). Below the name, it draws the pump power of the profile, the condition that ends each phase and the phase names. Flow phases and pressure phases are hatched, also during the ramp into them.
+- **Profile preview:** Rows with − and + set the target and the values that the profile makes *adjustable in recipe*. It draws the graph itself only on a card without the profile button.
 - **Grind select:** The *Grind setting* and the *Dose* as rows with − and +. With a steam switch in the options, it also has the checkbox [Heat for steam after brew](#heat-for-steam-after-brew).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/recipe-card-dark.png">
-  <img alt="Recipe card with the recipe Lever 9→6 bar for the bean Pacandé El Pital, the bean and profile selects, the preview of the own profile Lever 9→6 bar (copy) with preinfusion at 3 bar, a pause, a peak at 9 bar and a hatched decline to 6 bar, and the rows Target 1 : 2.8, Grind setting 7, Dose 17.0 g and Heat for steam after brew" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/recipe-card-light.png" width="480">
+  <img alt="Recipe card with a real espresso recipe: the recipe button, the Bean button, the Brew profile button with the graph of the profile, the rows Target, Grind setting and Dose, and the checkbox Heat for steam after brew" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/recipe-card-light.png" width="480">
 </picture>
 
-<sub>The real recipe Pacandé El Pital Lever 9→6 bar with an own copy of the built-in Lever 9→6 bar. The target is 1 : 2.8, the grind setting is 7 and the dose is 17.0 g.</sub>
+<sub>A real recipe with an own flow profile. The target is 1 : 3.2, the grind setting is 17 and the dose is 16.0 g.</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-picker-dark.png">
+  <img alt="Brew profile dialog with a search field, filters, three recently used profiles and the profiles in groups, each with a small graph" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-picker-light.png" width="480">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/bean-picker-dark.png">
+  <img alt="Bean dialog with the Add button, a search field, filters and the beans in the groups New and Recently used" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/bean-picker-light.png" width="480">
+</picture>
+
+<sub>The brew profile dialog and the bean dialog with the real profiles and beans of a station.</sub>
 
 Add the recipe card as a tile card with these features:
 
@@ -257,10 +277,10 @@ A card to make and change pump profiles and [pour-over profiles](#pour-over-prof
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-editor-dark.png">
-  <img alt="Profile editor showing the own profile Blooming (copy): the preview of its pump course with the phases Fill, Bloom and Flow, the collapsed phases Fill and Bloom, and the open phase Flow with pump Flow 2.2 g/s, a linear transition of 5 s, and the exit conditions Ratio ≥ 2.7 (adjustable in recipe) and Time ≥ 120 s, which end the shot" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-editor-light.png" width="100%">
+  <img alt="Profile editor showing the own profile Lever 9→6 bar enhanced: the preview with the phases Preinfusion, bloom, Peak and Decline, and the open phase Decline with a pressure of 6 bar, a flow limit of 3.2 g/s and the exit Ratio ≥ 2.8" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/profile-editor-light.png" width="100%">
 </picture>
 
-<sub>The copy that **Duplicate** makes of the built-in Blooming, with *Ratio ≥ 2.7* added to its last phase. The last phase is open.</sub>
+<sub>A real own profile. The last phase is open.</sub>
 
 ```yaml
 type: custom:coffee-assistant-profile-editor
@@ -271,6 +291,21 @@ grid_options:
 ```
 
 All details: [Brew card → Profile editor](docs/card.md#profile-editor-card).
+
+## Coffee analysis
+
+The **Coffee analysis** page in the sidebar shows all stored brews. It has the views *Brews*, *One brew*, *Same shots*, *Comparison* and *Trends*. All details: [Coffee analysis](docs/analysis.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/analysis-dark.png">
+  <img alt="Coffee analysis page, view Brews: search, filters, a summary of the brews and the list with bean, brew profile, grind setting, dose and yield, time, maximum pressure, curve and rating" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/analysis-light.png" width="100%">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/analysis-brew-dark.png">
+  <img alt="Coffee analysis page, view One brew: the chart of the brew with its phases, the puck resistance and the buttons Same shots, Add to comparison and Do not evaluate" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/analysis-brew-light.png" width="100%">
+</picture>
+
+<sub>The real brews of a station: the list and one brew with a pressure profile.</sub>
 
 ## Auto-stop
 
@@ -303,7 +338,7 @@ In **Configure → Add / Edit / Delete bean profile**, each coffee gets a name. 
 - When a bean profile exists, one bean profile is always active. The first profile that you add becomes active. If you delete the active profile, the newest profile that remains becomes active.
 - Each saved brew stores the name of the bean. If you rename or delete a profile, the brews that you saved before do not change.
 
-You can also add and delete beans from a dashboard with the services [`add_bean` and `delete_bean`](docs/services.md#bean-services). For example, use a text helper for the name and a button.
+On a dashboard, the bean button of the recipe card opens the [bean dialog](docs/card.md#bean-dialog) to choose, add, rename and delete beans. The services [`add_bean`, `rename_bean` and `delete_bean`](docs/services.md#bean-services) do the same from automations.
 
 ## Recipes
 
@@ -327,7 +362,7 @@ A recipe is a named set of values: a **bean**, a **pump profile** (or pour-over 
 - **Attributes for automations.** The *Recipe* select has `modified` (true if a value differs from the recipe) and `modified_fields` (the names of those values). The *Recipe* and *Brew profile* selects have `method` (`espresso` or `pourover`). On the *Recipe* select, `method` is empty without a chosen recipe. The *Recipe* select also has `steam_switch` (the entity ID of the steam switch, or empty without one), `steam_after_brew` (the value that the next brew uses) and `steam_recipe` (the value stored in the recipe). The last two are empty without a chosen espresso recipe. `modified_fields` contains `steam_after_brew` if the two values differ. The numbers *Grind setting* and *Dose* have `in_range`. It is false outside the range of the number and empty without a value. *Dose* also has `first_step`, the value where the first + of the card starts.
 - **Recipe actions** (also available as [services](docs/services.md#recipe-services)): **Save**, **Save as new recipe…**, **Discard changes**, **Rename…** and **Delete…**.
 - **No recipe:** To set no recipe, choose — in the more-info dialog of the *Recipe* select (the option `none`). This does **not** reset values. The target ratio and the profile settings keep their values.
-- You cannot delete a bean or a pump profile that a recipe uses. The error names the recipes.
+- You cannot delete a pump profile that a recipe uses. The error names the recipes. A bean with recipes is deleted only together with them: in the bean dialog, or with `delete_recipes` of `delete_bean`.
 - **Grind setting.** The number *Grind setting* holds the current setting of your grinder. A recipe stores it. The brew card shows it after the bean.
 - **Dose.** The number *Dose* is the dose that a brew uses if the station did not weigh a dose. It counts only for a brew that *Prepare brew* prepared. A run that *Prepare brew* did not prepare gets no dose and no ratio target. An example is a flush or rinse that you start with the machine button or the machine switch. A start with the **Brew** switch always counts as a prepared brew, so do not use it to flush.
 
@@ -388,14 +423,14 @@ A pour-over profile has a name, one to ten **pours**, a default **ratio**, a def
   <img alt="Profile editor showing the own pour-over profile One and Done (copy): ratio 1:15, temperature 93 °C, target time 2:00 to 2:30, a preview of the water over time for a 15 g dose, and its three pours with start, share of the final water, the grams and the pace range" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-editor-light.png" width="100%">
 </picture>
 
-<sub>The copy that **Duplicate** makes of the built-in One and Done, shown with a 15 g dose (final water 225 g). Real profile values. The editor state is not a recording.</sub>
+<sub>The copy that **Duplicate** makes of the built-in One and Done, with a dose of 15 g for the preview (final water 225 g).</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-tile-dark.png">
-  <img alt="Recipe tile with the pour-over recipe Pacandé Caicedonia Pourover chosen: its bean, the profile One and Done with the water over time and the three pour targets, the Ratio and Temperature rows, grind setting 9, dose 15.0 g and the line with final water 225 g, target time 2:00 to 2:30" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-tile-light.png" width="480">
+  <img alt="Recipe tile with a real pour-over recipe: the recipe button, the Bean button, the Brew profile button with the water over time for One and Done, the rows Ratio, Temperature, Grind setting and Dose, and the line with final water 225 g and target time 2:00 to 2:30" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-tile-light.png" width="480">
 </picture>
 
-<sub>Simulated: the recipe Pacandé Caicedonia Pourover with the built-in profile One and Done, grind setting 9 and a dose of 15.0 g.</sub>
+<sub>A real pour-over recipe with the built-in profile One and Done, grind setting 62 and a dose of 15.0 g.</sub>
 
 A pour-over recipe stores the **ratio** and the **temperature** only if you changed them for this recipe. In the recipe tile, the rows **Ratio** and **Temperature** have − and + while a recipe of this profile is chosen. If you choose another profile, the station discards a ratio or temperature that you changed by hand. If you save the chosen pour-over profile with a new default ratio or temperature, it discards only the value whose default changed.
 
@@ -416,33 +451,33 @@ The card during a pour-over brew:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-countdown-dark.png">
-  <img alt="Brew card in the countdown of a pour-over: 3 seconds left, time -0:03, the first pour with a target of 45 g, the target ramps of the three pours and the target time band" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-countdown-light.png" width="100%">
+  <img alt="Brew card in the countdown of a pour-over: 3 seconds left, the dose 13.9 g, the first pour with a target of 42 g, the target ramps of the three pours and the target time band" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-countdown-light.png" width="100%">
 </picture>
 
-<sub>Simulated: the countdown of a 15 g One and Done brew, 3 s before the start.</sub>
+<sub>The countdown, 3 s before a One and Done brew with a dose of 13.9 g. The image uses the data of a real brew, fed to the integration again.</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-live-dark.png">
-  <img alt="Brew card during a pour-over: LIVE, 82 g poured of the 90 g target of pour 2, the next pour in 26 s, time 0:34, and the chart with the weight against the target ramps" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-live-light.png" width="100%">
+  <img alt="Brew card during a pour-over: LIVE, 72 g poured of the 83 g target of pour 2, the next pour in 24 s, time 0:36, and the chart with the weight against the target ramps" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-live-light.png" width="100%">
 </picture>
 
-<sub>Simulated: a 15 g One and Done brew at 34 s, 82 g poured. The card shows it as a brew in progress.</sub>
+<sub>The same brew at 36 s, with 72 g poured. The card shows it as a brew in progress.</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-result-dark.png">
-  <img alt="Brew card with the stored pour-over brew: 14.0 g dose, 196.3 g water, ratio 1:14.0, time 2:13, the weight against the target ramps of the three pours and the target time band" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-result-light.png" width="100%">
+  <img alt="Brew card with a stored pour-over brew: 13.9 g dose, 198.5 g water, ratio 1:14.3, time 2:17, the weight against the target ramps of the three pours and the target time band" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-result-light.png" width="100%">
 </picture>
 
-<sub>A real brew recorded by the integration on 2026-12-13: One and Done, 14.0 g dose, 196.3 g water, 2:13 (133.8 s).</sub>
+<sub>A real brew from 2026-12-19: One and Done, 13.9 g dose, 198.5 g water, 2:17.</sub>
 
 Press **Replay** on a stored pour-over brew. The card plays the brew in real time in the pour-over view, with the badge *Replay*.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-replay-dark.png">
-  <img alt="Brew card replaying a stored pour-over brew: badge Replay, 107 g poured of the 196 g target of pour 3 at time 1:04, the next figure Last pour, and the chart with the weight against the target ramps" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-replay-light.png" width="100%">
+  <img alt="Brew card replaying a stored pour-over brew: badge Replay, 115 g poured of the 195 g target of pour 3 at time 1:04, and the chart with the weight against the target ramps" src="https://raw.githubusercontent.com/radecke/ha-coffee-assistant/main/docs/pourover-replay-light.png" width="100%">
 </picture>
 
-<sub>The replay of a real brew recorded by the integration on 2026-12-13: One and Done, 14.0 g dose, 196.3 g water, 2:13 (133.8 s). The image shows the replay at 1:04.</sub>
+<sub>The replay of the brew from 2026-12-19 at 1:04, in the last pour.</sub>
 
 **End of the brew and stored data.**
 
@@ -476,11 +511,12 @@ CAUTION: Use only a pump that returns to full power **by itself** when Home Assi
 
 - **Pump minimum:** the lowest power at which your pump still supplies water.
 - **[Flow at 100 %](docs/pump-control.md#how-to-measure-the-flow-at-100-):** the flow of your pump at full power. The profile previews then draw flow phases at the correct height.
+- **[Flow at 50 %](docs/pump-control.md#how-to-measure-the-flow-at-50-)** (optional): the flow of your pump at half power. It gives the pump model the shape of your pump curve. It needs *Flow at 100 %*.
 - **[Flow at pump minimum](docs/pump-control.md#how-to-measure-the-flow-at-pump-minimum)** (optional): the flow at the *Pump minimum*. It needs *Flow at 100 %*.
 
 For profiles with a pause, turn off the **Auto timer stop** of the scale. If not, the scale can end the brew during the pause. A repair issue tells you when this function is on.
 
-**Flow phases with a pressure sensor.** A pump model turns the target flow and the measured pressure into pump power at once. The scale corrects the model slowly. After each stored brew, the integration learns the level of your pump curve (switch *Pump throttle learning*). Without a sensor, nothing changes. See [Pump control](docs/pump-control.md#flow-phases-with-a-pressure-sensor-flow-feed-forward).
+**Flow phases with a pressure sensor.** A pump model turns the target flow and the measured pressure into pump power at once. The scale corrects the model slowly. After each stored brew, the integration learns the level of your pump curve (switch *Pump throttle learning*). With *Flow at 100 %* set, a flow phase without a transition starts at 100 % pump power (see [the drive](docs/pump-control.md#flow-phases-with-a-pressure-sensor-flow-feed-forward)). Without a sensor, nothing changes. See [Pump control](docs/pump-control.md#flow-phases-with-a-pressure-sensor-flow-feed-forward).
 
 Safety rules, the profile format, all entities and flow phases: [Pump control](docs/pump-control.md).
 
@@ -514,7 +550,7 @@ Services let you control beans, profiles, recipes and stored brews from automati
 |---|---|
 | `coffee_assistant.delete_brew` | Delete a saved brew |
 | `coffee_assistant.learn_stop_from_brew` | Teach the auto-stop from a past brew |
-| `coffee_assistant.add_bean`, `delete_bean` | Add or delete a bean profile |
+| `coffee_assistant.add_bean`, `rename_bean`, `delete_bean` | Add, rename or delete a bean profile |
 | `coffee_assistant.import_profile`, `export_profile`, `delete_profile` | Import, export or delete a pump profile |
 | `coffee_assistant.save_recipe`, `rename_recipe`, `delete_recipe` | Save, rename or delete a recipe |
 | `coffee_assistant.clear_value` | Clear the number *Grind setting* or *Dose* |
@@ -550,7 +586,7 @@ Read [Upgrading](docs/upgrading.md) before you update. It lists the changes that
 - Pump profiles control the pump power and, with a pressure sensor, the pressure. They do not control temperature or valve.
 - Flow phases without a pressure sensor react slowly: the scale flow comes late. With a sensor, the model reacts at once but learns your pump over a few stored brews.
 - A scale value without a usable weight gives no auto-stop, no throttle and no pump profile. An example is a unit that the station cannot convert to grams.
-- In the recipe tile, the pump profile dropdown has no mark when it differs from the chosen recipe. The **modified** badge shows the difference. The pump minimum and the Allongé flow target have no control in the tile. Change them on their entities.
+- In the recipe tile, the *Brew profile* button has no mark when it differs from the chosen recipe. The **modified** badge shows the difference. The pump minimum and the Allongé flow target have no control in the tile. Change them on their entities.
 
 ## Troubleshooting
 

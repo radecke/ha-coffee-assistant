@@ -94,17 +94,18 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    ATTR_UNIT_OF_MEASUREMENT,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    UnitOfTemperature,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     EventStateChangedData,
     async_call_later,
@@ -113,7 +114,9 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.restore_state import async_get as async_get_restore
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import TemperatureConverter
 
+from . import analysis
 from .beans import (
     BEAN_ID,
     BEAN_NAME,
@@ -126,17 +129,20 @@ from .beans import (
     with_shot_time,
     find_bean,
 )
-from .profiles import Profile, manual_stop, stop_exits, stop_target
+from .profiles import PARAM_TARGET_TIME, Profile, manual_stop, stop_exits, stop_target
 from .brew import (
     BACKLOG_LATE_SECONDS,
     BREWING,
     PARKED,
     TAIL_DROP_GRAMS,
+    TAIL_JUMP_GRAMS,
     BrewResult,
 )
 from .const import (
     CONF_BEANS,
+    CONF_BOILER_TEMPERATURE,
     CONF_FULL_FLOW_START,
+    CONF_HALF_FLOW_START,
     CONF_PUMP_MIN_START,
     CONF_REST_FLOW_START,
     CONF_STEAM_SWITCH,
@@ -144,7 +150,6 @@ from .const import (
     SWITCH_TYPE_RELAY,
     machine_switch_kind,
     DOMAIN,
-    SIGNAL_BREWS_UPDATED,
     BEANS_STORAGE_KEY,
     BEANS_STORAGE_VERSION,
     STOP_STORAGE_KEY,
@@ -171,6 +176,7 @@ from .pourover_profile_store import PourProfileStore
 from .recipes import RECIPE_PROFILE, RECIPE_RATIO, RecipeManager, grind_config
 from .throttle import (
     SETTING_FULL_FLOW,
+    SETTING_HALF_FLOW,
     SETTING_PUMP_MIN,
     SETTING_REST_FLOW,
     ThrottleControl,
@@ -674,6 +680,7 @@ class AutoStop:
         self._settled_t: float | None = None
         self._final: float | None = None
         self._last_weight: float | None = None
+        self._cut_high = 0.0  # highest weight since the cut
         self._brew_ok = False
         self._timer_stopped = True  # nothing pending
         self._listeners: list[CALLBACK_TYPE] = []
@@ -725,6 +732,11 @@ class AutoStop:
         # {"start", "prepared", "dose"} of the current (and the previous)
         # brew; the current one is stored (reload, restart).
         self._brew_prep: dict[str, Any] | None = None
+        # What the analysis keeps of the brew's start (1.6.0, decision D2),
+        # and the start a stop by hand was seen for.
+        self._brew_snapshot: dict[str, Any] | None = None
+        self._learned_seen: set[str] = set()
+        self._hand_stopped: float | None = None
         self._prev_prep: dict[str, Any] | None = None
         # Brew starts that fired ``no_target`` / ``cut_skipped`` (once each).
         self._no_target_start: float | None = None
@@ -937,6 +949,27 @@ class AutoStop:
             self.bean_states = states
             self._bean_states_changed()
 
+    @callback
+    def rename_bean(
+        self, bean_id: str, name: str
+    ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+        """Give a bean another name (checked by the caller, ``name_error``):
+        only the name in its definition changes (id, note, target shot time
+        and runtime state stay), and its recipes that start with the old name
+        follow (``RecipeManager.rename_for_bean``; returns that)."""
+        bean = self.bean_by_id(bean_id)
+        name = name.strip()
+        if bean is None or bean[BEAN_NAME] == name:
+            return [], []
+        self.bean_definitions = [
+            {**raw, BEAN_NAME: name} if str(raw.get(BEAN_ID)) == bean_id else raw
+            for raw in self.bean_definitions
+        ]
+        self._bean_states_changed()
+        result = self.recipes.rename_for_bean(bean_id, bean[BEAN_NAME], name)
+        self.async_beans_changed()
+        return result
+
     # ------------------------------------------------------------- beans
 
     @property
@@ -1072,7 +1105,123 @@ class AutoStop:
                     self.recipes.dose if self._brew_prepared else None
                 )
                 self._remember_prep(start)
+            self._take_snapshot(start, saved)
         return self._brew_bean
+
+    def _take_snapshot(self, start: float, saved: dict[str, Any] | None) -> None:
+        """Freeze the values of the brew's start for the analysis; a brew
+        resumed after a reload gets the ones of its start back."""
+        for prep in (saved, self._prev_prep):
+            if prep and prep.get("start") == start and isinstance(prep.get("snapshot"), dict):
+                snapshot = prep["snapshot"]
+                self._brew_snapshot = snapshot
+                self._brew_bean = snapshot.get("bean")
+                self._brew_bean_id = snapshot.get("bean_id")
+                self._brew_recipe = snapshot.get("recipe")
+                self._brew_grind = snapshot.get("grind")
+                self._brew_grind_step = snapshot.get("grind_step")
+                return
+        facts = target_time = None
+        try:
+            # The time a shot starting now runs with (the bean's or the live
+            # one of a recipe), not the global setting.
+            target_time = self.throttle.effective_target_time()
+            profile = self.stop_profile()
+            if profile is not None:
+                facts = analysis.profile_facts(
+                    profile, self.station.hass.config.language,
+                    {**self.throttle.param_values(), PARAM_TARGET_TIME: target_time},
+                )
+        except Exception:  # noqa: BLE001 - the analysis never breaks a brew
+            _LOGGER.warning("The pump profile of the brew cannot be kept", exc_info=True)
+        self._brew_snapshot = {
+            "bean": self._brew_bean,
+            "bean_id": self._brew_bean_id,
+            "recipe": self._brew_recipe,
+            "grind": self._brew_grind,
+            "grind_step": self._brew_grind_step,
+            "set_dose": self.recipes.dose,
+            "ratio": self.ratio if self.switch_entity is not None else None,
+            "boiler_temperature": self._boiler_temperature(),
+            "target_time": target_time,
+            "profile": facts,
+        }
+        if self._brew_prep is not None and self._brew_prep.get("start") == start:
+            self._brew_prep["snapshot"] = self._brew_snapshot
+            self._dirty = True
+            self._save_soon()
+
+    def _boiler_temperature(self) -> float | None:
+        """The boiler temperature now in °C (the optional sensor, 1.6.0); None
+        without it or a usable value."""
+        entity = self.station.config_entry.options.get(CONF_BOILER_TEMPERATURE)
+        state = self.station.hass.states.get(entity) if entity else None
+        if state is None:
+            return None
+        unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        try:
+            value = float(state.state)
+            if not math.isfinite(value):
+                return None
+            value = TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS)
+        except (TypeError, ValueError, HomeAssistantError):
+            return None
+        return round(value, 1)
+
+    def brew_facts(
+        self, start: float, throttle: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """What the brew that started at ``start`` keeps for the analysis
+        (decisions D2): the values of its start and the profile that ran
+        (``throttle``: its record; a brew without one ran none)."""
+        self.brew_bean(start)
+        snapshot = self._brew_snapshot if self._brew_bean_start == start else None
+        snapshot = snapshot or {}
+        started = snapshot.get("profile")
+        label = (
+            throttle.get("profile")
+            if throttle and not throttle.get("profile_reason") else None
+        )
+        profile = None
+        if label is not None:
+            ran = self.throttle.brew_profile(start)
+            if ran is not None and ran.label == label:
+                # Its own values are those it ran with; the target time is
+                # no part of it and is taken from the start.
+                profile = analysis.profile_facts(
+                    ran, self.station.hass.config.language,
+                    {PARAM_TARGET_TIME: snapshot.get("target_time")},
+                )
+            elif started is not None and started.get("label") == label:
+                profile = started
+        end = None
+        if self.cut_offset(start) is not None:
+            end = "target"
+        elif self._hand_stopped == start:
+            end = "manual"
+            # Said once: should the timer continue this brew, its later end
+            # is not the hand's.
+            self._hand_stopped = None
+        set_target = analysis.set_target(
+            profile or started, snapshot.get("ratio")
+        )
+        values = None if profile is None else profile.get("values")
+        if values is not None:
+            if set_target is None and profile.get("target_value"):
+                values = [*values, profile["target_value"]]
+            if throttle and "target_time" in throttle and throttle["target_time"] is None:
+                # The record says this run had no target time.
+                values = [v for v in values if v["key"] != PARAM_TARGET_TIME]
+        return {
+            "secured": True,
+            "bean_id": snapshot.get("bean_id"),
+            "profile": profile,
+            "values": values,
+            "set_target": set_target,
+            "set_dose": snapshot.get("set_dose"),
+            "boiler_temperature": snapshot.get("boiler_temperature"),
+            "end": end,
+        }
 
     @callback
     def pour_context(self) -> dict[str, Any]:
@@ -1087,6 +1236,8 @@ class AutoStop:
         grind = self.recipes.grind
         return {
             "bean": self.active_bean_name,
+            "bean_id": self.bean_id,
+            "set_dose": self.recipes.dose,
             "recipe": (
                 {
                     "id": recipe["id"],
@@ -1161,6 +1312,8 @@ class AutoStop:
             "dose": self._brew_fallback_dose,
             "steam": self._brew_steam,
         }
+        if self._brew_snapshot is not None and self._brew_bean_start == start:
+            self._brew_prep["snapshot"] = self._brew_snapshot
         self._dirty = True
         self._save_soon()
 
@@ -1816,7 +1969,7 @@ class AutoStop:
         self._settled = None
         self._settled_t = None
         self._final = None
-        self._last_weight = weight
+        self._last_weight = self._cut_high = weight
         self._brew_ok = False
         self._timer_stopped = False
         self._cancel_retry(None)  # an older cut's retry: this cut takes over
@@ -2395,6 +2548,7 @@ class AutoStop:
         start = tracker.start
         if start is None:
             return
+        self._hand_stopped = start
         sample = tracker.last_sample
         t, weight, flow = (sample[0], sample[1], sample[2]) if sample else (start, 0.0, 0.0)
         # A plug is not switched by the Brew switch, also not off.
@@ -2543,7 +2697,11 @@ class AutoStop:
         # Order below: decide (conclude / final) before stopping the timer.
         # The stop task starts eagerly and its status answer can finish the
         # brew (brew_finished) before _stop_timer_once returns.
-        if weight < 0 or weight < cut.weight - TAIL_DROP_GRAMS:
+        if (
+            weight < 0
+            or weight < cut.weight - TAIL_DROP_GRAMS
+            or weight > self._cut_high + TAIL_JUMP_GRAMS
+        ):
             if self._settled is None:
                 # Lifted before the drips settled: nothing to learn.
                 self._conclude(None, REASON_CUP_LIFTED)
@@ -2554,6 +2712,7 @@ class AutoStop:
             self._maybe_learn()
             return
         self._last_weight = weight
+        self._cut_high = max(self._cut_high, weight)
         if self._settled is None:
             self._settled = self._settle.feed(t, weight)
             if self._settled is not None:
@@ -2830,13 +2989,34 @@ class AutoStop:
         )
         self._learned_changed()
 
+    def _learned_ids(self) -> set[str]:
+        """Ids of the brews with a sample in a learning journal (the journals
+        are short, the history is not)."""
+        ids: set[str] = set()
+        for journal in (
+            self.journal, self.throttle.journal, self.throttle.flow_journal, self.throttle.drive_journal
+        ):
+            for entry in journal.entries:
+                brew_id = entry.get("brew_id")
+                if brew_id is None and (start := entry.get("start")):
+                    brew = self.station.brews.find_start(start)
+                    brew_id = brew["id"] if brew is not None else None
+                if brew_id is not None:
+                    ids.add(brew_id)
+        return ids
+
+    @callback
+    def remember_learned(self) -> None:
+        """The learned brews as loaded: later changes are told against them."""
+        self._learned_seen = self._learned_ids()
+
     @callback
     def _learned_changed(self) -> None:
-        """Which brews are learned changed: the card reloads the brew list
-        (its ``learned`` flags) on the brews signal."""
-        async_dispatcher_send(
-            self.hass, SIGNAL_BREWS_UPDATED.format(self._entry_id)
-        )
+        """Which brews are learned may have changed: the clients get the brews
+        whose ``learned`` flag really did."""
+        now = self._learned_ids()
+        changed, self._learned_seen = self._learned_seen ^ now, now
+        self.station.brews.async_learned_changed(changed)
 
     @callback
     def learned_changed(self) -> None:
@@ -2877,6 +3057,8 @@ class AutoStop:
         if self.throttle.brew_stored(brew) or stop:
             self._dirty = True
             self._save_soon()
+        # A live cut is learned just before its brew is stored.
+        self._learned_changed()
 
     def learning_pending_for(self, start: str) -> bool:
         """The cut of the brew starting at ``start`` (ISO) is not concluded
@@ -3000,6 +3182,7 @@ class AutoStop:
                 SETTING_PUMP_MIN: options.get(CONF_PUMP_MIN_START),
                 SETTING_FULL_FLOW: options.get(CONF_FULL_FLOW_START),
                 SETTING_REST_FLOW: options.get(CONF_REST_FLOW_START),
+                SETTING_HALF_FLOW: options.get(CONF_HALF_FLOW_START),
             },
         )
         library = self.throttle.profiles.library
@@ -3055,6 +3238,10 @@ class AutoStop:
                 "dose": prep.get("dose"),
                 "carried": bool(prep.get("carried")),
                 **({"steam": prep["steam"]} if isinstance(prep.get("steam"), bool) else {}),
+                **(
+                    {"snapshot": dict(prep["snapshot"])}
+                    if isinstance(prep.get("snapshot"), Mapping) else {}
+                ),
             }
         # A failed cut handed over by the previous instance (unloaded while
         # it was retried): resumed once the switch is followed.

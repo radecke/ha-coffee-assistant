@@ -74,7 +74,7 @@ A 0.5-4.5 V sensor needs a divider to stay below the ESP32 ADC's input range
 
 ### Entities (fixed names)
 
-The component creates seven entities, and nine more for the mode `flow` (below). The button, the `Max pressure` number and the flow numbers are optional for Coffee Assistant. Their **names are fixed and cannot be
+The component creates seven entities, and twelve more for the mode `flow` and the cap (below). The button, the `Max pressure` number and these numbers are optional for Coffee Assistant. Their **names are fixed and cannot be
 configured**, because ESPHome derives the entity ID from the name and
 Coffee Assistant recognises the device by these IDs:
 
@@ -92,9 +92,9 @@ Your own power number (the one that calls `set_level`) stays as it is: in mode
 `power` it is the pump power, in mode `cap` it is the start and top value. In mode
 `flow` it is not used.
 
-The nine numbers of mode `flow` also have fixed names. They need no YAML. Coffee Assistant
+The twelve further numbers also have fixed names. They need no YAML. Coffee Assistant
 writes them; you do not set them by hand. The model parameters are kept after a restart, the
-target flow is not. The flow numbers are all or none: firmware that has `Target flow` but not all other numbers counts as having no mode `flow`. Home Assistant then computes the feed-forward itself.
+target flow is not. `Target flow` and the eight model parameters are all or none: firmware that has `Target flow` but not all of them counts as having no mode `flow`. Home Assistant then computes the feed-forward itself. `Cap free` is optional on its own. `Flow drive` and `Flow drive water` are optional and work only together.
 
 | Name | Object ID | Unit and range |
 |---|---|---|
@@ -107,6 +107,9 @@ target flow is not. The flow numbers are all or none: firmware that has `Target 
 | Flow level low | `flow_level_low` | 0.2-2.5 (pump factor at 5 bar, times the in-shot trim) |
 | Flow level high | `flow_level_high` | 0.2-2.5 (pump factor at and above 7.25 bar, times the in-shot trim) |
 | Flow level very low | `flow_level_very_low` | 0.2-2.5, step 0.001 (pump factor at and below 2 bar, times the in-shot trim) |
+| Flow drive | `flow_drive` | g/s, -1 to 20: the cup flow at the start of a flow phase arms one drive, -1 cancels it |
+| Flow drive water | `flow_drive_water` | g, 0-100: how much water the next drive adds beyond the target flow, written before `Flow drive` |
+| Cap free | `cap_free` | 0 or 1: the cap of mode `cap` belongs to a power or flow phase (1) or to a flow limit (0). |
 
 **Migration.** Older example configurations had an `on_client_disconnected`
 hook under `api:` that set this number to 100. Remove it. The component handles
@@ -132,10 +135,15 @@ lift the maximum of mode `cap`.
   The device does not read a scale. With a `Pressure cap` the pump runs at the lower of the
   model power and the power that holds the cap, as in mode `cap`. The mode is refused without
   a plausible pressure or without a model (`Flow model a` = 0). While the model or the pressure
-  fails, the pump runs at 100 %.
+  fails, the pump runs at 100 %. A value written to `Flow drive` starts a drive with the next
+  control step of mode `flow`: the pump runs at 100 % until the line holds what the target flow
+  needs, then at the model power. The drive ends after 2 s at the latest, and also at a new target,
+  at a mode change, without a valid pressure and when the connection to Home Assistant is lost.
 - `cap`: the pump runs at your power, limited so that the pressure stays under
   `Pressure cap` (0 = no limit). It starts at your power; the limit starts to act
-  from the moment the pressure, with its rise, has reached 30 % of the cap.
+  from the moment the pressure, with its rise, has reached 30 % of the cap. With `Cap free` = 1,
+  and always in mode `flow`, a rising wish also lifts the limit while the pressure (with its rise)
+  is well below the cap: fully up to half of the cap, not at all from 70 % on.
   In a simulation fitted to recorded shots (three pucks, five noise sequences each), a 3 bar cap at full
   power with a command delay of 0.3 s (the delay of the test rig; the command path of the device itself
   takes about 25 ms) is passed by 0.4 to 0.9 bar (mean 0.6 bar) and the pressure is 0.2 to 0.8 bar under

@@ -641,7 +641,9 @@ async def test_two_scales_have_their_own_recipes(
         await _call(hass, "save_recipe", {"name": "B"})
     assert err.value.translation_key == "bean_entry_ambiguous"
     await _call(hass, "save_recipe", {"name": "Nur B", "config_entry_id": other.entry_id})
-    mine = _eid(hass, "select", "recipe")
+    # By entry: the first start takes over the old brew store, so which
+    # station registers its entities first is not fixed.
+    mine = _eid(hass, "select", "recipe", entry.entry_id)
     theirs = _eid(hass, "select", "recipe", other.entry_id)
     assert _attrs(hass, mine)["options"] == ["none", "Morgen-Espresso"]
     assert _attrs(hass, theirs)["options"] == ["none", "Nur B"]

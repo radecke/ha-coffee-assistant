@@ -46,6 +46,7 @@ from custom_components.coffee_assistant import number as number_mod  # noqa: E40
 from custom_components.coffee_assistant.stop_model import Cut  # noqa: E402
 from custom_components.coffee_assistant.const import (  # noqa: E402
     CONF_FULL_FLOW_START,
+    CONF_HALF_FLOW_START,
     CONF_PUMP_MIN_START,
     CONF_PUMP_POWER,
     CONF_REST_FLOW_START,
@@ -157,10 +158,13 @@ async def test_pump_step_only_for_a_relay_with_pump_power(hass: HomeAssistant) -
 async def test_pump_step_fields_match_the_number_entities(hass: HomeAssistant) -> None:
     result = await _new_station(hass, {**RELAY, CONF_PUMP_POWER: PUMP})
     fields = {str(k): v.config for k, v in result["data_schema"].schema.items()}
-    assert list(fields) == [CONF_PUMP_MIN_START, CONF_FULL_FLOW_START, CONF_REST_FLOW_START]
+    assert list(fields) == [
+        CONF_PUMP_MIN_START, CONF_FULL_FLOW_START, CONF_HALF_FLOW_START, CONF_REST_FLOW_START,
+    ]
     for key, desc in (
         (CONF_PUMP_MIN_START, number_mod.PUMP_MINIMUM),
         (CONF_FULL_FLOW_START, number_mod.FULL_FLOW),
+        (CONF_HALF_FLOW_START, number_mod.HALF_FLOW),
         (CONF_REST_FLOW_START, number_mod.REST_FLOW),
     ):
         config = fields[key]
@@ -168,14 +172,22 @@ async def test_pump_step_fields_match_the_number_entities(hass: HomeAssistant) -
         assert config["max"] == desc.native_max_value, key
         assert config["step"] == desc.native_step, key
         assert config["unit_of_measurement"] == desc.native_unit_of_measurement, key
-    # All three are optional.
+    # All four are optional.
     assert all(isinstance(k, vol.Optional) for k in result["data_schema"].schema)
 
 
 @pytest.mark.parametrize(
     ("values", "page"),
     [
-        ({CONF_PUMP_MIN_START: 35, CONF_FULL_FLOW_START: 6.0, CONF_REST_FLOW_START: 0.5}, "done"),
+        (
+            {
+                CONF_PUMP_MIN_START: 35, CONF_FULL_FLOW_START: 6.0, CONF_HALF_FLOW_START: 3.5,
+                CONF_REST_FLOW_START: 0.5,
+            },
+            "done",
+        ),
+        # Only the optional flow at 50 % is empty.
+        ({CONF_PUMP_MIN_START: 35, CONF_FULL_FLOW_START: 6.0, CONF_REST_FLOW_START: 0.5}, "done_pump"),
         ({CONF_PUMP_MIN_START: 35, CONF_FULL_FLOW_START: 6.0}, "done_pump"),
         ({CONF_PUMP_MIN_START: 35}, "done_pump"),
         ({}, "done_pump"),
@@ -272,8 +284,8 @@ def _anchors() -> set[str]:
 # step. A step that is not listed supplies none.
 FLOW_PLACEHOLDERS = {
     "config": {
-        "pump": {"url_pump_minimum", "url_full_flow", "url_rest_flow"},
-        "done_pump": {"url_pump_minimum", "url_full_flow", "url_rest_flow"},
+        "pump": {"url_pump_minimum", "url_full_flow", "url_half_flow", "url_rest_flow"},
+        "done_pump": {"url_pump_minimum", "url_full_flow", "url_half_flow", "url_rest_flow"},
         "difluid_update": {"scales"},
         "difluid_not_loaded": {"scales"},
         "import_name": {"source"},
@@ -338,7 +350,7 @@ def test_four_last_pages_and_the_pump_step_have_texts(lang: str) -> None:
         assert anchor in anchors, anchor
     # Each field of the step has a name and a description.
     assert set(steps["pump"]["data"]) == set(steps["pump"]["data_description"]) == {
-        CONF_PUMP_MIN_START, CONF_FULL_FLOW_START, CONF_REST_FLOW_START,
+        CONF_PUMP_MIN_START, CONF_FULL_FLOW_START, CONF_HALF_FLOW_START, CONF_REST_FLOW_START,
     }
 
 
@@ -434,7 +446,7 @@ async def test_changing_the_kind_in_the_options_adds_and_removes_the_pump_entiti
 ) -> None:
     entry = await _loaded_basic(hass, **RELAY)
     assert all(_family(hass, entry).values())
-    # Relay -> socket: the station reloads, the 14 go.
+    # Relay -> socket: the station reloads, the 15 go.
     result = await _detection(hass, entry, {**DETECTION, **SOCKET})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
@@ -448,7 +460,7 @@ async def test_changing_the_kind_in_the_options_adds_and_removes_the_pump_entiti
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
     assert entry.runtime_data.autostop.switch_is_relay is True
-    assert all(_family(hass, entry).values()) and len(_family(hass, entry)) == 14
+    assert all(_family(hass, entry).values()) and len(_family(hass, entry)) == 15
 
 
 # ------------------------------------------------------------- the entities

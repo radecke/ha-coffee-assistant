@@ -39,12 +39,12 @@ from test_import import reloads  # noqa: E402,F401
 PLUG = "switch.espresso_machine"
 COMPONENT = Path(__file__).resolve().parent.parent / "custom_components" / "coffee_assistant"
 
-# The 14 entities of the pump family (decision 0073), by platform and key.
+# The 15 entities of the pump family (decision 0073), by platform and key.
 FAMILY = {
     "select": ["throttle_mode"],
     "number": [
         "target_shot_time", "throttle_floor", "standard_pump_power",
-        "allonge_flow", "full_flow", "rest_flow",
+        "allonge_flow", "full_flow", "half_flow", "rest_flow",
     ],
     "sensor": [
         "predicted_shot_time", "last_pump_power", "throttle_power_exponent",
@@ -152,14 +152,14 @@ async def test_import_does_not_show_the_last_page(
 async def test_station_without_switch_has_no_pump_entity(hass: HomeAssistant) -> None:
     entry = basic_entry()
     await _setup(hass, entry)
-    assert len(_family(hass, entry)) == 14
+    assert len(_family(hass, entry)) == 15
     assert set(_family(hass, entry).values()) == {None}
     # No state either, and the others are there.
     for domain, keys in ALWAYS.items():
         for key in keys:
             assert _registered(hass, entry, domain, key), (domain, key)
     assert len(er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)) > 20
-    # PUMP_ENTITY_KEYS (the one list the removal uses) is the same 14.
+    # PUMP_ENTITY_KEYS (the one list the removal uses) is the same 15.
     assert {d: list(k) for d, k in PUMP_ENTITY_KEYS.items()} == FAMILY
 
 
@@ -167,7 +167,7 @@ async def test_station_with_switch_has_all_pump_entities(hass: HomeAssistant) ->
     entry = basic_entry(**{CONF_STOP_SWITCH: PLUG})
     await _setup(hass, entry)
     family = _family(hass, entry)
-    assert len(family) == 14 and all(family.values()), family
+    assert len(family) == 15 and all(family.values()), family
     for entity_id in family.values():
         assert hass.states.get(entity_id) is not None
 
@@ -191,7 +191,7 @@ async def test_setting_and_removing_the_switch_adds_and_removes_the_family(
     entry = basic_entry()
     await _setup(hass, entry)
     assert not any(_family(hass, entry).values())
-    # Set: the station reloads and the 14 appear (registry, same unique_id).
+    # Set: the station reloads and the 15 appear (registry, same unique_id).
     hass.config_entries.async_update_entry(
         entry, options={**entry.options, CONF_STOP_SWITCH: PLUG}
     )
@@ -218,7 +218,7 @@ async def test_setting_and_removing_the_switch_adds_and_removes_the_family(
 async def test_upgrade_removes_old_entries_and_keeps_the_learned_data(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:
-    """A station of an older version, no switch: the registry holds the 14 and
+    """A station of an older version, no switch: the registry holds the 15 and
     the store holds learned throttle data. The setup removes the entries (by
     unique_id) and writes nothing to the store."""
     from custom_components.coffee_assistant import throttle as throttle_mod

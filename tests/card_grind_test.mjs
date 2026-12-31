@@ -238,9 +238,15 @@ const setState = (el, hass, st) => {
   assert.equal(old._grindEl, null);
   assert.equal(old.style.display, "none");
   // The recipe feature is one row again (as before 1.0.0b5).
-  assert.equal(el.recipe.shadowRoot.children[0].style.flex, "1 1 auto");
+  // One grid cell: the button takes the full width, ⋮ lies over it (the
+  // measured widths are in card_recipe_menu_test.mjs).
+  assert.equal(el.recipe.style.display, "grid");
+  const sheet = el.recipe.constructor.styles;
+  assert.match(sheet, /:host \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(sheet, /\.recipe \{[^}]*grid-area: 1 \/ 1;/);
+  assert.match(sheet, /\.more \{[^}]*grid-area: 1 \/ 1;/);
   assert.doesNotMatch(Feature.styles, /flex-wrap|\.grind/);
-  // The modified badge is inline in the name line (R2): it never floats over the chevron.
+  // The modified badge is inline in the name line (R2): it never floats over the button.
   assert.match(Feature.styles, /\.badge \{ flex: none;/);
   assert.doesNotMatch(Feature.styles, /\.badge \{[^}]*position: absolute/);
   assert.doesNotMatch(Feature.styles, /\.rbtn\.mod \.rmid/);

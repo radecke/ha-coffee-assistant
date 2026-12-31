@@ -641,7 +641,8 @@ function pageLib(opts) {
         const v = parseFloat(el.getAttribute("data-v"));
         // (A label below a minute is whole seconds, from a minute on m:ss: the card's own label rule.)
         const want = v < 60 ? card._fmt(v, 0) + "s" : `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`;
-        const xWant = pad.left + ((v - tMin) / (gs.shown.tMax - tMin)) * plotW;
+        // (The label is on the shown clock, the drawn window on the stored one: ``off`` s apart.)
+        const xWant = pad.left + ((v - (gs.shown.off || 0) - tMin) / (gs.shown.tMax - tMin)) * plotW;
         const x = parseFloat(el.getAttribute("x"));
         sample.tN++;
         if (el.textContent !== want || !Number.isInteger(v) || Math.abs(x - xWant) > 0.01) sample.tBad.push({ v, text: el.textContent, x: +x.toFixed(2), xWant: +xWant.toFixed(2) });
@@ -715,7 +716,8 @@ function pageLib(opts) {
             const pd = gs2.pad;
             const pl = pd.left;
             const pr = gs2.width - gs2.shown.padRight;
-            const pt = pd.top;
+            // (The running phase's dot belongs to its name, in the names' strip above the plot.)
+            const pt = pd.top - (role === "phase-dot" ? pd.strip || 0 : 0);
             const pb = gs2.shown.chartH - pd.bottom - gs2.shown.band;
             // (A curve's data may start before the axis's 0: the clip cuts it at the plot's left edge, so the left is not judged for a clipped curve.)
             if ((!clipped && b[0] < pl - t) || b[2] > pr + t || b[1] < pt - t || b[3] > pb + t) sample.bad.push(["plot", key, +o.toFixed(2), ...b.map((v) => Math.round(v * 10) / 10)]);

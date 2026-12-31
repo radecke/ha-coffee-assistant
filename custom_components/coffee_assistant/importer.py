@@ -55,6 +55,7 @@ from .brews import BrewStore
 from .provider_api import DATA_PROVIDERS
 from .const import (
     BEANS_STORAGE_KEY,
+    BREW_STATE_KEY,
     BEANS_STORAGE_VERSION,
     CONF_BEANS,
     CONF_DOSE_LOOKBACK,
@@ -274,6 +275,10 @@ async def async_unloaded_candidates(hass: HomeAssistant) -> list[ConfigEntry]:
 
 async def async_station_has_data(hass: HomeAssistant, station: ConfigEntry) -> bool:
     """A station already holds data (one of its store files exists)."""
+    if await _RawStore(
+        hass, 1, BREW_STATE_KEY.format(station.entry_id)
+    ).async_load() is not None:
+        return True
     for kind, template in _TARGET_KEYS.items():
         key = template.format(station.entry_id)
         if await _RawStore(hass, 1, key).async_load() is not None:

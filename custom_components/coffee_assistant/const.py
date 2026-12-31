@@ -41,6 +41,7 @@ SWITCH_TYPES: Final = (SWITCH_TYPE_RELAY, SWITCH_TYPE_SOCKET)
 CONF_PUMP_MIN_START: Final = "pump_min_start"
 CONF_FULL_FLOW_START: Final = "full_flow_start"
 CONF_REST_FLOW_START: Final = "rest_flow_start"
+CONF_HALF_FLOW_START: Final = "half_flow_start"
 
 
 def machine_switch_kind(options: Any) -> str | None:
@@ -68,6 +69,7 @@ PUMP_ENTITY_KEYS: Final = {
         "standard_pump_power",
         "allonge_flow",
         "full_flow",
+        "half_flow",
         "rest_flow",
     ),
     "sensor": (
@@ -146,13 +148,37 @@ ISSUE_PROFILE_BLOOM_PUMP: Final = "profile_bloom_pump_min"
 # pump minimum is not measured: the throttle only observes.
 ISSUE_PUMP_MIN_UNMEASURED: Final = "pump_minimum_not_measured"
 SIGNAL_BREWS_UPDATED: Final = f"{DOMAIN}_brews_updated_{{}}"  # .format(entry_id)
+# The same with what changed (``{kind, brew_id}``, None: much at once), for
+# subscribed clients.
+SIGNAL_BREW_CHANGE: Final = "coffee_assistant_brew_change_{}"
 SIGNAL_LIVE: Final = f"{DOMAIN}_live_{{}}"  # .format(entry_id)
 
 STORAGE_VERSION: Final = 1
 # 1.2 (0.5.0): brews carry ``bean`` and ``metrics``.
 STORAGE_MINOR_VERSION: Final = 2
 STORAGE_KEY: Final = f"{DOMAIN}.brews.{{}}"  # .format(entry_id)
-MAX_STORED_BREWS: Final = 200  # 1.2.0a6 (was 20)
+# 1.6.0: no limit any more. The 1.2 store above is only read (once, by the
+# migration) and kept for a way back to 1.5.0; the history lives in these
+# files (decision D1 of the analysis run). ``.format(entry_id, ...)``.
+BREW_STORAGE_VERSION: Final = 1
+BREW_STATE_KEY: Final = f"{DOMAIN}.brew_state.{{}}"
+BREW_INDEX_KEY: Final = f"{DOMAIN}.brew_index.{{}}.{{}}"  # month "YYYY-MM"
+BREW_PROFILES_KEY: Final = f"{DOMAIN}.brew_profiles.{{}}"
+BREW_CURVES_KEY: Final = f"{DOMAIN}.brew_curves/{{}}/{{}}"  # brew id
+# Curves of the newest brews stay in memory: a continued brew, the live view
+# and the learning services work on them without a file read.
+HOT_BREWS: Final = 10
+PANEL_URL_PATH: Final = "coffee-assistant"
+PANEL_FILENAME: Final = "coffee-assistant-panel.js"
+PANEL_ELEMENT: Final = "coffee-assistant-panel"
+PANEL_URL: Final = f"/{DOMAIN}/{PANEL_FILENAME}"
+PANEL_ICON: Final = "mdi:coffee"
+CONF_BOILER_TEMPERATURE: Final = "boiler_temperature_entity"
+RATING_TASTES: Final = ("sweet", "sour", "bitter", "salty", "umami")
+RATING_SCORES: Final = (
+    "overall", "flavor", "aftertaste", "acidity", "sweetness", "mouthfeel",
+)
+NOTE_MAX: Final = 500
 # Learned stop model (tau, c, covariance) and the last cut brew.
 STOP_STORAGE_VERSION: Final = 1
 # 1.2 (0.5.0): ``settings`` (target ratio, target yield, active bean) kept by
@@ -302,6 +328,15 @@ PRESSURE_DEVICE_FLOW_KEYS: Final = {
 # earlier 1.5.0b1 build (never released) has only the other eight numbers: it counts as no flow mode.
 PRESSURE_DEVICE_FLOW_LEVELS: Final = ("flow_level_low", "flow_level_high", "flow_level_very_low")
 PRESSURE_DEVICE_FLOW_PLATFORM: Final = "number"
+# 1.7.0: three more optional numbers of firmware with the drive (decision 0094). ``Flow drive``: the cup
+# flow at the start of a flow phase arms one drive on the device, -1 cancels it. ``Flow drive water``:
+# the model water (g) that drive adds beyond the target flow, written before it. Without both a device
+# that runs mode ``flow`` gets no drive. ``Cap free`` (0/1): the cap of mode ``cap`` is that of a power
+# or flow phase and follows a rising wish. Without it the device keeps the earlier hand-over.
+# (object id, name, min, max, step)
+PRESSURE_DEVICE_DRIVE: Final = ("flow_drive", "Flow drive", -1.0, 20.0, 0.01)
+PRESSURE_DEVICE_DRIVE_WATER: Final = ("flow_drive_water", "Flow drive water", 0.0, 100.0, 0.01)
+PRESSURE_DEVICE_CAP_FREE: Final = ("cap_free", "Cap free", 0.0, 1.0, 1.0)
 # The option that turns the device mode off (the pump device then regulates
 # nothing; Home Assistant's own pressure control runs).
 CONF_DEVICE_MODE: Final = "pressure_device_mode"

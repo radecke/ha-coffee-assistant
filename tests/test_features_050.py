@@ -265,8 +265,8 @@ async def test_live_stores_load_migrate_and_take_over_targets(
         assert {k: brew[k] for k in old} == old
         assert brew["bean"] is None
         assert brew["metrics"] == brew_metrics(old["profile"])
-    # Migrated store written right away as 1.2.
-    assert hass_storage[brews_key]["minor_version"] == 2
+    # 1.6.0: the old store is read once and left as it is.
+    assert hass_storage[brews_key]["minor_version"] == 1
     # Stop model and last result unchanged.
     model = LIVE["stop_store"]["data"]["model"]
     assert station.autostop.model.to_dict() == model

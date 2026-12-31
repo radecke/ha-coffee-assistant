@@ -241,6 +241,11 @@ struct ControlParams {
   float cap_step_max_per_s{8.0f};  // 0.8 per 0.1 s in the integration
   float cap_lead{1.5f};            // s
   float cap_slope_window{0.4f};    // s
+  // The cap of a flow or power phase (1.7.0, pressure_model.CAP_TRACK_FULL / CAP_TRACK): a rising wish
+  // lifts the loop's ceiling by the same factor while the pressure, seen ahead, is below
+  // cap_track_full of the cap, less from there, not at all from cap_track.
+  float cap_track_full{0.5f};
+  float cap_track{0.7f};
 };
 
 /// Limits of the device number "Max pressure" (bar); the same range as the option of the integration.
@@ -402,6 +407,7 @@ class PressureLoop {
     this->rise_.reset();
     this->rise_now_ = 0.0f;
     this->target_prev_valid_ = false;
+    this->top_prev_valid_ = false;
   }
 
   /// Mark a step up (pressure_model.PressureLoop.arm_step); call it after start().
@@ -485,9 +491,18 @@ class PressureLoop {
         this->limited_ = top < 100.0f - 1e-6f;
         this->u_ = std::log(top);
         this->power_ = top;
+        this->top_prev_valid_ = false;
         return top;
       }
     }
+    // A rising ``hi`` lifts the power while the pressure is well below the target (the cap's loop).
+    if (this->track_ && this->top_prev_valid_ && top > this->top_prev_) {
+      const float share =
+          std::min(1.0f, std::max(0.0f, (c.cap_track - ahead / target) / (c.cap_track - c.cap_track_full)));
+      this->u_ += share * std::log(top / this->top_prev_);
+    }
+    this->top_prev_ = top;
+    this->top_prev_valid_ = true;
     this->in_control_ = this->handover_band_ > 0.0f;
     this->stepping_ = false;
     float err_bar = target - ahead;
@@ -537,6 +552,9 @@ class PressureLoop {
     return this->step(dt, target, hi, -1.0f, lead);
   }
 
+  /// A rising ``hi`` lifts the power well below the target (CapLoop::set_free).
+  void set_track(bool track) { this->track_ = track; }
+
   float power() const { return this->power_; }
   bool stepping() const { return this->stepping_; }
   bool saturating() const { return this->saturating_; }
@@ -556,6 +574,9 @@ class PressureLoop {
   float handover_band_{0.7f};
   float release_band_{0.7f};
   float step_band_{0.0f};
+  bool track_{false};
+  float top_prev_{0.0f};
+  bool top_prev_valid_{false};
   bool saturate_{false};    // the loop may use the saturating look-ahead (the cap's loop does it in CapLoop)
   bool saturating_{false};  // a marked step is active: the look-ahead approaches max_pressure
   bool stepping_{false};  // a step up with pressure present waits for the hand-over
@@ -602,6 +623,12 @@ class CapLoop {
     this->pf_valid_ = false;
   }
 
+  /// The cap of a flow or power phase (pressure_model.CapLoop ``free``): a rising wish lifts the
+  /// ceiling while the pressure is well below the cap. Off for a pressure phase with a flow limit.
+  void set_free(bool free) {
+    this->free_ = free;
+  }
+
   /// Mark a step up (a pressure phase with a flow limit, see PressureLoop::arm_step). Only a mark
   /// gives the cap's loop the step band; a plain cap never has it.
   void arm_step() {
@@ -644,6 +671,7 @@ class CapLoop {
     }
     if (this->saturating_ && (std::fabs(cap - this->sat_target_) > 1e-6f || this->pf_ >= cap - c.tolerance))
       this->saturating_ = false;
+    this->loop_.set_track(this->free_);
     const float rise = std::max(0.0f, this->rise_.update(t, pressure, c.cap_slope_window) - c.cap_rise_noise);
     const float lead = approach(pressure, rise, c.cap_lead, this->saturating_ ? approach_limit(c.max_pressure, cap) : 0.0f);
     this->ceiling_ = this->loop_.update(t, dt, cap, lead, top);
@@ -654,6 +682,7 @@ class CapLoop {
   float ceiling() const { return this->ceiling_; }
 
  protected:
+  bool free_{false};
   const ControlParams *prm_{nullptr};
   PressureLoop loop_;
   bool has_ceiling_{false};
@@ -804,6 +833,18 @@ class FlowFeedForward {
     return std::min(100.0f, std::max(f_pump, u));
   }
 
+  /// The model flow (g/s) at physical ``power`` % and ``pressure`` bar (FlowParams.flow).
+  float flow(float power, float pressure) const {
+    const float f_model = this->p_[(size_t) FlowParam::F_MODEL];
+    const float span = 100.0f - f_model;
+    float g;
+    if (span <= 0.0f)
+      g = power >= 100.0f ? 1.0f : 0.0f;
+    else
+      g = std::pow(std::min(1.0f, std::max(0.0f, (power - f_model) / span)), this->p_[(size_t) FlowParam::GAMMA]);
+    return this->scale(pressure) * this->q_full(pressure) * g;
+  }
+
   /// The level the pump gets for ``power()``: the output is whole percent, so with a pump minimum
   /// above 0 it never goes below that minimum rounded up (HA: PowerGrid.floor_value). Without
   /// this, 12.3 % would be 12 %, and 0.3 % would be 0 % (pump off).
@@ -817,6 +858,128 @@ class FlowFeedForward {
 
  protected:
   float p_[FLOW_PARAM_COUNT];
+};
+
+// ---------------------------------------------------------------------------
+// The drive of a flow phase (mirror of FlowDrive in flow_model.py, decision 0094)
+// ---------------------------------------------------------------------------
+
+// s of the missing flow the drive adds when Home Assistant wrote no water (flow_model.DRIVE_TAU_CAUTIOUS)
+constexpr float DRIVE_TAU_CAUTIOUS = 1.0f;
+constexpr float DRIVE_COMPLIANCE = 0.5f;         // mL/bar the pressure rise keeps in the line
+constexpr float DRIVE_PRESSURE_MIN_FLOW = 0.3f;  // g/s: the pressure rule needs a flow ...
+constexpr float DRIVE_PRESSURE_MIN = 0.2f;       // bar: ... and a pressure at the start
+constexpr float DRIVE_LEAD = 0.3f;               // s
+constexpr double DRIVE_SLOPE_WINDOW = 0.6;       // s
+constexpr double DRIVE_SLOPE_SPAN = 0.25;        // s
+constexpr float DRIVE_CAP_SHARE = 0.55f;         // of a pressure cap
+constexpr float DRIVE_MAX = 2.0f;                // s: backstop
+constexpr float DRIVE_PENDING_MAX = 2.0f;        // s: an armed drive waits this long for mode flow
+
+enum class DriveReason : uint8_t { NONE = 0, FILLED, PRESSURE, BACKSTOP, CAP };
+
+/// One drive: ``update`` with the time since the last call, the line pressure and the pump level
+/// in effect during that time; true: the pump stays at 100 %.
+class FlowDrive {
+ public:
+  /// ``water``: the model water (g) it adds beyond the target flow (NaN: the cautious tau).
+  void start(float target, float start_flow, float water = std::numeric_limits<float>::quiet_NaN()) {
+    this->target_ = target;
+    this->start_flow_ = std::max(0.0f, start_flow);
+    this->need_ = std::isnan(water) ? (double) DRIVE_TAU_CAUTIOUS * (target - this->start_flow_) : (double) water;
+    this->has_start_ = false;
+    this->elapsed_ = 0.0;
+    this->water_ = 0.0;
+    this->count_ = 0;
+    this->head_ = 0;
+    this->reason_ = DriveReason::NONE;
+    this->active_ = true;
+  }
+  void cancel() { this->active_ = false; }
+  bool active() const { return this->active_; }
+  DriveReason reason() const { return this->reason_; }
+
+  bool update(float dt, float pressure, float power, const FlowFeedForward &ff, float cap = 0.0f) {
+    if (!this->active_)
+      return false;
+    dt = std::max(0.0f, dt);
+    if (!this->has_start_) {
+      this->start_pressure_ = pressure;
+      this->has_start_ = true;
+    }
+    this->elapsed_ += dt;
+    this->water_ += (double) ff.flow(power, pressure) * dt;
+    this->push_(this->elapsed_, pressure);
+    const float start = this->start_pressure_;
+    const double excess = this->water_ - (double) this->target_ * this->elapsed_ -
+                          DRIVE_COMPLIANCE * std::max(0.0f, pressure - start);
+    const float ahead = pressure + DRIVE_LEAD * this->rise_();
+    if (cap > 0.0f && ahead >= DRIVE_CAP_SHARE * cap)
+      this->reason_ = DriveReason::CAP;
+    else if (this->start_flow_ > DRIVE_PRESSURE_MIN_FLOW && start > DRIVE_PRESSURE_MIN &&
+             ahead >= start * this->target_ / this->start_flow_)
+      this->reason_ = DriveReason::PRESSURE;
+    else if (excess >= this->need_)
+      this->reason_ = DriveReason::FILLED;
+    else if (this->elapsed_ >= DRIVE_MAX - 1e-6)
+      this->reason_ = DriveReason::BACKSTOP;
+    this->active_ = this->reason_ == DriveReason::NONE;
+    return this->active_;
+  }
+
+ protected:
+  static const int N = 128;  // > DRIVE_SLOPE_WINDOW at 100 Hz
+
+  void push_(double t, float p) {
+    if (this->count_ == N) {
+      this->head_ = (this->head_ + 1) % N;
+      this->count_--;
+    }
+    const int i = (this->head_ + this->count_) % N;
+    this->t_[i] = t;
+    this->p_[i] = p;
+    this->count_++;
+    while (this->count_ > 0 && this->t_[this->head_] < t - DRIVE_SLOPE_WINDOW - 1e-9) {
+      this->head_ = (this->head_ + 1) % N;
+      this->count_--;
+    }
+  }
+
+  /// Least-squares slope of the window (bar/s, never below 0).
+  float rise_() const {
+    const int n = this->count_;
+    if (n < 3 || this->t_[(this->head_ + n - 1) % N] - this->t_[this->head_] < DRIVE_SLOPE_SPAN)
+      return 0.0f;
+    double mt = 0, mp = 0;
+    for (int k = 0; k < n; k++) {
+      mt += this->t_[(this->head_ + k) % N];
+      mp += this->p_[(this->head_ + k) % N];
+    }
+    mt /= n;
+    mp /= n;
+    double var = 0, cov = 0;
+    for (int k = 0; k < n; k++) {
+      const double d = this->t_[(this->head_ + k) % N] - mt;
+      var += d * d;
+      cov += d * (this->p_[(this->head_ + k) % N] - mp);
+    }
+    const double slope = var > 1e-12 ? cov / var : 0.0;
+    return slope > 0 ? (float) slope : 0.0f;
+  }
+
+  bool active_{false};
+  bool has_start_{false};
+  DriveReason reason_{DriveReason::NONE};
+  float target_{0.0f};
+  float start_flow_{0.0f};
+  double need_{0.0};
+  float start_pressure_{0.0f};
+  double elapsed_{0.0};
+  double water_{0.0};
+  double t_[N]{};
+  float p_[N]{};
+  int count_{0};
+  int head_{0};
 };
 
 enum class PumpMode : uint8_t { POWER = 0, PRESSURE = 1, CAP = 2, FLOW = 3 };
@@ -839,6 +1002,8 @@ class PumpController {
       return false;
     if (mode == PumpMode::FLOW && !this->flow_.usable())
       return false;  // no model written yet: mode flow would run on nothing
+    if (mode != PumpMode::FLOW)
+      this->cancel_drive();
     if (mode != this->mode_) {
       const bool from_power = this->mode_ == PumpMode::POWER && mode == PumpMode::PRESSURE;
       this->mode_ = mode;
@@ -861,8 +1026,37 @@ class PumpController {
   /// Mode flow: the target flow (g/s) and the model parameters Home Assistant writes. A parameter
   /// that is not a number is ignored; a target that is not a number counts as 0.
   void set_target_flow(float gps) {
-    this->target_flow_ = std::isnan(gps) ? 0.0f : std::min(FLOW_TARGET_MAX, std::max(0.0f, gps));
+    const float target = std::isnan(gps) ? 0.0f : std::min(FLOW_TARGET_MAX, std::max(0.0f, gps));
+    if (std::fabs(target - this->target_flow_) > 1e-6f)
+      this->stop_drive_();  // a new target: the drive was for the old one (an armed one stays)
+    this->target_flow_ = target;
   }
+  /// The number ``Flow drive water``: the water (g) of the next drive, written before ``Flow drive``.
+  void set_flow_drive_water(float grams) {
+    if (std::isfinite(grams) && grams >= 0.0f)
+      this->drive_water_ = grams;
+  }
+  /// The number ``Flow drive``: the cup flow now (g/s) arms one drive for the next step of mode flow
+  /// (dropped after DRIVE_PENDING_MAX s without it); a negative value cancels it.
+  void set_flow_drive(float start_flow) {
+    if (!std::isfinite(start_flow))
+      return;
+    if (start_flow < 0.0f) {
+      this->cancel_drive();
+      return;
+    }
+    this->drive_pending_ = true;
+    this->drive_start_flow_ = start_flow;
+    this->drive_age_ = 0.0f;
+  }
+  void cancel_drive() {
+    this->drive_pending_ = false;
+    this->drive_water_ = std::numeric_limits<float>::quiet_NaN();
+    this->stop_drive_();
+  }
+  /// The number ``Cap free``: the cap of mode cap is that of a flow or power phase (CapLoop::set_free).
+  /// Mode flow is always free.
+  void set_cap_free(bool free) { this->cap_free_ = free; }
   void set_flow_param(FlowParam which, float value) { this->flow_.set(which, value); }
   void set_cap(float bar) {
     this->cap_ = std::isnan(bar) ? 0.0f : std::max(0.0f, bar);
@@ -872,6 +1066,8 @@ class PumpController {
 
   /// API connection state; the loss is the failsafe edge.
   void set_api_connected(bool connected) {
+    if (this->api_known_ && this->api_ok_ && !connected)
+      this->cancel_drive();  // nobody to end it from outside: back to the model power
     if (this->api_known_ && this->api_ok_ && !connected && this->mode_ == PumpMode::POWER)
       this->wanted_ = 100.0f;  // power mode: immediately 100 %, no HA needed
     this->api_ok_ = connected;
@@ -885,9 +1081,16 @@ class PumpController {
   /// ``filtered_bar`` (NaN: take the raw value) is the filtered pressure the feed-forward of mode flow reads.
   float step(float dt, float pressure_bar, float filtered_bar = std::numeric_limits<float>::quiet_NaN()) {
     this->time_ += dt;
+    if (this->drive_pending_) {
+      this->drive_age_ += dt;
+      if (this->drive_age_ > DRIVE_PENDING_MAX)
+        this->drive_pending_ = false;
+    }
     const bool valid = !std::isnan(pressure_bar) && this->has_sensor_;
     if (valid != this->sensor_valid_) {
       this->sensor_valid_ = valid;
+      if (!valid)
+        this->cancel_drive();
       this->reset_loops_();  // restart from the seed whenever the sensor comes back
     }
     if (this->mode_ == PumpMode::POWER) {
@@ -908,10 +1111,25 @@ class PumpController {
       }
       const float p = std::isnan(filtered_bar) ? pressure_bar : filtered_bar;
       const float ff = this->flow_.level(this->target_flow_, p);
-      if (this->cap_ > 0.0f)
-        this->level_ = this->cap_loop_.update(this->time_, dt, this->cap_, pressure_bar, ff);
-      else
-        this->level_ = ff;
+      if (this->drive_pending_ && this->target_flow_ > 0.0f) {
+        this->drive_.start(this->target_flow_, this->drive_start_flow_, this->drive_water_);
+        this->drive_pending_ = false;
+        this->drive_water_ = std::numeric_limits<float>::quiet_NaN();
+      }
+      this->drive_model_level_ = ff;
+      float wanted = ff;
+      if (this->drive_.active() && this->drive_.update(dt, p, this->level_, this->flow_, this->cap_))
+        wanted = 100.0f;
+      if (this->cap_ > 0.0f) {
+        this->cap_loop_.set_free(true);
+        this->level_ = this->cap_loop_.update(this->time_, dt, this->cap_, pressure_bar, wanted);
+        if (this->drive_.active() && this->level_ < 99.5f) {
+          this->drive_.cancel();  // the cap limits: nothing left to drive
+          this->level_ = std::min(this->level_, ff);
+        }
+      } else {
+        this->level_ = wanted;
+      }
       return this->level_;
     }
     if (this->mode_ == PumpMode::PRESSURE) {
@@ -937,6 +1155,7 @@ class PumpController {
       this->level_ = this->loop_.update(this->time_, dt, this->target_, pressure_bar, 100.0f, this->prm_.lead);
     } else {  // CAP
       if (this->cap_ > 0.0f) {
+        this->cap_loop_.set_free(this->cap_free_);
         this->level_ = this->cap_loop_.update(this->time_, dt, this->cap_, pressure_bar, this->wanted_);
       } else {
         this->level_ = this->wanted_;  // cap off
@@ -978,6 +1197,7 @@ class PumpController {
   float target() const { return this->target_; }
   float target_flow() const { return this->target_flow_; }
   const FlowFeedForward &flow_model() const { return this->flow_; }
+  const FlowDrive &drive() const { return this->drive_; }
   float cap() const { return this->cap_; }
   bool sensor_valid() const { return this->sensor_valid_; }
   bool has_sensor() const { return this->has_sensor_; }
@@ -1001,6 +1221,21 @@ class PumpController {
   float cap_{0.0f};
   float target_flow_{0.0f};
   FlowFeedForward flow_;
+  /// End a running drive: the power it leaves behind is the model power, not its 100 % (a pressure
+  /// phase takes the level as its seed).
+  void stop_drive_() {
+    if (this->drive_.active())
+      this->level_ = std::min(this->level_, this->drive_model_level_);
+    this->drive_.cancel();
+  }
+
+  FlowDrive drive_;
+  float drive_model_level_{100.0f};
+  float drive_water_{std::numeric_limits<float>::quiet_NaN()};
+  bool drive_pending_{false};
+  float drive_start_flow_{0.0f};
+  float drive_age_{0.0f};
+  bool cap_free_{false};
   float level_{100.0f};
   bool sensor_valid_{false};
   bool started_{false};

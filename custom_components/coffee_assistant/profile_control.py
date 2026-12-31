@@ -139,6 +139,7 @@ class _Run:
         self.run: ProfileRun | None = None
         self.touched = False
         self.command_value: float | None = None
+        self.resend = False  # a failed pump write of a run with a drive: send it again
         self.ended = False
         self.end_reason: str | None = None
         self.end_shot_time: float | None = None
@@ -372,10 +373,16 @@ class ProfileControl:
             # 1.5.0b1 stage 4b: firmware with the flow numbers - the device computes the
             # feed-forward; without them (4a) this run's Home Assistant path steers the pump.
             flow_device=run.device is not None and run.device.entities.flow is not None,
+            # 1.7.0 (decision 0094): the device's own drive of flow phases.
+            device_drive=(
+                run.device is not None and run.device.entities.flow is not None
+                and run.device.entities.flow.drive is not None
+            ),
             # 1.5.0b1 (decision 0089): the flow feed-forward needs a working
             # pressure sensor and the setting *Flow at 100 %*; else None and
             # the flow controller is the one of 1.4.3.
             flow_model=self.throttle.flow_params() if self.pressure_active() else None,
+            drive_tau=self.throttle.drive_strength.tau,
             # 1.0.0b3: with a machine switch the last phase's weight/ratio
             # exits are the auto-stop's target, not a phase end.
             stop_exits_end_shot=getattr(
@@ -585,6 +592,9 @@ class ProfileControl:
         )
         if leaving:
             self._device_apply(run, setpoint, t)  # the mode goes back before the power
+        if new is None and run.resend and prun.command is not None:
+            new = prun.command  # a failed write after a drive: the pump may still run at 100 %
+        run.resend = False
         if new is not None and run.apply:
             # The command goes out first (an eager task of the pump queue),
             # before logging and the notifications below (1.2.0a3).
@@ -651,16 +661,21 @@ class ProfileControl:
             self.throttle.device_dirty(link.entities)  # stored until it is set back
         flow = None
         flow_params = None
+        drive = None
+        cap_free = None
+        if mode == MODE_CAP and run.run is not None:
+            cap_free = run.run.device_cap_free()
         if mode == MODE_FLOW:
             device_flow = run.run.device_flow() if run.run is not None else None
             if device_flow is None:
                 return
             flow, values = device_flow
+            drive = run.run.take_device_drive() if run.run is not None else None
             flow_params = {
                 PRESSURE_DEVICE_FLOW_KEYS[key]: value for key, value in values.items()
                 if key in PRESSURE_DEVICE_FLOW_KEYS
             }
-        link.apply(Setpoint(mode, target, cap, step, flow, flow_params), t, after)
+        link.apply(Setpoint(mode, target, cap, step, flow, flow_params, drive, cap_free), t, after)
 
     def _pressure_age(self) -> float | None:
         """How old the newest pressure value is (s, on the station's clock);
@@ -782,6 +797,9 @@ class ProfileControl:
         run = self.current
         if run is not None and run.pump == pump and run.command_value == value:
             run.command_value = None
+            # With a drive the power moves from 100 % to the model power and may then stand:
+            # without a new command the failed one would never go out again.
+            run.resend = run.run is not None and bool(run.run.flow_drives)
 
     @callback
     def end(self, reason: str) -> Any:
@@ -1048,6 +1066,15 @@ class ProfileControl:
             # 1.1.3b5: per flow phase the start power, its source, whether
             # the lower limit acted and why the scale flow was not used.
             data["flow_phases"] = [dict(e) for e in prun.flow_phases]
+        if prun.flow_drives and traces:
+            # 1.7.0 (decision 0094): per flow phase with a drive its start, end and end reason.
+            data["flow_drives"] = [
+                {
+                    **d, "start": round(d["start"] - offset, 2),
+                    **({"end": round(d["end"] - offset, 2)} if "end" in d else {}),
+                }
+                for d in prun.flow_drives
+            ]
         if prun.pressure_phases and traces:
             # 1.2.0a1: per pressure phase the target, its start power and
             # where that came from (continued / previous / seed).

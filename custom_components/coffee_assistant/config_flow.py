@@ -77,6 +77,7 @@ from .const import (
     CONF_DOSE_MIN,
     CONF_FLOW_ENTITY,
     CONF_FULL_FLOW_START,
+    CONF_HALF_FLOW_START,
     CONF_IMPORT_FROM,
     CONF_GRIND_MAX,
     CONF_GRIND_MIN,
@@ -88,6 +89,7 @@ from .const import (
     CONF_PROVIDER_DEVICE,
     CONF_PUMP_MIN_START,
     CONF_PUMP_POWER,
+    CONF_BOILER_TEMPERATURE,
     CONF_STEAM_SWITCH,
     CONF_REST_FLOW_START,
     CONF_SCALE_MODE,
@@ -117,6 +119,8 @@ from .const import (
 from .throttle import (
     FULL_FLOW_MAX,
     FULL_FLOW_MIN,
+    HALF_FLOW_MAX,
+    HALF_FLOW_MIN,
     PUMP_MIN_MAX,
     PUMP_MIN_MIN,
     REST_FLOW_MAX,
@@ -284,7 +288,9 @@ def _number(
     )
 
 
-_PUMP_START_KEYS = (CONF_PUMP_MIN_START, CONF_FULL_FLOW_START, CONF_REST_FLOW_START)
+_PUMP_START_KEYS = (
+    CONF_PUMP_MIN_START, CONF_FULL_FLOW_START, CONF_HALF_FLOW_START, CONF_REST_FLOW_START,
+)
 _STOP_SWITCH_SELECTOR = EntitySelector(EntitySelectorConfig(domain="switch"))
 _STOP_SWITCH_TYPE_SELECTOR = SelectSelector(
     SelectSelectorConfig(
@@ -315,6 +321,10 @@ OPTIONS_SCHEMA = vol.Schema(
         # Heat for steam (1.3.0): turned on at the end of a brew whose recipe
         # asks for it; empty = feature off.
         vol.Optional(CONF_STEAM_SWITCH): _STOP_SWITCH_SELECTOR,
+        # Analysis (1.6.0): the boiler temperature, read at a brew's start.
+        vol.Optional(CONF_BOILER_TEMPERATURE): EntitySelector(
+            EntitySelectorConfig(domain="sensor", device_class="temperature")
+        ),
     }
 )
 
@@ -415,6 +425,7 @@ _PUMP_DOCS = "https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump
 PUMP_DOC_PLACEHOLDERS = {
     "url_pump_minimum": f"{_PUMP_DOCS}#pump-minimum-and-scaled-powers",
     "url_full_flow": f"{_PUMP_DOCS}#how-to-measure-the-flow-at-100-",
+    "url_half_flow": f"{_PUMP_DOCS}#how-to-measure-the-flow-at-50-",
     "url_rest_flow": f"{_PUMP_DOCS}#how-to-measure-the-flow-at-pump-minimum",
 }
 
@@ -752,8 +763,8 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """The measured pump values of a relay with pump power. All optional;
         empty (or 0) = not measured yet. They become the start values of the
-        entities Pump minimum, Flow at 100 % and Flow at pump minimum (taken
-        over into the store at the first setup)."""
+        entities Pump minimum, Flow at 100 %, Flow at 50 % and Flow at pump
+        minimum (taken over into the store at the first setup)."""
         if user_input is not None:
             self._extras = {
                 **self._extras,
@@ -770,6 +781,9 @@ class CoffeeAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
                     ),
                     vol.Optional(CONF_FULL_FLOW_START): _number(
                         FULL_FLOW_MIN, FULL_FLOW_MAX, 0.1, "g/s"
+                    ),
+                    vol.Optional(CONF_HALF_FLOW_START): _number(
+                        HALF_FLOW_MIN, HALF_FLOW_MAX, 0.1, "g/s"
                     ),
                     vol.Optional(CONF_REST_FLOW_START): _number(
                         REST_FLOW_MIN, REST_FLOW_MAX, 0.01, "g/s"
@@ -1139,6 +1153,10 @@ class CoffeeAssistantOptionsFlow(OptionsFlow):
             errors = self._bean_errors(user_input, bean[BEAN_ID])
             if not errors:
                 new = self._bean_from_input(bean[BEAN_ID], user_input)
+                # A new name also renames the bean's recipes (like the service).
+                self.config_entry.runtime_data.autostop.rename_bean(
+                    bean[BEAN_ID], new[BEAN_NAME]
+                )
                 return self._save_beans(
                     [new if b[BEAN_ID] == bean[BEAN_ID] else b for b in self._beans]
                 )

@@ -112,6 +112,15 @@ FLOW_PARAM_ENTITIES = (
     ("flow_level_high", "Flow level high", None, 0.2, 2.5, 0.001),
     ("flow_level_very_low", "Flow level very low", None, 0.2, 2.5, 0.001),
 )
+# 1.7.0: three more numbers, optional for the integration. "Flow drive": the cup flow at the start of a
+# flow phase (g/s) arms one drive (the pump at 100 % until the line holds what the target needs);
+# -1 cancels. "Flow drive water" (below): how much that drive adds. "Cap free" (0/1): the cap of mode
+# cap is that of a flow or power phase, so a rising wish lifts its limit while the pressure is well
+# below the cap. (object_id, name, unit, min, max, step)
+FLOW_DRIVE_ENTITY = ("flow_drive", "Flow drive", "g/s", -1.0, 20.0, 0.01)
+CAP_FREE_ENTITY = ("cap_free", "Cap free", None, 0.0, 1.0, 1.0)
+# The water (g) the drive adds beyond the target flow, written before "Flow drive".
+FLOW_DRIVE_WATER_ENTITY = ("flow_drive_water", "Flow drive water", "g", 0.0, 100.0, 0.01)
 PUMP_MODE_OPTIONS = ["power", "pressure", "cap", "flow"]  # index = PumpMode in pump_logic.h
 PRESSURE_MAX_TARGET = 16.0  # bar, also the most the cap number takes
 
@@ -161,12 +170,17 @@ _ENTITY_SCHEMAS = {
         entity_category=ENTITY_CATEGORY_CONFIG,
     ),
 }
-for _oid, _name, _unit, *_ in (FLOW_TARGET_ENTITY, *FLOW_PARAM_ENTITIES):
+_FLOW_NUMBERS = (
+    FLOW_TARGET_ENTITY, *FLOW_PARAM_ENTITIES, FLOW_DRIVE_ENTITY, CAP_FREE_ENTITY, FLOW_DRIVE_WATER_ENTITY,
+)
+for _oid, _name, _unit, *_ in _FLOW_NUMBERS:
     _ENTITY_SCHEMAS[_oid] = number.number_schema(
         PumpFlowNumber,
         icon="mdi:water-pump",
         unit_of_measurement=_unit if _unit is not None else cv.UNDEFINED,
-        entity_category=ENTITY_CATEGORY_CONFIG if _oid != FLOW_TARGET_ENTITY[0] else cv.UNDEFINED,
+        entity_category=cv.UNDEFINED
+        if _oid in (FLOW_TARGET_ENTITY[0], FLOW_DRIVE_ENTITY[0], FLOW_DRIVE_WATER_ENTITY[0])
+        else ENTITY_CATEGORY_CONFIG,
     )
 
 
@@ -175,7 +189,7 @@ def _fixed_entities(config):
     names = dict(PRESSURE_DEVICE_ENTITIES)
     names[PRESSURE_STEP_ENTITY[0]] = PRESSURE_STEP_ENTITY[1]
     names[MAX_PRESSURE_ENTITY[0]] = MAX_PRESSURE_ENTITY[1]
-    for oid, name, *_ in (FLOW_TARGET_ENTITY, *FLOW_PARAM_ENTITIES):
+    for oid, name, *_ in _FLOW_NUMBERS:
         names[oid] = name
     config = dict(config)
     config[CONF_ENTITIES] = {
@@ -416,3 +430,12 @@ async def _pressure_to_code(var, conf):
         await cg.register_parented(fp, var)
         cg.add(fp.set_param(index))
         cg.add(var.add_flow_param_number(fp))
+    for code, (oid, _name, _unit, lo, hi, step), setter in (
+        (-2, FLOW_DRIVE_ENTITY, var.set_flow_drive_number),
+        (-3, CAP_FREE_ENTITY, var.set_cap_free_number),
+        (-4, FLOW_DRIVE_WATER_ENTITY, var.set_flow_drive_water_number),
+    ):
+        num = await number.new_number(ents[oid], min_value=lo, max_value=hi, step=step)
+        await cg.register_parented(num, var)
+        cg.add(num.set_param(code))
+        cg.add(setter(num))

@@ -245,7 +245,7 @@ class StationBrewSensor(StationBrewEntity, SensorEntity):
         brew = self.station.brews.last
         if brew is None:
             return None
-        return {"last_brew_id": brew["id"], "last_brew_start": brew["start"]}
+        return {"last_brew_id": brew["id"], "last_brew_start": brew.get("start")}
 
 
 class StationStopSensor(StationStopEntity, SensorEntity):

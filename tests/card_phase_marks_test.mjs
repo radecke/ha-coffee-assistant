@@ -1,7 +1,7 @@
 // Browser test (headless Chromium by Playwright) of the phase marks in the
 // brew chart (1.4.4): a dashed line at every phase boundary, the phase's name
-// at the top of the plot behind it; the same block marks the pours of a
-// pour-over chart (their numbers, no strip above the plot).
+// behind it in a strip above the plot (1.7.0b6); the same block marks the pours
+// of a pour-over chart (their numbers).
 //   stored brew      3 phases = 2 lines + 3 names (the real brew of 2026-12-20:
 //                    the time base is that of the pump power, profile time); one
 //                    phase, no profile, scale only: nothing; observe: shown
@@ -11,7 +11,7 @@
 //                    that cannot fit one character is left out (its line stays)
 //   replay           the first phase stands from the start, the others come in by the clock, the running one is bold with
 //                    a dot; nothing after the run's end (auto stop, drip window)
-//   pour-over        numbers in the plot like names, lines like the phases', no strip,
+//   pour-over        numbers above the plot like names, lines like the phases', no grid strip,
 //                    the running pour highlighted (replay), none highlighted stored
 //   method switch    espresso <-> pour-over with the card open: nothing of the other stays
 //   colours          theme tokens only; they follow the theme (light, dark, a theme
@@ -120,7 +120,7 @@ const read = (page) =>
     // The old strip: faint lines of the secondary colour above the plot.
     const strip = [...svg.querySelectorAll('line[stroke-opacity="0.22"]')].length;
     // Order in the plot: lines under the curves, names over them.
-    const kids = c._es ? [...c._es.els.plot.children].map((n) => n.getAttribute("data-layer") || n.getAttribute("data-role") || n.tagName.toLowerCase()) : null;
+    const kids = c._es ? [...c._es.svg.children].map((n) => n.getAttribute("data-layer") || n.getAttribute("data-role") || n.tagName.toLowerCase()) : null;
     const colours = [...svg.querySelectorAll('[data-role^="phase-"]')].flatMap((n) => [n.getAttribute("fill"), n.getAttribute("stroke")]).filter(Boolean);
     return {
       kind: c._chartKind, lines, names, dots, strip, kids, colours, width: Number(svg.getAttribute("width")),
@@ -150,27 +150,25 @@ for (const width of [390, 768, 1180]) {
     const y2 = r.g.padTop + r.g.plotH + (r.g.band ? r.g.band - 2 : 0);
     for (const l of r.lines) {
       assert.equal(l.x, l.x2, `${label}: vertical`);
-      assert.equal(l.y1, r.g.padTop, `${label}: from the plot's top`);
+      assert.equal(l.y1, r.g.padTop - 16, `${label}: from the names' strip`);
       assert.ok(Math.abs(l.y2 - y2) < 0.11, `${label}: to the pump band's baseline (${l.y2} / ${y2})`);
       assert.equal(l.dash, "3 3");
       assert.match(l.stroke, TOKEN);
     }
     assert.equal(stage === "scale", r.g.band === 0, `${label}: the band is there with a pump only`);
-    // The names: at the top of the plot, behind their boundary; none highlighted in a stored brew.
-    assert.ok(r.names.every((n) => !n.run && n.weight === "500" && n.fill === "var(--secondary-text-color)" && n.y === r.g.padTop + 15), `${label}: names in the secondary colour, 500, at the top`);
+    // The names: in the strip above the plot, behind their boundary; none highlighted in a stored brew.
+    assert.ok(r.names.every((n) => !n.run && n.weight === "500" && n.fill === "var(--secondary-text-color)" && n.y === r.g.padTop - 7), `${label}: names in the secondary colour, 500, above the plot`);
     assert.equal(r.dots.length, 0, `${label}: no dot in a stored brew`);
     assert.ok(r.names.every((n) => /paint-order:stroke/.test(n.style)), `${label}: the halo`);
     assert.ok(Math.abs(r.names[0].x - (r.g.padLeft + 6)) < 0.11, `${label}: the first name starts behind the axis`);
     for (const n of r.names.filter((q) => q.phase > 0)) assert.ok(Math.abs(n.x - (r.lines[n.phase - 1].x + 6)) < 0.11, `${label}: a name starts behind its boundary`);
     if (width >= 768) assert.deepEqual(r.names.map((n) => n.text), ["Sättigen", "Pause", "Bezug"], `${label}: 3 names`);
     else assert.ok(r.names.length >= 1 && r.names.length <= 3, `${label}: names fit or give way`);
-    // Under the curves: the lines come before the area and the curves in the plot; the names after them.
+    // Under the curves: the lines come before the plot (area and curves); the names after it. Both outside its clip.
     const iL = r.kids.indexOf("phase-lines");
+    const iP = r.kids.indexOf("plot");
     const iN = r.kids.indexOf("phase-names");
-    assert.ok(iL >= 0 && iL < r.kids.length && iN > iL, `${label}: layers ${r.kids}`);
-    const flowAt = r.kids.findIndex((k) => k === "path");
-    assert.ok(flowAt < 0 || iL < flowAt, `${label}: lines under the curves`);
-    assert.ok(iN > r.kids.lastIndexOf("path"), `${label}: names over the curves`);
+    assert.ok(iL >= 0 && iP > iL && iN > iP, `${label}: lines under the curves, names over them: ${r.kids}`);
     assert.ok(r.colours.every((c) => TOKEN.test(c)), `${label}: colours ${r.colours} are theme tokens`);
     await done(ctx, errors, label);
   }
@@ -335,7 +333,7 @@ for (const [name, brew] of Object.entries(NONE)) {
   await done(ctx, errors, "replay stopped");
 }
 
-// ---- 8. pour-over: numbers in the plot, the same lines, no strip; the running pour highlighted (replay), none stored
+// ---- 8. pour-over: numbers above the plot, the same lines, no grid strip; the running pour highlighted (replay), none stored
 for (const width of [390, 900]) {
   const label = `pour-over @${width}`;
   const { ctx, page, errors } = await mount(POUR, width);

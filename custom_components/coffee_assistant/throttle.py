@@ -82,7 +82,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from .beans import BEAN_SHOT_TIME
-from .brew import BREWING, FirstDropDetector
+from .brew import BREWING, FirstDropDetector, evaluated_points
 from .const import CONF_PUMP_POWER
 from .pressure_device import (
     DEVICE_RETRY_AFTER,
@@ -102,13 +102,18 @@ from .profiles import (
     PARAM_TARGET_TIME,
     PROFILE_STANDARD,
     PROFILE_TARGET_TIME,
+    Profile,
 )
 from .stop_model import SWITCH_LATENCY_TIMEOUT, LearningJournal
 from .flow_model import (
     FLOW_FIELDS_ALL,
+    DriveStrength,
     FlowFactors,
     FlowParams,
+    drive_journal,
+    drive_result,
     flow_journal,
+    parse_drive_journal,
     parse_flow_journal,
 )
 from .throttle_model import (
@@ -127,6 +132,9 @@ from .throttle_model import (
     keepable_pair,
     ShotThrottle,
     ThrottleModel,
+    GAMMA_PRIOR,
+    START_NOT_MEASURED,
+    start_gamma,
     fit_exponent,
     model_minimum,
     parse_throttle_journal,
@@ -226,6 +234,14 @@ FULL_FLOW_MIN, FULL_FLOW_MAX = 0.0, 15.0
 # has no flow at the pump minimum, as before.
 SETTING_REST_FLOW = "rest_flow"
 REST_FLOW_MIN, REST_FLOW_MAX = 0.0, 15.0
+# Flow at 50 % power (g/s), measured like the flow at 100 %. With it the pump
+# model's gamma starts at the measured curve shape (``start_gamma``). None
+# (the number shows 0): not measured, gamma starts at 1.
+SETTING_HALF_FLOW = "half_flow"
+HALF_FLOW_MIN, HALF_FLOW_MAX = 0.0, 15.0
+# Store key beside the journal: the start value of gamma the journal's base was
+# learned from (additive; null: not known).
+STORE_BASE_START = "base_start_gamma"
 
 type ThrottleEventListener = Callable[[str, dict[str, Any]], None]
 
@@ -373,12 +389,20 @@ class ThrottleControl:
         self.allonge_flow = ALLONGE_FLOW_DEFAULT
         self.full_flow: float | None = None
         self.rest_flow: float | None = None
+        self.half_flow: float | None = None
+        # The reason last warned about for an ignored flow at 50 %.
+        self._half_flow_warned: str | None = None
+        # The start value the journal's base was learned from, None: not known.
+        self._base_start: float | None = GAMMA_PRIOR
         self.model = ThrottleModel()
         self.journal = throttle_journal()
         # 1.5.0b1 (decision 0089): the learned band factors of the pump curve
         # and their journal (one entry per stored shot, tied to the brew id).
         self.flow_factors = FlowFactors()
         self.flow_journal = flow_journal()
+        # 1.7.0 (decision 0094): the learned strength of the drive of flow phases and its journal.
+        self.drive_strength = DriveStrength()
+        self.drive_journal = drive_journal()
         # The installation's power-law exponent (prediction).
         self.exponent = ExponentModel()
         # Exponents of really throttled brews (their profile up to the
@@ -537,6 +561,39 @@ class ThrottleControl:
         100 % - the power where the model's flow is 0 (``model_minimum``)."""
         return model_minimum(self.pump_min, self.full_flow, self.rest_flow)
 
+    def start_gamma(self) -> tuple[float, str | None]:
+        """Where the pump model's gamma starts (and Reset returns to), and why
+        the measured flow at 50 % is not used (None: it is)."""
+        return start_gamma(self.full_flow, self.half_flow, self.model_min)
+
+    @property
+    def start_after_reset(self) -> bool | None:
+        """The journal's base holds learned samples (more than it can keep, or
+        a model from before the journal) that were learned from another start
+        value than the one now: it has no effect until Reset. None: the base
+        holds samples and their start value is not known."""
+        if self.journal.base.count == 0:
+            return False
+        if self._base_start is None:
+            return None
+        return self._base_start != self.start_gamma()[0]
+
+    def _apply_start_gamma(self) -> None:
+        """Put the start value into the journal's base, if the base is still
+        untouched (``count`` 0). A base that holds learned samples stays."""
+        gamma, reason = self.start_gamma()
+        if self.journal.base.count == 0:
+            self.journal.base.gamma = self._base_start = gamma
+        if reason in (None, START_NOT_MEASURED):
+            self._half_flow_warned = None
+        elif reason != self._half_flow_warned:
+            self._half_flow_warned = reason
+            _LOGGER.warning(
+                "%s: the flow at 50 %% (%s g/s) is not used (%s); the pump model "
+                "starts linear",
+                self.station.address, self.half_flow, reason,
+            )
+
     def flow_params(self) -> FlowParams | None:
         """The pump flow model for a shot (decision 0089): from the setting
         *Flow at 100 %*, the learned exponent, the band factors and the pump
@@ -576,11 +633,13 @@ class ThrottleControl:
     @callback
     def refit(self) -> None:
         """Fit the pump model from its journal with the current pump
-        minimum (1.0.0b2: samples are physical %, the model profile %).
+        minimum (1.0.0b2: samples are physical %, the model profile %),
+        from the current start value (``start_gamma``).
         The journal's base (samples folded in beyond its cap, or a model
         learned before the journal existed) stays as it is."""
         self.journal.update = partial(throttle_update, pump_min=self.model_min)
         measured = self.model.measured_dict()
+        self._apply_start_gamma()
         self.model = self.journal.replay()
         # What the pump model's journal does not hold (1.2.0a3: the flow
         # controller's measured lag, the throttle's dead time, the pressure
@@ -615,8 +674,9 @@ class ThrottleControl:
         measured."""
         value = _finite(value)
         before = self.model_min
+        start = self.start_gamma()
         self.full_flow = None if value <= 0 else round(min(FULL_FLOW_MAX, value), 2)
-        self._model_minimum_changed(before)
+        self._model_start_changed(before, start)
         if self.flow_journal.entries:
             self.refit_flow()
         self._changed()
@@ -628,14 +688,28 @@ class ThrottleControl:
         measured, the model has no flow at the pump minimum."""
         value = _finite(value)
         before = self.model_min
+        start = self.start_gamma()
         self.rest_flow = None if value <= 0 else round(min(REST_FLOW_MAX, value), 2)
-        self._model_minimum_changed(before)
+        self._model_start_changed(before, start)
         self._changed()
 
-    def _model_minimum_changed(self, before: float) -> None:
-        """The learned pump model is fitted with the model minimum: refit
-        at once when it moved (the samples are physical %)."""
-        if self.model_min != before:
+    @callback
+    def set_half_flow(self, value: float) -> None:
+        """The pump's flow at 50 % (g/s); 0: not measured. A value the model
+        cannot use is kept and ignored (``start_gamma``)."""
+        value = _finite(value)
+        before = self.model_min
+        start = self.start_gamma()
+        self.half_flow = None if value <= 0 else round(min(HALF_FLOW_MAX, value), 2)
+        self._model_start_changed(before, start)
+        self._changed()
+
+    def _model_start_changed(self, before: float, start: tuple[float, str | None]) -> None:
+        """The learned pump model is fitted with the model minimum from the
+        start value: refit at once when one of them moved (the samples are
+        physical %)."""
+        now = self.start_gamma()
+        if self.model_min != before or now != start:
             self.refit()
             self.autostop.learned_changed()
 
@@ -1757,6 +1831,15 @@ class ThrottleControl:
             pair = keepable_pair(brew.shot.pair.value)
         return pair
 
+    def brew_profile(self, start: float) -> Profile | None:
+        """The pump profile as it ran in the brew that started at ``start``
+        (None: no profile run for it)."""
+        brew = self._brew
+        if brew is None or brew.start != start:
+            return None
+        run = self.profiles.run_for(brew)
+        return None if run is None else run.profile
+
     def brew_record(self, start: float | None) -> dict[str, Any] | None:
         """``record`` of the brew that started at ``start``."""
         brew = self._brew
@@ -1912,6 +1995,7 @@ class ThrottleControl:
         return (
             self.journal.index_of(brew.get("id"), brew.get("start")) is not None
             or self.flow_journal.index_of(brew.get("id"), brew.get("start")) is not None
+            or self.drive_journal.index_of(brew.get("id"), brew.get("start")) is not None
         )
 
     def brew_stored(self, brew: dict[str, Any]) -> bool:
@@ -1921,6 +2005,7 @@ class ThrottleControl:
         something to save changed."""
         changed = self.journal.set_brew_id(brew["start"], brew["id"])
         changed = self._learn_flow_model(brew) or changed
+        changed = self._learn_drive(brew) or changed
         # Only espresso shots of this setup: started with the relay and cut
         # at an auto-stop target (no pour-over, no shot by the machine's
         # button). A really throttled shot counts up to its trigger only
@@ -1953,6 +2038,32 @@ class ThrottleControl:
                 changed = True
                 self._notify()
         return changed
+
+    def _learn_drive(self, brew: dict[str, Any]) -> bool:
+        """A stored brew teaches the strength of the drive (decision 0094) from what its scale
+        curve shows after a drive, once per brew, with *Pump throttle learning* on. True if
+        something to save changed."""
+        if not self.learning or self.drive_journal.index_of(brew.get("id"), brew.get("start")) is not None:
+            return False
+        try:
+            result = drive_result(
+                brew.get("throttle"),
+                evaluated_points(brew.get("profile") or [], brew.get("duration")),
+                brew.get("duration"),
+                brew.get("pressure"),
+            )
+        except (TypeError, ValueError, IndexError, KeyError):
+            return False
+        if result is None:
+            return False
+        sample = LearningJournal.make(
+            {k: result[k] for k in ("ratio", "excess")}, brew.get("id"), brew.get("start"), dt_util.utcnow().isoformat(),
+        )
+        sample["bound"] = result["bound"]
+        self.drive_strength.update(sample)
+        self.drive_journal.add(sample)
+        self.autostop.learned_changed()
+        return True
 
     def _learn_flow_model(self, brew: dict[str, Any]) -> bool:
         """A stored brew teaches the pump's flow model (decision 0089): the
@@ -2009,10 +2120,13 @@ class ThrottleControl:
         flow = self.flow_journal.remove(brew_id, start)
         if flow:
             self.refit_flow()  # the band factors replayed without the brew
+        drive = self.drive_journal.remove(brew_id, start)
+        if drive:
+            self.drive_strength = self.drive_journal.replay()
         if not self.journal.remove(brew_id, start):
-            if exponent or flow:
+            if exponent or flow or drive:
                 self._changed()
-            return bool(flow)  # True only for a learning sample of a model
+            return bool(flow or drive)  # True only for a learning sample of a model
         self.refit()
         self._changed()
         return True
@@ -2021,9 +2135,13 @@ class ThrottleControl:
     def async_reset(self) -> None:
         """Forget the learned power model, its journal and the learned
         exponent (back to its start value)."""
-        had = len(self.journal) > 0 or len(self.flow_journal) > 0
+        had = len(self.journal) > 0 or len(self.flow_journal) > 0 or len(self.drive_journal) > 0
+        self.drive_strength = DriveStrength()
+        self.drive_journal = drive_journal()
         self.model = ThrottleModel()
         self.journal = throttle_journal(pump_min=self.model_min)
+        self._apply_start_gamma()
+        self.model = self.journal.replay()
         self.flow_factors = FlowFactors()  # 1.5.0b1: level and slope of the pump curve
         self.flow_journal = flow_journal(a=self.full_flow or 1.0)
         self.exponent = ExponentModel()
@@ -2090,13 +2208,26 @@ class ThrottleControl:
                 None if value is None or value <= 0
                 else round(min(REST_FLOW_MAX, value), 2)
             )
+            value = _number(settings.get(SETTING_HALF_FLOW))
+            self.half_flow = (
+                None if value is None or value <= 0
+                else round(min(HALF_FLOW_MAX, value), 2)
+            )
         if fresh and start:
             self._adopt_start_values(start)
+        # Read before the journal: a base without samples takes the start value anew.
+        if STORE_BASE_START in data:
+            self._base_start = _number(data[STORE_BASE_START])
+        else:
+            # A store without the key and without a flow at 50 % was learned
+            # from 1 (no earlier release had the value); with one, not known.
+            self._base_start = GAMMA_PRIOR if self.half_flow is None else None
         model = ThrottleModel.parse(data.get("model"))
         journal = parse_throttle_journal(data.get("journal"), self.model_min)
         if journal is None:
             self.model = model if model is not None else ThrottleModel()
             self.journal = throttle_journal(self.model, pump_min=self.model_min)
+            self.refit()
         else:
             # 1.0.0b2: always refitted from the (physical) samples with the
             # current pump minimum.
@@ -2117,6 +2248,17 @@ class ThrottleControl:
         else:
             self.flow_journal = fjournal
             self.flow_factors = fjournal.replay()
+        # Additive (1.7.0): absent in an older store (the cautious strength). ``drive`` of
+        # 1.7.0b1 was judged by another rule and does not count.
+        stored = data.get("flow_drive")
+        djournal = parse_drive_journal(stored.get("journal") if isinstance(stored, dict) else None)
+        if djournal is None:
+            strength = DriveStrength.parse(stored.get("strength") if isinstance(stored, dict) else None)
+            self.drive_journal = drive_journal(strength)
+            self.drive_strength = strength if strength is not None else DriveStrength()
+        else:
+            self.drive_journal = djournal
+            self.drive_strength = djournal.replay()
         last = data.get("last")
         self.last = last if isinstance(last, dict) else None
         self.last_relay_off = _number(data.get("last_relay_off"))
@@ -2154,6 +2296,9 @@ class ThrottleControl:
         value = _number(start.get(SETTING_REST_FLOW))
         if value is not None and value > 0:
             self.rest_flow = round(min(REST_FLOW_MAX, value), 2)
+        value = _number(start.get(SETTING_HALF_FLOW))
+        if value is not None and value > 0:
+            self.half_flow = round(min(HALF_FLOW_MAX, value), 2)
 
     def to_store(self) -> dict[str, Any]:
         """The ``throttle`` part of the stop store."""
@@ -2171,16 +2316,38 @@ class ThrottleControl:
                 SETTING_ALLONGE_FLOW: self.allonge_flow,
                 SETTING_FULL_FLOW: self.full_flow,
                 SETTING_REST_FLOW: self.rest_flow,
+                # Only when measured: an unmeasured station's store is unchanged.
+                **({SETTING_HALF_FLOW: self.half_flow} if self.half_flow else {}),
             },
             # The model replayed in PHYSICAL % (F = 0), what older versions
             # read; this version refits from the journal on load.
             "model": {**self.physical_model().to_dict(), **self.model.measured_dict()},
             "journal": self.journal.to_dict(),
+            # Additive (1.7.0b7): only for a base with samples, and not where the
+            # absence already says it (learned from 1, no flow at 50 %).
+            **(
+                {STORE_BASE_START: self._base_start}
+                if self.journal.base.count > 0
+                and (self.half_flow or self._base_start != GAMMA_PRIOR)
+                else {}
+            ),
             # Additive (1.5.0b1): the band factors replay from their journal.
             "flow_model": {
                 "factors": self.flow_factors.to_dict(),
                 "journal": self.flow_journal.to_dict(),
             },
+            # Additive (1.7.0): the strength of the drive of flow phases. ``drive`` is where 1.7.0b1
+            # kept its own, judged by another rule: it stays at the cautious start, so that
+            # version still reads the store. ``flow_drive``, replayed from its journal, is there
+            # only once something was learned.
+            "drive": {
+                "strength": DriveStrength().to_dict(),
+                "journal": drive_journal().to_dict(),
+            },
+            **({"flow_drive": {
+                "strength": self.drive_strength.to_dict(),
+                "journal": self.drive_journal.to_dict(),
+            }} if self.drive_journal.to_dict() != drive_journal().to_dict() else {}),
             "last": self.last,
             "last_relay_off": self.last_relay_off,
             "exponent": self.exponent.to_list(),

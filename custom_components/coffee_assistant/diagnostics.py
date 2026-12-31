@@ -32,6 +32,10 @@ async def async_get_config_entry_diagnostics(
     # for the way back and read once (D400, D402): named so, not mistaken for
     # the beans in use (``beans`` below, from the bean store).
     legacy_beans = options.pop("beans", None)
+    timing = [
+        await station.brews.async_full(brew)
+        for brew in station.brews.brews[::-1][:TIMING_BREWS]
+    ]
     return {
         "entry": {
             "title": entry.title,
@@ -117,7 +121,14 @@ async def async_get_config_entry_diagnostics(
         "brews": {
             "brew_count": station.brews.brew_count,
             "coffee_total": round(station.brews.coffee_total, 1),
-            "last": station.brews.summaries()[:LAST_BREWS],
+            # The note of a rating is the user's own text: not included.
+            "last": [
+                {
+                    **brew,
+                    "rating": brew["rating"] and {**brew["rating"], "note": None},
+                }
+                for brew in station.brews.summaries(LAST_BREWS)
+            ],
             "shot_timing": [
                 {
                     "start": brew.get("start"),
@@ -132,7 +143,7 @@ async def async_get_config_entry_diagnostics(
                     "throttle": brew.get("throttle"),
                     "profile": brew.get("profile"),
                 }
-                for brew in list(reversed(station.brews.brews))[:TIMING_BREWS]
+                for brew in timing
             ],
         },
     }
@@ -155,6 +166,15 @@ def _throttle(station: Any) -> dict[str, Any]:
         "settings": throttle.to_store()["settings"],
         "effective_target_time": throttle.effective_target_time(),
         "model": throttle.model.to_dict(),
+        # Where the exponent starts, and why a flow at 50 % is not used.
+        "start_exponent": {
+            "flow_at_50": throttle.half_flow,
+            "value": throttle.start_gamma()[0],
+            "ignored_because": throttle.start_gamma()[1],
+            # True: kept samples learned from another start decide; Reset starts
+            # from ``value``. None: their start is not known.
+            "applies_after_reset": throttle.start_after_reset,
+        },
         "journal": {
             "samples": len(throttle.journal),
             "base_count": throttle.journal.base.count,

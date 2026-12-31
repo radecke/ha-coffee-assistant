@@ -528,6 +528,16 @@ def recipes_using(
     ]
 
 
+def bean_suffix(recipe_name: str, bean_name: str) -> str | None:
+    """What follows the bean's name in a recipe name that starts with it and
+    a space (any case), else None. The suffix begins with that space."""
+    key = bean_name.casefold()
+    for i, char in enumerate(recipe_name):
+        if char == " " and recipe_name[:i].casefold() == key:
+            return recipe_name[i:]
+    return None
+
+
 def _same(a: Any, b: Any) -> bool:
     """Two profile references are the same id (case-insensitive)."""
     return isinstance(a, str) and isinstance(b, str) and a.casefold() == b.casefold()
@@ -1727,16 +1737,87 @@ class RecipeManager:
         if recipe is None:
             raise RecipeError(ERR_UNKNOWN, recipe=ref)
         self.recipes = [r for r in self.recipes if r[RECIPE_ID] != recipe[RECIPE_ID]]
-        self.pairs.pop(recipe[RECIPE_ID], None)
-        self.legacy_pairs.pop(recipe[RECIPE_ID], None)
-        self.usage.pop(recipe[RECIPE_ID], None)
-        if self.active_id == recipe[RECIPE_ID]:
+        self._forget({recipe[RECIPE_ID]})
+        self._changed()
+        return recipe
+
+    @callback
+    def rename_for_bean(
+        self, bean_id: str, old: str, new: str
+    ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+        """The bean ``bean_id`` is renamed from ``old`` to ``new``: its
+        recipes whose name starts with ``old`` and a space start with ``new``
+        instead. A recipe whose new name would be too long or taken keeps its
+        name. Returns (renamed, skipped)."""
+        renaming: dict[str, str] = {}
+        for recipe in self.recipes:
+            if recipe.get(RECIPE_BEAN) != bean_id:
+                continue
+            suffix = bean_suffix(recipe[RECIPE_NAME], old)
+            if suffix is not None and new + suffix != recipe[RECIPE_NAME]:
+                renaming[recipe[RECIPE_ID]] = new + suffix
+        reasons: dict[str, str] = {}
+        while True:
+            # A skipped recipe keeps its name, which may block another one.
+            kept = {
+                r[RECIPE_NAME].casefold() for r in self.recipes
+                if r[RECIPE_ID] not in renaming
+            }
+            failed = {
+                rid: ERR_NAME_TOO_LONG if len(name) > NAME_MAX else ERR_NAME_TAKEN
+                for rid, name in renaming.items()
+                if len(name) > NAME_MAX or name.casefold() in kept
+            }
+            if not failed:
+                break
+            reasons.update(failed)
+            for rid in failed:
+                del renaming[rid]
+        renamed: list[dict[str, str]] = []
+        skipped: list[dict[str, str]] = []
+        recipes: list[dict[str, Any]] = []
+        for recipe in self.recipes:
+            rid = recipe[RECIPE_ID]
+            if rid in renaming:
+                renamed.append({
+                    "recipe_id": rid, "old_name": recipe[RECIPE_NAME],
+                    "name": renaming[rid],
+                })
+                recipe = {**recipe, RECIPE_NAME: renaming[rid]}
+            elif rid in reasons:
+                skipped.append({
+                    "recipe_id": rid, "name": recipe[RECIPE_NAME], "reason": reasons[rid],
+                })
+            recipes.append(recipe)
+        if renamed:
+            self.recipes = recipes
+            self._changed()
+        return renamed, skipped
+
+    @callback
+    def delete_for_bean(self, bean_id: str) -> list[dict[str, str]]:
+        """Delete every recipe of the bean, like ``delete``, in one change."""
+        gone = [r for r in self.recipes if r.get(RECIPE_BEAN) == bean_id]
+        if not gone:
+            return []
+        ids = {r[RECIPE_ID] for r in gone}
+        self.recipes = [r for r in self.recipes if r[RECIPE_ID] not in ids]
+        self._forget(ids)
+        self._changed()
+        return [{"recipe_id": r[RECIPE_ID], "name": r[RECIPE_NAME]} for r in gone]
+
+    def _forget(self, ids: set[str]) -> None:
+        """What is kept about deleted recipes; a chosen one among them: none
+        is chosen (the settings stay as they are)."""
+        for rid in ids:
+            self.pairs.pop(rid, None)
+            self.legacy_pairs.pop(rid, None)
+            self.usage.pop(rid, None)
+        if self.active_id in ids:
             self.active_id = None
             self.overrides = {}
             self.pour_overrides = {}
             self.steam_override = None
-        self._changed()
-        return recipe
 
     @callback
     def profile_saved(self, old: Profile, new: Profile) -> None:

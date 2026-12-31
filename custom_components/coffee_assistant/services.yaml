@@ -88,6 +88,23 @@ add_bean:
         config_entry:
           integration: coffee_assistant
 
+rename_bean:
+  fields:
+    bean:
+      required: true
+      example: "Kenya Kiambu"
+      selector:
+        text:
+    name:
+      required: true
+      example: "Kenya Nyeri"
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: coffee_assistant
+
 delete_bean:
   fields:
     name:
@@ -99,6 +116,10 @@ delete_bean:
       selector:
         text:
     active:
+      default: false
+      selector:
+        boolean:
+    delete_recipes:
       default: false
       selector:
         boolean:

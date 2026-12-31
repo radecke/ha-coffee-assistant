@@ -17,6 +17,7 @@ This page describes the pump features of [Coffee Assistant](../README.md#pump-pr
   - [Flow phases](#flow-phases)
 - [Pump throttle (profile Target time)](#pump-throttle-profile-target-time)
   - [How to measure the flow at 100 %](#how-to-measure-the-flow-at-100-)
+  - [How to measure the flow at 50 %](#how-to-measure-the-flow-at-50-)
   - [How to measure the flow at pump minimum](#how-to-measure-the-flow-at-pump-minimum)
 - [Entities](#entities)
 - [Limits](#limits)
@@ -27,7 +28,7 @@ This page describes the pump features of [Coffee Assistant](../README.md#pump-pr
 - If you start a brew from Home Assistant, the [Brew switch](brews.md#brew-switch) of the station turns on the relay. Shot time 0 is the `off → on` of the relay. A brew that you start with the button of the machine has no relay start. The integration records it, but does not throttle or profile it.
 - For `throttle` mode: a **number entity that sets the pump power**. Select it in the options as *Pump power* (Configure → Brew detection and machine switch). An example is an ESPHome dimmer with phase-angle or pulse-skip control in the pump circuit. Powers are in % of its maximum. Without this entity, the throttle and the profiles can only observe.
 - A target for the shot: the target ratio × the dose, or a *weight ≥* exit in the last phase of the profile. See [Targets](auto-stop.md#targets).
-- The setup can ask for three measured values in the step *Pump values*: *Pump minimum*, *Flow at 100 %* and *Flow at pump minimum*. Every field is optional. After the setup, only the entities hold the values.
+- The setup can ask for four measured values in the step *Pump values*: *Pump minimum*, *Flow at 100 %*, *Flow at 50 %* and *Flow at pump minimum*. Every field is optional. After the setup, only the entities hold the values.
 
 ## Modes
 
@@ -104,7 +105,7 @@ The format is a subset of the [GaggiMate profile JSON](https://docs.gaggimate.eu
   - `volumetric`: cup weight in g (1 to 500), net since the tare.
   - `flow`: scale flow in g/s. It counts only after the first drops.
   - `ratio`: × the dose of the brew (at most 20). Without a dose, the integration ignores it.
-  - The editor saves *Weight*, *Ratio* and *Time* once and *Flow* twice (one `gte`, one `lte`) in each phase.
+  - The editor saves *Weight*, *Ratio* and *Time* once and *Flow* two times (one `gte`, one `lte`) in each phase.
 - **Phase end:** a phase ends when its time exit is over **or** when the first of its targets is true. Without scale data (no brew detected, cup not tared), only time exits end phases. After the last phase, the shot ends (see [Targets](auto-stop.md#targets)).
 - **`x_params`** (own profiles): the values that a [recipe](../README.md#recipes-with-your-own-profiles) can store, as a list of `{"key", "phase", "field"}`. The editor writes it.
 - **Top-level `targets`:** a `ratio` `gte` entry becomes a *ratio ≥* exit of the last phase (adjustable in recipe). A value outside 0.5–5 is an error.
@@ -162,12 +163,48 @@ With a working [pressure sensor](pressure.md) and the setting *Flow at 100 %*, a
 - A pump model turns the target flow into pump power at once. It uses the pressure that the sensor shows now. The pump gives less flow against more pressure, and the model knows this.
 - The power follows each new pressure value. A new target or a disturbance changes the power at once. There is no step limit and no wait.
 - A pressure cap in the phase still works. The lower power of the model and the cap applies.
+- **Drive.** A flow phase without a transition starts with the pump at 100 %, so that the cup reaches the target faster. The pump goes back to the model power when the line holds what the target needs (see below). Use a transition for a softer start: a phase with a transition has no drive and follows the transition.
 - The flow limit (*Max. flow*) of a pressure phase uses the same model.
-- The scale corrects the model slowly during the shot. It corrects only in steady windows: steady pressure, steady power, after the first drops, and a flow of at least 0.5 g/s. A jump of the weight stops it.
+- The scale corrects the model slowly during the shot. It corrects only in steady windows: steady pressure, steady power, after the first drops, and a flow of at least 0.5 g/s. A jump of the weight stops it. The correction also needs a scale that reports its weight often enough, more than approximately 2.5 values per second. With a slower scale it does not run, and the level of your pump curve is not learned.
+- The correction takes into account that water can still be on its way. While the pressure rises or the cup flow still rises, the line and the puck fill, and the scale shows less than the pump gives. That part of a low reading counts less. It works the same way in the other direction when the pressure or the cup flow falls. A high reading corrects a little faster than a low one.
 - If the sensor fails during a phase, the pump keeps its last power. Then the scale controller continues from this power without a jump. The brew record shows the path of each flow phase in `flow_model` (`ff_ha`, `ff_device` or `scale`).
 - Without a sensor, or without *Flow at 100 %*, nothing changes. The scale controller works as before.
 
-**Learning.** The model starts from *Flow at 100 %* and a typical pump curve. After a **stored** brew, it learns the level of your pump curve in three pressure bands: below 4 bar (0.5–4 bar, for slow flow profiles at 1–2 bar), 4–6 bar and 6–8.5 bar. The level is constant below 2 bar, changes in a straight line between the band centres (2, 5 and 7.25 bar) and is constant above 7.25 bar. It uses only steady seconds of the brew, at least 3 s in a band. The band below 4 bar learns only from flow phases and from pressure phases with *Max. flow*, because only there the pump delivers the flow that the profile asks for. Preinfusion, bloom, pause and other pressure phases do not teach it. The two upper bands learn from every phase. If a brew has steady seconds only outside all bands, the brew record gives the reason `outside_bands`. If they lie only in the band below 4 bar and in such other phases, it gives `vlo_other_phase`. A run that you discard teaches nothing. If you delete a brew, its part is removed. The switch *Pump throttle learning* turns learning on and off. The button *Reset pump throttle learning* resets the learned factors. You do not need a new measurement.
+**The drive.** Each flow phase without a transition has a drive, also the first phase and the built-in profiles. It needs a working pressure sensor and *Flow at 100 %*.
+
+There is no drive in these cases:
+
+- The flow is already near the target, or the pump already runs at 100 %.
+- The flow phase before had the same or a higher target.
+- The pump just ran at full power for a few seconds.
+- The phase is a pressure phase with *Max. flow*.
+
+The drive ends after 2 seconds at the latest. It also ends near the pressure cap of the phase, and when the sensor stops. The pump then holds the model power.
+
+**How strong the drive is.** The drive starts cautiously. To let the integration learn the strength, turn on the switch *Pump throttle learning*. The switch is off by default.
+
+- Each stored brew can teach the strength. Brews that you discard teach nothing.
+- Let a brew run for at least 6 seconds after the drive. A shorter brew teaches nothing.
+- A scale that sends only approximately one value per second teaches nothing.
+- If you delete a brew, the integration removes its part.
+- If you turn the switch off, the learned strength stays in use.
+- *Reset pump throttle learning* sets the strength back to the start.
+
+A device in device mode gets the same strength.
+
+**What to expect.** These numbers come from a simulation of one machine, fitted to a few recorded shots. They are not tests on many machines.
+
+- With a correct pump model, the cup reaches 90 % of the target up to approximately 1 s sooner.
+- After the strength is learned, it reaches it up to approximately 2 s sooner.
+- With a correct pump model, the flow passes the target by 1 to 3 % on average. The worst single shot passes it by approximately 15 %.
+- With a pump model that is 25 % off, a single shot can pass the target by up to approximately 45 %.
+- On other machines, a single shot can pass the target by more, also with a correct pump model.
+- With a fast cup or a soft, slow cup, it can pass it by approximately 30 %. After the learning, the value is approximately 25 %.
+- On some puck and machine combinations, the drive does not help. The cup can then reach the target later.
+- A very stiff machine with a fast scale reaction can pass the target by much more. This also applies after the learning.
+- After a phase at full power, there is no drive. The flow can then pass the target as far as before.
+
+**Learning.** The model starts from *Flow at 100 %* and a typical pump curve. After a **stored** brew, it learns the level of your pump curve in three pressure bands: below 4 bar (0.5–4 bar, for slow flow profiles at 1–2 bar), 4–6 bar and 6–8.5 bar. The level is constant below 2 bar and changes in a straight line between the band centres (2, 5 and 7.25 bar). It is constant above 7.25 bar. It uses only steady seconds of the brew, at least 3 s in a band. The band below 4 bar learns only from flow phases and from pressure phases with *Max. flow*, because only there the pump delivers the flow that the profile asks for. Preinfusion, bloom, pause and other pressure phases do not teach it. The two upper bands learn from every phase. If a brew has steady seconds only outside all bands, the brew record gives the reason `outside_bands`. If they lie only in the band below 4 bar and in such other phases, it gives `vlo_other_phase`. A run that you discard teaches nothing. If you delete a brew, its part is removed. The switch *Pump throttle learning* turns learning on and off (also of the drive strength). The button *Reset pump throttle learning* resets the learned factors. You do not need a new measurement.
 
 ## Pump throttle (profile Target time)
 
@@ -197,6 +234,29 @@ The setting **Flow at 100 %** lets the profile previews draw a flow phase at its
 
 Without the setting (0 = not measured), the previews draw flow phases over the full height.
 
+### How to measure the flow at 50 %
+
+Many vibration pumps supply more at half power than half of their full flow. Without this setting the pump model is linear: half the power gives half the flow. It then asks for too much power, and the flow is higher than the target. The setting **Flow at 50 %** (g/s) gives the model the shape of your pump curve. The setting works only with *Flow at 100 %*. Measure that first, and measure both in the same way.
+
+1. Remove the portafilter.
+2. Put the cup on the scale and tare the scale.
+3. Set the pump to 50 % of its full power for approximately 10 seconds. Use the pump throttle mode `off` and set the *Pump power* entity to 50 % of its range. A percentage in a profile is not the same value if *Pump minimum* is above 0.
+4. Read the flow when it is stable.
+5. Enter the value in **Flow at 50 %**.
+6. Set the *Pump power* entity back to its maximum.
+
+The model uses one exponent for the shape of the curve. The exponent starts at the value that fits your measurement. With *Pump throttle learning*, learned values go on from there, and *Reset pump throttle learning* returns to it. If you enter, change or remove the value later, the integration calculates the learned exponent again from the new start value and the stored samples. Learned samples are not deleted.
+
+There is one exception. After more than 50 learned brews, or with values learned by an early version, the integration can no longer take the older values apart. It keeps them. If they were learned with another start value (for example, before you entered **Flow at 50 %**), a new value changes nothing until you press *Reset pump throttle learning*. The entity then shows `used: false` with the reason `after_reset`. Older values that were learned with your value count as learned from it, and the entity shows `used: true`. If the integration does not know which value they were learned with, the entity shows only `start_exponent`.
+
+**After you enter the value, press *Reset pump throttle learning* if the integration has already learned from brews.** With a pressure sensor, it learned the level of your pump curve while the curve was still linear. That correction already contains the error of the straight line. Together with the new curve it corrects two times, and the flow can then be below the target until new brews replace the old values. The reset deletes all that the pump control has learned. The learning starts again from the measured curve.
+
+The value is ignored, and the model starts linear, if *Flow at 100 %* is not set, if the value is not below *Flow at 100 %*, if the pump model has no flow at 50 % (*Pump minimum* at 50 % or more), or if the two values give an implausible curve. The attributes `used` and `reason` of the entity show this.
+
+If the model minimum is above 0 % (*Pump minimum* is set and the model has no flow below it), the start value takes it into account, so that the model still has your measured flow at 50 %. With a *Flow at pump minimum*, the model flow at the pump minimum can then differ from what you measured there.
+
+0 = not measured: nothing changes.
+
 ### How to measure the flow at pump minimum
 
 Many pumps still supply some water at the pump minimum. The setting **Flow at pump minimum** (g/s) tells the pump model this flow. The start power of a flow phase and the throttle of *Target time* are then more suitable. The setting works only with *Pump minimum* and *Flow at 100 %*. Measure both first.
@@ -219,17 +279,18 @@ Many pumps still supply some water at the pump minimum. The setting **Flow at pu
 | Pump minimum | Number, 0–90 %, step 1, default 0 (not measured). See [Pump minimum](#pump-minimum-and-scaled-powers). |
 | Standard pump power | Number, 0–100 % (profile %), step 1, default 100. The power of the profile *Standard* in `throttle` mode. A change applies from the next shot. |
 | Flow at 100 % | Number, 0–15 g/s, step 0.1, default 0 (not measured). |
+| Flow at 50 % | Number, 0–15 g/s, step 0.1, default 0 (not measured). Attributes: `used`, `start_exponent` or `reason`. See [How to measure](#how-to-measure-the-flow-at-50-). |
 | Flow at pump minimum | Number, 0–15 g/s, step 0.01, default 0 (not measured). |
 | Allongé flow target | Number, 0.5–10 g/s, step 0.1, default 4.5. The flow target of the profile *Allongé*. |
 | Pump throttle learning | Switch, default off. |
 | Predicted shot time | Seconds. The prediction for the brew in progress. The attribute `last_reason` tells why the throttle did not throttle the last brew. |
 | Last pump power | %. In `observe`, the value that the throttle would set. |
-| Pump power exponent | Diagnostic. The learned pump model value. |
+| Pump power exponent | Diagnostic. The pump model value in use: the start value (1, or from *Flow at 50 %*) or the learned one. |
 | Pump throttle learning samples | Diagnostic. |
 | Reset pump throttle learning | Button. |
 | Pump throttle (event) | Event entity: `triggered`, `corrected`, `ended` (in `observe` only `triggered` and `ended`). |
 
-The values *Pump minimum*, *Flow at 100 %*, *Flow at pump minimum*, *Standard pump power* and *Allongé flow target* are settings. The integration keeps them through restarts. No recipe stores them.
+The values *Pump minimum*, *Flow at 100 %*, *Flow at 50 %*, *Flow at pump minimum*, *Standard pump power* and *Allongé flow target* are settings. The integration keeps them through restarts. No recipe stores them.
 
 ## Limits
 

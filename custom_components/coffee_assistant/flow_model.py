@@ -19,7 +19,9 @@ that part is small and has no state:
   bar): constant below the first centre, linear between neighbouring centres,
   constant above the last one (one model, one power axis; decisions.md,
   "Fix round 2").
-* ``trim`` is the slow in-shot correction (starts at 1 each shot).
+* ``trim`` is the slow in-shot correction (starts at 1 each shot). It learns
+  only from the part of the scale reading that water on its way to the cup
+  does not explain (``FlowFeedForward.sample``).
 
 The inverse ``power_for`` gives the physical power for a target flow, clamped
 to ``[pump minimum, 100]``. It is 100 % when ``Q_full(P)`` is at or below
@@ -33,7 +35,9 @@ shot). The ESP needs only ``FlowParams`` and ``power_for``.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 import math
@@ -400,12 +404,539 @@ class BandSums:
         }
 
 
+
+# ------------------------------------------------------------- the drive
+
+# 1.7.0b1 (decision 0094): at the start of a flow phase without a transition the
+# pump runs at 100 % until the line holds what the target flow needs, then it goes
+# back to the model power. Chosen in ``tests/sim/fluss_anschub_sim.py``; the
+# pump device mirrors it (``FlowDrive`` of pump_logic.h).
+
+# No drive when the flow shown at the phase start is this share of the target.
+DRIVE_NEAR = 0.85
+# Water the drive adds beyond the target flow: ``tau`` s of the flow that is
+# missing (the puck and the cup hold that much before the flow shows). It starts
+# cautious (a machine nothing is known about must not overshoot far) and is
+# learned from stored brews (``DriveStrength``).
+DRIVE_TAU_CAUTIOUS = 1.0
+DRIVE_TAU_MIN = 0.4
+DRIVE_TAU_MAX = 2.0
+# Learning (decision 0094, item 7): the flow soon after the drive is compared with
+# the flow it settles at, not with the target. Both are read from the stored scale
+# curve as a share of what the pump model says the cup gets (the model takes the
+# change of power and pressure out, so the later flow may lie in the next phase).
+# Values chosen in ``tests/sim/anschub_lernen_sim.py``.
+RESULT_SOON_DELAY = 1.5  # s after the drive's end: the cup and the scale are behind
+RESULT_SOON = 2.0  # s: the window "soon after the drive"
+RESULT_LATER = 3.0  # s: the longest window "later"
+RESULT_LATER_MIN = 2.0  # s: less says nothing
+RESULT_LAG = 2.0  # s: the model flow reaches the cup this much later (line and cup)
+# soon / later below 1 - RESULT_LOW: stronger; above 1 + RESULT_HIGH: weaker.
+RESULT_LOW = 0.12
+RESULT_HIGH = 0.12
+# A drive whose peak passed the target by more than this is weaker, however the
+# ratio looks (a high flow that stays for a while looks "about the same").
+RESULT_OVER = 0.10
+# ... where a settled flow this much above the target (pump model a little low) counts as the target.
+RESULT_OVER_SETTLED = 1.1
+# A next phase that needs more pump makes a flow that is not the drive's. A flow phase whose target
+# is not above the drive's does not: the pump may deliver more than the target for a moment there
+# (the pressure falls after a strong drive), and that flow is the drive's. From any other next phase
+# on, the peak counts only until the pump is asked for this share of the target's model flow. The
+# comparison says nothing if the pump is asked for this share of the target, or of what the pull
+# itself asked for if that was more (a weak pump the slow correction made up for), before "soon" has
+# ended. A drive without a comparison because of such a demand is still weaker if the flow passed
+# the target before that phase started.
+RESULT_PEAK_DEMAND = 1.1
+RESULT_PEAK_DEMAND_AFTER = 1.0  # s after the drive's end: its own power is gone by then
+RESULT_PEAK_PAST = 0.5  # s: ... and this far into it the cup still shows what flowed before
+RESULT_SLOPE = 2.5  # s: the flow at a time is the weight's slope over this long
+RESULT_FRAME_JUMP = 5.0  # g: a frame this far from its neighbours is a scale glitch
+RESULT_BUMP = 0.7  # g: ... and this far off the line between its two neighbours a bump
+# The later flow as a share of the model flow: outside this the brew is no coffee flow
+# the model can describe (choked puck, lifted cup).
+RESULT_RATIO_MIN = 0.4
+RESULT_RATIO_MAX = 2.0
+# Where the model flow leaves this range (share of the flow right after the drive), the pump is
+# off or has started something else: the later window ends there.
+RESULT_REGIME_LOW = 0.3
+RESULT_REGIME_HIGH = 1.3
+DRIVE_STEP_UP = 0.15  # s
+DRIVE_STEP_DOWN = 0.25  # s
+DRIVE_STEP_DOWN_MIN = 0.1  # s
+# The pump model is off (and the overshoot against the target says nothing) if the brew's steady
+# scale flow is this far from the model's, over at least RESULT_MODEL_S s.
+RESULT_MODEL_LOW = 0.8
+RESULT_MODEL_HIGH = 1.25
+RESULT_MODEL_S = 3.0
+
+# The device starts its drive this long after Home Assistant decided it (the
+# command path), with the pump at the power it had: that water counts too.
+DRIVE_DEVICE_DELAY = 0.4  # s
+# ... and what the pressure rise keeps in the line (mL per bar; small: a stiff line).
+DRIVE_COMPLIANCE = 0.5
+# Water pumped in the last seconds that the scale does not show yet (a full line
+# after a fill): the drive gets that much less.
+DRIVE_CREDIT_WINDOW = 3.0  # s
+# The pressure rule: with a flow and a pressure at the start the puck is known to
+# pass ``flow / pressure`` g/s per bar; the drive ends at the pressure the target
+# needs, seen ``DRIVE_LEAD`` s ahead at its rise. Below these values the start
+# says nothing about the puck.
+DRIVE_PRESSURE_MIN_FLOW = 0.3  # g/s
+DRIVE_PRESSURE_MIN = 0.2  # bar
+DRIVE_LEAD = 0.3  # s
+DRIVE_SLOPE_WINDOW = 0.6  # s
+DRIVE_SLOPE_SPAN = 0.25  # s
+# Under a pressure cap the drive ends when the pressure (seen ahead the same way)
+# reaches this share of the cap: the cap's loop must not take over from 100 %.
+DRIVE_CAP_SHARE = 0.55
+# Backstop: the drive ends after this long, whatever the signals say.
+DRIVE_MAX = 2.0  # s
+# A first pressure value later than this after the phase start drops the drive.
+DRIVE_ARM_WINDOW = 1.0  # s
+# Why a drive ended (brew record).
+DRIVE_FILLED = "filled"
+DRIVE_PRESSURE = "pressure"
+DRIVE_BACKSTOP = "backstop"
+DRIVE_CAP = "cap"  # the pressure cap limits
+DRIVE_SENSOR = "sensor"  # the sensor is lost or its reading too old
+DRIVE_PHASE_END = "phase_end"
+DRIVE_BREW_END = "brew_end"
+DRIVE_DEVICE = "device"  # the pump device ended its own drive
+# Written to the device instead of a start flow: cancel the drive.
+DRIVE_CANCEL = -1.0
+
+
+def drive_credit(
+    samples: Sequence[tuple[float, float, float]], now: float, start_flow: float, params: FlowParams
+) -> float:
+    """Model water (g) pumped in the last DRIVE_CREDIT_WINDOW s beyond what the scale flow shows.
+    ``samples``: (t, pump power, pressure), each in effect until the next one (the last until ``now``)."""
+    since = now - DRIVE_CREDIT_WINDOW
+    water = covered = 0.0
+    end = now
+    for t, power, pressure in reversed(samples):
+        length = end - max(t, since)
+        if length > 0:
+            water += params.flow(power, pressure) * length
+            covered += length
+        end = t
+        if t <= since:
+            break
+    return max(0.0, water - max(0.0, start_flow) * covered)
+
+
+class FlowDrive:
+    """One drive of a flow phase. ``update`` with the time since the last call,
+    the line pressure and the pump power in effect during that time; True: the
+    pump stays at 100 %. Once False it stays False (``reason``). It needs no
+    scale data after the start and always ends (``DRIVE_MAX``). ``water``: the
+    model water (g) it adds beyond the target flow (None: the cautious tau)."""
+
+    def __init__(self, target: float, start_flow: float, water: float | None = None) -> None:
+        self.target = target
+        self.start_flow = max(0.0, start_flow)
+        self.need = DRIVE_TAU_CAUTIOUS * (target - self.start_flow) if water is None else water
+        self.start_pressure: float | None = None
+        self.elapsed = 0.0
+        self.water = 0.0  # model water the pump delivered (g)
+        self.reason: str | None = None
+        self._points: list[tuple[float, float]] = []
+
+    def _rise(self) -> float:
+        points = self._points
+        if len(points) < 3 or points[-1][0] - points[0][0] < DRIVE_SLOPE_SPAN:
+            return 0.0
+        return max(0.0, ls_slope(points) or 0.0)
+
+    def update(
+        self, dt: float, pressure: float, power: float, params: FlowParams, cap: float = 0.0
+    ) -> bool:
+        if self.reason is not None:
+            return False
+        dt = max(0.0, dt)
+        if self.start_pressure is None:
+            self.start_pressure = pressure
+        self.elapsed += dt
+        self.water += params.flow(power, pressure) * dt
+        self._points.append((self.elapsed, pressure))
+        self._points = [x for x in self._points if x[0] >= self.elapsed - DRIVE_SLOPE_WINDOW - 1e-9]
+        start = self.start_pressure
+        excess = (
+            self.water - self.target * self.elapsed
+            - DRIVE_COMPLIANCE * max(0.0, pressure - start)
+        )
+        ahead = pressure + DRIVE_LEAD * self._rise()
+        if cap > 0.0 and ahead >= DRIVE_CAP_SHARE * cap:
+            self.reason = DRIVE_CAP
+        elif (
+            self.start_flow > DRIVE_PRESSURE_MIN_FLOW and start > DRIVE_PRESSURE_MIN
+            and ahead >= start * self.target / self.start_flow
+        ):
+            self.reason = DRIVE_PRESSURE
+        elif excess >= self.need:
+            self.reason = DRIVE_FILLED
+        elif self.elapsed >= DRIVE_MAX - 1e-9:
+            self.reason = DRIVE_BACKSTOP
+        return self.reason is None
+
+# ------------------------------------------------------- the drive's strength
+
+
+class DriveStrength:
+    """The learned ``tau`` of the drive (s); replayed from its journal like the other learned
+    values, so a deleted brew takes its part back."""
+
+    def __init__(self, tau: float = DRIVE_TAU_CAUTIOUS, count: int = 0) -> None:
+        self.tau = tau
+        self.count = count
+
+    def copy(self) -> DriveStrength:
+        return DriveStrength(self.tau, self.count)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"tau": round(self.tau, 4), "count": self.count}
+
+    @classmethod
+    def parse(cls, data: Any) -> DriveStrength | None:
+        if not isinstance(data, dict):
+            return None
+        tau, count = data.get("tau"), data.get("count", 0)
+        if not isinstance(tau, (int, float)) or isinstance(tau, bool) or not math.isfinite(tau):
+            return None
+        return cls(
+            _clamp(float(tau), DRIVE_TAU_MIN, DRIVE_TAU_MAX),
+            count if isinstance(count, int) and not isinstance(count, bool) else 0,
+        )
+
+    def update(self, entry: dict[str, Any]) -> bool:
+        """Learn one brew's result: ``ratio`` (flow soon after the drive / flow later, each
+        against the pump model), ``excess`` (share of the target the peak passed it by) and
+        ``bound`` (the water need ended the drive, so more of it changes something, and the cup
+        did not pass the target by more than RESULT_OVER)."""
+        ratio, excess = entry["ratio"], entry["excess"]
+        step = 0.0
+        if excess > RESULT_OVER or ratio > 1.0 + RESULT_HIGH:
+            off = max(excess - RESULT_OVER, ratio - 1.0 - RESULT_HIGH)
+            step = -min(DRIVE_STEP_DOWN, DRIVE_STEP_DOWN_MIN + off)
+        elif ratio < 1.0 - RESULT_LOW and entry.get("bound") is True:
+            step = DRIVE_STEP_UP
+        self.tau = _clamp(self.tau + step, DRIVE_TAU_MIN, DRIVE_TAU_MAX)
+        self.count += 1
+        return True
+
+
+def _strength_update(model: DriveStrength, entry: dict[str, Any]) -> bool:
+    return model.update(entry)
+
+
+DRIVE_FIELDS = ("ratio", "excess")
+
+
+def drive_journal(
+    base: DriveStrength | None = None, entries: list[dict[str, Any]] | None = None
+) -> LearningJournal:
+    return LearningJournal(
+        base, entries, factory=DriveStrength, update=_strength_update, fields=DRIVE_FIELDS
+    )
+
+
+def parse_drive_journal(data: Any) -> LearningJournal | None:
+    """Restore a stored drive journal (None if invalid)."""
+    return LearningJournal.parse(data, factory=DriveStrength, update=_strength_update, fields=DRIVE_FIELDS)
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _pair_slopes(points: Sequence[tuple[float, float]], apart: float) -> list[float]:
+    """The sorted slopes of all pairs of points at least ``apart`` s from each other."""
+    return sorted(
+        (w2 - w1) / (t2 - t1)
+        for i, (t1, w1) in enumerate(points)
+        for t2, w2 in points[i + 1:]
+        if t2 - t1 >= apart
+    )
+
+
+def _cup_flow(points: Sequence[tuple[float, float]], lo: float, hi: float) -> float | None:
+    """The cup flow between ``lo`` and ``hi``: the median slope of all pairs of weight points at
+    least half the window apart (one bumped frame moves it little), None where the data there is
+    too thin."""
+    inside = [p for p in points if lo - 1e-9 <= p[0] <= hi + 1e-9]
+    half = (hi - lo) / 2
+    slopes = _pair_slopes(inside, half)
+    if len(slopes) < 3 and inside and inside[-1][0] - inside[0][0] >= half:
+        # Few frames (a gap): pairs half the data apart instead of half the window.
+        slopes = _pair_slopes(inside, (inside[-1][0] - inside[0][0]) / 2)
+    if len(slopes) < 3:
+        return None
+    mid = len(slopes) // 2
+    return slopes[mid] if len(slopes) % 2 else (slopes[mid - 1] + slopes[mid]) / 2
+
+
+def _model_off(record: dict[str, Any]) -> bool:
+    """The steady scale flow of the brew does not fit its pump model: a wrong steady flow is not
+    the drive's fault. False where the record does not tell (no steady seconds)."""
+    model = record.get("flow_model")
+    if not isinstance(model, dict):
+        return False
+    params, bands = model.get("params"), model.get("bands")
+    if not isinstance(params, dict) or not isinstance(bands, dict):
+        return False
+    a = params.get("a")
+    scale = expected = seconds = 0.0
+    for name in BANDS:
+        sums = bands.get(name)
+        if not isinstance(sums, dict):
+            continue
+        values = [sums.get(k, 0.0) for k in ("s", "scale", "q", "wq", "vq")]
+        factors = [params.get(k, 1.0) for k in ("s_lo", "s_hi", "s_vlo")]
+        if not all(_number(v) for v in (*values, *factors, a)):
+            return False
+        s, flow, unit, hi, vlo = values
+        seconds += s
+        scale += flow
+        expected += a * ((unit - hi - vlo) * factors[0] + hi * factors[1] + vlo * factors[2])
+    if seconds < RESULT_MODEL_S or expected <= 0:
+        return False
+    return not RESULT_MODEL_LOW <= scale / expected <= RESULT_MODEL_HIGH
+
+
+def _series(points: Any) -> list[tuple[float, float]]:
+    """The valid [t, value] pairs of a stored curve."""
+    if not isinstance(points, (list, tuple)):
+        return []
+    return [
+        (float(p[0]), float(p[1])) for p in points
+        if isinstance(p, (list, tuple)) and len(p) >= 2 and _number(p[0]) and _number(p[1])
+    ]
+
+
+def _at(series: Sequence[tuple[float, float]], t: float) -> float:
+    """The value of a step series at ``t`` (its first one before it starts)."""
+    i = bisect_right(series, (t, math.inf))
+    return series[max(0, i - 1)][1]
+
+
+def _without_glitches(points: list) -> list:
+    """The weight points without scale glitches: frames far from their neighbours are dropped, and
+    a frame bumped off the line between its two neighbours is put back onto it."""
+    kept = []
+    for i, (t, w) in enumerate(points):
+        near = sorted(p[1] for p in points[max(0, i - 3):i + 4])
+        if abs(w - near[len(near) // 2]) <= RESULT_FRAME_JUMP:
+            kept.append((t, w))
+    off = [0.0] * len(kept)  # g above the line between the neighbours
+    for i in range(1, len(kept) - 1):
+        (t0, w0), (t, w), (t1, w1) = kept[i - 1:i + 2]
+        if t1 > t0:
+            off[i] = w - (w0 + (w1 - w0) * (t - t0) / (t1 - t0))
+    return [
+        (t, w - off[i])
+        if abs(off[i]) > RESULT_BUMP and abs(off[i]) >= max(abs(x) for x in off[max(0, i - 1):i + 2])
+        else (t, w)
+        for i, (t, w) in enumerate(kept)
+    ]
+
+
+def _model_params(record: dict[str, Any]) -> FlowParams | None:
+    """The pump model of the brew; the in-shot trim stays at 1 (both windows carry the same)."""
+    model = record.get("flow_model")
+    params = model.get("params") if isinstance(model, dict) else None
+    if not isinstance(params, dict):
+        return None
+    values = {k: params.get(k, d) for k, d in (
+        ("a", None), ("slope", FLOW_SLOPE_REL), ("gamma", 1.0), ("f_m", 0.0),
+        ("s_lo", 1.0), ("s_hi", 1.0), ("s_vlo", 1.0),
+    )}
+    if not all(_number(v) for v in values.values()) or values["a"] <= 0 or values["gamma"] <= 0:
+        return None
+    return FlowParams(**{k: float(v) for k, v in values.items()})
+
+
+def _expected(
+    params: FlowParams, power: list, pressure: list, start: float, stop: float
+) -> tuple[list[tuple[float, float]], float]:
+    """The flow the model says reaches the cup from RESULT_SOON_DELAY after the drive's end
+    ``start`` to ``stop`` (lagged by RESULT_LAG, at 0.1 s steps) and the time the comparison
+    has to end: where the pump is off or does something else."""
+    def model(t: float) -> float:
+        return params.flow(_at(power, t), _at(pressure, t))
+
+    begin = start + RESULT_SOON_DELAY
+    first = model(begin)  # past the drive's own power and the command path
+    if first <= 0:
+        return [], start
+    value, t, out = first, begin, []
+    share = 1.0 - math.exp(-0.1 / RESULT_LAG)
+    while t <= stop + 1e-9:
+        now = model(t)
+        if not RESULT_REGIME_LOW * first <= now <= RESULT_REGIME_HIGH * first:
+            break
+        value += (now - value) * share
+        out.append((t, value))
+        t += 0.1
+    return out, t - 0.1
+
+
+def _demand_end(
+    params: FlowParams, power: list, pressure: list, since: float, stop: float, limit: float
+) -> float:
+    """The first time from ``since`` at which the model flow of the pump is above ``limit``
+    (``stop`` if it never is)."""
+    t = since
+    while t < stop - 1e-9:
+        if params.flow(_at(power, t), _at(pressure, t)) > limit:
+            return t
+        t += 0.1
+    return stop
+
+
+def _window_ratio(points: list, expected: list, lo: float, hi: float) -> float | None:
+    """Scale flow / model flow between ``lo`` and ``hi``."""
+    flow = _cup_flow(points, lo, hi)
+    inside = [v for t, v in expected if lo - 1e-9 <= t <= hi + 1e-9]
+    if flow is None or not inside:
+        return None
+    return flow * len(inside) / sum(inside)
+
+
+def _peak_flow(points: list, lo: float, hi: float) -> float:
+    """The highest cup flow (slope over RESULT_SLOPE) from the window centred 1 s after ``lo`` to the
+    last one that ends by ``hi``; 0 where there is none."""
+    peak, centre = 0.0, lo + 1.0
+    while centre <= hi - RESULT_SLOPE / 2 + 1e-9:
+        flow = _cup_flow(points, centre - RESULT_SLOPE / 2, centre + RESULT_SLOPE / 2)
+        peak = max(peak, flow or 0.0)
+        centre += 0.25
+    return peak
+
+
+def _one_result(
+    drive: Any, later_drives: Sequence[float], phases: Sequence[tuple[float, Any]], flow_targets: dict,
+    points: list, power: list, pressure: list, params: FlowParams, end_of_brew: float, model_off: bool,
+) -> tuple[float, float, bool] | None:
+    """(ratio, excess, bound) of one drive record, None where it says nothing about the drive."""
+    if not isinstance(drive, dict):
+        return None
+    reason, target = drive.get("reason"), drive.get("target")
+    start, end = drive.get("start"), drive.get("end")
+    if reason not in (DRIVE_FILLED, DRIVE_PRESSURE, DRIVE_BACKSTOP, DRIVE_DEVICE) or drive.get("credited"):
+        return None  # ended by a cap, the phase, the sensor or the brew; or the line was full already
+    if reason == DRIVE_DEVICE and drive.get("capped"):
+        return None  # the device does not say why it ended: it may have been the cap
+    if not (_number(target) and _number(start) and _number(end)) or target <= 0:
+        return None
+    soon = end + RESULT_SOON_DELAY
+    later = soon + RESULT_SOON
+    horizon = min(end_of_brew, later + RESULT_LATER)
+    # The first later phase that may ask the pump for more: any but a flow phase whose target is not
+    # above this one's (a record that does not say it: any). Within the drive's own phase more power
+    # is the slow correction making up for a pump below the model.
+    change = min(
+        (t for t, index in phases
+         if t > start + 1e-6 and not (index in flow_targets and flow_targets[index] <= target)),
+        default=math.inf,
+    )
+    after = max(end + RESULT_PEAK_DEMAND_AFTER, change)
+    asked = target
+    if end + RESULT_PEAK_DEMAND_AFTER <= change - 0.2 < horizon:  # what the pull itself already asked for
+        asked = max(target, params.flow(_at(power, change - 0.2), _at(pressure, change - 0.2)))
+    higher = _demand_end(params, power, pressure, after, horizon, RESULT_PEAK_DEMAND * asked)
+
+    def overshoot() -> tuple[float, float, bool] | None:
+        """No comparison because of a higher next phase: what flowed before it started is the
+        drive's alone."""
+        if model_off or higher >= horizon - 1e-9:
+            return None
+        over = _peak_flow(points, start, min(change + RESULT_PEAK_PAST, horizon)) / target - 1.0
+        return (1.0, over, False) if over > RESULT_OVER else None
+
+    stop = min([horizon, *(t for t in later_drives if t > start + 1e-6)])
+    expected, stop = _expected(params, power, pressure, end, stop)
+    if stop - later < RESULT_LATER_MIN - 1e-6 or higher < later - 1e-6:
+        return overshoot()  # too short to see the result, or more is asked while "soon" is read
+    first = _window_ratio(points, expected, soon, soon + RESULT_SOON)
+    second = _window_ratio(points, expected, later, stop)
+    if first is None or second is None or not RESULT_RATIO_MIN <= second <= RESULT_RATIO_MAX:
+        return overshoot()
+    peak_stop = _demand_end(params, power, pressure, after, stop, RESULT_PEAK_DEMAND * target)
+    peak = _peak_flow(points, start, peak_stop)
+    excess = 0.0
+    if not model_off:
+        reference = target * min(RESULT_OVER_SETTLED, max(1.0, second))
+        excess = max(0.0, peak - reference) / target
+    # More water changes something (the water need ended the drive) and is wanted: a cup
+    # already past the target is no reason for a stronger drive, whosever fault it is.
+    bound = reason in (DRIVE_FILLED, DRIVE_DEVICE) and peak <= target * (1.0 + RESULT_OVER)
+    return max(0.0, first) / second, excess, bound
+
+
+def drive_result(record: Any, profile: Sequence[Any], duration: Any, pressure: Any = None) -> dict[str, Any] | None:
+    """What a stored brew says about the drive: ``ratio``, ``excess`` and ``bound`` of its drive
+    that asks for the weakest strength (one sample per brew). ``record``: the brew's ``throttle``
+    record, ``profile``: its scale curve ([t, weight, flow]; only the weight counts),
+    ``pressure``: its pressure curve ([t, bar]). None: nothing to learn."""
+    if not isinstance(record, dict) or not record.get("controlled"):
+        return None
+    drives, params = record.get("flow_drives"), _model_params(record)
+    points = _without_glitches(_series(profile))
+    power = _series(record.get("power_measured")) or _series(record.get("power"))
+    line = _series(pressure)
+    if not isinstance(drives, list) or params is None or not (points and power and line):
+        return None
+    end = float(duration) if _number(duration) else points[-1][0]
+    starts = [d["start"] for d in drives if isinstance(d, dict) and _number(d.get("start"))]
+    stored = record.get("phases")
+    phases = [
+        (p[0], p[1] if len(p) > 1 and isinstance(p[1], int) else None)
+        for p in (stored if isinstance(stored, list) else [])
+        if isinstance(p, (list, tuple)) and p and _number(p[0])
+    ]
+    stored = record.get("flow_phases")
+    flow_targets = {
+        e["phase"]: e["target_flow"] for e in (stored if isinstance(stored, list) else [])
+        if isinstance(e, dict) and isinstance(e.get("phase"), int) and _number(e.get("target_flow"))
+    }
+    off = _model_off(record)
+    results = [
+        r for r in (_one_result(d, starts, phases, flow_targets, points, power, line, params, end, off) for d in drives)
+        if r is not None
+    ]
+    if not results:
+        return None
+    ratio, excess, bound = max(results, key=lambda r: (r[1], r[0]))
+    return {"ratio": round(ratio, 4), "excess": round(excess, 4), "bound": bound}
+
+
 # --------------------------------------------------------- in-shot runtime
 
 PRESSURE_TAU = 0.4  # s: time constant of the pressure filter
 HISTORY_S = 12.0
 SLOPE_WINDOW = 1.5  # s: the window of the pressure slope
-TRIM_GAIN = 0.5  # share of the relative error one trim update applies
+# The in-shot trim compares what the scale shows with what the model says the
+# pump delivers. The two differ while water is on its way: rising pressure
+# stores water in the line, the basket and the puck (falling pressure releases
+# it), and a cup flow that is still rising lags the flow through the puck
+# (falling: runs ahead of it). That part of a difference says nothing about the
+# pump, so it is taken off before the trim learns (``_unseen_flow``). This holds
+# for a constant target; on a commanded ramp the shifted model window already
+# covers the cup's lag, so the lag term takes it off a second time.
+#
+# The two values below were tuned in simulation (the simulated machine's line
+# stores 1.84 mL/bar) and not measured on a machine. The stored water is set
+# well below that on purpose: taking off too much would also hide a model that
+# is really wrong.
+TRIM_STORE = 0.5  # mL/bar (= g/bar): water counted as stored per bar of rise
+TRIM_LAG_SHARE = 0.7  # share of the half-response delay the cup flow lags (no unit)
+TRIM_FLOW_SLOPE_WINDOW = 2.0  # s: the window of the scale flow's slope
+# Share of the remaining relative error one trim update applies. Upward is
+# faster: water lost on the way (a filling puck, wet basket, drips) only ever
+# makes the cup read low, so a high reading is the stronger evidence.
+TRIM_GAIN_UP = 0.75
+TRIM_GAIN_DOWN = 0.5
 TRIM_QUIET = 0.5  # s added to the delay and window between two trim updates
 # After a trim update the next one waits until the scale flow has moved half
 # of the expected change (the machine's real lag, whatever it is), or this
@@ -436,6 +967,10 @@ class FlowFeedForward:
         # before it, the flow it expects, direction).
         self._trim_probe: tuple[float, float, float] | None = None
         self._sample_t: float | None = None
+        # (t, scale flow) of the last seconds, for the slope of the cup flow.
+        self._flows: deque[tuple[float, float]] = deque()
+        # The last shot time the drive of a flow phase steered the pump (``note_drive``).
+        self.drive_until: float | None = None
         self.trim_updates = 0
         self.trim_log: list[tuple[float, float]] = []  # (t, trim) per update, for the simulation
         self.reason: str | None = None  # why nothing was learned (record)
@@ -476,6 +1011,10 @@ class FlowFeedForward:
             dp = self.dp_dt(t) or 0.0
         return self.params.power_for(target, self.pressure, dp)
 
+    def samples(self) -> list[tuple[float, float, float]]:
+        """(t, power in effect, filtered pressure) of the last seconds."""
+        return [(t, power, pressure) for t, power, pressure, _trim in self._history]
+
     def record(self, t: float, power: float) -> None:
         """The power in effect at ``t`` (every update)."""
         if self.pressure is None:
@@ -484,7 +1023,30 @@ class FlowFeedForward:
         while self._history and self._history[0][0] < t - HISTORY_S:
             self._history.popleft()
 
+    def note_drive(self, t: float) -> None:
+        """The drive steers the pump at ``t``: its flow is no steady data for the trim or the band sums."""
+        self.drive_until = t
+
     # --------------------------------------------------------- scale sample
+
+    def _unseen_flow(self, t: float, delay: float, span: float) -> float:
+        """The flow (g/s) the pump delivers that the scale does not show at
+        ``t`` yet (negative: the cup gets more than the pump delivers):
+        stored water ``TRIM_STORE * dp/dt`` plus the cup's lag
+        ``TRIM_LAG_SHARE * half-response delay * dq/dt``.
+
+        ``dp/dt``: from one ``delay + span`` before the model time ``t - delay``
+        up to now (the pressure leads the cup). ``dq/dt``: the scale flow of the
+        last ``TRIM_FLOW_SLOPE_WINDOW`` s. Both run across phase changes and
+        pauses, as the water does. A slope with fewer than 3 readings in its
+        window (start of the brew, after a gap without sensor or scale values)
+        counts as 0: nothing is taken off then."""
+        since = t - delay - (delay + span)
+        pressures = [(h[0], h[2]) for h in self._history if since <= h[0] <= t]
+        dp = (ls_slope(pressures) if len(pressures) >= 3 else None) or 0.0
+        flows = list(self._flows)
+        dq = (ls_slope(flows) if len(flows) >= 3 else None) or 0.0
+        return TRIM_STORE * dp + TRIM_LAG_SHARE * max(0.0, delay - span / 2) * dq
 
     def sample(
         self, t: float, scale_flow: float, delay: float, span: float,
@@ -504,11 +1066,17 @@ class FlowFeedForward:
         delivers."""
         dt = SAMPLE_DT_MAX if self._sample_t is None else min(SAMPLE_DT_MAX, t - self._sample_t)
         self._sample_t = t
+        # Every reading, also one rejected below: the slope is of the cup.
+        self._flows.append((t, scale_flow))
+        while self._flows[0][0] < t - TRIM_FLOW_SLOPE_WINDOW:
+            self._flows.popleft()
         if scale_flow < GATE_SCALE_FLOW:
             return "scale_flow_low"
         if not flow_steady:
             return "flow_moving"
         t_h = t - delay
+        if self.drive_until is not None and t_h - span <= self.drive_until:
+            return "drive"
         window = [h for h in self._history if t_h - span <= h[0] <= t_h]
         if len(window) < 3:
             return "no_history"
@@ -556,7 +1124,15 @@ class FlowFeedForward:
         ratio = scale_flow / mean
         if not 0.3 <= ratio <= 3.0:
             return "ratio_implausible"
-        moved = _clamp(params.trim * (1.0 + TRIM_GAIN * (ratio - 1.0)), TRIM_MIN, TRIM_MAX)
+        # Take off what water on its way explains, at most up to "no error":
+        # it can weaken a correction, never turn it around.
+        unseen = self._unseen_flow(t, delay, span)
+        if ratio < 1.0 and unseen > 0:
+            ratio = min(1.0, ratio + unseen / mean)
+        elif ratio > 1.0 and unseen < 0:
+            ratio = max(1.0, ratio + unseen / mean)
+        gain = TRIM_GAIN_UP if ratio > 1.0 else TRIM_GAIN_DOWN
+        moved = _clamp(params.trim * (1.0 + gain * (ratio - 1.0)), TRIM_MIN, TRIM_MAX)
         if abs(moved - params.trim) > 1e-6:
             self.params = params.with_trim(moved)
             self._trim_t = t

@@ -38,6 +38,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 
 from .autostop import AutoStop
 from .brew import BrewResult, BrewTracker
+from .analysis import pour_facts
 from .brews import BrewHistory, brew_config_from_options, brew_summary
 from . import const as _const
 from .const import (
@@ -112,6 +113,8 @@ class Station:
         # with a machine switch); setting or removing the switch reloads.
         self.has_pump_entities = wants_pump_entities(entry.options)
         self.brew_tracker = BrewTracker(brew_config_from_options(dict(entry.options)))
+        # A jump of the scale after the auto-stop cut is not the shot's.
+        self.brew_tracker.pump_cut = lambda start: self.autostop.cut_offset(start)
         # Optional pressure sensor (1.2.0a1); inactive without the option.
         self.pressure = PressureMonitor(
             hass, entry.entry_id, lambda: self.config_entry.options, self._now,
@@ -661,6 +664,9 @@ class Station:
                 relay=throttle.relay_for(result.start),
                 throttle=throttle.brew_record(result.start),
                 pressure=self.pressure.record(result.start),
+                facts=self.autostop.brew_facts(
+                    result.start, throttle.brew_record(result.start)
+                ),
             )
             self.autostop.async_brew_stored(brew)
             summary = brew_summary(brew)
@@ -1013,6 +1019,12 @@ class Station:
         or ends)."""
         if self.pour.running and self._pour_meta is None:
             self._pour_meta = self.autostop.pour_context()
+            # The brew profile as it is at the start.
+            self._pour_meta["profile"] = pour_facts(
+                self.autostop.pourover_profiles.get_any_id(
+                    (self.pour.config or {}).get("profile_id")
+                )
+            )
             self._pour_brew_id = None
             # A running run suspends the backstop of "Prepare brew"; only its
             # end turns it off (like an espresso brew).
@@ -1056,12 +1068,39 @@ class Station:
                 return
         brew = self.brews.async_add_pourover(
             ended,
+            facts=self._pour_facts(ended, meta),
             bean=meta.get("bean"),
             recipe=meta.get("recipe"),
             grind=meta.get("grind"),
             grind_step=meta.get("grind_step"),
         )
         self._pour_brew_id = brew["id"]
+
+    def _pour_facts(
+        self, ended: dict[str, Any], meta: dict[str, Any]
+    ) -> dict[str, Any]:
+        """What the analysis keeps of a pour-over run (decision D2): the set
+        values of its start."""
+        temperature = ended.get("temperature")
+        ratio = ended.get("set_ratio")
+        return {
+            "secured": True,
+            "bean_id": meta.get("bean_id"),
+            "profile": meta.get("profile"),
+            "values": [] if temperature is None else [
+                {
+                    "key": "temperature",
+                    "label": "Temperatur" if str(self.hass.config.language).startswith("de")
+                    else "Temperature",
+                    "value": temperature,
+                    "unit": "°C",
+                }
+            ],
+            "set_target": None if not ratio else {"type": "ratio", "value": ratio},
+            "set_dose": meta.get("set_dose"),
+            "boiler_temperature": None,
+            "end": None,
+        }
 
     @callback
     def _push_pour(self, state: dict[str, Any]) -> None:

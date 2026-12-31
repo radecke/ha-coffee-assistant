@@ -21,7 +21,7 @@ from pytest_homeassistant_custom_component.common import (  # noqa: E402
     async_fire_time_changed,
 )
 
-from conftest import PROVIDER_DEVICE, Clock  # noqa: E402
+from conftest import stored_brews, PROVIDER_DEVICE, Clock  # noqa: E402
 from scale_sim import (  # noqa: E402
     CMD_TIMER_STOP,
     DeviceState,
@@ -36,6 +36,7 @@ from custom_components.coffee_assistant.const import (  # noqa: E402
     SIGNAL_BREWS_UPDATED,
     SIGNAL_LIVE,
     STOP_STORAGE_KEY,
+    BREW_STATE_KEY,
     STORAGE_KEY,
 )
 from custom_components.coffee_assistant.stop_model import StopModel  # noqa: E402
@@ -124,12 +125,15 @@ async def test_setup_unload_remove_deletes_store(
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     # Pending delayed save was flushed on unload.
-    assert hass_storage[key]["data"]["brews"][0]["dose"] == 18.0
-    assert hass_storage[key]["data"]["brews"][0]["dose_source"] == "manual"
+    assert stored_brews(hass_storage, entry.entry_id)["brews"][0]["dose"] == 18.0
+    assert stored_brews(hass_storage, entry.entry_id)["brews"][0]["dose_source"] == "manual"
 
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
-    assert key not in hass_storage
+    assert not [
+        k for k in hass_storage
+        if k.startswith("coffee_assistant.brew") and entry.entry_id in k
+    ]
 
 
 async def test_store_round_trip_across_reload(
@@ -226,7 +230,7 @@ async def test_unload_mid_brew_then_late_disconnect_is_inert(
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert live[-1]["type"] == "live_end" and live[-1]["reason"] == "unloaded"
-    key = STORAGE_KEY.format(entry.entry_id)
+    key = BREW_STATE_KEY.format(entry.entry_id)
     stored = hass_storage[key]["data"]
     assert stored["active"]["dose"][0] == 18.0 and stored["brew_count"] == 0
     snapshot = repr(hass_storage[key])
@@ -375,7 +379,7 @@ async def test_ha_stop_hands_over_brew(
     scale.run(10, lambda r: max(0.0, round((r - 3) * 1.8, 1)), 1.8)
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
-    key = STORAGE_KEY.format(entry.entry_id)
+    key = BREW_STATE_KEY.format(entry.entry_id)
     stored = hass_storage[key]["data"]
     assert stored["active"]["state"] == "parked" and stored["active"]["dose"][0] == 18.0
     scale.run(2, 20.0)  # inert after the stop
@@ -1483,7 +1487,7 @@ async def test_brew_ready_websocket(
 async def test_delete_brew_service(
     hass: HomeAssistant, hass_storage: dict[str, Any], entry, clock
 ) -> None:
-    key = _store_brews(hass_storage, entry)
+    _store_brews(hass_storage, entry)
     await _setup(hass, entry)
     station = entry.runtime_data
     events: list = []
@@ -1524,7 +1528,7 @@ async def test_delete_brew_service(
     # Persisted (flushed on unload).
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
-    data = hass_storage[key]["data"]
+    data = stored_brews(hass_storage, entry.entry_id)
     assert [b["id"] for b in data["brews"]] == ["01REAL"]
     assert data["brew_count"] == 5 and data["coffee_total"] == 90.0
 

@@ -1,10 +1,11 @@
-// Node-only test of the bean select tile feature (0.8.0b1): the bean select
-// of the same scale found by device and translation key (two scales, an
-// explicit entity, none found), Home Assistant's select-options feature
-// hosted for it (context = the bean, coffee icon, follows hass), the
-// selection calling select.select_option on the bean, unavailable, waiting
-// for the native element. Run: node tests/card_bean_select_test.mjs
-// (also run by test_card.py)
+// Node-only test of the bean tile feature (0.8.0b1; since decision 0095 a
+// button that opens the bean picker): the bean select of the same scale
+// found by device and translation key (two scales, an explicit entity, none
+// found), the button following the entity, unavailable, no beans yet, the
+// wrapper hidden without a bean entity, Home Assistant's select-options
+// feature kept for an explicit entity of another integration. The button and
+// the dialog in a browser: card_choice_*_test.mjs. Run:
+// node tests/card_bean_select_test.mjs (also run by test_card.py)
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -33,7 +34,14 @@ globalThis.customElements = {
     ? Promise.resolve(registry.get(n))
     : new Promise((resolve) => waiting.set(n, [...(waiting.get(n) || []), resolve])),
 };
-globalThis.document = { createElement: (n) => new (registry.get(n))() };
+// The elements the feature makes itself (wrapper, style, dialog host).
+class FakeNode {
+  constructor() {
+    this.style = {};
+    this.innerHTML = "";
+  }
+}
+globalThis.document = { createElement: (n) => (registry.has(n) ? new (registry.get(n))() : new FakeNode()) };
 globalThis.window = globalThis;
 globalThis.navigator ??= { language: "en" };
 globalThis.requestAnimationFrame = () => 1;
@@ -186,84 +194,79 @@ const inner = (el) => el.shadowRoot.children[0];
   scenarios++;
 }
 
-// 4. Before HA's select-options element is defined: nothing shown (no
-//    height), then it is hosted as soon as it is.
-{
+// 4. An explicit entity of another integration keeps Home Assistant's
+//    select-options feature: nothing until that element is defined (one
+//    warning), then hosted with the coffee icon.
+const FOREIGN = "input_select.beans";
+const foreignHass = () => {
   const hass = makeHass();
-  const el = mount(hass);
+  hass.states[FOREIGN] = { entity_id: FOREIGN, state: "a", attributes: { options: ["a", "b"] } };
+  return hass;
+};
+const foreignConfig = { type: "custom:coffee-assistant-bean-select", entity: FOREIGN };
+{
+  const hass = foreignHass();
+  const el = mount(hass, { entity_id: PROFILE_A }, foreignConfig);
   assert.equal(el.style.display, "none");
   assert.equal(el.shadowRoot.children.length, 0);
-  // Still missing after the wait: one warning, also with a second element.
   const warns = [];
   const warn = console.warn;
   console.warn = (...a) => warns.push(a.join(" "));
-  const el2 = new Feature();
   Feature.WAIT_WARN_MS = 1;
-  el2.setConfig(Feature.getStubConfig());
-  el2.hass = hass;
-  el2.context = { entity_id: PROFILE_A };
+  const el2 = mount(hass, { entity_id: PROFILE_A }, foreignConfig);
   await new Promise((r) => setTimeout(r, 20));
   console.warn = warn;
   assert.equal(warns.length, 1);
   assert.match(warns[0], /hui-select-options-card-feature/);
   customElements.define("hui-select-options-card-feature", FakeSelectOptions);
   await flush();
-  assert.equal(inner(el2) instanceof FakeSelectOptions, true);
   assert.equal(el.style.display, "block");
-  assert.equal(el.shadowRoot.children.length, 1);
-  assert.ok(inner(el) instanceof FakeSelectOptions);
-  scenarios++;
-}
-
-// 5. Hosted for the bean: select-options config, context = the bean (not
-//    the profile of its tile), the coffee icon, the bean's options with
-//    the active one selected.
-{
-  const hass = makeHass();
-  const el = mount(hass);
+  assert.equal(el2.style.display, "block");
   const sel = inner(el);
+  assert.ok(sel instanceof FakeSelectOptions);
   assert.deepEqual(sel.config, { type: "select-options" });
-  assert.deepEqual(sel.context, { entity_id: BEAN_A });
+  assert.deepEqual(sel.context, { entity_id: FOREIGN });
   assert.equal(sel.hass, hass);
   assert.match(sel._dropdownIconPath, /^M5\.28,18\.72A9\.5,6\.4 -45 1 1 18\.72,5\.28/, "the own coffee bean (N1b)");
   assert.ok(sel._dropdownIconPath.endsWith("ZM6.90,17.10C12.20,18.16 13.92,7.96 17.10,6.90C11.80,5.84 10.08,16.04 6.90,17.10Z"), "smooth S groove (N1 fix)");
   assert.deepEqual(sel.style, { display: "block", width: "100%" });
-  assert.deepEqual(sel.view(), { value: "Ethiopia", options: BEANS_A, disabled: false, icon: sel._dropdownIconPath });
+  sel.select("b");
+  sel.select("a");
+  assert.deepEqual(hass.calls, [["select", "select_option", { entity_id: FOREIGN, option: "b" }]]);
   scenarios++;
 }
 
-// 6. Choosing a bean calls select.select_option on the bean entity; the
-//    current one again calls nothing. A new hass (the bean changed, the
-//    integration loaded the bean's profile) reaches the element; one
-//    element for the feature's lifetime.
+// 5. The bean of this integration: a button (no native dropdown) with the
+//    bean icon, the label and the chosen bean.
+const button = (el) => inner(el).innerHTML;
 {
-  const hass = makeHass();
-  const el = mount(hass);
-  const sel = inner(el);
-  const made = FakeSelectOptions.made;
-  sel.select("Brazil");
-  sel.select("Ethiopia");
-  assert.deepEqual(hass.calls, [["select", "select_option", { entity_id: BEAN_A, option: "Brazil" }]]);
-  const next = makeHass({ beanA: "Brazil" });
-  next.states[PROFILE_A] = { ...next.states[PROFILE_A], state: "blooming" };
-  el.hass = next;
-  assert.equal(inner(el), sel);
-  assert.equal(FakeSelectOptions.made, made);
-  assert.equal(sel.hass, next);
-  assert.equal(sel.view().value, "Brazil");
-  assert.deepEqual(sel.context, { entity_id: BEAN_A });
+  const el = mount(makeHass());
+  assert.equal(el.shadowRoot.children.filter((c) => c instanceof FakeSelectOptions).length, 0);
+  assert.match(button(el), /data-action="pick-open" aria-haspopup="dialog" aria-expanded="false">/);
+  assert.match(button(el), /<span class="rtop">Bean<\/span>/);
+  assert.match(button(el), /<span class="rname">Ethiopia<\/span>/);
+  assert.ok(button(el).includes("M5.28,18.72A9.5,6.4"), "bean icon");
+  assert.equal(el.style.display, "block");
   scenarios++;
 }
 
-// 7. Unavailable bean: shown, but disabled (the native element's handling).
+// 6. A new hass reaches the button.
+{
+  const el = mount(makeHass());
+  el.hass = makeHass({ beanA: "Brazil" });
+  assert.match(button(el), /<span class="rname">Brazil<\/span>/);
+  scenarios++;
+}
+
+// 7. Unavailable bean: shown, but disabled.
 {
   const el = mount(makeHass({ beanAState: "unavailable" }));
   assert.equal(el.style.display, "block");
-  assert.equal(inner(el).view().disabled, true);
+  assert.match(button(el), /aria-expanded="false" disabled>/);
   scenarios++;
 }
 
-// 8. No bean found: nothing shown, no element, no error; the bean
+// 8. No bean entity: nothing shown, no element, no error; the bean
 //    appearing later (integration loaded) shows it.
 {
   const el = mount(makeHass({ withBeanA: false }));
@@ -271,7 +274,7 @@ const inner = (el) => el.shadowRoot.children[0];
   assert.equal(el.shadowRoot.children.length, 0);
   el.hass = makeHass();
   assert.equal(el.style.display, "block");
-  assert.deepEqual(inner(el).context, { entity_id: BEAN_A });
+  assert.match(button(el), />Ethiopia</);
   // ... and gone again: hidden.
   el.hass = makeHass({ withBeanA: false });
   assert.equal(el.style.display, "none");
@@ -284,21 +287,20 @@ const inner = (el) => el.shadowRoot.children[0];
 {
   const hass = makeHass();
   const el = mount(hass, { entity_id: PROFILE_A }, { type: "custom:coffee-assistant-bean-select", entity: BEAN_B });
-  assert.deepEqual(inner(el).context, { entity_id: BEAN_B });
+  assert.match(button(el), />Kenya</);
   const b = mount(hass, { entity_id: PROFILE_B });
-  assert.deepEqual(inner(b).context, { entity_id: BEAN_B });
+  assert.match(button(b), />Kenya</);
   const old = new Feature();
   old.hass = hass;
   old.stateObj = hass.states[PROFILE_A];
   assert.equal(old.shadowRoot.children.length, 0, "nothing before the config");
   old.setConfig(Feature.getStubConfig());
-  assert.deepEqual(inner(old).context, { entity_id: BEAN_A });
+  assert.match(button(old), />Ethiopia</);
   scenarios++;
 }
 
-// 10. No bean profiles yet: the select offers only "none" - hidden; it
-//     shows as soon as there is a real bean. Unavailable (no options) is
-//     not "none only".
+// 10. No bean profiles yet: the select offers only "none" - the button is
+//     there ("No bean"), else the first could not be added.
 {
   const none = makeHass();
   none.states[BEAN_A] = { entity_id: BEAN_A, state: "none", attributes: { options: ["none"] } };
@@ -306,24 +308,17 @@ const inner = (el) => el.shadowRoot.children[0];
   assert.equal(beanNoneOnly({ state: "unavailable", attributes: {} }), false);
   assert.equal(beanNoneOnly({ state: "x", attributes: { options: ["none", "x"] } }), false);
   const el = mount(none);
-  assert.equal(el.style.display, "none");
-  assert.equal(el.shadowRoot.children.length, 0);
-  const one = makeHass();
-  one.entities = none.entities; // same registry: only the state changed
-  one.states[BEAN_A] = { entity_id: BEAN_A, state: "Ethiopia", attributes: { options: ["Ethiopia"] } };
-  el.hass = one;
   assert.equal(el.style.display, "block");
-  assert.deepEqual(inner(el).view().options, ["Ethiopia"]);
+  assert.match(button(el), /<span class="rname">No bean<\/span>/);
+  assert.doesNotMatch(button(el), / disabled>/);
   scenarios++;
 }
 
 // 11. The bean entity changes on the same element (A, gone: hidden, then
-//     another id on the same device): the same native element, its
-//     context follows.
+//     another id on the same device): the same wrapper follows.
 {
   const el = mount(makeHass());
-  const sel = inner(el);
-  assert.deepEqual(sel.context, { entity_id: BEAN_A });
+  const wrapper = inner(el);
   el.hass = makeHass({ withBeanA: false });
   assert.equal(el.style.display, "none");
   const renamed = makeHass({ withBeanA: false });
@@ -332,9 +327,8 @@ const inner = (el) => el.shadowRoot.children[0];
   renamed.states[NEW] = { entity_id: NEW, state: "Brazil", attributes: { options: BEANS_A } };
   el.hass = renamed;
   assert.equal(el.style.display, "block");
-  assert.equal(inner(el), sel);
-  assert.deepEqual(sel.context, { entity_id: NEW });
-  assert.equal(sel.view().value, "Brazil");
+  assert.equal(inner(el), wrapper);
+  assert.match(button(el), />Brazil</);
   scenarios++;
 }
 
@@ -357,19 +351,19 @@ const inner = (el) => el.shadowRoot.children[0];
   const st = { ...hass, states: { ...hass.states, [BEAN_A]: { ...hass.states[BEAN_A], state: "Brazil" } } };
   el.hass = st;
   assert.equal(Feature.lookups, n);
-  assert.equal(inner(el).view().value, "Brazil");
+  assert.match(button(el), />Brazil</);
   el.hass = { ...st, states: { ...st.states, [BEAN_A]: { entity_id: BEAN_A, state: "none", attributes: { options: ["none"] } } } };
   assert.equal(Feature.lookups, n);
-  assert.equal(el.style.display, "none");
+  assert.match(button(el), />No bean</);
   el.hass = { ...hass, entities: { ...hass.entities } };
   assert.equal(Feature.lookups, n + 1);
   assert.equal(el.style.display, "block");
   el.context = { entity_id: PROFILE_B };
   assert.equal(Feature.lookups, n + 2);
-  assert.deepEqual(inner(el).context, { entity_id: BEAN_B });
+  assert.match(button(el), />Kenya</);
   el.setConfig({ type: "custom:coffee-assistant-bean-select", entity: BEAN_A });
   assert.equal(Feature.lookups, n + 3);
-  assert.deepEqual(inner(el).context, { entity_id: BEAN_A });
+  assert.match(button(el), />Ethiopia</);
   scenarios++;
 }
 

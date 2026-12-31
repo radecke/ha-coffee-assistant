@@ -37,6 +37,7 @@ from .beans import (
     make_bean,
     name_error,
 )
+from .brew import evaluated_points
 from .const import DOMAIN
 from .station import CoffeeConfigEntry
 from .profile_editor import ProfileInUse, delete_profile
@@ -60,6 +61,7 @@ SERVICE_EXPORT_PROFILE = "export_profile"
 SERVICE_SAVE_RECIPE = "save_recipe"
 SERVICE_RENAME_RECIPE = "rename_recipe"
 SERVICE_DELETE_RECIPE = "delete_recipe"
+SERVICE_RENAME_BEAN = "rename_bean"
 # 1.0.0b8: leave the grind setting or the dose without a value ("—").
 SERVICE_CLEAR_VALUE = "clear_value"
 
@@ -83,6 +85,8 @@ ATTR_PROFILE = "profile"
 ATTR_OVERWRITE = "overwrite"
 ATTR_LABEL = "label"
 ATTR_RECIPE = "recipe"
+ATTR_BEAN = "bean"
+ATTR_DELETE_RECIPES = "delete_recipes"
 
 # Same targeting as the websocket API: entry_id or device_id, or neither
 # when exactly one scale is set up.
@@ -176,6 +180,15 @@ DELETE_BEAN_SCHEMA = vol.Schema(
         vol.Optional(ATTR_NAME): vol.Any(None, cv.string),
         vol.Optional(ATTR_BEAN_ID): vol.Any(None, cv.string),
         vol.Optional(ATTR_ACTIVE, default=False): cv.boolean,
+        vol.Optional(ATTR_DELETE_RECIPES, default=False): cv.boolean,
+    }
+)
+# ``bean``: the bean's id or name.
+RENAME_BEAN_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(ATTR_BEAN): cv.string,
+        vol.Required(ATTR_NAME): vol.Any(None, cv.string),
     }
 )
 
@@ -294,16 +307,19 @@ def async_register_services(hass: HomeAssistant) -> None:
             for p in power
         )
 
-    @callback
-    def _learn_stop(call: ServiceCall) -> ServiceResponse:
+    async def _learn_stop(call: ServiceCall) -> ServiceResponse:
         entry = _entry(hass, call)
         brew_id = call.data[ATTR_BREW_ID]
+        # The profile curve of an older brew is read from its file.
+        full = await entry.runtime_data.brews.async_full(_brew(entry, brew_id))
         brew = _brew(entry, brew_id)
         # A live cut of this brew not concluded yet would learn it a second
         # time (journalled only after the service's sample).
         _check_not_busy(entry, brew)
         offset = call.data[ATTR_CUT_OFFSET]
-        cut = profile_cut(brew.get("profile") or [], offset)
+        cut = profile_cut(
+            evaluated_points(full.get("profile") or [], brew.get("duration")), offset
+        )
         final = brew.get("yield")
         if cut is None or final is None:
             raise ServiceValidationError(
@@ -518,17 +534,45 @@ def async_register_services(hass: HomeAssistant) -> None:
             bean = autostop.active_bean
             if bean is None:
                 raise _bean_error("bean_none_active")
-        # A bean a recipe uses stays (0.9.0): the recipes are named.
-        if names := autostop.recipes.using_bean(bean[BEAN_ID]):
+        # A bean a recipe uses stays (0.9.0), the recipes are named - unless
+        # they are to be deleted with it.
+        delete_recipes = call.data[ATTR_DELETE_RECIPES]
+        if not delete_recipes and (names := autostop.recipes.using_bean(bean[BEAN_ID])):
             raise _bean_error(
                 "bean_in_recipe", bean=bean[BEAN_NAME], recipes=", ".join(names)
             )
+        # All checks are done: from here nothing can fail in between.
+        deleted = autostop.recipes.delete_for_bean(bean[BEAN_ID]) if delete_recipes else []
         # Only the integration's own bean store (D400), not the options. If
         # it was the active one, the newest remaining bean becomes active;
         # after the last one none is active (the target ratio stays either
         # way, a bean has none).
         autostop.set_beans([b for b in beans if b[BEAN_ID] != bean[BEAN_ID]])
-        return {"bean_id": bean[BEAN_ID], "name": bean[BEAN_NAME]}
+        response: dict[str, Any] = {"bean_id": bean[BEAN_ID], "name": bean[BEAN_NAME]}
+        if delete_recipes:
+            response["deleted_recipes"] = deleted
+        return response
+
+    @callback
+    def _rename_bean(call: ServiceCall) -> ServiceResponse:
+        """Rename a bean; its recipes that start with its name follow."""
+        entry = _bean_entry(hass, call)
+        autostop = entry.runtime_data.autostop
+        beans = autostop.beans
+        ref = call.data[ATTR_BEAN].strip()
+        bean = find_bean(beans, ref) or find_bean_by_name(beans, ref)
+        if bean is None:
+            raise _bean_error("bean_unknown", bean=ref)
+        name = (call.data[ATTR_NAME] or "").strip()
+        if error := name_error(beans, name, bean[BEAN_ID]):
+            raise _bean_error(error, name=name, max=str(NAME_MAX))
+        renamed, skipped = autostop.rename_bean(bean[BEAN_ID], name)
+        return {
+            "bean_id": bean[BEAN_ID],
+            "name": name,
+            "renamed_recipes": renamed,
+            "skipped_recipes": skipped,
+        }
 
     def _recipe_error(err: RecipeError) -> ServiceValidationError:
         return _bean_error(err.key, **err.placeholders)
@@ -591,6 +635,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         schema=None,
     )
     for service, handler, schema in (
+        (SERVICE_RENAME_BEAN, _rename_bean, RENAME_BEAN_SCHEMA),
         (SERVICE_SAVE_RECIPE, _save_recipe, SAVE_RECIPE_SCHEMA),
         (SERVICE_RENAME_RECIPE, _rename_recipe, RENAME_RECIPE_SCHEMA),
         (SERVICE_DELETE_RECIPE, _delete_recipe, DELETE_RECIPE_SCHEMA),

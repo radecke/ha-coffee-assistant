@@ -39,9 +39,9 @@ from test_integration import (  # noqa: E402
     plug_reports_off,
 )
 
+from conftest import stored_brews  # noqa: E402
 from custom_components.coffee_assistant.const import (  # noqa: E402
     STOP_STORAGE_KEY,
-    STORAGE_KEY,
 )
 from custom_components.coffee_assistant.diagnostics import (  # noqa: E402
     async_get_config_entry_diagnostics,
@@ -114,7 +114,7 @@ async def test_report_after_call_measured_stored_and_learned(
     assert data["switch_latency"] == {
         "entity_id": PLUG, "values": [0.068], "unknown_streak": 0, "last": 0.068,
     }
-    brews = hass_storage[STORAGE_KEY.format(entry.entry_id)]["data"]["brews"]
+    brews = stored_brews(hass_storage, entry.entry_id)["brews"]
     assert brews[-1]["switch_latency"] == 0.068
     station = entry.runtime_data
     assert list(station.autostop.latencies.values) == [0.068]

@@ -4,7 +4,7 @@ This page describes the dashboard cards and tile features of [Coffee Assistant](
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="brew-card-dark.png">
-  <img alt="Brew card of a real espresso: 17.1 g dose, 47.4 g yield (target 47.9 g from the profile), ratio 1:2.77, 32.4 s shot time, 8.1 bar peak pressure, with the recipe chip, the Start brew button, bean, grind setting, pump profile Lever 9→6 bar, shot metrics, the smoothed flow line, the pump power band that shows the measured pump power, and the pressure line that ends at the timer stop" src="brew-card-light.png" width="720">
+  <img alt="Brew card of a real espresso: 16.9 g dose, 33.4 g yield (target 33.8 g from the profile), ratio 1:1.98, 33.6 s, 8.8 bar peak pressure, with the recipe chip, the Start brew button, the Rate button, the phase names above the plot, the pump power band and the pressure line" src="brew-card-light.png" width="720">
 </picture>
 
 ## Contents
@@ -17,12 +17,14 @@ This page describes the dashboard cards and tile features of [Coffee Assistant](
 - [Pour-over guidance](#pour-over-guidance)
 - [Full screen while active](#full-screen-while-active)
 - [Stored brews](#stored-brews)
+- [Rating](#rating)
 - [Chart](#chart)
 - [Transitions](#transitions)
 - [Pressure](#pressure)
 - [Pump power band](#pump-power-band)
 - [Profile preview (tile feature)](#profile-preview-tile-feature)
 - [Recipe select (tile feature)](#recipe-select-tile-feature)
+- [Bean and brew profile buttons](#bean-and-brew-profile-buttons)
 - [Grind setting (tile feature)](#grind-setting-tile-feature)
 - [Profile editor (card)](#profile-editor-card)
 
@@ -35,7 +37,7 @@ For dashboards in YAML mode, add the resource manually. Change the `?v=` value t
 ```yaml
 lovelace:
   resources:
-    - url: /coffee_assistant/coffee-assistant-card.js?v=1.5.0
+    - url: /coffee_assistant/coffee-assistant-card.js?v=1.7.0
       type: module
 ```
 
@@ -111,8 +113,17 @@ With `expand_when_active: true`, the card covers the dashboard view while it is 
 - **Recipe chip.** If a recipe was chosen at the start of the brew, the card shows its name as a chip next to the title.
 - **Detail line.** The line below the date shows the bean, the grind setting, the pump profile and the [metrics](brews.md#brew-metrics). Example: `Kenya · Grind setting 14 · Allongé · first drop 8.8 s · peak flow 3.3 g/s · Ø 2.8 g/s ±19 %`.
 - **Target.** Below the yield, the card shows the stored target, for example "target 48.6 g (profile)", or "profile end".
-- **Replay.** The play button plays a stored brew in real time. The stop button ends the replay. While a replay runs, the card hides the **Start brew** button. It comes back when the replay ends. A pour-over brew replays in the pour-over view with the badge *Replay*.
-- **Delete.** Select the bin icon and confirm the message in the card. If the auto-stop learned from the brew, the message tells that the auto-stop removes the sample. The totals do not decrease. See [`delete_brew`](services.md#coffee_assistantdelete_brew).
+- **Replay.** The play button plays a stored brew in real time. The stop button ends the replay. While a replay runs, the card hides the **Start brew** button. It comes back when the replay ends. A pour-over brew replays in the pour-over view with the badge *Replay*. An espresso replay ends at the stop: the time tile then shows the brew time. The stored view comes back with the drip after the stop and the whole yield. The same replay is on **One brew** in the [analysis page](analysis.md).
+- **Delete.** Select the bin icon and accept the message in the card. If the auto-stop learned from the brew, the message tells that the auto-stop removes the sample. The totals do not decrease. See [`delete_brew`](services.md#coffee_assistantdelete_brew).
+
+## Rating
+
+The date line of a stored brew has a **Rate** button. It opens a small window for the score, the main taste, optional scores and a note. Each change is saved at once. After a rating, the button shows the score and the taste. **Open analysis** in the window opens the brew on the [analysis page](analysis.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="rating-dark.png">
+  <img alt="Brew card with the open rating window: the score from 1 to 9 with 9 chosen, the main taste with sweet chosen, Scores and note, and Open analysis" src="rating-light.png" width="720">
+</picture>
 
 ## Chart
 
@@ -120,13 +131,14 @@ The espresso chart and the pour-over chart use the same grid. The flow lines are
 
 - **Scales.** The card divides the flow axis into 3, 4 or 5 equal intervals. It chooses the number that fits the flow, the weight and (with a pressure sensor) the pressure best. For example, a pour-over plan of 225 g gets a weight axis of 0 to 250 g. A pace of up to 4 g/s gets a flow axis of 0 to 5 g/s.
 - **Live scales.** During a live brew, a scale only grows. A change glides. When the brew ends, the stored view chooses the best scales for the whole brew.
+- **Clock.** The times of an espresso brew count from the start of the pump: the axis, the point that you read, the phase marks, the time tile, the first drop and the replay. A brew without a saved pump start counts from the start of the scale timer, as does a pour-over. The stored record, the entities and the events stay on the timer clock. If the scale timer started more than one second before the pump, the axis starts below 0.
 - **Time axis.** The time axis shows whole seconds. A label below a minute reads *45s*. From 60 s on, a label reads *1:00*, *2:00*, *3:30*. A short tick marks each time label.
 - **Units.** The axes show no unit except *s* on the time labels below a minute. The legend names the units. The pour-over chart keeps the unit at its target and *now* figures (for example *47 g*, *4.2 g/s*) and at the seconds left of the countdown.
 - **Curve symbols.** The espresso chart draws the flow as a line and the weight as a dashed line. The pour-over chart draws the pace as a thin line and the weight as a thick solid line. The legend names them *Flow* and *Pace*.
 - **Dose tile.** In the live, ready and replay views, the Dose tile looks like the Time tile.
-- **Pour-over.** The pour-over chart also shows the pours (their numbers at the top of the plot, see *Phase marks*), the target time, the target pace band, the target ramp, the target weight of each pour and, while a brew runs, a mark for *now*.
+- **Pour-over.** The pour-over chart also shows the pours (their numbers in a strip above the plot, see *Phase marks*), the target time, the target pace band, the target ramp, the target weight of each pour and, while a brew runs, a mark for *now*.
 
-- **Phase marks.** When a pump profile has run, a dashed line shows each place where a phase starts, from the top of the plot to the pump band. The name of the phase is at the top of the plot, just after its line. The first phase has no line, because the axis is its start. A stored brew shows all phases that ran. A live brew and a replay show only the phases that have started. A live brew of a profile with two or more phases shows its first phase, with its name, from the start of the brew. A stored brew and its replay show no phase marks if the brew ran only one phase (for example, if it was stopped in its first phase), because the stored brew does not keep the number of profile phases. A change appears with the curve that draws it. The running phase has a bold name with a dot in the flow colour. No phase runs after the stop. A name that does not fit its phase is shortened with *…*. If not one character fits, the name is left out and the line stays. A profile with one phase, and a brew without a profile run (scale only), have no marks. A profile in mode `observe` has marks, too. The pour-over chart marks each pour in the same way: its number takes the place of the name, and the running pour is bold. All colours come from the theme.
+- **Phase marks.** When a pump profile has run, a dashed line shows each place where a phase starts. The names stand in a strip above the plot, each just after its line, so no curve runs through them. The lines run from this strip down to the pump band. The plot gives up the height of the strip, and the chart keeps its height. The first phase has no line, because the axis is its start. A stored brew shows all phases that ran. A live brew and a replay show only the phases that have started. A live brew of a profile with two or more phases shows its first phase, with its name, from the start of the brew. A stored brew and its replay show no phase marks if the brew ran only one phase (for example, if it was stopped in its first phase), because the stored brew does not keep the number of profile phases. A change appears with the curve that draws it. The running phase has a bold name with a dot in the flow colour. No phase runs after the stop. A name that does not fit its phase is shortened with *…*. If not one character fits, the name is left out and the line stays. A profile with one phase, and a brew without a profile run (scale only), have no marks. A profile in mode `observe` has marks, too. The pour-over chart marks each pour in the same way: its number takes the place of the name, and the running pour is bold. All colours come from the theme.
 
 The espresso chart adapts to the hardware:
 
@@ -176,7 +188,9 @@ A replay of a stored brew plays the same line. The band needs a *Pump power* ent
 
 ## Profile preview (tile feature)
 
-A tile feature for the **Brew profile** select (`custom:coffee-assistant-profile-preview`). Below the dropdown, it shows the pump power course of the chosen profile. The feature is part of the card resource.
+A tile feature for the **Brew profile** select (`custom:coffee-assistant-profile-preview`). It shows the pump power course of the chosen profile. The feature is part of the card resource.
+
+If the same card has the [profile button](#bean-and-brew-profile-buttons), the graph is in the button. Then the preview shows only its rows, so the graph never appears two times.
 
 ```yaml
 type: tile
@@ -211,16 +225,16 @@ If a pour-over profile is chosen, the feature draws the water over time with the
 
 ## Recipe select (tile feature)
 
-A tile feature for the **Brew profile** select (`custom:coffee-assistant-recipe-select`). It shows the **Recipe** select of the station as a button, followed by a ⋮ menu. It is for the first row of the recipe tile. The other features of the recipe tile are:
+A tile feature for the **Brew profile** select (`custom:coffee-assistant-recipe-select`). It shows the **Recipe** select of the station as a button. The ⋮ menu is in the top right corner of the button. It is for the first row of the recipe tile. The other features of the recipe tile are:
 
-- `custom:coffee-assistant-bean-select`: the *Bean* select with a coffee bean icon. It changes only the bean. Without bean profiles, it is hidden.
-- `custom:coffee-assistant-profile-select`: the profile dropdown with a profile icon.
+- `custom:coffee-assistant-bean-select`: the *Bean* button, see [Bean and brew profile buttons](#bean-and-brew-profile-buttons).
+- `custom:coffee-assistant-profile-select`: the *Brew profile* button with the graph, see [Bean and brew profile buttons](#bean-and-brew-profile-buttons).
 - `custom:coffee-assistant-profile-preview`: see [above](#profile-preview-tile-feature).
 - `custom:coffee-assistant-grind-select`: see [below](#grind-setting-tile-feature).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="recipe-card-dark.png">
-  <img alt="Recipe card with the recipe Lever 9→6 bar for the bean Pacandé El Pital, the bean and profile selects, the preview of the own profile Lever 9→6 bar (copy) with preinfusion at 3 bar, a pause, a peak at 9 bar and a hatched decline to 6 bar, and the rows Target 1 : 2.8, Grind setting 7, Dose 17.0 g and Heat for steam after brew" src="recipe-card-light.png" width="480">
+  <img alt="Recipe card with a real espresso recipe: the recipe button, the Bean button, the Brew profile button with the graph of the profile, the rows Target, Grind setting and Dose, and the checkbox Heat for steam after brew" src="recipe-card-light.png" width="480">
 </picture>
 
 ```yaml
@@ -248,7 +262,7 @@ grid_options:
 The three `none` actions prevent the more-info dialog of the tile. The features find the entities of the same station automatically. To use another select, set `entity:` on the bean select feature (YAML only).
 
 - **Recipe button.** The button shows the method (espresso or pour-over), the bean, the name of the recipe, and the dose and grind setting. Without a chosen recipe, it shows *No recipe*. The picker has no choice for "no recipe". To set no recipe, choose — (the option `none`) in the more-info dialog of the *Recipe* select.
-- **modified.** A badge shows when a value differs from the chosen recipe. The value can be the bean, the pump profile, the ratio or a setting. The changed row is marked, but the pump profile dropdown is not.
+- **modified.** A badge shows when a value differs from the chosen recipe. The value can be the bean, the pump profile, the ratio or a setting. The changed row is marked, but the *Brew profile* button is not.
 - **<a id="recipe-picker"></a>Recipe picker.** The recipe button opens a dialog with these items:
   - a **search** field (it finds a recipe by its name or the name of its bean)
   - filters for the method (*All*, *Espresso*, *Pour-over*) and for the bean
@@ -276,6 +290,44 @@ The three `none` actions prevent the more-info dialog of the tile. The features 
 
   The dialog does not accept an empty name or a name that is in use. It shows the reason.
 
+## Bean and brew profile buttons
+
+The recipe card shows the bean and the brew profile as buttons, like the recipe button. A tap opens a dialog with a search field, filters and the list of choices. A tap on a row sets the choice and closes the dialog. The **Esc** key closes an open menu or entry first, and then the dialog. The button shows the warning outline when the bean differs from the chosen recipe.
+
+- **`custom:coffee-assistant-bean-select`** shows the *Bean* select. It shows *No bean* when there is no bean yet. To use another select, set `entity:` on the feature (YAML only). An `input_select` or a select of another integration keeps the dropdown of Home Assistant.
+- **`custom:coffee-assistant-profile-select`** shows the *Brew profile* select. Below the name, it draws the graph of the profile with its chips and phase names. A pour-over profile shows the water over time. The *Standard* and *Target time* profiles have no graph.
+
+### Brew profile dialog
+
+- **Recently used**: the three profiles that you brewed last, each with a small graph. It does not show while you search or filter, or when no brew counts for a profile. With a scale only, espresso brews do not store the pump profile.
+- **Groups**: *Flow*, *Pressure*, *Pump power* and *Pour-over*, in this order. The last phase decides the group: a flow target is *Flow*, a pressure target is *Pressure*, all others are *Pump power*. Profiles are in alphabetical order.
+- **Rows**: a small graph, the name, *Built-in* or the number of recipes, the time of the last brew and the number of brews.
+- **Filters**: one of *All*, *Flow*, *Pressure*, *Power*, *Pour-over*, and *Own* or *Built-in*. A filter with no choice does not show.
+- **Search**: the name of the profile and the names of its phases. Case and accents do not matter. Several words must all match.
+- A profile that needs a pressure sensor while none works is disabled and shows the reason.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="profile-picker-dark.png">
+  <img alt="Brew profile dialog with a search field, filters, three recently used profiles and the profiles in groups, each with a small graph" src="profile-picker-light.png" width="480">
+</picture>
+
+<sub>The brew profile dialog with the real profiles of a station.</sub>
+
+### Bean dialog
+
+- **Groups**: *New* (never brewed), *Recently used* (brewed in the last 14 days) and *Not used for a while*. Beans are in alphabetical order.
+- **Filters**: *All*, *Espresso* and *Pour-over*, by the recipes of the bean. A bean without a recipe shows only under *All*.
+- **Add**: the **Add** button opens a name field. A search without a hit also offers to add the text. The new bean is not chosen, and the dialog stays open. The first bean of a station becomes active.
+- **Rename** (⋮ menu): the row becomes a name field. Recipes whose name starts with the old name get the new name. If the new recipe name is taken or too long, that recipe keeps its name.
+- **Delete** (⋮ menu): the dialog names the recipes of the bean. Then it deletes the bean and these recipes. Saved brews are kept. If the recipes changed in the meantime, the dialog shows the new list. Then delete the bean again.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="bean-picker-dark.png">
+  <img alt="Bean dialog with the Add button, a search field, filters and the beans in the groups New and Recently used" src="bean-picker-light.png" width="480">
+</picture>
+
+<sub>The bean dialog with the real beans of a station.</sub>
+
 ## Grind setting (tile feature)
 
 A tile feature for the **Brew profile** select (`custom:coffee-assistant-grind-select`). It shows the number *Grind setting* of the station as a row with − / value / +, below the profile preview.
@@ -291,7 +343,7 @@ A separate card to make and change pump profiles and [pour-over profiles](../REA
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="profile-editor-dark.png">
-  <img alt="Profile editor showing the own profile Blooming (copy): the preview of its pump course with the phases Fill, Bloom and Flow, the collapsed phases Fill and Bloom, and the open phase Flow with pump Flow 2.2 g/s, a linear transition of 5 s, and the exit conditions Ratio ≥ 2.7 (adjustable in recipe) and Time ≥ 120 s, which end the shot" src="profile-editor-light.png" width="720">
+  <img alt="Profile editor showing the own profile Lever 9→6 bar enhanced: the preview with the phases Preinfusion, bloom, Peak and Decline, and the open phase Decline with a pressure of 6 bar, a flow limit of 3.2 g/s and the exit Ratio ≥ 2.8" src="profile-editor-light.png" width="720">
 </picture>
 
 ```yaml
@@ -303,7 +355,7 @@ grid_options:
   rows: auto
 ```
 
-- **Header.** Choose the profile to edit. The badge shows *built-in* or *own*. The buttons are **Save**, **New**, **Duplicate** and **Delete profile**. If you choose another profile or *New* while there are unsaved changes, the card asks first.
+- **Header.** The profile button opens the same dialog as the [brew profile button](#bean-and-brew-profile-buttons) of the recipe card, with pump and pour-over profiles. A choice only opens the profile in the editor. It does not change the brew profile of the scale. The badge shows *built-in* or *own*. The buttons are **Save**, **New**, **Duplicate** and **Delete profile**. If you choose another profile or *New* while there are unsaved changes, the card asks first.
 - **New.** *New* asks for the type (*Pump profile* or *Pour-over profile*). You cannot change the type after that. A new pump profile needs at least one phase.
 - **Built-in profiles** are read-only. **Duplicate** makes a copy that you can edit. You cannot duplicate *Target time*. The copy of a built-in pump profile gets the exit *Ratio ≥ <the original's ratio>* in its last phase. Delete that exit to stop the copy by hand.
 - **Save, Reload, Delete.** **Save** keeps the profile with the same id, so recipes and the select keep it, also after a rename. If the profile was changed elsewhere, the card does not save it. **Reload** shows the stored version. You cannot delete a profile that a recipe uses. The card names the recipes.
@@ -320,9 +372,9 @@ grid_options:
   - **Exit conditions.** *Weight* (g), *Ratio* (× the dose) and *Time* (s) once each, and *Flow* (g/s) up to two times (one *≥* and one *≤*). The first condition that is true ends the phase. A phase needs at least one exit. A phase without a *Time* exit ends after 600 s at the latest.
   - In the **last** phase, a *Weight ≥* or *Ratio ≥* exit ends the shot (see [Targets](auto-stop.md#targets)). If an own profile has no such exit, the card shows "Stopped by hand: the last phase has no target (Weight ≥ or Ratio ≥)."
 - **Reorder** a phase: drag its handle or use the up and down buttons. **Add phase** adds a phase at the end. The bin removes the open phase.
-- **Pressure.** With a [pressure sensor](pressure.md), the card adds the pump kind **Pressure** (bar), the limits **Max. flow** and **Max. pressure**, and the exit **Pressure**. A profile that needs the sensor is greyed out with *needs pressure sensor* while no sensor works.
+- **Pressure.** With a [pressure sensor](pressure.md), the card adds the pump kind **Pressure** (bar), the limits **Max. flow** and **Max. pressure**, and the exit **Pressure**. A profile that needs the sensor is greyed out in the profile dialog with *Needs a pressure sensor* while no sensor works.
 
-**Pour-over profile.** The chooser lists four groups: own and built-in pump profiles, own and built-in pour-over profiles. The form has these fields:
+**Pour-over profile.** The form has these fields:
 
 - name, default ratio (1 : x, steps of 0.5), default temperature (steps of 1 °C) and the target time from – to (`m:ss` or seconds)
 - **Pours** (one to ten): a **start** (`m:ss` or seconds, the first is 0:00) and a **share of the final water** in percent. Optional: the **slowest** and **fastest pace** in g/s. The card shows the grams for a **dose for the preview** that you enter. The share of the last pour is 100 %.

@@ -203,11 +203,12 @@ function readChart(page) {
     // (The phase names are profile text, not axis text: tests/card_phase_marks_test.mjs.)
     while (walker.nextNode()) if (walker.currentNode.nodeValue.trim() && !walker.currentNode.parentNode.closest('[data-role="phase-name"]')) texts.push(walker.currentNode.nodeValue.trim());
     const g = c._geometry(c._espBrew());
+    // (The geometry's times are stored ones; the labels are on the shown clock, ``off`` later: from the pump start.)
     return {
       hlines, leftTexts,
       weight: roleTexts("weight-tick"), pressure: roleTexts("pressure-tick"), time: roleTexts("time-tick"),
       up: marks("time-mark"), low: marks("time-mark-low"), order, texts,
-      geo: { n: Math.round(g.fAxis.max / g.fAxis.step), fStep: g.fAxis.step, band: g.band, plotH: g.plotH, tMax: g.tMax, tTicks: g.tAxis.ticks, tStep: g.tAxis.step, wStep: g.wAxis.step, pStep: g.pAxis ? g.pAxis.step : null, hasP: !!g.pAxis, padTop: g.yF(0) - g.plotH, x0: g.x(0), x1: g.x(g.tMax) },
+      geo: { n: Math.round(g.fAxis.max / g.fAxis.step), fStep: g.fAxis.step, band: g.band, plotH: g.plotH, tMax: g.tMax + (g.off || 0), tTicks: g.tAxis.ticks, tStep: g.tAxis.step, wStep: g.wAxis.step, pStep: g.pAxis ? g.pAxis.step : null, hasP: !!g.pAxis, padTop: g.yF(0) - g.plotH, x0: g.x(g.tMin || 0), x1: g.x(g.tMax) },
       chartH: c._chartH,
     };
   });

@@ -140,12 +140,22 @@ def test_card_replay_pump() -> None:
 
 @pytest.mark.usefixtures("_need_node")
 def test_card_phase_marks() -> None:
-    """1.4.4: a dashed line at every phase boundary and the phase's name at the
-    top of the plot (stored brew, replay, every hardware stage, observe, narrow
+    """1.4.4: a dashed line at every phase boundary and the phase's name above
+    the plot (stored brew, replay, every hardware stage, observe, narrow
     cards); one phase or no profile: nothing; the pour-over chart marks its
-    pours the same way (numbers in the plot, no strip); no mark of the other
+    pours the same way (their numbers); no mark of the other
     method stays after a switch; colours are theme tokens."""
     assert "30 scenarios OK" in _browser_test("card_phase_marks_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_phase_strip() -> None:
+    """1.7.0b6: a chart with phase marks keeps a strip for the names above the
+    plot: no curve runs through a name (flow, weight, pressure at the axis
+    maximum; espresso and pour-over; live from the start; every frame of a visit
+    from a brew without marks and of a swipe back); a chart without marks is as
+    before."""
+    assert "42 scenarios OK" in _browser_test("card_phase_strip_test.mjs")
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -226,10 +236,10 @@ def test_card_profile_params() -> None:
 
 @pytest.mark.usefixtures("_need_node")
 def test_card_bean_select() -> None:
-    """0.8.0b1: bean select tile feature (the same scale's bean found by
-    device and translation key or set explicitly, HA's select-options
-    feature hosted for it, select.select_option on the bean, unavailable,
-    nothing without a bean)."""
+    """0.8.0b1, decision 0095: the bean button of the recipe tile (the same
+    scale's bean found by device and translation key or set explicitly, HA's
+    select-options feature kept for a foreign entity, unavailable, nothing
+    without a bean entity)."""
     out = subprocess.run(
         [NODE, str(HERE / "card_bean_select_test.mjs")],
         check=True,
@@ -242,10 +252,9 @@ def test_card_bean_select() -> None:
 
 @pytest.mark.usefixtures("_need_node")
 def test_card_profile_select() -> None:
-    """1.2.0a7: profile select tile feature (HA's select-options feature
-    hosted for the tile's own profile select with a profile icon,
-    select.select_option, unavailable, nothing for other entities) and the
-    coffee bean icon of the bean dropdown."""
+    """1.2.0a7, decision 0095: the brew profile button of the tile's own
+    profile select (label, name, icon, unavailable, nothing for other
+    entities) and the coffee bean icon of the bean button."""
     out = subprocess.run(
         [NODE, str(HERE / "card_profile_select_test.mjs")],
         check=True,
@@ -253,7 +262,7 @@ def test_card_profile_select() -> None:
         text=True,
         timeout=60,
     )
-    assert "7 scenarios OK" in out.stdout
+    assert "6 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -304,7 +313,7 @@ def test_card_profile_editor() -> None:
         text=True,
         timeout=60,
     )
-    assert "48 scenarios OK" in out.stdout
+    assert "49 scenarios OK" in out.stdout
 
 
 @pytest.mark.usefixtures("_need_node")
@@ -590,3 +599,55 @@ def test_card_pour_markup() -> None:
         timeout=60,
     )
     assert "1 scenarios OK" in out.stdout
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_rating() -> None:
+    """The rating popover (card size unchanged, every field, a starting brew),
+    brews in pages, and the brew view and delete dialog of the analysis panel."""
+    assert "52 scenarios OK" in _browser_test("card_rating_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_choice_buttons() -> None:
+    """Decision 0095: the bean and brew profile buttons, the graph in the
+    profile button (same size, never twice, never none on a tile)."""
+    assert "18 scenarios OK" in _browser_test("card_choice_button_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_recipe_menu() -> None:
+    """1.7.0b5: the recipe button is as wide as the two buttons below, ⋮ lies
+    in its top right corner as a second target, no chevrons."""
+    assert "6 scenarios OK" in _browser_test("card_recipe_menu_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_choice_dialogs() -> None:
+    """Decision 0095: the brew profile and bean picker dialogs, the bean
+    management, layouts and interruptions."""
+    assert "30 scenarios OK" in _browser_test("card_choice_dialog_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_choice_fixes() -> None:
+    """Decision 0095: the bean row menu, a delete confirmation that lists what
+    is deleted, the focus after an action, names with "$", "Add" without a
+    list, an unavailable select and the profile button's label."""
+    assert "14 scenarios OK" in _browser_test("card_choice_fix_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_scroll_lock() -> None:
+    """1.7.0b3: the page behind an open dialog of the tile does not scroll or
+    move and is free again after it; the bean notice is in view and a redraw
+    does not scroll a dialog."""
+    assert "17 scenarios OK" in _browser_test("card_scroll_lock_test.mjs")
+
+
+@pytest.mark.usefixtures("_need_node")
+def test_card_editor_pick() -> None:
+    """1.7.0b8: the profile editor's chooser is the tile's profile dialog; a
+    choice only opens the profile in the editor, and the dialog stays while the
+    editor redraws."""
+    assert "10 scenarios OK" in _browser_test("card_editor_pick_test.mjs")

@@ -30,7 +30,6 @@ from test_recipes import (  # noqa: E402
 from custom_components.coffee_assistant.brew import BrewResult  # noqa: E402
 from custom_components.coffee_assistant.const import (  # noqa: E402
     DOMAIN,
-    MAX_STORED_BREWS,
     RECIPES_STORAGE_KEY,
     STORAGE_KEY,
 )
@@ -298,25 +297,23 @@ async def test_deleting_a_brew_lowers_the_counter(
     assert await now() == (0, None)
 
 
-async def test_the_counter_counts_past_the_stored_brews_and_the_cap_trims(
+async def test_the_history_keeps_more_than_200_brews(
     hass: HomeAssistant, hass_storage: dict[str, Any], entry, clock, hass_ws_client
 ) -> None:
-    assert MAX_STORED_BREWS == 200
     await _setup_live(hass, hass_storage, entry, recipes=dict(RECIPES))
     history = entry.runtime_data.brews
-    total = MAX_STORED_BREWS + 5
+    total = 205  # more than the limit before 1.6.0
     base = datetime(2026, 6, 1, 7, 0, 0, tzinfo=UTC).timestamp()
     for n in range(total):
         history.async_add_result(
             BrewResult(start=base + n * 3600, duration=28.0, dose=18.0, yield_g=36.0, profile=PROFILE),
             recipe={"id": R_ESPRESSO["id"], "name": "Morgen-Espresso", "modified": False},
         )
-    assert len(history.brews) == MAX_STORED_BREWS
+    assert len(history.brews) == total
     assert history.brew_count == total
-    # The oldest five are gone, the newest is kept.
-    assert history.brews[0]["start"] == datetime.fromtimestamp(base + 5 * 3600, UTC).isoformat()
+    assert history.brews[0]["start"] == datetime.fromtimestamp(base, UTC).isoformat()
     result = (await _recipes(hass, hass_ws_client))[R_ESPRESSO["id"]]
-    assert result["uses"] == total > len(history.brews)
+    assert result["uses"] == total == len(history.brews)
     assert result["last_used"] == datetime.fromtimestamp(base + (total - 1) * 3600, UTC).isoformat()
 
 

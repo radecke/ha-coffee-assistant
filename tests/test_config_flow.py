@@ -126,6 +126,7 @@ _PUMP_DOC = "https://github.com/radecke/ha-coffee-assistant/blob/main/docs/pump-
 PUMP_DOC_URLS = {
     "url_pump_minimum": f"{_PUMP_DOC}#pump-minimum-and-scaled-powers",
     "url_full_flow": f"{_PUMP_DOC}#how-to-measure-the-flow-at-100-",
+    "url_half_flow": f"{_PUMP_DOC}#how-to-measure-the-flow-at-50-",
     "url_rest_flow": f"{_PUMP_DOC}#how-to-measure-the-flow-at-pump-minimum",
 }
 

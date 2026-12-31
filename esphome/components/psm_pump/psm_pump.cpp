@@ -115,6 +115,23 @@ void PSMPump::set_max_pressure(float bar) {
 void PumpFlowNumber::control(float value) {
   if (!std::isfinite(value))
     return;
+  if (this->param_ == -2) {
+    const float v = std::min(FLOW_TARGET_MAX, std::max(-1.0f, value));
+    this->parent_->set_flow_drive(v);
+    this->publish_state(v);
+    return;
+  }
+  if (this->param_ == -4) {
+    const float v = std::min(100.0f, std::max(0.0f, value));
+    this->parent_->set_flow_drive_water(v);
+    this->publish_state(v);
+    return;
+  }
+  if (this->param_ == -3) {
+    this->parent_->set_cap_free(value >= 0.5f);
+    this->publish_state(value >= 0.5f ? 1.0f : 0.0f);
+    return;
+  }
   if (this->param_ < 0) {
     this->parent_->set_target_flow(value);
     this->publish_state(std::min(FLOW_TARGET_MAX, std::max(0.0f, value)));
@@ -129,7 +146,8 @@ void PumpFlowNumber::control(float value) {
 
 void PumpFlowNumber::restore() {
   if (this->param_ < 0) {
-    this->publish_state(0.0f);
+    // Not saved: the target and a drive start with nothing, the cap with the earlier hand-over.
+    this->publish_state(this->param_ == -2 ? -1.0f : 0.0f);
     return;
   }
   const FlowParam which = static_cast<FlowParam>(this->param_);
@@ -180,6 +198,12 @@ void PSMPump::setup() {
     n->restore();
   if (this->flow_target_number_ != nullptr)
     this->flow_target_number_->restore();
+  if (this->flow_drive_number_ != nullptr)
+    this->flow_drive_number_->restore();
+  if (this->cap_free_number_ != nullptr)
+    this->cap_free_number_->restore();
+  if (this->flow_drive_water_number_ != nullptr)
+    this->flow_drive_water_number_->restore();
   this->ctrl_.configure(this->params_, this->adc_ != nullptr);
   this->ctrl_.set_wanted_power(this->store_.core.value);
   if (this->adc_ != nullptr) {

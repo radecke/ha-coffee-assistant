@@ -56,6 +56,13 @@ MACHINE_IDS = [m[0] for m in MACHINES]
 # ------------------------------------------------------------------ helpers
 
 
+@pytest.fixture
+def no_drive(monkeypatch) -> None:
+    """The feed-forward alone: without the drive at a flow phase start (1.7.0b1, decision 0094),
+    which has its own tests (``test_flow_drive.py``)."""
+    monkeypatch.setattr(pf, "DRIVE_NEAR", 0.0)
+
+
 def _profile(*phases) -> pf.Profile:
     return pf.parse_profile({"label": "T", "type": "pro", "phases": list(phases)}, pressure=True)
 
@@ -214,7 +221,7 @@ def _scale(q: float, start: float = 3.0):
 
 
 @pytest.mark.parametrize("machine", MACHINES, ids=MACHINE_IDS)
-def test_start_and_target_change_use_the_model_without_a_scale(machine) -> None:
+def test_start_and_target_change_use_the_model_without_a_scale(machine, no_drive) -> None:
     """The start power of a flow phase comes from the model (source ``model``),
     with no scale frame at all. A phase with a new target gets the model power
     for it in the same update, whatever the size of the step."""
@@ -353,14 +360,16 @@ def test_no_trim_before_the_first_drops() -> None:
 
 
 def test_the_trim_moves_the_model_flow_toward_the_scale_flow() -> None:
-    """The first trim update applies half the relative error (TRIM_GAIN), the
-    power for the target then follows the new trim."""
+    """An upward trim update applies 0.75 of the relative error (``TRIM_GAIN_UP``,
+    1.7.0b7; half of it before), the power for the target then follows the new trim.
+    Pressure and scale flow are constant here: nothing is stored or lagging."""
     rig = Rig(_profile(_power(100, 1.0), _flow(2.0, 60.0)), flow=_scale(3.0))
     rig.until(5.875)
     assert rig.run.flow_params.trim == 1.0
     rig.until(7.0)
     trim = rig.run.flow_params.trim
-    assert trim == pytest.approx(1.0 + fm.TRIM_GAIN * (3.0 / 2.0 - 1.0), abs=0.01)
+    # the scale shows 3.0 g/s, the model 2.0: 1 + 0.75 * (3.0 / 2.0 - 1) = 1.375
+    assert trim == pytest.approx(1.0 + 0.75 * (3.0 / 2.0 - 1.0), abs=0.01)
     rig.until(8.0)
     assert rig.power == rig.expected(2.0)
     assert rig.power < rig.run.quantize(rig.params.power_for(2.0, rig.filtered)), "a higher trim: less power"
@@ -608,7 +617,7 @@ def test_golden_file_has_the_scenarios_the_spec_names() -> None:
 
 
 @pytest.mark.parametrize("machine", MACHINES, ids=MACHINE_IDS)
-def test_observe_run_still_traces_the_model_power(machine) -> None:
+def test_observe_run_still_traces_the_model_power(machine, no_drive) -> None:
     """The caller does not write the commands (observe: the power in effect
     stays 100 %): the run still computes the feed-forward and its trace holds
     the model power points, the same as those of a run that applies them."""
@@ -632,7 +641,7 @@ def test_observe_run_still_traces_the_model_power(machine) -> None:
 
 
 @pytest.mark.parametrize("machine", MACHINES, ids=MACHINE_IDS)
-def test_device_mode_without_flow_entities_keeps_the_device_in_power_mode(machine) -> None:
+def test_device_mode_without_flow_entities_keeps_the_device_in_power_mode(machine, no_drive) -> None:
     """A pump device with the five pressure entities only: the feed-forward runs
     in Home Assistant, the device stays in mode ``power``, or ``cap`` where the
     phase has a cap, and the command follows the feed-forward."""

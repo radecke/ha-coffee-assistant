@@ -6,7 +6,7 @@ upper limit (1.4.0b3, decision 0086).
   run, a run without a stored brew and a pour-over brew give none.
 * Deleting the brew that gave the pair takes it back (next newest stored brew
   with a pair, else the legacy value of the older store, else none); the trim
-  to ``MAX_STORED_BREWS`` is no deletion.
+  is kept (1.6.0: the history is not trimmed).
 * A pair at 100 % is neither kept nor used, also not as a stored legacy value.
 * The recipe store (minor version 2): the pairs of older versions are legacy
   values, except those at 100 %; checked with the real recipes of the host.
@@ -43,7 +43,6 @@ from test_profiles_ha import _call, _tare  # noqa: E402
 from test_throttle_ha import Pump, ThrottleClock, _setup_throttle, _shot  # noqa: E402
 
 from conftest import Clock  # noqa: E402
-from custom_components.coffee_assistant import brews as brews_mod  # noqa: E402
 from custom_components.coffee_assistant import throttle as throttle_mod  # noqa: E402
 from custom_components.coffee_assistant import throttle_model as tm  # noqa: E402
 from custom_components.coffee_assistant.brew import BrewResult  # noqa: E402
@@ -271,21 +270,45 @@ async def test_the_pair_of_an_older_brew_of_the_recipe_is_not_lost_with_a_newer_
     assert recipes.pair_for(a["id"]) is None
 
 
-async def test_trimming_to_the_stored_maximum_is_no_deletion(
+async def test_a_continued_brew_that_now_has_a_pair_becomes_the_giver(
     hass: HomeAssistant, entry
 ) -> None:
     station, recipes, a, _ = await _manager(hass, entry)
-    with patch.object(brews_mod, "MAX_STORED_BREWS", 3):
-        giver = _store_brew(station, a, 1, (56.0, 3.1))
-        for n in range(2, 7):
-            _store_brew(station, a, n)  # none carries a pair
-        assert giver["id"] not in {b["id"] for b in station.brews.brews}  # trimmed away
-        assert len(station.brews.brews) == 3
-        assert recipes.pair_for(a["id"]) == (56.0, 3.1)
-        # Deleting another brew does not take it back either (the giver is gone
-        # from the history, not deleted).
-        station.brews.async_delete(station.brews.brews[0]["id"])
-        assert recipes.pair_for(a["id"]) == (56.0, 3.1)
+    old = _store_brew(station, a, 1, (56.0, 3.1))
+    newest = _store_brew(station, a, 2)  # no pair yet: the old one gives it
+    assert recipes.pairs[a["id"]]["brew"] == old["id"]
+    newest["throttle"] = {"mode": "throttle", "flow_pair": [55.0, 3.0]}
+    recipes.brew_replaced(newest)
+    assert recipes.pairs[a["id"]]["brew"] == newest["id"]
+    assert recipes.pair_for(a["id"]) == (55.0, 3.0)
+
+
+async def test_a_continued_older_brew_leaves_the_pair_of_a_newer_one(
+    hass: HomeAssistant, entry
+) -> None:
+    station, recipes, a, _ = await _manager(hass, entry)
+    older = _store_brew(station, a, 1)
+    newer = _store_brew(station, a, 2, (56.0, 3.1))
+    older["throttle"] = {"mode": "throttle", "flow_pair": [55.0, 3.0]}
+    recipes.brew_replaced(older)
+    # A newer brew with a pair exists, and one without a pair changes nothing.
+    assert recipes.pairs[a["id"]]["brew"] == newer["id"]
+    older["throttle"] = {"mode": "throttle"}
+    recipes.brew_replaced(older)
+    assert recipes.pair_for(a["id"]) == (56.0, 3.1)
+
+
+async def test_every_brew_is_kept_and_the_giver_stays(
+    hass: HomeAssistant, entry
+) -> None:
+    # 1.6.0: the history is no longer trimmed.
+    station, recipes, a, _ = await _manager(hass, entry)
+    giver = _store_brew(station, a, 1, (56.0, 3.1))
+    for n in range(2, 7):
+        _store_brew(station, a, n)  # none carries a pair
+    assert giver["id"] in {b["id"] for b in station.brews.brews}
+    assert len(station.brews.brews) == 6
+    assert recipes.pair_for(a["id"]) == (56.0, 3.1)
 
 
 async def test_the_pair_is_stored_and_survives_a_reload(

@@ -17,6 +17,7 @@ uses epoch seconds), so the module can be fed synthetic streams in tests.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 import math
 from statistics import median
@@ -47,6 +48,15 @@ TAIL_DROP_GRAMS = 5.0
 # It is compared with the maximum, not with the previous sample. While the
 # timer still runs it does not end a brew.
 TAIL_JUMP_GRAMS = 50.0
+# Scale noise around the weight at the brew time: the coffee in the cup never
+# gets less than that, so a fall that stays above it is a push let go.
+TAIL_NOISE_GRAMS = 1.0
+# A rise this short before a lift, by more than TAIL_DROP_GRAMS over what the
+# shot could still pour, is the hand that takes the cup, not coffee.
+LIFT_LEAD_SECONDS = 3.0
+# A cup is off the scale this soon after the hand touches it: less than the cup
+# held before, this close to the lift, is the cup half off.
+LIFT_FALL_SECONDS = 1.0
 # A stall only counts as a timer stop while samples keep coming: if the last
 # sample is older than this, the link is silent (BLE drop not reported yet)
 # and the brew is parked instead.
@@ -631,6 +641,174 @@ def _is_lift(weight: float, last: float | None, high: float | None) -> bool:
     return high is not None and weight > high + TAIL_JUMP_GRAMS
 
 
+def _weight_at(points: list, rel: float) -> float:
+    """The last weight at or before ``rel``, else the first one."""
+    weight = points[0][1]
+    for point in points:
+        if point[0] > rel:
+            break
+        weight = point[1]
+    return weight
+
+
+def _lift_index(
+    points: list,
+    scan_rel: float,
+    keep_lone_drop: bool = False,
+    brew_rel: float | None = None,
+    running: bool = False,
+) -> int | None:
+    """Index of the first point later than ``scan_rel`` that shows a lift
+    (``_is_lift``), None without one. A drop counts against the weight at the
+    brew time (``brew_rel``, else ``scan_rel``), not against the highest one:
+    a push on the cup that is let go is no lift. ``keep_lone_drop``: a single
+    sample below the others that is back in the next one is a dropped reading,
+    not a lift. ``running``: the drop counts against the highest weight
+    (the rule up to 1.6.0b2, ``jump_index_b2``)."""
+    if brew_rel is None:
+        brew_rel = scan_rel
+    ref: float | None = None
+    high: float | None = None
+    for i, point in enumerate(points):
+        rel, weight = point[0], point[1]
+        if rel > scan_rel and _is_lift(weight, ref, high):
+            if not (
+                keep_lone_drop
+                and ref is not None
+                and weight < ref
+                and i + 1 < len(points)
+                and not _is_lift(points[i + 1][1], ref, high)
+            ):
+                return i
+            continue
+        if running:
+            ref = weight if ref is None or rel <= scan_rel else max(ref, weight)
+        elif ref is None or rel <= brew_rel:
+            ref = weight
+        high = weight if high is None else max(high, weight)
+    return None
+
+
+def _lead_in(points: list, index: int, brew_rel: float) -> int:
+    """Where what led into the lift at ``index`` begins: a cup half off the
+    scale, or a push on it right before. Both belong to the lift. Real coffee
+    stays, so in doubt nothing is taken: a missed push costs less than a
+    spoiled yield."""
+    ref = _weight_at(points, brew_rel)
+    peak = max([ref] + [p[1] for p in points[:index] if p[0] > brew_rel])
+    lift = points[index][0]
+    falling = lift - LIFT_FALL_SECONDS
+    # From before the hand came; never less than at the brew time.
+    held = max(ref, _weight_at(points, max(brew_rel, lift - LIFT_LEAD_SECONDS)))
+    j = index
+    while j > 1 and points[j - 1][0] > brew_rel:
+        coffee = held if points[j - 1][0] >= falling else ref
+        if points[j - 1][1] >= min(coffee - TAIL_NOISE_GRAMS, peak - TAIL_DROP_GRAMS):
+            break
+        j -= 1
+
+    def seen(rel: float) -> tuple[float, float]:
+        """The most the cup held up to ``rel`` (a dropped reading does not
+        lower it) and the time of the last sample by then."""
+        upto = [p for p in points[:j] if p[0] <= rel] or points[:1]
+        return max(p[1] for p in upto), upto[-1][0]
+
+    since = max(brew_rel, points[j - 1][0] - LIFT_LEAD_SECONDS)
+    before, at = seen(since)
+    if since - at > LIFT_LEAD_SECONDS:
+        return j  # a gap in the samples: the weight before the rise is unknown
+    # The flow only falls after the brew time, so what it was up to ``since``
+    # bounds what can have run into the cup after it.
+    earlier, first = seen(at - LIFT_LEAD_SECONDS)
+    flow = max(0.0, (before - earlier) / (at - first)) if at > first else math.inf
+    # The drips are over soon after the brew time.
+    dry = brew_rel + LIFT_LEAD_SECONDS
+    k = j
+    while k > 1 and points[k - 1][0] > since:
+        drips = flow * max(0.0, min(points[k - 1][0], dry) - at)
+        if points[k - 1][1] <= before + TAIL_DROP_GRAMS + drips:
+            break
+        k -= 1
+    # Only down to what the cup held: else a dropped reading misled.
+    return k if points[k - 1][1] >= before - TAIL_NOISE_GRAMS else j
+
+
+def _without_pushes(points: list, brew_rel: float) -> list:
+    """``points`` without the pushes after ``brew_rel`` that were let go: the
+    coffee in the cup only gets more, so a weight that is later undercut by
+    more than TAIL_DROP_GRAMS was not coffee. ``points`` itself if none."""
+    first = next((i for i, p in enumerate(points) if p[0] > brew_rel), None)
+    if first is None:
+        return points
+    ref = _weight_at(points, brew_rel)
+    excess = [0.0] * len(points)  # over the lowest later weight
+    floor = math.inf
+    for i in range(len(points) - 1, first - 1, -1):
+        weight = points[i][1]
+        excess[i] = weight - floor
+        dropped = (
+            0 < i < len(points) - 1
+            and weight < min(points[i - 1][1], points[i + 1][1]) - TAIL_DROP_GRAMS
+        )
+        if not dropped and weight >= ref - TAIL_NOISE_GRAMS:
+            floor = min(floor, weight)
+    pushed: set[int] = set()
+    i = first
+    while i < len(points):
+        j = i
+        while j < len(points) and excess[j] > TAIL_NOISE_GRAMS:
+            j += 1
+        if j > i and max(excess[i:j]) > TAIL_DROP_GRAMS:
+            pushed.update(range(i, j))
+        i = j + 1
+    if not pushed:
+        return points
+    return [p for i, p in enumerate(points) if i not in pushed]
+
+
+def jump_index(points: list | None, brew_time: float | None) -> int | None:
+    """Where the recorded curve stops being the shot's: the first jump of the
+    scale after ``brew_time`` (the pump cut, else the timer stop), for a cup
+    that was lifted or swapped while the scale timer still ran. None: the
+    whole curve counts (also without a brew time, without a sample before the
+    jump, or for points that cannot be read)."""
+    if not points or not isinstance(brew_time, (int, float)):
+        return None
+    try:
+        index = _lift_index(points, brew_time, keep_lone_drop=True)
+        if not index:
+            return None
+        return _lead_in(points, index, brew_time)
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
+
+
+def jump_index_b2(points: list | None, brew_time: float | None) -> int | None:
+    """``jump_index`` as 1.6.0b2 stored brews by it (a push let go was a
+    lift): tells which stored yields came from the curve."""
+    if not points or not isinstance(brew_time, (int, float)):
+        return None
+    try:
+        index = _lift_index(points, brew_time, keep_lone_drop=True, running=True)
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
+    return index or None
+
+
+def evaluated_points(points: list, brew_time: float | None) -> list:
+    """The curve as yield and metrics see it: up to a jump (``jump_index``)
+    and without pushes on the cup after the brew time. ``points`` itself when
+    all of it counts."""
+    if not points or not isinstance(brew_time, (int, float)):
+        return points
+    index = jump_index(points, brew_time)
+    kept = points if index is None else points[:index]
+    try:
+        return _without_pushes(kept, brew_time)
+    except (TypeError, ValueError, IndexError, KeyError):
+        return kept
+
+
 def run_discard_code(cfg: "BrewConfig", duration: float, yield_g: float) -> str | None:
     """Why a run with this duration (s) and yield (g) is dropped instead of
     booked as a brew (``DISCARD_TOO_SHORT``, ``DISCARD_LOW_YIELD``), None when
@@ -650,6 +828,9 @@ class BrewTracker:
         """Initialize."""
         self.config = config or BrewConfig()
         self.plateau = PlateauDetector(self.config)
+        # Seconds from a brew's start (``t0``) to its pump cut, None without:
+        # set by the station (the auto-stop knows it).
+        self.pump_cut: Callable[[float], float | None] = lambda start: None
         self.state = IDLE
         self.last_discard_reason: str | None = None
         self.last_discard_code: str | None = None
@@ -843,6 +1024,11 @@ class BrewTracker:
         plateau = self.plateau.peek(t)
         return plateau.weight if plateau else None
 
+    def _evaluated(self, points: list, duration: float) -> list:
+        """``points`` up to a jump of the scale after the brew time."""
+        cut = self.pump_cut(self._t0)
+        return evaluated_points(points, duration if cut is None else min(duration, cut))
+
     def qualifies_now(self) -> bool:
         """Would the active run be booked as a brew if it ended now (at its
         timer stop while in the capture tail)? Derived exactly like
@@ -862,6 +1048,7 @@ class BrewTracker:
         if not points:
             return False
         duration = round(stop_t - self._t0, 1)
+        points = self._evaluated(points, duration)
         return run_discard_code(self.config, duration, round(points[-1][1], 1)) is None
 
     @property
@@ -974,7 +1161,7 @@ class BrewTracker:
 
         if self.state == TAIL and self._cup_lifted(weight):
             # Yield = last sample before the lift; the tail ends here.
-            return self._finish()
+            return self._finish(lifted=(t - self._t0, weight, flow))
         self._record_frame(t, weight, flow, timer, mono)
         if self.state == BREWING:
             if went_back:  # reset while running
@@ -1375,8 +1562,24 @@ class BrewTracker:
         else:
             self._probe = (t, probe_timer)
 
+    def _brew_rel(self, stop_t: float) -> float:
+        """Seconds from the start to the end of the brew time: the pump cut,
+        else the timer stop."""
+        rel = stop_t - self._t0
+        cut = self.pump_cut(self._t0)
+        return rel if cut is None else min(rel, cut)
+
     def _cup_lifted(self, weight: float) -> bool:
-        return _is_lift(weight, self._tail_max, self._tail_max)
+        end = self._brew_rel(self._stop_t)
+        ref = next(
+            (
+                p[1]
+                for _, p in sorted(self._buckets.items(), reverse=True)
+                if p[0] <= end
+            ),
+            None,
+        )
+        return _is_lift(weight, ref, self._tail_max)
 
     def _expected_stop(self, t: float) -> float:
         if self._probe is not None:
@@ -1564,18 +1767,30 @@ class BrewTracker:
         self.last_discard_reason = reason
 
     def _finish(
-        self, truncated: bool = False, resumable: bool = True
+        self,
+        truncated: bool = False,
+        resumable: bool = True,
+        lifted: tuple[float, float, float] | None = None,
     ) -> BrewResult | None:
+        """``lifted``: the sample that showed the lift and ends the tail; it
+        is not recorded, but says what led into it is not coffee."""
         cfg = self.config
         end = self._stop_t + (0.0 if truncated else self._tail_seconds)
         points = [p for _, p in sorted(self._buckets.items()) if p[0] <= end - self._t0]
+        if lifted is not None:
+            points.append(lifted)
         points, self._stop_t = self._lift_cut(points, self._stop_t, self._stop_ref_t)
+        if lifted is not None and points and points[-1] is lifted:
+            del points[-1]
         duration = round(self._stop_t - self._t0, 1)
         result: BrewResult | None = None
+        # The stored curve stays complete; yield and a continuation go by the
+        # part before a jump.
+        evaluated = self._evaluated(points, duration)
         if not points:
             self._discard(DISCARD_NO_SAMPLES, "no samples")
         else:
-            yield_g = round(points[-1][1], 1)
+            yield_g = round(evaluated[-1][1], 1)
             code = run_discard_code(cfg, duration, yield_g)
             if code == DISCARD_TOO_SHORT:
                 self._discard(
@@ -1610,7 +1825,7 @@ class BrewTracker:
                 stop_t=self._stop_t,
                 stop_timer=stop_timer,
                 dose_plateau=self._dose_plateau,
-                points=points,
+                points=evaluated,
                 accepted=result is not None or self._reopened,
                 # Closed without seeing the timer stop (BLE gap): a reset
                 # in the gap cannot be ruled out.
@@ -1650,9 +1865,9 @@ class BrewTracker:
         The stop is often noticed late (stall check), so a lift can already
         be recorded as brewing: scanning from one count before the last
         moment the timer still ran (``ref_t``, ``stop_t`` when None), a sample
-        below zero or more than TAIL_DROP_GRAMS under the running maximum, or
-        more than TAIL_JUMP_GRAMS above it, ends the brew; the yield is the
-        weight before it.
+        below zero or more than TAIL_DROP_GRAMS under the weight at the brew
+        time, or more than TAIL_JUMP_GRAMS above the running maximum, ends the
+        brew; the yield is the weight before what led into it.
         """
         if ref_t is None:
             ref_t = stop_t
@@ -1660,18 +1875,12 @@ class BrewTracker:
         # starts one count earlier: a lift right after the stop is caught
         # even if it was recorded before that count arrived.
         scan_rel = ref_t - self._t0 - TIMER_UNIT_SECONDS
-        peak: float | None = None
-        high: float | None = None
-        for i, (rel, weight, _) in enumerate(points):
-            if rel <= scan_rel:
-                peak = weight
-                high = weight if high is None else max(high, weight)
-                continue
-            if _is_lift(weight, peak, high):
-                return points[:i], min(stop_t, self._t0 + rel)
-            peak = weight if peak is None else max(peak, weight)
-            high = weight if high is None else max(high, weight)
-        return points, stop_t
+        brew_rel = self._brew_rel(stop_t)
+        i = _lift_index(points, scan_rel, brew_rel=brew_rel)
+        if i is None:
+            return points, stop_t
+        stop_t = min(stop_t, self._t0 + points[i][0])
+        return points[: _lead_in(points, i, brew_rel) if i else 0], stop_t
 
     # ------------------------------------------------------- persistence
 

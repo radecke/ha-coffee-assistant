@@ -1215,6 +1215,7 @@ class PourSession:
             "ratio": round(water / run.dose, 2) if run.dose > 0 else None,
             "total": run.plan[-1]["target"],
             "temperature": config.get("temperature"),
+            "set_ratio": config.get("ratio"),
             "time_window": {"min": config["time_min"], "max": config["time_max"]},
             "window_state": window_state(duration, config),
             "pours": pours,

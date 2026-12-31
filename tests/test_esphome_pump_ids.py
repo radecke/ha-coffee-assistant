@@ -170,3 +170,28 @@ def test_the_flow_ranges_equal_the_native_parameter_spec() -> None:
     assert [name for _, _, name in rows] == ["A", "B", "GAMMA", "F_MODEL", "F_PUMP", "LEVEL_LO", "LEVEL_HI", "LEVEL_VLO"]
     params = _component_assignment("FLOW_PARAM_ENTITIES")
     assert [(float(lo), float(hi)) for lo, hi, _ in rows] == [(row[3], row[4]) for row in params]
+
+
+def _component_value(name: str) -> Any:
+    tree = ast.parse(COMPONENT_INIT.read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"{name} not found in the component schema")
+
+
+def test_the_drive_and_cap_free_numbers_match_the_integration() -> None:
+    """1.7.0 (decision 0094): the three optional numbers, with the same names and ranges."""
+    const = importlib.import_module("custom_components.coffee_assistant.const")
+    for ours, theirs in (("FLOW_DRIVE_ENTITY", const.PRESSURE_DEVICE_DRIVE),
+                         ("FLOW_DRIVE_WATER_ENTITY", const.PRESSURE_DEVICE_DRIVE_WATER),
+                         ("CAP_FREE_ENTITY", const.PRESSURE_DEVICE_CAP_FREE)):
+        oid, name, _unit, low, high, step = _component_value(ours)
+        assert (oid, name, low, high, step) == theirs
+        assert sanitize(snake_case(name)) == oid
+
+
+def test_drive_reference_is_what_the_python_code_makes() -> None:
+    sys.path.insert(0, str(ESPHOME_TESTS))
+    gen = importlib.import_module("gen_drive_reference")
+    assert gen.trace() == (ESPHOME_TESTS / "drive_reference.txt").read_text()

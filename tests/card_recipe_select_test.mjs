@@ -203,7 +203,7 @@ const dialog = (el) => el._dlg.innerHTML;
   assert.equal(findRecipeSelect(hass, { entity_id: PROFILE_A }), RECIPE_A);
   assert.equal(findRecipeSelect(hass, { entity_id: PROFILE_B }), RECIPE_B);
   const el = mount(hass);
-  assert.equal(el.style.display, "flex");
+  assert.equal(el.style.display, "grid");
   // 1.2.0a6: row 1 is the recipe button (no hosted select-options feature).
   assert.equal(el._recipe, RECIPE_A);
   assert.equal(native(el).className, "recipe");
@@ -232,7 +232,7 @@ const dialog = (el) => el._dlg.innerHTML;
   hass.states[RECIPE_A] = recipeState("Morgen-Espresso", { modified: true, modified_fields: ["ratio"] });
   el.hass = { ...hass };
   assert.match(btn(el), /<span class="badge" data-role="modified"[^>]*>modified<\/span>/);
-  assert.doesNotMatch(bar(el), /data-role="modified"/, "the badge is in the button, not over the chevron");
+  assert.doesNotMatch(bar(el), /data-role="modified"/, "the badge is in the button, not beside it");
   hass.states[RECIPE_A] = recipeState("unavailable");
   el.hass = { ...hass };
   assert.doesNotMatch(btn(el), /data-role="modified"/);
@@ -897,7 +897,7 @@ const click = async (el, action, data = {}) => {
   assert.match(html, /<span class="rname">Soup<\/span>/);
   assert.match(html, /<span class="rvals"><span class="rpart">Dose 16\.0 g ·<\/span> <span class="rpart">Grind setting 18<\/span><\/span>/);
   assert.match(html, /stroke-width="1\.8"[^>]*><path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"\/>/, "espresso cup");
-  assert.match(html, /<svg class="rchev"/);
+  assert.doesNotMatch(html, /rchev/);
   assert.doesNotMatch(html, /disabled/);
   // The picker is not opened by drawing the button.
   assert.equal(el._picker, null);

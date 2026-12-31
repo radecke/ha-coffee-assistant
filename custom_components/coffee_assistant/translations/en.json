@@ -53,15 +53,17 @@
       },
       "pump": {
         "title": "Pump values",
-        "description": "Optional. Enter the values you measured for your pump. They are the start values of the entities **Pump minimum**, **Flow at 100 %** and **Flow at pump minimum**; you can change them there later. Leave a field empty to measure it later.\n\nHow to measure: [pump minimum]({url_pump_minimum}), [flow at full power]({url_full_flow}), [flow at pump minimum]({url_rest_flow}).",
+        "description": "Optional. Enter the values you measured for your pump. They are the start values of the entities **Pump minimum**, **Flow at 100 %**, **Flow at 50 %** and **Flow at pump minimum**; you can change them there later. Leave a field empty to measure it later.\n\nHow to measure: [pump minimum]({url_pump_minimum}), [flow at full power]({url_full_flow}), [flow at half power]({url_half_flow}), [flow at pump minimum]({url_rest_flow}).",
         "data": {
           "pump_min_start": "Pump minimum",
           "full_flow_start": "Flow at 100 %",
+          "half_flow_start": "Flow at 50 %",
           "rest_flow_start": "Flow at pump minimum"
         },
         "data_description": {
           "pump_min_start": "The lowest pump power at which water still comes out, in % of the maximum of the pump entity (0-90). Measure it without a portafilter. Empty = not measured.",
           "full_flow_start": "The flow of your pump at full power in g/s, as the scale measures it (0-15). Empty = not measured.",
+          "half_flow_start": "The flow of your pump at 50 % power in g/s, as the scale measures it (0-15). Needs the flow at 100 % and must be below it, else it is ignored. Empty = not measured.",
           "rest_flow_start": "The flow of your pump at the pump minimum in g/s, as the scale measures it (0-15). Needs the other two values. Empty = not measured."
         }
       },
@@ -75,7 +77,7 @@
       },
       "done_pump": {
         "title": "Station ready",
-        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew with the **Brew** switch of the station (or the button on the card). It turns on the relay and so starts the brew. A start with the timer of your scale (or your timer entity) only records the brew and does not switch the relay. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact.\n- If a pump value is still empty, measure it and enter it in the entity of the same name of the station. How to measure: [pump minimum]({url_pump_minimum}), [flow at full power]({url_full_flow}), [flow at pump minimum]({url_rest_flow}).\n\nYou can change all settings later with **Configure**."
+        "description": "Your station is set up. Next steps:\n\n- Add the card: edit a dashboard, choose **Add card**, then pick **Coffee Assistant brew profile**.\n- Start a brew with the **Brew** switch of the station (or the button on the card). It turns on the relay and so starts the brew. A start with the timer of your scale (or your timer entity) only records the brew and does not switch the relay. Weigh the dose first: tare the scale, then put the beans on it.\n- The auto-stop learns from your first brews and gets more exact.\n- All pump values are optional. To add one that is still empty, measure it and enter it in the entity of the same name of the station. How to measure: [pump minimum]({url_pump_minimum}), [flow at full power]({url_full_flow}), [flow at half power]({url_half_flow}), [flow at pump minimum]({url_rest_flow}).\n\nYou can change all settings later with **Configure**."
       },
       "done_no_switch": {
         "title": "Station ready",
@@ -383,7 +385,8 @@
           "stop_switch": "Machine switch",
           "stop_switch_type": "Switch type",
           "pump_power": "Pump power",
-          "steam_switch": "Steam switch"
+          "steam_switch": "Steam switch",
+          "boiler_temperature_entity": "Boiler temperature"
         },
         "data_description": {
           "tail_seconds": "With the auto-stop: after the cut the scale's timer keeps running until the weight is calm, then this much longer for late drops; then the timer is stopped and the weight at that moment is the yield (and what the auto-stop learns from). Lifting the cup ends it at once. Without the auto-stop (timer stopped by hand or by the scale) recording also goes on for this long after the timer stop, but the paused scale sends no weight, so drops after the stop are not counted: stop the timer only once the drips are in.",
@@ -397,7 +400,8 @@
           "stop_switch": "Optional. The switch that powers the espresso machine or its pump (it switches the machine off; the brew ends only after the drip tail is captured). Choose its type below: with a relay, the 'Brew' switch also turns it on to start a brew; a socket is never switched by it. During a brew the integration turns it off early enough that the cup ends on the target once the drips have settled, and learns the machine's delay and drip from every shot. The target is the entity 'Target ratio' × the dose, or a 'weight ≥' / 'ratio ≥' exit in the last phase of the pump profile. A brew without a target is not stopped and reported by the 'Auto-stop' event ('No target'). Leave empty to disable the auto-stop.",
           "stop_switch_type": "Relay: the **Brew** switch starts the brew, and pump profiles work. Socket: start the brew at the machine; pump profiles do not control the pump.",
           "pump_power": "Optional. A number entity that sets the pump power. Only if your machine can regulate it, e.g. with a dimmer in the pump circuit. Its range (min to max) is used as 0-100 %. Needs a relay as machine switch: with it, the pump throttle can slow down a shot that would end too early (entity 'Pump throttle': off, observe, throttle). The pump must fall back to full power on its own when Home Assistant is unreachable. Leave empty otherwise.",
-          "steam_switch": "Optional. A switch that heats the machine for steam, e.g. by switching the boiler to steam mode. With it, each espresso recipe gets the option \"Heat for steam after brew\": if it is on, this switch is turned on at the end of every brew (also after an auto-stop or a stop by hand), so the machine is hot for steam by the time the cup is out. The integration never turns it off. Leave empty to disable the feature."
+          "steam_switch": "Optional. A switch that heats the machine for steam, e.g. by switching the boiler to steam mode. With it, each espresso recipe gets the option \"Heat for steam after brew\": if it is on, this switch is turned on at the end of every brew (also after an auto-stop or a stop by hand), so the machine is hot for steam by the time the cup is out. The integration never turns it off. Leave empty to disable the feature.",
+          "boiler_temperature_entity": "Optional. A temperature sensor of the machine's boiler. It is read at the start of each espresso brew and shown with the brew in the analysis. Leave empty otherwise."
         }
       },
       "grind": {
@@ -1084,6 +1088,27 @@
       "full_flow": {
         "name": "Flow at 100 %"
       },
+      "half_flow": {
+        "name": "Flow at 50 %",
+        "state_attributes": {
+          "used": {
+            "name": "Used by the pump model"
+          },
+          "start_exponent": {
+            "name": "Start exponent"
+          },
+          "reason": {
+            "name": "Not used because",
+            "state": {
+              "no_full_flow": "Flow at 100 % is not measured",
+              "not_below_full_flow": "Not below the flow at 100 %",
+              "no_model_flow_at_50": "The pump model has no flow at 50 %",
+              "exponent_out_of_range": "Gives an implausible pump curve",
+              "after_reset": "Learned values are kept; applies after Reset pump throttle learning"
+            }
+          }
+        }
+      },
       "rest_flow": {
         "name": "Flow at pump minimum"
       },
@@ -1229,6 +1254,24 @@
         }
       }
     },
+    "rename_bean": {
+      "name": "Rename bean profile",
+      "description": "Gives a bean a new name. Its note, target shot time and ID stay. Recipes that use the bean and whose name starts with the old name and a space get the new name in front. Stored brews keep the old name.",
+      "fields": {
+        "bean": {
+          "name": "Bean",
+          "description": "Name (or ID) of the bean."
+        },
+        "name": {
+          "name": "New name",
+          "description": "The bean's new name; unique (case-insensitive), at most 60 characters, not “none”/“Keine”/“unknown”/“unavailable”."
+        },
+        "config_entry_id": {
+          "name": "Station",
+          "description": "Config entry of the station. Only needed with more than one station."
+        }
+      }
+    },
     "delete_bean": {
       "name": "Delete bean profile",
       "description": "Deletes a bean profile: by name, by ID, or the active bean with active: true (exactly one of them). Stored brews keep the bean name; if it was the active bean, the newest remaining bean becomes active; after the last one none is active.",
@@ -1244,6 +1287,10 @@
         "active": {
           "name": "Active bean",
           "description": "Delete the active bean (instead of name or ID)."
+        },
+        "delete_recipes": {
+          "name": "Delete its recipes",
+          "description": "Also delete the recipes that use the bean. Without it, a bean that recipes use is not deleted."
         },
         "config_entry_id": {
           "name": "Station",

@@ -77,7 +77,8 @@ class PumpMaxPressureNumber : public number::Number, public Parented<PSMPump> {
 /// mode power, so a saved target never runs).
 class PumpFlowNumber : public number::Number, public Parented<PSMPump> {
  public:
-  /// ``param`` < 0: the target flow.
+  /// ``param`` -1: the target flow, -2: the flow drive, -3: cap free, -4: the flow drive's water
+  /// (1.7.0); else a FlowParam.
   void set_param(int param) { this->param_ = param; }
   /// Restore the saved value (or take the initial one), publish it and hand it to the controller.
   void restore();
@@ -152,6 +153,9 @@ class PSMPump : public PollingComponent {
   /// The numbers of mode flow: the target (param -1) and one per FlowParam, in FlowParam order.
   void set_flow_target_number(PumpFlowNumber *n) { this->flow_target_number_ = n; }
   void add_flow_param_number(PumpFlowNumber *n) { this->flow_param_numbers_.push_back(n); }
+  void set_flow_drive_number(PumpFlowNumber *n) { this->flow_drive_number_ = n; }
+  void set_flow_drive_water_number(PumpFlowNumber *n) { this->flow_drive_water_number_ = n; }
+  void set_cap_free_number(PumpFlowNumber *n) { this->cap_free_number_ = n; }
   void set_pressure_sensor(sensor::Sensor *s) { this->pressure_sensor_ = s; }
   void set_controller_power_sensor(sensor::Sensor *s) { this->controller_power_sensor_ = s; }
 
@@ -165,6 +169,9 @@ class PSMPump : public PollingComponent {
   void mark_pressure_step() { this->ctrl_.arm_step(); }
   /// Numbers "Target flow" and the flow model parameters (mode flow).
   void set_target_flow(float gps) { this->ctrl_.set_target_flow(gps); }
+  void set_flow_drive(float start_flow) { this->ctrl_.set_flow_drive(start_flow); }
+  void set_flow_drive_water(float grams) { this->ctrl_.set_flow_drive_water(grams); }
+  void set_cap_free(bool free) { this->ctrl_.set_cap_free(free); }
   void set_flow_param(FlowParam which, float value) { this->ctrl_.set_flow_param(which, value); }
 
   /// Wanted power in percent (0..100), rounded to whole percent. In mode
@@ -214,6 +221,9 @@ class PSMPump : public PollingComponent {
   PumpStepButton *step_button_{nullptr};
   PumpMaxPressureNumber *max_pressure_number_{nullptr};
   PumpFlowNumber *flow_target_number_{nullptr};
+  PumpFlowNumber *flow_drive_number_{nullptr};
+  PumpFlowNumber *flow_drive_water_number_{nullptr};
+  PumpFlowNumber *cap_free_number_{nullptr};
   std::vector<PumpFlowNumber *> flow_param_numbers_;
   sensor::Sensor *pressure_sensor_{nullptr};
   sensor::Sensor *controller_power_sensor_{nullptr};

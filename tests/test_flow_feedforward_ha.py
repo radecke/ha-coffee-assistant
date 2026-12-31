@@ -18,6 +18,8 @@ pytest.importorskip("pytest_homeassistant_custom_component")
 
 from homeassistant.core import HomeAssistant  # noqa: E402
 
+from custom_components.coffee_assistant import profiles as pf  # noqa: E402
+
 from conftest import Clock  # noqa: E402
 from scale_sim import DeviceState  # noqa: E402
 from test_device_mode import Device, _register  # noqa: E402
@@ -47,6 +49,13 @@ CAPPED_PROFILE = {
 FLOW_PHASE_KEYS = {"phase", "target_flow", "start_power", "source", "start_floored", "flow_unreliable"}
 FULL_FLOW = 5.4
 PUMP_MIN = 10.0
+
+
+@pytest.fixture
+def no_drive(monkeypatch) -> None:
+    """The feed-forward alone: without the drive at a flow phase start (1.7.0b1, decision 0094),
+    which has its own tests (``test_flow_drive_device.py``)."""
+    monkeypatch.setattr(pf, "DRIVE_NEAR", 0.0)
 
 
 def _put(hass: HomeAssistant, value: float | str) -> None:
@@ -112,8 +121,7 @@ async def _begin(hass: HomeAssistant, scale: Scale, clock: Clock, first: float |
 
 
 async def test_the_pump_follows_a_new_pressure_value_without_a_scale_frame(
-    hass: HomeAssistant, entry, tclock
-) -> None:
+    hass: HomeAssistant, entry, tclock, no_drive) -> None:
     """Start sequence ``unknown`` -> numbers. The flow phase gives the model power
     at the first number and again at every new value, with no scale frame
     between them."""
@@ -142,8 +150,7 @@ async def test_the_pump_follows_a_new_pressure_value_without_a_scale_frame(
 
 
 async def test_unknown_after_values_is_not_a_state_to_act_on(
-    hass: HomeAssistant, entry, tclock
-) -> None:
+    hass: HomeAssistant, entry, tclock, no_drive) -> None:
     station, pump, scale = await _start(hass, entry, tclock)
     await _begin(hass, scale, tclock, "0.0")
     run = _run_of(station)
@@ -339,8 +346,7 @@ async def test_a_sensor_value_does_not_tick_after_the_sensor_was_lost(
 
 
 async def test_a_lost_sensor_ends_the_ticks_and_holds_the_power(
-    hass: HomeAssistant, entry, tclock
-) -> None:
+    hass: HomeAssistant, entry, tclock, no_drive) -> None:
     """No value for PRESSURE_LOST_AFTER s: the run leaves the feed-forward, the
     power is held and the record says ``scale`` and when."""
     station, pump, scale = await _start(hass, entry, tclock)
@@ -393,8 +399,7 @@ async def test_observe_traces_the_model_power_and_does_not_touch_the_pump(
 
 @pytest.mark.parametrize(("profile", "cap"), [(FLOW_PROFILE, False), (CAPPED_PROFILE, True)], ids=["no cap", "cap"])
 async def test_device_mode_without_flow_entities_runs_the_feed_forward_in_home_assistant(
-    hass: HomeAssistant, entry, tclock, profile, cap
-) -> None:
+    hass: HomeAssistant, entry, tclock, profile, cap, no_drive) -> None:
     """The pump device has the five pressure entities and no flow ones: the flow
     phase stays in mode ``power`` (the pump number follows the feed-forward); a
     flow phase with a cap runs in mode ``cap``."""

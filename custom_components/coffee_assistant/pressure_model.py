@@ -132,6 +132,14 @@ CAP_RELEASE_BAND = 0.95
 # The cap's loop has its own band (the cap acts earlier than a pressure phase:
 # a cap must not be passed, a target may be).
 CAP_HANDOVER_BAND = 0.7
+# The cap of a power or flow phase (1.7.0b1, decision 0094): a rising wish lifts the loop's ceiling
+# while the pressure, seen ahead, is well below the cap (without it the loop took a 2 bar cap over at
+# 0.6 bar and held the power far under a rising wish). Up to CAP_TRACK_FULL of the cap the ceiling
+# rises by the same factor as the wish, from there it rises less and at CAP_TRACK not at all; the loop
+# itself is the one of the other phases. Chosen in ``tests/sim/fluss_anschub_sim.py`` and
+# ``tests/test_pressure_acceptance.py``.
+CAP_TRACK_FULL = 0.5
+CAP_TRACK = 0.7
 # Fill guard (off since 1.3.1, module doc): the share of the target the pressure has to reach
 # once (bar: at least the minimum) before the power may rise freely, the factor
 # on the start power it may rise to meanwhile and how fast that ceiling grows.
@@ -307,6 +315,10 @@ class PressureLoop:
         # The last step wanted more power than ``hi`` allowed (the limit
         # binds); the flow limit of a pressure phase needs it.
         self.limited = False
+        # A rising ``hi`` lifts the power while the pressure is well below the target (the cap of a
+        # power or flow phase, ``CAP_TRACK``).
+        self.track = False
+        self._top_prev: float | None = None
 
     def start(self, power: float, t: float | None = None) -> None:
         """Begin at ``power`` (profile %) at time ``t``."""
@@ -326,6 +338,7 @@ class PressureLoop:
         self._rise.reset()
         self.rise = 0.0
         self._target_prev = None
+        self._top_prev = None
 
     def arm_step(self) -> None:
         """Mark a step up (module doc): the next control step uses the band ``step_band``
@@ -416,7 +429,13 @@ class PressureLoop:
                 self.limited = top < 100.0 - 1e-9
                 self.u = math.log(top)
                 self.power = top
+                self._top_prev = None
                 return top
+        if self.track and self._top_prev is not None and top > self._top_prev:
+            full, none = CAP_TRACK_FULL, CAP_TRACK
+            share = min(1.0, max(0.0, (none - ahead / target) / (none - full)))
+            self.u += share * math.log(top / self._top_prev)
+        self._top_prev = top
         self.in_control = self.handover_band > 0.0
         self.stepping = False
         err_bar = target - ahead
@@ -473,8 +492,11 @@ class CapLoop:
         self, lead: float | None = None, ki_over: float | None = None, band: float | None = None,
         rise_noise: float | None = None, hold_window: float | None = None,
         sensor_ref: float | None = None, release_band: float | None = None,
-        max_pressure: float | None = None,
+        max_pressure: float | None = None, free: bool = False,
     ) -> None:
+        # The cap of a power or flow phase (``CAP_TRACK``); a marked step and a
+        # pressure phase with a flow limit (device mode) follow no rising wish.
+        self.free = free
         # 1.4.0b5: with a marked step (``arm_step``) the lead is an approach to the machine's maximum
         # pressure (``approach``) until the pressure first comes within PRESSURE_TOLERANCE of the cap.
         self.max_pressure = max_pressure
@@ -572,6 +594,7 @@ class CapLoop:
             self._sat_target = cap
         if self.saturating and (abs(cap - self._sat_target) > 1e-6 or self._pf >= cap - PRESSURE_TOLERANCE):
             self.saturating = False
+        self.loop.track = self.free
         ahead = self._lead(t, pressure, cap)
         if self.hold_window <= 0.0:
             pass

@@ -495,7 +495,9 @@ def run_all(out: str, variant: str = "default") -> None:
 def stress_one(args):
     case, dead, lag, seed, gain, slope_err, static = args
     p = dict(NOMINAL, dead=dead, lag=lag, slope_err=slope_err, seal=not static)
-    res = simulate(case, p, 300 + seed, consts={"TRIM_GAIN": gain})
+    # One gain before 1.7.0b7 (``TRIM_GAIN``), up and down since; ``gain`` 0: no trim in either tree.
+    gains = {"TRIM_GAIN": gain, "TRIM_GAIN_UP": 1.5 * gain, "TRIM_GAIN_DOWN": gain}
+    res = simulate(case, p, 300 + seed, consts=gains)
     m = metrics(case, p, res)
     ff = res["prun"]._ff  # noqa: SLF001
     log = ff.trim_log if ff is not None else []

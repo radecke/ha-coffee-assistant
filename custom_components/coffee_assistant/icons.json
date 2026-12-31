@@ -38,6 +38,9 @@
       "full_flow": {
         "default": "mdi:gauge-full"
       },
+      "half_flow": {
+        "default": "mdi:gauge"
+      },
       "grind_setting": {
         "default": "mdi:grain"
       },
@@ -97,6 +100,9 @@
     },
     "add_bean": {
       "service": "mdi:seed-plus-outline"
+    },
+    "rename_bean": {
+      "service": "mdi:pencil-outline"
     },
     "delete_bean": {
       "service": "mdi:seed-off-outline"

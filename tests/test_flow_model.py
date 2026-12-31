@@ -197,8 +197,10 @@ def test_trim_updates_in_a_steady_window() -> None:
     _drive(ff, 0.0, 12.0, 6.0, 60.0)
     mean = _model_flow(ff, 60.0, 6.0)
     assert _sample(ff, 12.0, 1.2 * mean) is None
-    assert ff.params.trim == pytest.approx(1.0 + 0.5 * 0.2)
-    assert ff.trim_updates == 1 and ff.trim_log[-1][1] == pytest.approx(1.1, abs=1e-4)
+    # 20 % more in the cup at a steady pressure; upward a step applies 0.75 of it
+    # (0.5 before 1.7.0b7): 1 + 0.75 * 0.2 = 1.15
+    assert ff.params.trim == pytest.approx(1.0 + 0.75 * 0.2)
+    assert ff.trim_updates == 1 and ff.trim_log[-1][1] == pytest.approx(1.15, abs=1e-4)
 
 
 def test_trim_is_not_updated_when_the_flow_is_right() -> None:
@@ -304,9 +306,12 @@ def mean_target() -> float:
 def test_trim_goes_on_when_the_scale_moved_half() -> None:
     ff, mean = _after_first_update(target=mean_target())
     wait = DELAY + SPAN + TRIM_QUIET
-    # The first update (+10 %) lowers the power for the same target: the flow
-    # is expected to fall from 1.1 * mean to about mean; half of it is seen.
-    seen = 1.1 * mean - 0.6 * (1.1 * mean - mean)
+    # The first update (scale 10 % above the model) makes the trim 1 + 0.75 * 0.1 = 1.075
+    # (1.05 before 1.7.0b7) and lowers the power for the same target. The run expects the
+    # flow to fall from 1.1 * mean by the factor 1.075 twice (power and trim ratio):
+    # 1.1 / 1.075**2 = 0.952 * mean. A bit more than half of that fall is seen.
+    expected = 1.1 * mean / (1.0 + 0.75 * 0.1) ** 2
+    seen = 1.1 * mean - 0.6 * (1.1 * mean - expected)
     assert _sample(ff, 12.0 + wait + 0.2, seen) is None
     assert ff.trim_updates == 2
 
